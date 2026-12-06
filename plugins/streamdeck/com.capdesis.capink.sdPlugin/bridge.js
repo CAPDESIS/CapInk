@@ -28,6 +28,7 @@ const DEFAULT_HOST = "127.0.0.1";
 const DEFAULT_PORT = 9002;
 const DEFAULT_TIMEOUT_MS = 2000;
 const MAX_RESPONSE_BYTES = 8192;
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
 
 const ACTION_COMMANDS = Object.freeze({
   pen: { SetTool: "Pen" },
@@ -42,6 +43,14 @@ const ACTION_COMMANDS = Object.freeze({
 
 function isValidPort(port) {
   return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
+function isLoopbackHost(host) {
+  if (typeof host !== "string") {
+    return false;
+  }
+  const normalized = host.trim().toLowerCase().replace(/^\[(.*)\]$/, "$1");
+  return LOOPBACK_HOSTS.has(normalized);
 }
 
 function parsePortString(value) {
@@ -73,6 +82,8 @@ function resolveActionCommand(actionOrCommand) {
 function sendCommand(command, options = {}) {
   const opts = options && typeof options === "object" ? options : {};
   const host = opts.host || process.env.CAPINK_TCP_HOST || DEFAULT_HOST;
+  const allowRemote =
+    opts.allowRemote === true || process.env.CAPINK_ALLOW_REMOTE === "1";
   const authToken =
     typeof opts.authToken === "string"
       ? opts.authToken
@@ -89,6 +100,14 @@ function sendCommand(command, options = {}) {
   };
   if (typeof authToken === "string" && authToken.length > 0) {
     request.auth_token = authToken;
+  }
+
+  if (!allowRemote && !isLoopbackHost(host)) {
+    return Promise.resolve({
+      id: request.id,
+      ok: false,
+      message: "refusing to send auth token to non-loopback host without allowRemote opt-in",
+    });
   }
 
   let port = DEFAULT_PORT;
@@ -307,12 +326,24 @@ function startStreamDeckPlugin(argv = process.argv.slice(2)) {
   ws.onmessage = async (event) => {
     let msg;
     try {
+      if (Buffer.isBuffer(event.data) && event.data.length > MAX_RESPONSE_BYTES) {
+        console.error(
+          `Ignoring oversized Stream Deck WebSocket payload (>${MAX_RESPONSE_BYTES} bytes)`
+        );
+        return;
+      }
       const raw =
         typeof event.data === "string"
           ? event.data
           : Buffer.isBuffer(event.data)
             ? event.data.toString("utf8")
             : String(event.data);
+      if (raw.length > MAX_RESPONSE_BYTES) {
+        console.error(
+          `Ignoring oversized Stream Deck WebSocket payload (${raw.length} > ${MAX_RESPONSE_BYTES})`
+        );
+        return;
+      }
       msg = JSON.parse(raw);
     } catch (err) {
       console.error(
@@ -351,7 +382,9 @@ module.exports = {
   DEFAULT_HOST,
   DEFAULT_PORT,
   MAX_RESPONSE_BYTES,
+  LOOPBACK_HOSTS,
   ACTION_COMMANDS,
+  isLoopbackHost,
   isValidPort,
   parsePortString,
   parseStreamDeckArgs,

@@ -180,7 +180,10 @@ pub fn apply_toolbar_item(
 
 /// Adjusts zoom scale while keeping the document point under `cursor_norm` stationary.
 pub fn zoom_toward_cursor(eng: &mut CapInkEngine, next_scale: f32, cursor_norm: (f32, f32)) {
-    if !next_scale.is_finite() || next_scale <= 1.001 {
+    if !next_scale.is_finite() || !cursor_norm.0.is_finite() || !cursor_norm.1.is_finite() {
+        return;
+    }
+    if next_scale <= 1.001 {
         eng.set_zoom(1.0, (0.5, 0.5));
         return;
     }
@@ -310,5 +313,337 @@ mod tests {
         zoom_toward_cursor(&mut eng, 1.0, cursor);
         assert_eq!(eng.zoom_scale, 1.0);
         assert_eq!(eng.zoom_center, (0.5, 0.5));
+
+        // Non-finite inputs are ignored without poisoning zoom state
+        zoom_toward_cursor(&mut eng, 2.5, (0.25, 0.75));
+        let saved_scale = eng.zoom_scale;
+        let saved_center = eng.zoom_center;
+        zoom_toward_cursor(&mut eng, f32::NAN, (0.5, 0.5));
+        zoom_toward_cursor(&mut eng, f32::INFINITY, (0.5, 0.5));
+        zoom_toward_cursor(&mut eng, 3.0, (f32::NAN, 0.5));
+        zoom_toward_cursor(&mut eng, 3.0, (0.5, f32::NEG_INFINITY));
+        assert_eq!(eng.zoom_scale, saved_scale);
+        assert_eq!(eng.zoom_center, saved_center);
+    }
+
+    #[test]
+    fn apply_action_covers_all_state_transitions_and_clamping() {
+        use crate::engine::PointerPhase;
+        use crate::model::PointSample;
+        use crate::palm::{PenButton, PointerSource};
+
+        let mut eng = test_engine();
+        let palette = ColorRgba::default_palette();
+
+        // Draw a stroke to test Undo / Redo / ClearBoard
+        eng.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.1, 0.1, 0.5, 1_000),
+        );
+        eng.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.2, 0.2, 0.5, 2_000),
+        );
+        assert_eq!(eng.doc.strokes.len(), 1);
+
+        assert_eq!(
+            apply_action(&mut eng, &palette, Action::Undo),
+            HostEffect::SyncOverlay
+        );
+        assert!(eng.doc.strokes.is_empty());
+
+        assert_eq!(
+            apply_action(&mut eng, &palette, Action::Redo),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.doc.strokes.len(), 1);
+
+        assert_eq!(
+            apply_action(&mut eng, &palette, Action::ClearBoard),
+            HostEffect::SyncOverlay
+        );
+        assert!(eng.doc.strokes.is_empty());
+
+        // Pages: NewPage, PrevPage, NextPage
+        assert_eq!(eng.page_count(), 1);
+        assert_eq!(
+            apply_action(&mut eng, &palette, Action::NewPage),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.page_count(), 2);
+        assert_eq!(eng.active_page_index(), 1);
+
+        assert_eq!(
+            apply_action(&mut eng, &palette, Action::PrevPage),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.active_page_index(), 0);
+
+        assert_eq!(
+            apply_action(&mut eng, &palette, Action::NextPage),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.active_page_index(), 1);
+
+        // IncreaseWidth / DecreaseWidth + bounds clamping (0.5..=64.0)
+        let w0 = eng.config.base_pen_width_dip;
+        assert_eq!(
+            apply_action(&mut eng, &palette, Action::IncreaseWidth),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.config.base_pen_width_dip, w0 + 1.0);
+        assert_eq!(
+            apply_action(&mut eng, &palette, Action::DecreaseWidth),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.config.base_pen_width_dip, w0);
+
+        eng.config.base_pen_width_dip = 63.5;
+        apply_action(&mut eng, &palette, Action::IncreaseWidth);
+        assert_eq!(eng.config.base_pen_width_dip, 64.0);
+        eng.config.base_pen_width_dip = 0.8;
+        apply_action(&mut eng, &palette, Action::DecreaseWidth);
+        assert_eq!(eng.config.base_pen_width_dip, 0.5);
+
+        // Board modes: ToggleWhiteboard, ToggleBlackboard
+        assert_eq!(eng.doc.mode, BoardMode::Transparent);
+        assert_eq!(
+            apply_action(&mut eng, &palette, Action::ToggleWhiteboard),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.doc.mode, BoardMode::Whiteboard);
+        assert_eq!(
+            apply_action(&mut eng, &palette, Action::ToggleWhiteboard),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.doc.mode, BoardMode::Transparent);
+
+        assert_eq!(
+            apply_action(&mut eng, &palette, Action::ToggleBlackboard),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.doc.mode, BoardMode::Blackboard);
+        assert_eq!(
+            apply_action(&mut eng, &palette, Action::ToggleBlackboard),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.doc.mode, BoardMode::Transparent);
+
+        // ToggleFadingInk
+        assert!(!eng.fading_ink_enabled);
+        assert_eq!(
+            apply_action(&mut eng, &palette, Action::ToggleFadingInk),
+            HostEffect::SyncOverlay
+        );
+        assert!(eng.fading_ink_enabled);
+        apply_action(&mut eng, &palette, Action::ToggleFadingInk);
+        assert!(!eng.fading_ink_enabled);
+
+        // CycleColor: cycles & wraps; empty palette is a safe no-op
+        eng.active_color = palette[0];
+        for expected in palette.iter().skip(1) {
+            assert_eq!(
+                apply_action(&mut eng, &palette, Action::CycleColor),
+                HostEffect::SyncOverlay
+            );
+            assert_eq!(eng.active_color, *expected);
+        }
+        apply_action(&mut eng, &palette, Action::CycleColor);
+        assert_eq!(eng.active_color, palette[0]);
+
+        let before_empty = eng.active_color;
+        assert_eq!(
+            apply_action(&mut eng, &[], Action::CycleColor),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.active_color, before_empty);
+
+        // Visibility / capture / click-through toggles
+        assert!(eng.overlay_visible);
+        assert_eq!(
+            apply_action(&mut eng, &palette, Action::ToggleOverlay),
+            HostEffect::SyncOverlay
+        );
+        assert!(!eng.overlay_visible);
+        apply_action(&mut eng, &palette, Action::ToggleOverlay);
+        assert!(eng.overlay_visible);
+
+        assert!(!eng.click_through);
+        assert_eq!(
+            apply_action(&mut eng, &palette, Action::ToggleClickThrough),
+            HostEffect::SyncOverlay
+        );
+        assert!(eng.click_through);
+        apply_action(&mut eng, &palette, Action::ToggleClickThrough);
+        assert!(!eng.click_through);
+
+        let stealth0 = eng.toolbar_excluded_from_capture;
+        assert_eq!(
+            apply_action(&mut eng, &palette, Action::ToggleToolbarCaptureVisibility),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.toolbar_excluded_from_capture, !stealth0);
+    }
+
+    #[test]
+    fn apply_toolbar_item_covers_every_variant() {
+        use crate::engine::PointerPhase;
+        use crate::model::PointSample;
+        use crate::palm::{PenButton, PointerSource};
+
+        let mut eng = test_engine();
+        let palette = ColorRgba::default_palette();
+
+        let tool_mappings = [
+            (ToolbarItem::Pen, ToolKind::Pen),
+            (ToolbarItem::Highlighter, ToolKind::Highlighter),
+            (ToolbarItem::Eraser, ToolKind::EraserStroke),
+            (ToolbarItem::Arrow, ToolKind::Arrow),
+            (ToolbarItem::Rect, ToolKind::Rect),
+            (ToolbarItem::Ellipse, ToolKind::Ellipse),
+            (ToolbarItem::Line, ToolKind::Line),
+            (ToolbarItem::Text, ToolKind::TextBlock),
+            (ToolbarItem::StepBadge, ToolKind::StepBadge),
+            (ToolbarItem::Laser, ToolKind::Laser),
+            (ToolbarItem::Spotlight, ToolKind::Spotlight),
+        ];
+        for (item, expected_tool) in tool_mappings {
+            eng.click_through = true;
+            assert_eq!(
+                apply_toolbar_item(&mut eng, &palette, item, false),
+                HostEffect::SyncOverlay
+            );
+            assert_eq!(eng.active_tool, expected_tool);
+            assert!(!eng.click_through);
+        }
+
+        // BoardMode cycles Transparent -> Whiteboard -> Blackboard -> Transparent, and FrozenScreen -> Transparent
+        assert_eq!(eng.doc.mode, BoardMode::Transparent);
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::BoardMode, false),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.doc.mode, BoardMode::Whiteboard);
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::BoardMode, false),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.doc.mode, BoardMode::Blackboard);
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::BoardMode, false),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.doc.mode, BoardMode::Transparent);
+
+        eng.set_board_mode(BoardMode::FrozenScreen);
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::BoardMode, false),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.doc.mode, BoardMode::Transparent);
+
+        // GridStyle cycles Blank -> Dots -> Ruled -> Grid -> Blank
+        assert_eq!(eng.doc.grid, GridStyle::Blank);
+        for expected_grid in [
+            GridStyle::Dots,
+            GridStyle::Ruled,
+            GridStyle::Grid,
+            GridStyle::Blank,
+        ] {
+            assert_eq!(
+                apply_toolbar_item(&mut eng, &palette, ToolbarItem::GridStyle, false),
+                HostEffect::SyncOverlay
+            );
+            assert_eq!(eng.doc.grid, expected_grid);
+        }
+
+        // FreezeZoom when unfrozen requests capture
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::FreezeZoom, false),
+            HostEffect::CaptureFreezeZoom
+        );
+
+        // ColorCycle
+        eng.active_color = palette[0];
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::ColorCycle, false),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.active_color, palette[1]);
+
+        // Undo / Redo / ClearBoard via toolbar
+        eng.active_tool = ToolKind::Pen;
+        eng.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.1, 0.1, 0.5, 1_000),
+        );
+        eng.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.3, 0.3, 0.5, 2_000),
+        );
+        assert_eq!(eng.doc.strokes.len(), 1);
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::Undo, false),
+            HostEffect::SyncOverlay
+        );
+        assert!(eng.doc.strokes.is_empty());
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::Redo, false),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.doc.strokes.len(), 1);
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::ClearBoard, false),
+            HostEffect::SyncOverlay
+        );
+        assert!(eng.doc.strokes.is_empty());
+
+        // PrevPage / NextPage via toolbar
+        let _ = eng.add_page();
+        assert_eq!(eng.active_page_index(), 1);
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::PrevPage, false),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.active_page_index(), 0);
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::NextPage, false),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.active_page_index(), 1);
+
+        // StealthCapture / ClickThrough / HideOrQuit
+        let stealth = eng.toolbar_excluded_from_capture;
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::StealthCapture, false),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.toolbar_excluded_from_capture, !stealth);
+
+        assert!(!eng.click_through);
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::ClickThrough, false),
+            HostEffect::SyncOverlay
+        );
+        assert!(eng.click_through);
+
+        assert!(eng.overlay_visible);
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::HideOrQuit, false),
+            HostEffect::SyncOverlay
+        );
+        assert!(!eng.overlay_visible);
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::HideOrQuit, true),
+            HostEffect::Quit
+        );
     }
 }

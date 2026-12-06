@@ -442,6 +442,13 @@ impl<'a> XmlParser<'a> {
             let Some(canonical_name) = canonical_attr_name(attr_name) else {
                 return Err(StickerPackError::UnsafeSvg("disallowed attribute"));
             };
+            if matches!(canonical_name, "href" | "xlink:href")
+                && !matches!(name, "linearGradient" | "radialGradient")
+            {
+                return Err(StickerPackError::UnsafeSvg(
+                    "href is only allowed on gradient elements",
+                ));
+            }
             if seen_attr_names.contains(&canonical_name) {
                 return Err(StickerPackError::UnsafeSvg("duplicate attribute name"));
             }
@@ -548,6 +555,19 @@ fn decode_safe_xml_entities(raw: &str) -> Result<String, StickerPackError> {
     Ok(out)
 }
 
+fn is_valid_xml_ncname(val: &str) -> bool {
+    let bytes = val.as_bytes();
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return false;
+    }
+    bytes[1..]
+        .iter()
+        .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
 fn validate_and_decode_attr(
     canonical_name: &str,
     raw_val: &str,
@@ -567,6 +587,12 @@ fn validate_and_decode_attr(
             return Err(StickerPackError::UnsafeSvg(
                 "disallowed xmlns:xlink namespace",
             ));
+        }
+        return Ok(raw_val.to_owned());
+    }
+    if canonical_name == "id" {
+        if !is_valid_xml_ncname(raw_val) {
+            return Err(StickerPackError::UnsafeSvg("invalid SVG id attribute"));
         }
         return Ok(raw_val.to_owned());
     }
@@ -1005,16 +1031,22 @@ mod tests {
             );
         }
 
-        // href validation
+        // href validation on gradient elements & rejection on non-gradient elements
         assert_eq!(
-            sanitize_svg(r##"<svg><path href="#"/></svg>"##),
+            sanitize_svg(r##"<svg><linearGradient href="#"/></svg>"##),
             Err(StickerPackError::UnsafeSvg(
                 "href must reference a local #id fragment"
             ))
         );
         assert_eq!(
-            sanitize_svg(r##"<svg><path href="#a/b"/></svg>"##),
+            sanitize_svg(r##"<svg><linearGradient href="#a/b"/></svg>"##),
             Err(StickerPackError::UnsafeSvg("invalid href fragment id"))
+        );
+        assert_eq!(
+            sanitize_svg(r##"<svg><path href="#grad-1"/></svg>"##),
+            Err(StickerPackError::UnsafeSvg(
+                "href is only allowed on gradient elements"
+            ))
         );
 
         // Multi-url() bypass regression & unclosed/invalid url()
@@ -1031,11 +1063,11 @@ mod tests {
             Err(StickerPackError::UnsafeSvg(_))
         ));
 
-        // Positive normalization: BOM stripping, <svg/> -> <svg></svg>, single -> double quotes, href="#grad-1", entities
+        // Positive normalization: BOM stripping, <svg/> -> <svg></svg>, single -> double quotes, gradient xlink:href="#grad-1", entities
         assert_eq!(sanitize_svg("\u{FEFF}<svg/>").unwrap(), "<svg></svg>");
         assert_eq!(
-            sanitize_svg(r##"<svg viewBox='0 0 10 10'><path href='#grad-1' fill="url('#ok')"/><title title='&lt;&gt;&quot;&apos;'>&lt;&gt;&quot;&apos;</title></svg>"##).unwrap(),
-            r##"<svg viewBox="0 0 10 10"><path href="#grad-1" fill="url('#ok')"/><title title="&lt;&gt;&quot;'">&lt;&gt;"'</title></svg>"##
+            sanitize_svg(r##"<svg viewBox='0 0 10 10'><linearGradient xlink:href='#grad-1'/><path fill="url('#ok')"/><title title='&lt;&gt;&quot;&apos;'>&lt;&gt;&quot;&apos;</title></svg>"##).unwrap(),
+            r##"<svg viewBox="0 0 10 10"><linearGradient xlink:href="#grad-1"/><path fill="url('#ok')"/><title title="&lt;&gt;&quot;'">&lt;&gt;"'</title></svg>"##
         );
     }
 
@@ -1135,16 +1167,78 @@ mod tests {
         let input = concat!(
             r#"<svg VIEWBOX="0 0 24 24" PRESERVEASPECTRATIO="xMidYMid meet" VERSION="1.1">"#,
             r##"<defs><linearGradient ID="g" GRADIENTUNITS="userSpaceOnUse" GRADIENTTRANSFORM="scale(2)" SPREADMETHOD="pad">"##,
-            r##"<stop OFFSET="0%" STOP-COLOR="#000"/></linearGradient></defs>"##,
-            r##"<path HREF="#g" FILL="url('#g')"/></svg>"##
+            r##"<stop OFFSET="0%" STOP-COLOR="#000"/></linearGradient>"##,
+            r##"<linearGradient ID="g2" XLINK:HREF="#g"/><radialGradient ID="g3" HREF="#g"/></defs>"##,
+            r##"<path FILL="url('#g')"/></svg>"##
         );
         let expected = concat!(
             r#"<svg viewBox="0 0 24 24" preserveAspectRatio="xMidYMid meet" version="1.1">"#,
             r##"<defs><linearGradient id="g" gradientUnits="userSpaceOnUse" gradientTransform="scale(2)" spreadMethod="pad">"##,
-            r##"<stop offset="0%" stop-color="#000"/></linearGradient></defs>"##,
-            r##"<path href="#g" fill="url('#g')"/></svg>"##
+            r##"<stop offset="0%" stop-color="#000"/></linearGradient>"##,
+            r##"<linearGradient id="g2" xlink:href="#g"/><radialGradient id="g3" href="#g"/></defs>"##,
+            r##"<path fill="url('#g')"/></svg>"##
         );
         assert_eq!(sanitize_svg(input).unwrap(), expected);
+    }
+
+    #[test]
+    fn svg_sanitizer_enforces_id_ncname_and_gradient_only_href() {
+        // Valid XML NCNames for id
+        for ok_id in ["g", "_grad_1.v2-ok", "A0"] {
+            let payload = format!(r#"<svg><g id="{ok_id}"/></svg>"#);
+            assert_eq!(sanitize_svg(&payload).unwrap(), payload);
+        }
+
+        // Invalid XML NCNames for id
+        for bad_id in [
+            "", "123-bad", "-bad", ".bad", "a b", "a:b", "a/b", "a&amp;b", "&#65;",
+        ] {
+            let payload = format!(r#"<svg><path id="{bad_id}" d="M0 0"/></svg>"#);
+            assert_eq!(
+                sanitize_svg(&payload),
+                Err(StickerPackError::UnsafeSvg("invalid SVG id attribute")),
+                "expected invalid id rejection for {bad_id:?}"
+            );
+        }
+
+        // href / xlink:href allowed on linearGradient and radialGradient
+        for ok_grad in [
+            r##"<svg><linearGradient xlink:href="#g"/></svg>"##,
+            r##"<svg><linearGradient href="#g"/></svg>"##,
+            r##"<svg><radialGradient xlink:href="#g"/></svg>"##,
+            r##"<svg><radialGradient href="#g"/></svg>"##,
+        ] {
+            assert_eq!(sanitize_svg(ok_grad).unwrap(), ok_grad);
+        }
+
+        // href / xlink:href rejected on non-gradient elements
+        for non_grad in [
+            r##"<svg><path href="#g"/></svg>"##,
+            r##"<svg><path xlink:href="#g"/></svg>"##,
+            r##"<svg><rect href="#g"/></svg>"##,
+            r##"<svg><circle xlink:href="#g"/></svg>"##,
+            r##"<svg><g href="#g"/></svg>"##,
+            r##"<svg xlink:href="#g"/>"##,
+        ] {
+            assert_eq!(
+                sanitize_svg(non_grad),
+                Err(StickerPackError::UnsafeSvg(
+                    "href is only allowed on gradient elements"
+                )),
+                "expected non-gradient href rejection for {non_grad}"
+            );
+        }
+
+        // External / entity-encoded href still rejected on gradient elements
+        for bad_grad in [
+            r#"<svg><linearGradient href="&#x6a;avascript:alert(1)"/></svg>"#,
+            r#"<svg><radialGradient xlink:href="https://evil.test/#g"/></svg>"#,
+        ] {
+            assert!(
+                matches!(sanitize_svg(bad_grad), Err(StickerPackError::UnsafeSvg(_))),
+                "expected UnsafeSvg for {bad_grad}"
+            );
+        }
     }
 
     #[test]

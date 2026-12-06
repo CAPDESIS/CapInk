@@ -162,6 +162,9 @@ impl ColorRgba {
 
     pub fn from_hex(hex: &str) -> Result<Self, ModelError> {
         let raw = hex.trim().strip_prefix('#').unwrap_or(hex.trim());
+        if !raw.is_ascii() {
+            return Err(ModelError::InvalidHexColor(hex.to_owned()));
+        }
         match raw.len() {
             6 => {
                 let r = u8::from_str_radix(&raw[0..2], 16)
@@ -272,9 +275,9 @@ impl TryFrom<RawMonitorRect> for MonitorRect {
                 raw.dpi_scale
             ));
         }
-        if raw.phys_width > 131_072 || raw.phys_height > 131_072 {
+        if raw.phys_width > 16_384 || raw.phys_height > 16_384 {
             return Err(format!(
-                "invalid monitor physical dimensions {}x{} (must be <= 131072)",
+                "invalid monitor physical dimensions {}x{} (must be <= 16384)",
                 raw.phys_width, raw.phys_height
             ));
         }
@@ -1205,5 +1208,31 @@ mod tests {
 
         let huge_phys = r#"{"id":1,"x":0,"y":0,"phys_width":131073,"phys_height":1800,"width":1920,"height":1080,"dpi_scale":1.0}"#;
         assert!(serde_json::from_str::<MonitorRect>(huge_phys).is_err());
+
+        let over_phys_w = r#"{"id":1,"x":0,"y":0,"phys_width":16385,"phys_height":1800,"width":1920,"height":1080,"dpi_scale":1.0}"#;
+        assert!(serde_json::from_str::<MonitorRect>(over_phys_w).is_err());
+
+        let over_phys_h = r#"{"id":1,"x":0,"y":0,"phys_width":2880,"phys_height":16385,"width":1920,"height":1080,"dpi_scale":1.0}"#;
+        assert!(serde_json::from_str::<MonitorRect>(over_phys_h).is_err());
+
+        let max_phys = r#"{"id":1,"x":0,"y":0,"phys_width":16384,"phys_height":16384,"width":1920,"height":1080,"dpi_scale":1.0}"#;
+        assert!(serde_json::from_str::<MonitorRect>(max_phys).is_ok());
+    }
+
+    #[test]
+    fn color_hex_rejects_non_ascii_without_utf8_slice_panic() {
+        // 4-byte emoji + "ab" has byte length 6, and + "abcd" has byte length 8.
+        assert!(matches!(
+            ColorRgba::from_hex("#😀ab"),
+            Err(ModelError::InvalidHexColor(_))
+        ));
+        assert!(matches!(
+            ColorRgba::from_hex("#😀abcd"),
+            Err(ModelError::InvalidHexColor(_))
+        ));
+        assert!(matches!(
+            ColorRgba::from_hex("ééé"),
+            Err(ModelError::InvalidHexColor(_))
+        ));
     }
 }

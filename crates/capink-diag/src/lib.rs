@@ -101,7 +101,7 @@ impl TelemetryRing {
         let p95 = percentile(95);
         let p99 = percentile(99);
         let max_us = *sorted.last().unwrap_or(&0);
-        let avg_us = (sorted.iter().sum::<u64>() as f32) / (n as f32);
+        let avg_us = (sorted.iter().map(|&v| u128::from(v)).sum::<u128>() / (n as u128)) as f32;
         let fps = if avg_us > 0.0 {
             (1_000_000.0 / avg_us).min(240.0)
         } else {
@@ -1667,5 +1667,176 @@ mod tests {
             .mode()
             & 0o777;
         assert_eq!(dir_mode, 0o700);
+    }
+
+    #[test]
+    fn telemetry_ring_summary_handles_u64_max_without_overflow() {
+        let mut ring = TelemetryRing::new(16, 16_000);
+        for _ in 0..16 {
+            ring.record_frame_us(u64::MAX);
+        }
+        let summary = ring.summary();
+        assert_eq!(summary.sample_count, 16);
+        assert_eq!(summary.dropped_frames, 16);
+        assert_eq!(summary.p50_us, u64::MAX);
+        assert_eq!(summary.p95_us, u64::MAX);
+        assert_eq!(summary.p99_us, u64::MAX);
+        assert_eq!(summary.max_us, u64::MAX);
+        assert!(summary.estimated_fps.is_finite());
+        assert!(summary.estimated_fps >= 0.0 && summary.estimated_fps < 0.001);
+
+        let mut mixed = TelemetryRing::new(16, 16_000);
+        mixed.record_frame_us(u64::MAX);
+        mixed.record_frame_us(u64::MAX);
+        mixed.record_frame_us(1_000_000);
+        let mixed_summary = mixed.summary();
+        assert_eq!(mixed_summary.sample_count, 3);
+        assert_eq!(mixed_summary.dropped_frames, 3);
+        assert_eq!(mixed_summary.max_us, u64::MAX);
+        assert_eq!(mixed_summary.p50_us, u64::MAX);
+        assert!(mixed_summary.estimated_fps.is_finite());
+        assert!(mixed_summary.estimated_fps >= 0.0 && mixed_summary.estimated_fps < 0.001);
+    }
+
+    #[test]
+    fn scrub_sensitive_covers_multiline_non_matching_and_token_variants() {
+        assert_eq!(scrub_sensitive(""), "");
+
+        let multiline = "line1 /home/alice/a\r\nline2 /Users/bob/b\nplain line\n";
+        let scrubbed_multiline = scrub_sensitive(multiline);
+        assert_eq!(
+            scrubbed_multiline,
+            "line1 /home/<USER>/a\nline2 /Users/<USER>/b\nplain line\n"
+        );
+
+        let raw = concat!(
+            // Non-matching home path variants
+            "p1=users/alice/doc ",
+            "p2=/users_dir/alice/doc ",
+            "p3=/users ",
+            "p4=/home/ ",
+            // Non-matching auth_token variants
+            "t1=auth_token_id=stay ",
+            "t2=auth_token without_sep ",
+            r#"t3="auth_token"=stay "#,
+            r#"t4="{\"auth_token\":123}" "#,
+            // Matching auth_token variants (single-quoted, Debug Some, escaped JSON, unquoted null)
+            r"t5=auth_token='single-\'secret\'' ",
+            r#"t6=Cfg { auth_token: Some("dbg-(inner)"), ok: 1 } "#,
+            "t7=auth_token=null ",
+            "t8=auth_token=NULL ",
+            r#"t9="{\"auth_token\":\"esc\\\"val\"}" "#,
+            "t10=auth_token: Some(unclosed ",
+            // Non-matching emails and license tokens
+            "e1=___@example.com ",
+            "e2=@example.com ",
+            "e3=user@example.xn-- ",
+            "k1=mycapink1.secret ",
+            "k2=capink1 ",
+            "tail=auth_token=",
+        );
+        let scrubbed = scrub_sensitive(raw);
+        assert_eq!(scrub_sensitive(&scrubbed), scrubbed);
+
+        assert!(scrubbed.contains("p1=users/alice/doc "));
+        assert!(scrubbed.contains("p2=/users_dir/alice/doc "));
+        assert!(scrubbed.contains("p3=/users "));
+        assert!(scrubbed.contains("p4=/home/ "));
+        assert!(scrubbed.contains("t1=auth_token_id=stay "));
+        assert!(scrubbed.contains("t2=auth_token without_sep "));
+        assert!(scrubbed.contains(r#"t3="auth_token"=stay "#));
+        assert!(scrubbed.contains(r#"t4="{\"auth_token\":123}" "#));
+        assert!(scrubbed.contains("t5=auth_token='<REDACTED>' "));
+        assert!(!scrubbed.contains("single-"));
+        assert!(scrubbed.contains(r#"t6=Cfg { auth_token: Some("<REDACTED>"), ok: 1 } "#));
+        assert!(!scrubbed.contains("dbg-(inner)"));
+        assert!(scrubbed.contains("t7=auth_token=null "));
+        assert!(scrubbed.contains("t8=auth_token=NULL "));
+        assert!(scrubbed.contains(r#"t9="{\"auth_token\":\"<REDACTED>\"}" "#));
+        assert!(!scrubbed.contains("esc\\"));
+        assert!(scrubbed.contains("t10=auth_token: Some(unclosed "));
+        assert!(scrubbed.contains("e1=___@example.com "));
+        assert!(scrubbed.contains("e2=@example.com "));
+        assert!(scrubbed.contains("e3=user@example.xn-- "));
+        assert!(scrubbed.contains("k1=mycapink1.secret "));
+        assert!(scrubbed.contains("k2=capink1 "));
+        assert!(scrubbed.ends_with("tail=auth_token=\n"));
+    }
+
+    #[test]
+    fn rolling_logger_pruning_and_capping_edge_cases() {
+        let dir_guard = make_temp_dir("capink_diag_edge");
+        let dir = &dir_guard.0;
+
+        // Non-matching log names that share prefix or suffix must remain untouched
+        let keep1 = dir.join("capink-2020-01-01.txt");
+        let keep2 = dir.join("other-2020-01-01.log");
+        let keep3 = dir.join("capink-2020-01-01.log.bak");
+        fs::write(&keep1, "k1").unwrap();
+        fs::write(&keep2, "k2").unwrap();
+        fs::write(&keep3, "k3").unwrap();
+
+        // Seed 3 old matching logs; max_files = 1 must prune all 3 when active file is appended
+        for i in 1..=3 {
+            fs::write(dir.join(format!("capink-2020-01-0{i}.log")), "old\n").unwrap();
+        }
+
+        let logger = RollingLogger {
+            dir: dir.clone(),
+            max_files: 1,
+            max_total_bytes: 4096,
+            lock: Mutex::new(()),
+        };
+        logger
+            .append_line(
+                "WARN\r\nINJ",
+                "line1\nline2\r\nline3 C:\\Users\\alice\\secret",
+            )
+            .unwrap();
+
+        assert!(keep1.exists());
+        assert!(keep2.exists());
+        assert!(keep3.exists());
+        for i in 1..=3 {
+            assert!(!dir.join(format!("capink-2020-01-0{i}.log")).exists());
+        }
+
+        let active_files: Vec<PathBuf> = fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|x| x.path()))
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("capink-") && n.ends_with(".log"))
+            })
+            .collect();
+        assert_eq!(active_files.len(), 1);
+        let active_text = fs::read_to_string(&active_files[0]).unwrap();
+        assert_eq!(active_text.lines().count(), 1);
+        assert!(active_text.contains("[WARN  INJ]"));
+        assert!(active_text.contains("line1 line2 line3 C:\\Users\\<USER>\\secret"));
+        assert!(!active_text.contains("alice"));
+
+        // cap_active_file exact newline boundary (bytes[min_start - 1] == b'\n')
+        let nl_file = dir.join("capink-exact-nl.log");
+        fs::write(&nl_file, "12345\n67890abcde").unwrap();
+        let exact_logger = RollingLogger {
+            dir: dir.clone(),
+            max_files: 7,
+            max_total_bytes: 10,
+            lock: Mutex::new(()),
+        };
+        exact_logger.cap_active_file(&nl_file).unwrap();
+        assert_eq!(fs::read_to_string(&nl_file).unwrap(), "67890abcde");
+
+        // cap_active_file with max_total_bytes = 0 truncates to empty
+        let zero_logger = RollingLogger {
+            dir: dir.clone(),
+            max_files: 7,
+            max_total_bytes: 0,
+            lock: Mutex::new(()),
+        };
+        zero_logger.cap_active_file(&nl_file).unwrap();
+        assert_eq!(fs::read_to_string(&nl_file).unwrap(), "");
     }
 }

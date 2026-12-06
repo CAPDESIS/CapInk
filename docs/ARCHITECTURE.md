@@ -88,6 +88,9 @@
   - Enforced payload size caps (`8192` bytes TCP line / `1536` bytes OSC packet), `require_auth: true` default enforcing constant-time SHA-256 `auth_token` comparison on TCP JSON-RPC and rejecting unauthenticated side-effect OSC commands (`ExportPdf`, `ScreenshotClipboard`, and `ToggleToolbarCaptureVisibility`), PIN pairing validation (`PairingChallenge`), and defensive error handling against malformed/oversized frames.
 - **Privacy-Scrubbed Diagnostics (`capink-diag`):**
   - `TelemetryRing` (`p50/p95/p99`, `idle_repaints`), rolling daily `RollingLogger`, and `diag.zip` archive builder running `scrub_sensitive` with **user home path, email address, `CAPINK1.*` token, and `network.auth_token` redaction** before writing logs or system snapshots.
+- **Compliance Mapping & Binary/Web Hardening ([`docs/SECURITY_COMPLIANCE.md`](SECURITY_COMPLIANCE.md)):**
+  - Maps technical controls to **NIST SP 800-218 (SSDF)**, **MITRE ATT&CK**, and **OWASP Top 10 / ASVS** traceability.
+  - Enforces Windows DLL search-order hardening via `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)` (and `LoadLibraryExW(..., LOAD_LIBRARY_SEARCH_SYSTEM32)`), MSVC Control Flow Guard (`/guard:cf`) + CET Shadow Stack (`/CETCOMPAT`) on Windows, Full RELRO (`-Wl,-z,relro,-z,now`) on Linux, continuous `cargo audit` + `npm audit` zero-CVE CI gates, and a strict `<meta>` Content Security Policy on `https://capink.pro/`.
 
 ---
 
@@ -102,10 +105,10 @@
 
 - **CI & Release Matrix (`.github/workflows/ci.yml`, `release.yml`):**
   - **6 OS × arch targets** (`windows-x86_64` on `windows-latest`, `windows-arm64` on `windows-11-arm`, `linux-x86_64` on `ubuntu-latest`, `linux-arm64` on `ubuntu-24.04-arm`, `macos-arm64` on `macos-latest`, `macos-x86_64` on `macos-latest` via Rosetta) + **`macos-universal`** Mach-O (`lipo` verified under both `arm64` and `arch -x86_64` `P01–P09` smoke/bench runs).
-  - **Coverage Job (`cargo-llvm-cov`):** Runs on `ubuntu-latest` (`--fail-under-lines 85`) and `windows-latest` (`--fail-under-lines 70`), observing **`~94.3%` core/Unix line coverage** across **`180+` Windows tests / `140+` cross-platform Linux & macOS tests**.
+  - **Coverage Job (`cargo-llvm-cov`):** Runs on `ubuntu-latest` and `windows-latest` (`--fail-under-lines 85` on both Linux & Windows), observing **`~94.3%` core/Unix line coverage** across **`240+` Windows tests / `170+` cross-platform Linux & macOS tests**.
   - **Hard Binary-Size Ceiling:** `< 2.5 MiB` (`2,621,440` bytes) enforced on every single-arch `capink` release binary (`~1.5–2.0 MB` single-arch observed; `~3.4 MB` `macos-universal`).
   - **Memory & Performance Distinction:** P09 enforces `<= 24 MiB` startup RSS on Windows (`<= 16 MiB` on Unix), with `~20–45 MB` active GPU working set during live D2D sessions. `< 1 ms p95` (`848 µs` Win x64; `< 16 ms` CI gate) reflects the synthetic 10,000-segment incremental CPU `--smoke --bench` workload, whereas `< 10 ms` is the live interactive GPU overlay target (`240Hz+ stylus input · 0 idle repaints`).
-  - **Supporting Infrastructure:** `CHANGELOG.md`, `.gitleaks.toml` (CI secret scan), `.github/workflows/deploy-site.yml` (`https://capink.pro/`), `assets/icons/` + `scripts/generate-icons.mjs`, `distribution/homebrew/capink.rb` (release formula template), and `crates/capink-ffi/include/capink.h` (31 C-ABI exports).
+  - **Supporting Infrastructure:** `CHANGELOG.md`, [`docs/SECURITY_COMPLIANCE.md`](SECURITY_COMPLIANCE.md), `.gitleaks.toml` (CI secret scan), `cargo audit` + `npm audit` zero-CVE gates, `.github/workflows/deploy-site.yml` (`https://capink.pro/`), `assets/icons/` + `scripts/generate-icons.mjs`, `distribution/homebrew/capink.rb` (release formula template), and `crates/capink-ffi/include/capink.h` (31 C-ABI exports).
 
 ---
 
@@ -113,7 +116,7 @@
 
 | Target | Core / CLI / Renderer / Tests | Native Overlay & Input Shell |
 |---|---|---|
-| **Windows 10/11 (`x86_64` & `arm64`)** | Ready & verified (`P01–P09` `--smoke --bench --json`, `180+` tests) | **Live:** Direct2D + DirectWrite + DirectComposition (`committed_cache`), Freeze+Zoom, `GetPointerPenInfoHistory` + `Wintab32` + `WM_POINTERLEAVE`, `GetSystemPowerStatus` / `WM_POWERBROADCAST`, `RegisterHotKey`, `Shell_NotifyIconW` (`Board Mode`, `Switch Monitor`, `diag.zip`), active-monitor draggable compact `WDA_EXCLUDEFROMCAPTURE` toolbar |
-| **macOS (`arm64`, `x86_64`, `universal`)** | **Core / CLI / Headless Control Bridge Ready** (`P01–P09` `--smoke --bench --json`, `140+` tests) | **In Progress:** `NSWindow` / `NSEvent` / `RegisterEventHotKey` overlay shell planned on top of `capink-platform::macos` |
-| **Linux (`x86_64` & `arm64`)** | **Core / CLI / Headless Control Bridge Ready** (`P01–P09` `--smoke --bench --json`, `140+` tests) | **In Progress:** `XShape` + `XInput2` and Wayland `zwlr_layer_shell_v1` + `zwp_tablet_manager_v2` planned on top of `capink-platform::linux` |
+| **Windows 10/11 (`x86_64` & `arm64`)** | Ready & verified (`P01–P09` `--smoke --bench --json`, `240+` tests) | **Live:** Direct2D + DirectWrite + DirectComposition (`committed_cache`), Freeze+Zoom, `GetPointerPenInfoHistory` + `Wintab32` + `WM_POINTERLEAVE`, `GetSystemPowerStatus` / `WM_POWERBROADCAST`, `RegisterHotKey`, `Shell_NotifyIconW` (`Board Mode`, `Switch Monitor`, `diag.zip`), active-monitor draggable compact `WDA_EXCLUDEFROMCAPTURE` toolbar |
+| **macOS (`arm64`, `x86_64`, `universal`)** | **Core / CLI / Headless Control Bridge Ready** (`P01–P09` `--smoke --bench --json`, `170+` tests) | **In Progress:** `NSWindow` / `NSEvent` / `RegisterEventHotKey` overlay shell planned on top of `capink-platform::macos` |
+| **Linux (`x86_64` & `arm64`)** | **Core / CLI / Headless Control Bridge Ready** (`P01–P09` `--smoke --bench --json`, `170+` tests) | **In Progress:** `XShape` + `XInput2` and Wayland `zwlr_layer_shell_v1` + `zwp_tablet_manager_v2` planned on top of `capink-platform::linux` |
 | **Android & iOS/iPadOS** | Ready via `capink-ffi` C-ABI (31 exports in `include/capink.h`) | **FFI Ready:** Downstream Android (`SYSTEM_ALERT_WINDOW` / `.so`) and iOS (`PencilKit` companion / `.xcframework`) shells live outside this workspace |

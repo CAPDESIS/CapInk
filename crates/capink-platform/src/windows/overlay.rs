@@ -135,6 +135,8 @@ struct OverlayState {
     last_toolbar_excluded: bool,
     app_icon: Option<HICON>,
     config_path: Option<PathBuf>,
+    #[cfg(test)]
+    export_dir_override: Option<PathBuf>,
     telemetry: TelemetryRing,
 }
 
@@ -717,6 +719,19 @@ fn default_export_pdf_path() -> PathBuf {
     default_export_dir().join(format_export_pdf_filename(unix_secs))
 }
 
+fn resolve_export_pdf_path(dir_override: Option<&std::path::Path>) -> PathBuf {
+    match dir_override {
+        Some(dir) => {
+            let unix_secs = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            dir.join(format_export_pdf_filename(unix_secs))
+        }
+        None => default_export_pdf_path(),
+    }
+}
+
 pub(crate) fn format_export_diag_zip_filename(unix_secs: u64) -> String {
     format_export_pdf_filename(unix_secs)
         .replacen("capink-", "capink-diag-", 1)
@@ -729,6 +744,107 @@ fn default_export_diag_zip_path() -> PathBuf {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     default_export_dir().join(format_export_diag_zip_filename(unix_secs))
+}
+
+fn resolve_export_diag_zip_path(dir_override: Option<&std::path::Path>) -> PathBuf {
+    match dir_override {
+        Some(dir) => {
+            let unix_secs = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            dir.join(format_export_diag_zip_filename(unix_secs))
+        }
+        None => default_export_diag_zip_path(),
+    }
+}
+
+/// Structurally redacts any `"auth_token"` JSON string value even when key, colon,
+/// and value span multiple lines or arbitrary whitespace.
+pub(crate) fn redact_json_auth_token_multiline(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = String::with_capacity(raw.len());
+    let mut i = 0usize;
+    let mut last_copied = 0usize;
+
+    while i < bytes.len() {
+        if bytes[i] != b'"' {
+            i += 1;
+            continue;
+        }
+        let str_start = i;
+        i += 1;
+        let mut escaped = false;
+        while i < bytes.len() {
+            if escaped {
+                escaped = false;
+                i += 1;
+            } else if bytes[i] == b'\\' {
+                escaped = true;
+                i += 1;
+            } else if bytes[i] == b'"' {
+                i += 1;
+                break;
+            } else {
+                i += 1;
+            }
+        }
+        let str_end = i;
+        if str_end <= str_start + 1 || bytes[str_end - 1] != b'"' {
+            continue;
+        }
+        let inner = &raw[str_start + 1..str_end - 1];
+        if !inner.eq_ignore_ascii_case("auth_token") {
+            continue;
+        }
+
+        let mut j = str_end;
+        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+            j += 1;
+        }
+        if j >= bytes.len() || bytes[j] != b':' {
+            continue;
+        }
+        j += 1;
+        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+            j += 1;
+        }
+        if j >= bytes.len() || bytes[j] != b'"' {
+            continue;
+        }
+        let val_start = j;
+        j += 1;
+        let mut val_escaped = false;
+        while j < bytes.len() {
+            if val_escaped {
+                val_escaped = false;
+                j += 1;
+            } else if bytes[j] == b'\\' {
+                val_escaped = true;
+                j += 1;
+            } else if bytes[j] == b'"' {
+                j += 1;
+                break;
+            } else {
+                j += 1;
+            }
+        }
+        let val_end = j;
+        let is_empty_val =
+            val_end >= val_start + 2 && bytes[val_end - 1] == b'"' && val_end == val_start + 2;
+
+        out.push_str(&raw[last_copied..str_end]);
+        if is_empty_val {
+            out.push_str(": \"\"");
+        } else {
+            out.push_str(": \"<REDACTED>\"");
+        }
+        last_copied = val_end;
+        i = val_end;
+    }
+
+    out.push_str(&raw[last_copied..]);
+    out
 }
 
 fn collect_rolling_logs_for_diag(config_path: Option<&PathBuf>) -> String {
@@ -800,14 +916,19 @@ fn collect_rolling_logs_for_diag(config_path: Option<&PathBuf>) -> String {
 }
 
 fn export_diagnostics_from_tray(rc: &Rc<RefCell<OverlayState>>) {
-    let (monitors_count, config_path, mut perf, renderer_backend, quality_tier) = {
+    let (monitors_count, config_path, dir_override, mut perf, renderer_backend, quality_tier) = {
         let Ok(st) = rc.try_borrow() else {
             return;
         };
+        #[cfg(test)]
+        let dir_override = st.export_dir_override.clone();
+        #[cfg(not(test))]
+        let dir_override: Option<PathBuf> = None;
         let tier = st.engine.lock().quality_tier();
         (
             st.monitors.len().max(1),
             st.config_path.clone(),
+            dir_override,
             st.telemetry.summary(),
             st.renderer_backend,
             tier,
@@ -825,9 +946,10 @@ fn export_diagnostics_from_tray(rc: &Rc<RefCell<OverlayState>>) {
     };
 
     let cfg_file = config_path.clone().unwrap_or_else(AppConfig::default_path);
-    let settings_json = std::fs::read_to_string(&cfg_file).unwrap_or_else(|_| "{}".to_owned());
+    let raw_cfg = std::fs::read_to_string(&cfg_file).unwrap_or_else(|_| "{}".to_owned());
+    let settings_json = redact_json_auth_token_multiline(&raw_cfg);
     let logs_raw = collect_rolling_logs_for_diag(config_path.as_ref());
-    let out_path = default_export_diag_zip_path();
+    let out_path = resolve_export_diag_zip_path(dir_override.as_deref());
     let _ = export_diag_zip(&out_path, &sys, &perf, &settings_json, &logs_raw);
 }
 
@@ -1067,6 +1189,13 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
             }
         }
         Action::ScreenshotClipboard => {
+            #[cfg(test)]
+            let test_dir_set = rc
+                .try_borrow()
+                .ok()
+                .is_some_and(|st| st.export_dir_override.is_some());
+            #[cfg(not(test))]
+            let test_dir_set = false;
             let mon = {
                 let Ok(st) = rc.try_borrow() else {
                     return;
@@ -1079,23 +1208,42 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
                 mon.physical_width(),
                 mon.physical_height(),
             ) {
-                let _ = copy_rgba_to_clipboard(snap.width, snap.height, &snap.rgba);
+                if test_dir_set {
+                    #[cfg(test)]
+                    if let Ok(hglobal) =
+                        super::capture::build_cf_dib_hglobal(snap.width, snap.height, &snap.rgba)
+                    {
+                        // SAFETY: Freeing test DIB buffer without touching the shared OS clipboard.
+                        unsafe {
+                            let _ = windows::Win32::Foundation::GlobalFree(Some(hglobal));
+                        }
+                    }
+                } else {
+                    let _ = copy_rgba_to_clipboard(snap.width, snap.height, &snap.rgba);
+                }
             }
         }
         Action::ExportPdf => {
-            let pdf_data = {
+            let (pdf_data, dir_override) = {
                 let Ok(st) = rc.try_borrow() else {
                     return;
                 };
+                #[cfg(test)]
+                let dir_override = st.export_dir_override.clone();
+                #[cfg(not(test))]
+                let dir_override: Option<PathBuf> = None;
                 let eng = st.engine.lock();
                 (
-                    eng.export_deck_pages(),
-                    eng.doc.monitor.width as f32,
-                    eng.doc.monitor.height as f32,
+                    (
+                        eng.export_deck_pages(),
+                        eng.doc.monitor.width as f32,
+                        eng.doc.monitor.height as f32,
+                    ),
+                    dir_override,
                 )
             };
             let pdf = export_deck_to_pdf(&pdf_data.0, pdf_data.1, pdf_data.2);
-            let out_path = default_export_pdf_path();
+            let out_path = resolve_export_pdf_path(dir_override.as_deref());
             let _ = std::fs::write(out_path, pdf);
         }
         Action::NextPage => {
@@ -1170,7 +1318,9 @@ pub fn run_overlay_event_loop_with_config_path(
     clean_cfg.sanitize();
 
     let mons = enumerate_monitors();
-    let primary = mons[0];
+    let Some(primary) = mons.first().copied() else {
+        return Err(PlatformError::Os("no display monitors available".into()));
+    };
     {
         let mut eng = engine.lock();
         eng.set_monitor(primary);
@@ -1246,6 +1396,8 @@ pub fn run_overlay_event_loop_with_config_path(
             last_toolbar_excluded: init_excluded,
             app_icon: create_embedded_app_icon(),
             config_path: config_path.clone(),
+            #[cfg(test)]
+            export_dir_override: None,
             telemetry: TelemetryRing::new(240, 16_000),
         })));
 
@@ -1427,12 +1579,146 @@ fn handle_pen_leave(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
     }
 }
 
+fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: TrayAction) {
+    match action {
+        TrayAction::ToggleOverlay => {
+            dispatch_action(hwnd, rc, Action::ToggleOverlay);
+        }
+        TrayAction::ToggleClickThrough => {
+            dispatch_action(hwnd, rc, Action::ToggleClickThrough);
+        }
+        TrayAction::ToggleToolbarCaptureVisibility => {
+            dispatch_action(hwnd, rc, Action::ToggleToolbarCaptureVisibility);
+        }
+        TrayAction::ToggleFreezeZoom => {
+            dispatch_action(hwnd, rc, Action::ToggleFreezeZoom);
+        }
+        TrayAction::SetBoardMode(mode) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.set_board_mode(mode);
+                eng.overlay_visible = true;
+            }
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::ScreenshotClipboard => {
+            dispatch_action(hwnd, rc, Action::ScreenshotClipboard);
+        }
+        TrayAction::ExportPdf => {
+            dispatch_action(hwnd, rc, Action::ExportPdf);
+        }
+        TrayAction::ExportDiagnostics => {
+            export_diagnostics_from_tray(rc);
+        }
+        TrayAction::ClearBoard => {
+            dispatch_action(hwnd, rc, Action::ClearBoard);
+        }
+        TrayAction::SwitchMonitor(idx) => {
+            switch_to_monitor(hwnd, rc, idx);
+        }
+        TrayAction::Quit => {
+            // SAFETY: Closing CapInk via tray Quit menu item.
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+        }
+    }
+}
+
+fn process_decoded_pointers(
+    hwnd: HWND,
+    rc: &Rc<RefCell<OverlayState>>,
+    decoded_list: &[DecodedPointer],
+    ts: u64,
+    shift: bool,
+    ctrl: bool,
+) {
+    if decoded_list.is_empty() {
+        return;
+    }
+    let mut enter_text = false;
+    let mut has_animations = None;
+    if let Ok(mut st) = rc.try_borrow_mut() {
+        let suppress_wm_pointer_pen = match st.tablet_backend {
+            TabletBackend::Wintab => st.wintab.is_some(),
+            TabletBackend::Auto => {
+                st.wintab.is_some() && ts.saturating_sub(st.last_wintab_packet_us) < 250_000
+            }
+            TabletBackend::WindowsInk | TabletBackend::PointerEvents => false,
+        };
+
+        let OverlayState {
+            engine,
+            surface,
+            telemetry,
+            active_pen_contact,
+            ..
+        } = &mut *st;
+        let mut eng = engine.lock();
+        for decoded in decoded_list {
+            if suppress_wm_pointer_pen && decoded.source == PointerSource::Pen {
+                continue;
+            }
+            if decoded.is_hover {
+                if decoded.source == PointerSource::Pen {
+                    eng.set_pen_proximity(true, decoded.sample.timestamp_us);
+                }
+            } else {
+                if decoded.source == PointerSource::Pen {
+                    if matches!(decoded.phase, PointerPhase::Up) {
+                        *active_pen_contact = None;
+                    } else {
+                        *active_pen_contact =
+                            Some((decoded.source, decoded.button, decoded.sample));
+                    }
+                }
+                eng.handle_pointer_with_mods(
+                    decoded.source,
+                    decoded.button,
+                    decoded.phase,
+                    decoded.sample,
+                    shift,
+                    ctrl,
+                );
+                if eng.active_text_session().is_some() {
+                    enter_text = true;
+                }
+            }
+        }
+        if let Some(surf) = surface.as_mut() {
+            render_surface_and_record(surf, &mut eng, telemetry);
+        }
+        has_animations = Some(eng.has_active_animations());
+    }
+
+    if enter_text && is_overlay_alive(hwnd) {
+        enter_text_focus_mode_rc(hwnd, rc);
+    }
+    if let Some(anim) = has_animations
+        && is_overlay_alive(hwnd)
+    {
+        sync_animation_timer(hwnd, rc, anim);
+    }
+}
+
 unsafe extern "system" fn overlay_wnd_proc(
     hwnd: HWND,
     msg: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        overlay_wnd_proc_inner(hwnd, msg, wparam, lparam)
+    }))
+    .unwrap_or_else(|_| {
+        // SAFETY: Fallback to default Win32 window procedure if an unexpected panic occurred inside WndProc.
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    })
+}
+
+fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == WM_CREATE {
         // SAFETY: Moving `Rc<RefCell<OverlayState>>` from `CREATESTRUCTW.lpCreateParams` into `GWLP_USERDATA`.
         unsafe {
@@ -1637,51 +1923,7 @@ unsafe extern "system" fn overlay_wnd_proc(
                     return LRESULT(0);
                 }
                 if let Some(action) = chosen {
-                    match action {
-                        TrayAction::ToggleOverlay => {
-                            dispatch_action(hwnd, &rc, Action::ToggleOverlay);
-                        }
-                        TrayAction::ToggleClickThrough => {
-                            dispatch_action(hwnd, &rc, Action::ToggleClickThrough);
-                        }
-                        TrayAction::ToggleToolbarCaptureVisibility => {
-                            dispatch_action(hwnd, &rc, Action::ToggleToolbarCaptureVisibility);
-                        }
-                        TrayAction::ToggleFreezeZoom => {
-                            dispatch_action(hwnd, &rc, Action::ToggleFreezeZoom);
-                        }
-                        TrayAction::SetBoardMode(mode) => {
-                            if let Ok(st) = rc.try_borrow() {
-                                let mut eng = st.engine.lock();
-                                eng.set_board_mode(mode);
-                                eng.overlay_visible = true;
-                            }
-                            if is_overlay_alive(hwnd) {
-                                sync_overlay_and_toolbar(hwnd, &rc);
-                            }
-                        }
-                        TrayAction::ScreenshotClipboard => {
-                            dispatch_action(hwnd, &rc, Action::ScreenshotClipboard);
-                        }
-                        TrayAction::ExportPdf => {
-                            dispatch_action(hwnd, &rc, Action::ExportPdf);
-                        }
-                        TrayAction::ExportDiagnostics => {
-                            export_diagnostics_from_tray(&rc);
-                        }
-                        TrayAction::ClearBoard => {
-                            dispatch_action(hwnd, &rc, Action::ClearBoard);
-                        }
-                        TrayAction::SwitchMonitor(idx) => {
-                            switch_to_monitor(hwnd, &rc, idx);
-                        }
-                        TrayAction::Quit => {
-                            // SAFETY: Closing CapInk via tray Quit menu item.
-                            unsafe {
-                                let _ = DestroyWindow(hwnd);
-                            }
-                        }
-                    }
+                    dispatch_tray_action(hwnd, &rc, action);
                 }
             }
             LRESULT(0)
@@ -1819,74 +2061,17 @@ unsafe extern "system" fn overlay_wnd_proc(
                 return LRESULT(0);
             }
 
-            let mut enter_text = false;
-            let mut has_animations = None;
+            let (shift_held, ctrl_held) = modifier_keys_held();
             if let Ok(mut st) = rc.try_borrow_mut() {
                 st.hist_scratch = hist_scratch;
-                if !decoded_list.is_empty() {
-                    let (shift_held, ctrl_held) = modifier_keys_held();
-                    let suppress_wm_pointer_pen = match st.tablet_backend {
-                        TabletBackend::Wintab => st.wintab.is_some(),
-                        TabletBackend::Auto => {
-                            st.wintab.is_some()
-                                && ts.saturating_sub(st.last_wintab_packet_us) < 250_000
-                        }
-                        TabletBackend::WindowsInk | TabletBackend::PointerEvents => false,
-                    };
-
-                    let OverlayState {
-                        engine,
-                        surface,
-                        telemetry,
-                        active_pen_contact,
-                        ..
-                    } = &mut *st;
-                    let mut eng = engine.lock();
-                    for decoded in &decoded_list {
-                        if suppress_wm_pointer_pen && decoded.source == PointerSource::Pen {
-                            continue;
-                        }
-                        if decoded.is_hover {
-                            if decoded.source == PointerSource::Pen {
-                                eng.set_pen_proximity(true, decoded.sample.timestamp_us);
-                            }
-                        } else {
-                            if decoded.source == PointerSource::Pen {
-                                if matches!(decoded.phase, PointerPhase::Up) {
-                                    *active_pen_contact = None;
-                                } else {
-                                    *active_pen_contact =
-                                        Some((decoded.source, decoded.button, decoded.sample));
-                                }
-                            }
-                            eng.handle_pointer_with_mods(
-                                decoded.source,
-                                decoded.button,
-                                decoded.phase,
-                                decoded.sample,
-                                shift_held,
-                                ctrl_held,
-                            );
-                            if eng.active_text_session().is_some() {
-                                enter_text = true;
-                            }
-                        }
-                    }
-                    if let Some(surf) = surface.as_mut() {
-                        render_surface_and_record(surf, &mut eng, telemetry);
-                    }
-                    has_animations = Some(eng.has_active_animations());
-                }
-                st.decoded_scratch = decoded_list;
             }
-
-            if enter_text && is_overlay_alive(hwnd) {
-                enter_text_focus_mode_rc(hwnd, &rc);
+            if !decoded_list.is_empty() {
+                process_decoded_pointers(hwnd, &rc, &decoded_list, ts, shift_held, ctrl_held);
             }
-            if let Some(anim) = has_animations
-                && is_overlay_alive(hwnd)
+            if is_overlay_alive(hwnd)
+                && let Ok(mut st) = rc.try_borrow_mut()
             {
-                sync_animation_timer(hwnd, &rc, anim);
+                st.decoded_scratch = decoded_list;
             }
             LRESULT(0)
         }
@@ -2317,7 +2502,9 @@ unsafe extern "system" fn overlay_wnd_proc(
                 st.active_monitor_idx = st
                     .active_monitor_idx
                     .min(st.monitors.len().saturating_sub(1));
-                let updated = st.monitors[st.active_monitor_idx];
+                let Some(&updated) = st.monitors.get(st.active_monitor_idx) else {
+                    return LRESULT(0);
+                };
                 st.monitor = updated;
                 let phys_w = updated.physical_width();
                 let phys_h = updated.physical_height();
@@ -2400,8 +2587,159 @@ unsafe extern "system" fn overlay_wnd_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use capink_core::{KeyboardLayout, Modifiers, MonitorId};
+    use capink_core::{
+        EngineConfig, HotkeysConfig, InputConfig, KeyboardLayout, Modifiers, MonitorId,
+        PerformanceConfig, ToolbarConfig,
+    };
     use std::collections::HashSet;
+    use std::sync::atomic::AtomicU64;
+    use std::time::Duration;
+    use windows::Win32::UI::WindowsAndMessaging::{PM_REMOVE, PeekMessageW};
+
+    use super::super::WIN32_HWND_TEST_LOCK as OVERLAY_TEST_LOCK;
+    static TEST_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    unsafe fn drain_thread_messages() {
+        let mut msg = MSG::default();
+        // SAFETY: Draining queued Win32 messages (including WM_QUIT from WM_DESTROY) on the test thread.
+        unsafe { while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {} }
+    }
+
+    struct TestOverlayGuard {
+        hwnd: HWND,
+        temp_dirs: Vec<PathBuf>,
+    }
+
+    impl Drop for TestOverlayGuard {
+        fn drop(&mut self) {
+            if !self.hwnd.0.is_null() {
+                // SAFETY: Destroying hidden test overlay HWND and draining thread messages on every exit path.
+                unsafe {
+                    let _ = DestroyWindow(self.hwnd);
+                    drain_thread_messages();
+                }
+            }
+            OVERLAY_HWND.store(0, Ordering::Release);
+            for dir in &self.temp_dirs {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        }
+    }
+
+    fn make_test_temp_dir(tag: &str) -> PathBuf {
+        let seq = TEST_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "capink_ov_test_{tag}_{}_{nonce}_{seq}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[inline]
+    fn make_xy_lparam(x: i16, y: i16) -> LPARAM {
+        LPARAM((((y as u16 as usize) << 16) | (x as u16 as usize)) as isize)
+    }
+
+    fn create_hidden_test_overlay(
+        export_dir: Option<PathBuf>,
+    ) -> (
+        HWND,
+        Rc<RefCell<OverlayState>>,
+        Arc<Mutex<CapInkEngine>>,
+        TestOverlayGuard,
+    ) {
+        // SAFETY: Clearing any stale queued messages before creating a hidden overlay window.
+        unsafe {
+            drain_thread_messages();
+        }
+        let monitor =
+            MonitorRect::with_physical_origin(MonitorId(1), 0, 0, 0, 0, 320, 180, 1.0).unwrap();
+        let engine = Arc::new(Mutex::new(CapInkEngine::new(
+            monitor,
+            EngineConfig::default(),
+        )));
+        let palette = ColorRgba::default_palette().to_vec();
+
+        let mut init_state = Some(Rc::new(RefCell::new(OverlayState {
+            engine: Arc::clone(&engine),
+            monitors: vec![monitor],
+            active_monitor_idx: 0,
+            monitor,
+            surface: None,
+            surface_dims: (monitor.physical_width(), monitor.physical_height()),
+            renderer_backend: RendererBackend::Software,
+            mouse_down: false,
+            last_mouse_norm: (0.5, 0.5),
+            active_pen_contact: None,
+            decoded_scratch: Vec::with_capacity(16),
+            hist_scratch: Vec::with_capacity(16),
+            pending_high_surrogate: None,
+            toolbar: None,
+            toolbar_visible: false,
+            tray: None,
+            wintab: None,
+            tablet_backend: TabletBackend::WindowsInk,
+            last_wintab_packet_us: 0,
+            palette,
+            hotkey_profile: None,
+            hotkey_actions: BTreeMap::new(),
+            visible_hotkeys_registered: false,
+            canvas_hotkeys_registered: false,
+            timer_active: false,
+            text_focus_active: false,
+            last_effective_click_through: false,
+            last_overlay_visible: true,
+            last_toolbar_excluded: true,
+            app_icon: None,
+            config_path: None,
+            export_dir_override: export_dir.clone(),
+            telemetry: TelemetryRing::new(64, 16_000),
+        })));
+
+        // SAFETY: Creating hidden WS_EX_NOREDIRECTIONBITMAP overlay HWND without WS_VISIBLE.
+        let hwnd = unsafe {
+            let hinstance = GetModuleHandleW(None).unwrap();
+            let class_name = w!("CapInkOverlayWindow");
+            let wc = WNDCLASSW {
+                style: CS_HREDRAW | CS_VREDRAW,
+                lpfnWndProc: Some(overlay_wnd_proc),
+                hInstance: hinstance.into(),
+                hCursor: LoadCursorW(None, IDC_CROSS).unwrap_or_default(),
+                lpszClassName: class_name,
+                ..Default::default()
+            };
+            RegisterClassW(&wc);
+
+            CreateWindowExW(
+                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                class_name,
+                w!("CapInk Hidden Test Overlay"),
+                WS_POPUP,
+                0,
+                0,
+                320,
+                180,
+                None,
+                None,
+                Some(hinstance.into()),
+                Some((&mut init_state as *mut Option<Rc<RefCell<OverlayState>>>).cast()),
+            )
+            .expect("CreateWindowExW should create hidden test overlay")
+        };
+        apply_cloaked(hwnd, true);
+        let guard = TestOverlayGuard {
+            hwnd,
+            temp_dirs: export_dir.into_iter().collect(),
+        };
+        // SAFETY: Reading `GWLP_USERDATA` Rc created by `WM_CREATE` on the same UI thread.
+        let rc = unsafe { clone_overlay_rc(hwnd) }.expect("WM_CREATE must initialize OverlayState");
+        (hwnd, rc, engine, guard)
+    }
 
     #[test]
     fn keycode_to_vk_maps_all_42_variants_to_distinct_win32_vks() {
@@ -2560,6 +2898,7 @@ mod tests {
 
     #[test]
     fn overlay_hwnd_global_starts_zero_and_notify_helpers_are_safe_noops_when_inactive() {
+        let _lock = OVERLAY_TEST_LOCK.lock();
         assert_eq!(OVERLAY_HWND.load(Ordering::Acquire), 0);
         notify_overlay_wakeup();
         assert!(!notify_overlay_exec_action(EXEC_ACTION_TOGGLE_FREEZE_ZOOM));
@@ -2633,5 +2972,899 @@ mod tests {
             format_export_diag_zip_filename(0),
             "capink-diag-19700101-000000.zip"
         );
+    }
+
+    #[test]
+    fn redact_json_auth_token_multiline_strips_single_and_multiline_tokens() {
+        let multiline = "{\n  \"network\": {\n    \"require_auth\": true,\n    \"auth_token\"\n      :\r\n      \"multi-secret-xyz\\\"quoted\\\"\"\n  },\n  \"note\": \"auth_token is not a key here\"\n}";
+        let redacted = redact_json_auth_token_multiline(multiline);
+        assert!(!redacted.contains("multi-secret-xyz"));
+        assert!(redacted.contains("\"auth_token\": \"<REDACTED>\""));
+        assert!(redacted.contains("\"note\": \"auth_token is not a key here\""));
+
+        // Case-insensitive key & multi-byte UTF-8 surrounding text
+        let utf8_case = "{\"label\":\"🎨\",\"AUTH_TOKEN\":\n  \"top-secret-🎨\"}";
+        let redacted_utf8 = redact_json_auth_token_multiline(utf8_case);
+        assert!(!redacted_utf8.contains("top-secret"));
+        assert!(redacted_utf8.contains("\"AUTH_TOKEN\": \"<REDACTED>\""));
+        assert!(redacted_utf8.contains("\"label\":\"🎨\""));
+
+        // Empty auth_token preserved as empty
+        let empty = "{\"auth_token\":\n  \"\"}";
+        let redacted_empty = redact_json_auth_token_multiline(empty);
+        assert!(redacted_empty.contains("\"auth_token\": \"\""));
+
+        // Unterminated token at EOF with UTF-8 never panics and redacts
+        let unterminated = "{\"auth_token\": \"unterminated-🎨";
+        let redacted_eof = redact_json_auth_token_multiline(unterminated);
+        assert!(!redacted_eof.contains("unterminated"));
+        assert!(redacted_eof.contains("\"<REDACTED>\""));
+    }
+
+    #[test]
+    fn collect_rolling_logs_for_diag_reads_sorted_logs_and_ignores_unrelated_files() {
+        let dir = make_test_temp_dir("logs");
+        let logs_dir = dir.join("logs");
+        std::fs::create_dir_all(&logs_dir).unwrap();
+        std::fs::write(logs_dir.join("capink-2026-12-01.log"), "first-line\n").unwrap();
+        std::fs::write(logs_dir.join("capink-2026-12-02.log"), "second-line\n").unwrap();
+        std::fs::write(logs_dir.join("ignore-me.txt"), "should-not-appear\n").unwrap();
+
+        let cfg_path = dir.join("config.json");
+        let collected = collect_rolling_logs_for_diag(Some(&cfg_path));
+        let idx1 = collected.find("first-line").expect("first log missing");
+        let idx2 = collected.find("second-line").expect("second log missing");
+        assert!(idx1 < idx2, "logs must be sorted chronologically");
+        assert!(!collected.contains("should-not-appear"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hidden_overlay_wm_create_and_all_dispatch_action_variants() {
+        let _lock = OVERLAY_TEST_LOCK.lock();
+        let export_dir = make_test_temp_dir("pdf");
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(Some(export_dir.clone()));
+
+        assert!(is_overlay_alive(hwnd));
+        assert_eq!(OVERLAY_HWND.load(Ordering::Acquire), hwnd.0 as isize);
+        assert_eq!(rc.borrow().surface_dims, (320, 180));
+
+        // OverlayHandle smoke
+        let handle = OverlayHandle { hwnd };
+        handle.set_click_through(true);
+        handle.set_click_through(false);
+        handle.set_cloaked(true);
+
+        // ToggleOverlay false -> true
+        dispatch_action(hwnd, &rc, Action::ToggleOverlay);
+        assert!(!engine.lock().overlay_visible);
+        dispatch_action(hwnd, &rc, Action::ToggleOverlay);
+        assert!(engine.lock().overlay_visible);
+
+        // ToggleClickThrough true -> false
+        dispatch_action(hwnd, &rc, Action::ToggleClickThrough);
+        assert!(engine.lock().click_through);
+        assert!(rc.borrow().last_effective_click_through);
+        dispatch_action(hwnd, &rc, Action::ToggleClickThrough);
+        assert!(!engine.lock().click_through);
+        assert!(!rc.borrow().last_effective_click_through);
+
+        // ToggleToolbarCaptureVisibility
+        let before_excl = engine.lock().toolbar_excluded_from_capture;
+        dispatch_action(hwnd, &rc, Action::ToggleToolbarCaptureVisibility);
+        assert_eq!(engine.lock().toolbar_excluded_from_capture, !before_excl);
+        dispatch_action(hwnd, &rc, Action::ToggleToolbarCaptureVisibility);
+        assert_eq!(engine.lock().toolbar_excluded_from_capture, before_excl);
+
+        // SelectTool across tool kinds
+        for tool in [
+            ToolKind::Highlighter,
+            ToolKind::EraserStroke,
+            ToolKind::EraserArea,
+            ToolKind::Line,
+            ToolKind::Arrow,
+            ToolKind::Rect,
+            ToolKind::Ellipse,
+            ToolKind::StepBadge,
+            ToolKind::Laser,
+            ToolKind::Spotlight,
+            ToolKind::TextBlock,
+            ToolKind::Pen,
+        ] {
+            dispatch_action(hwnd, &rc, Action::SelectTool(tool));
+            assert_eq!(engine.lock().active_tool, tool);
+        }
+
+        // CycleColor wraps around palette
+        let palette_len = rc.borrow().palette.len();
+        let initial_color = engine.lock().active_color;
+        for _ in 0..palette_len {
+            dispatch_action(hwnd, &rc, Action::CycleColor);
+        }
+        assert_eq!(engine.lock().active_color, initial_color);
+
+        // ToggleWhiteboard / ToggleBlackboard
+        dispatch_action(hwnd, &rc, Action::ToggleWhiteboard);
+        assert_eq!(engine.lock().doc.mode, BoardMode::Whiteboard);
+        dispatch_action(hwnd, &rc, Action::ToggleWhiteboard);
+        assert_eq!(engine.lock().doc.mode, BoardMode::Transparent);
+        dispatch_action(hwnd, &rc, Action::ToggleBlackboard);
+        assert_eq!(engine.lock().doc.mode, BoardMode::Blackboard);
+        dispatch_action(hwnd, &rc, Action::ToggleBlackboard);
+        assert_eq!(engine.lock().doc.mode, BoardMode::Transparent);
+
+        // ToggleFadingInk
+        dispatch_action(hwnd, &rc, Action::ToggleFadingInk);
+        assert!(engine.lock().fading_ink_enabled);
+        dispatch_action(hwnd, &rc, Action::ToggleFadingInk);
+        assert!(!engine.lock().fading_ink_enabled);
+
+        // IncreaseWidth / DecreaseWidth + clamping
+        let w0 = engine.lock().config.base_pen_width_dip;
+        dispatch_action(hwnd, &rc, Action::IncreaseWidth);
+        assert!((engine.lock().config.base_pen_width_dip - (w0 + 1.0)).abs() < 1e-4);
+        dispatch_action(hwnd, &rc, Action::DecreaseWidth);
+        assert!((engine.lock().config.base_pen_width_dip - w0).abs() < 1e-4);
+
+        // Draw a stroke so Undo / Redo / ClearBoard / ExportPdf have real content
+        {
+            let mut eng = engine.lock();
+            eng.handle_pointer(
+                PointerSource::Pen,
+                PenButton::Primary,
+                PointerPhase::Down,
+                PointSample::new(0.1, 0.2, 0.6, 1_000),
+            );
+            eng.handle_pointer(
+                PointerSource::Pen,
+                PenButton::Primary,
+                PointerPhase::Move,
+                PointSample::new(0.4, 0.5, 0.7, 2_000),
+            );
+            eng.handle_pointer(
+                PointerSource::Pen,
+                PenButton::Primary,
+                PointerPhase::Up,
+                PointSample::new(0.8, 0.7, 0.5, 3_000),
+            );
+            assert_eq!(eng.doc.strokes.len(), 1);
+        }
+
+        dispatch_action(hwnd, &rc, Action::Undo);
+        assert_eq!(engine.lock().doc.strokes.len(), 0);
+        dispatch_action(hwnd, &rc, Action::Redo);
+        assert_eq!(engine.lock().doc.strokes.len(), 1);
+
+        // ExportPdf writes %PDF-1.4 to export_dir_override
+        dispatch_action(hwnd, &rc, Action::ExportPdf);
+        let pdf_files: Vec<PathBuf> = std::fs::read_dir(&export_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("pdf"))
+            .collect();
+        assert_eq!(pdf_files.len(), 1);
+        let pdf_bytes = std::fs::read(&pdf_files[0]).unwrap();
+        assert!(pdf_bytes.starts_with(b"%PDF-1.4"));
+
+        // Page ops: NewPage / PrevPage / NextPage
+        dispatch_action(hwnd, &rc, Action::NewPage);
+        assert_eq!(engine.lock().page_count(), 2);
+        assert_eq!(engine.lock().active_page_index(), 1);
+        dispatch_action(hwnd, &rc, Action::PrevPage);
+        assert_eq!(engine.lock().active_page_index(), 0);
+        dispatch_action(hwnd, &rc, Action::NextPage);
+        assert_eq!(engine.lock().active_page_index(), 1);
+        dispatch_action(hwnd, &rc, Action::PrevPage);
+        assert_eq!(engine.lock().active_page_index(), 0);
+
+        // ClearBoard
+        dispatch_action(hwnd, &rc, Action::ClearBoard);
+        assert!(engine.lock().doc.strokes.is_empty());
+
+        // ToggleFreezeZoom capture & unfreeze (with restricted Low-IL fallback if BitBlt is denied)
+        dispatch_action(hwnd, &rc, Action::ToggleFreezeZoom);
+        let captured = engine.lock().frozen_frame.is_some();
+        if captured {
+            let eng = engine.lock();
+            assert_eq!(eng.doc.mode, BoardMode::FrozenScreen);
+            assert!((eng.zoom_scale - 2.0).abs() < 1e-4);
+        } else {
+            let mut eng = engine.lock();
+            eng.set_frozen_frame(Some(FrozenFrame {
+                width: 16,
+                height: 16,
+                rgba: vec![255; 16 * 16 * 4],
+            }));
+            eng.set_board_mode(BoardMode::FrozenScreen);
+            eng.set_zoom(2.0, (0.5, 0.5));
+        }
+        dispatch_action(hwnd, &rc, Action::ToggleFreezeZoom);
+        {
+            let eng = engine.lock();
+            assert!(eng.frozen_frame.is_none());
+            assert_eq!(eng.doc.mode, BoardMode::Transparent);
+            assert!((eng.zoom_scale - 1.0).abs() < 1e-4);
+        }
+
+        // ScreenshotClipboard exercises live capture + DIB handoff path safely
+        dispatch_action(hwnd, &rc, Action::ScreenshotClipboard);
+    }
+
+    #[test]
+    fn hidden_overlay_all_dispatch_tray_action_variants_and_diag_redaction() {
+        let _lock = OVERLAY_TEST_LOCK.lock();
+        let temp_dir = make_test_temp_dir("tray_diag");
+        let cfg_path = temp_dir.join("config.json");
+        let logs_dir = temp_dir.join("logs");
+        std::fs::create_dir_all(&logs_dir).unwrap();
+        std::fs::write(
+            &cfg_path,
+            "{\n  \"network\": {\n    \"require_auth\": true,\n    \"auth_token\"\n      :\n      \"multi-secret-tray-987\"\n  }\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            logs_dir.join("capink-2026-12-06.log"),
+            "2026-12-06T00:00:00Z INFO auth_token=\"log-secret-456\"\n",
+        )
+        .unwrap();
+
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(Some(temp_dir.clone()));
+        rc.borrow_mut().config_path = Some(cfg_path);
+
+        // ToggleOverlay & ToggleClickThrough & ToggleToolbarCaptureVisibility
+        dispatch_tray_action(hwnd, &rc, TrayAction::ToggleOverlay);
+        assert!(!engine.lock().overlay_visible);
+
+        // SetBoardMode reveals overlay and switches board mode
+        dispatch_tray_action(hwnd, &rc, TrayAction::SetBoardMode(BoardMode::Blackboard));
+        assert!(engine.lock().overlay_visible);
+        assert_eq!(engine.lock().doc.mode, BoardMode::Blackboard);
+        dispatch_tray_action(hwnd, &rc, TrayAction::SetBoardMode(BoardMode::Whiteboard));
+        assert_eq!(engine.lock().doc.mode, BoardMode::Whiteboard);
+        dispatch_tray_action(hwnd, &rc, TrayAction::SetBoardMode(BoardMode::Transparent));
+        assert_eq!(engine.lock().doc.mode, BoardMode::Transparent);
+
+        dispatch_tray_action(hwnd, &rc, TrayAction::ToggleClickThrough);
+        assert!(engine.lock().click_through);
+        dispatch_tray_action(hwnd, &rc, TrayAction::ToggleClickThrough);
+        assert!(!engine.lock().click_through);
+
+        let excl0 = engine.lock().toolbar_excluded_from_capture;
+        dispatch_tray_action(hwnd, &rc, TrayAction::ToggleToolbarCaptureVisibility);
+        assert_eq!(engine.lock().toolbar_excluded_from_capture, !excl0);
+
+        // Freeze + Zoom via tray twice (handling restricted Low-IL BitBlt gracefully)
+        dispatch_tray_action(hwnd, &rc, TrayAction::ToggleFreezeZoom);
+        if engine.lock().frozen_frame.is_none() {
+            let mut eng = engine.lock();
+            eng.set_frozen_frame(Some(FrozenFrame {
+                width: 16,
+                height: 16,
+                rgba: vec![255; 16 * 16 * 4],
+            }));
+            eng.set_board_mode(BoardMode::FrozenScreen);
+            eng.set_zoom(2.0, (0.5, 0.5));
+        } else {
+            assert_eq!(engine.lock().doc.mode, BoardMode::FrozenScreen);
+        }
+        dispatch_tray_action(hwnd, &rc, TrayAction::ToggleFreezeZoom);
+        assert!(engine.lock().frozen_frame.is_none());
+
+        // Draw a stroke, ExportPdf, ClearBoard
+        engine.lock().handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.5, 100),
+        );
+        engine.lock().handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.7, 0.7, 0.5, 200),
+        );
+        assert_eq!(engine.lock().doc.strokes.len(), 1);
+        dispatch_tray_action(hwnd, &rc, TrayAction::ExportPdf);
+        dispatch_tray_action(hwnd, &rc, TrayAction::ClearBoard);
+        assert!(engine.lock().doc.strokes.is_empty());
+
+        // ExportDiagnostics -> PK\x03\x04 ZIP + multiline auth_token scrubbed
+        dispatch_tray_action(hwnd, &rc, TrayAction::ExportDiagnostics);
+        let zips: Vec<PathBuf> = std::fs::read_dir(&temp_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("zip"))
+            .collect();
+        assert_eq!(zips.len(), 1);
+        let zip_bytes = std::fs::read(&zips[0]).unwrap();
+        assert!(zip_bytes.starts_with(b"PK\x03\x04"));
+        let zip_lossy = String::from_utf8_lossy(&zip_bytes);
+        assert!(zip_lossy.contains("system.json"));
+        assert!(zip_lossy.contains("perf.json"));
+        assert!(zip_lossy.contains("settings.json"));
+        assert!(zip_lossy.contains("logs.txt"));
+        assert!(!zip_lossy.contains("multi-secret-tray-987"));
+        assert!(!zip_lossy.contains("log-secret-456"));
+
+        // Verify the exact scrubbed settings text produced before zip compression
+        let raw_cfg = std::fs::read_to_string(rc.borrow().config_path.as_ref().unwrap()).unwrap();
+        let scrubbed_cfg =
+            capink_diag::scrub_sensitive(&redact_json_auth_token_multiline(&raw_cfg));
+        assert!(!scrubbed_cfg.contains("multi-secret-tray-987"));
+        assert!(scrubbed_cfg.contains("<REDACTED>"));
+
+        // ScreenshotClipboard & SwitchMonitor (valid 0 + out-of-bounds 999)
+        dispatch_tray_action(hwnd, &rc, TrayAction::ScreenshotClipboard);
+        dispatch_tray_action(hwnd, &rc, TrayAction::SwitchMonitor(0));
+        dispatch_tray_action(hwnd, &rc, TrayAction::SwitchMonitor(999));
+
+        // Quit destroys overlay HWND and clears OVERLAY_HWND
+        dispatch_tray_action(hwnd, &rc, TrayAction::Quit);
+        assert!(!is_overlay_alive(hwnd));
+        assert_eq!(OVERLAY_HWND.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn hidden_overlay_mouse_stroke_capture_changed_and_wheel_zoom() {
+        let _lock = OVERLAY_TEST_LOCK.lock();
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(None);
+
+        // SAFETY: Sending mouse stroke sequence to hidden overlay HWND.
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_LBUTTONDOWN,
+                Some(WPARAM(1)),
+                Some(make_xy_lparam(32, 18)),
+            );
+            assert!(rc.borrow().mouse_down);
+            SendMessageW(
+                hwnd,
+                WM_MOUSEMOVE,
+                Some(WPARAM(1)),
+                Some(make_xy_lparam(160, 90)),
+            );
+            SendMessageW(
+                hwnd,
+                WM_LBUTTONUP,
+                Some(WPARAM(0)),
+                Some(make_xy_lparam(256, 144)),
+            );
+            assert!(!rc.borrow().mouse_down);
+        }
+        assert_eq!(engine.lock().doc.strokes.len(), 1);
+
+        // Start stroke and lose capture via WM_CAPTURECHANGED -> must finish stroke cleanly
+        // SAFETY: Sending WM_LBUTTONDOWN followed by WM_CAPTURECHANGED to hidden overlay HWND.
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_LBUTTONDOWN,
+                Some(WPARAM(1)),
+                Some(make_xy_lparam(40, 40)),
+            );
+            assert!(rc.borrow().mouse_down);
+            SendMessageW(hwnd, WM_CAPTURECHANGED, Some(WPARAM(0)), Some(LPARAM(0)));
+            assert!(!rc.borrow().mouse_down);
+        }
+        assert_eq!(engine.lock().doc.strokes.len(), 2);
+
+        // WM_MOUSEWHEEL with frozen frame zooms in and out toward cursor
+        engine.lock().set_frozen_frame(Some(FrozenFrame {
+            width: 4,
+            height: 4,
+            rgba: vec![255u8; 64],
+        }));
+        engine.lock().set_zoom(2.0, (0.5, 0.5));
+        // SAFETY: Sending positive and negative WM_MOUSEWHEEL deltas to hidden overlay HWND.
+        unsafe {
+            let up_delta = ((120i16 as u16) as usize) << 16;
+            SendMessageW(
+                hwnd,
+                WM_MOUSEWHEEL,
+                Some(WPARAM(up_delta)),
+                Some(make_xy_lparam(160, 90)),
+            );
+            let zoomed_in = engine.lock().zoom_scale;
+            assert!(zoomed_in > 2.0);
+
+            let down_delta = ((-120i16 as u16) as usize) << 16;
+            SendMessageW(
+                hwnd,
+                WM_MOUSEWHEEL,
+                Some(WPARAM(down_delta)),
+                Some(make_xy_lparam(160, 90)),
+            );
+            assert!(engine.lock().zoom_scale < zoomed_in);
+        }
+    }
+
+    #[test]
+    fn hidden_overlay_text_block_session_char_surrogate_keys_killfocus_and_tool_switch() {
+        let _lock = OVERLAY_TEST_LOCK.lock();
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(None);
+
+        dispatch_action(hwnd, &rc, Action::SelectTool(ToolKind::TextBlock));
+
+        // 1. Click to start TextBlock session, type ASCII + control char (ignored) + UTF-16 '🎨' + '!' + VK_BACK + VK_RETURN
+        // SAFETY: Sending mouse click, WM_CHAR, and WM_KEYDOWN messages to hidden overlay HWND.
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_LBUTTONDOWN,
+                Some(WPARAM(1)),
+                Some(make_xy_lparam(80, 50)),
+            );
+            SendMessageW(
+                hwnd,
+                WM_LBUTTONUP,
+                Some(WPARAM(0)),
+                Some(make_xy_lparam(80, 50)),
+            );
+            assert!(rc.borrow().text_focus_active);
+            assert!(engine.lock().active_text_session().is_some());
+
+            SendMessageW(hwnd, WM_CHAR, Some(WPARAM('H' as usize)), Some(LPARAM(0)));
+            SendMessageW(hwnd, WM_CHAR, Some(WPARAM('i' as usize)), Some(LPARAM(0)));
+            SendMessageW(hwnd, WM_CHAR, Some(WPARAM(0x07)), Some(LPARAM(0))); // control char ignored
+            SendMessageW(hwnd, WM_CHAR, Some(WPARAM(0xD83C)), Some(LPARAM(0))); // '🎨' high surrogate
+            SendMessageW(hwnd, WM_CHAR, Some(WPARAM(0xDFA8)), Some(LPARAM(0))); // '🎨' low surrogate
+            SendMessageW(hwnd, WM_CHAR, Some(WPARAM('!' as usize)), Some(LPARAM(0)));
+            SendMessageW(
+                hwnd,
+                WM_KEYDOWN,
+                Some(WPARAM(VK_BACK.0 as usize)),
+                Some(LPARAM(0)),
+            );
+            SendMessageW(
+                hwnd,
+                WM_KEYDOWN,
+                Some(WPARAM(VK_RETURN.0 as usize)),
+                Some(LPARAM(0)),
+            );
+        }
+        assert!(!rc.borrow().text_focus_active);
+        assert!(engine.lock().active_text_session().is_none());
+        assert_eq!(engine.lock().doc.texts.len(), 1);
+        assert_eq!(engine.lock().doc.texts[0].markdown, "Hi🎨");
+
+        // 2. Second session cancelled via VK_ESCAPE
+        // SAFETY: Sending second TextBlock session + VK_ESCAPE to hidden overlay HWND.
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_LBUTTONDOWN,
+                Some(WPARAM(1)),
+                Some(make_xy_lparam(100, 60)),
+            );
+            SendMessageW(
+                hwnd,
+                WM_LBUTTONUP,
+                Some(WPARAM(0)),
+                Some(make_xy_lparam(100, 60)),
+            );
+            SendMessageW(hwnd, WM_CHAR, Some(WPARAM('X' as usize)), Some(LPARAM(0)));
+            SendMessageW(
+                hwnd,
+                WM_KEYDOWN,
+                Some(WPARAM(VK_ESCAPE.0 as usize)),
+                Some(LPARAM(0)),
+            );
+        }
+        assert!(!rc.borrow().text_focus_active);
+        assert!(engine.lock().active_text_session().is_none());
+        assert_eq!(engine.lock().doc.texts.len(), 1);
+
+        // 3. Third session committed via WM_KILLFOCUS
+        // SAFETY: Sending third TextBlock session + WM_KILLFOCUS to hidden overlay HWND.
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_LBUTTONDOWN,
+                Some(WPARAM(1)),
+                Some(make_xy_lparam(120, 70)),
+            );
+            SendMessageW(
+                hwnd,
+                WM_LBUTTONUP,
+                Some(WPARAM(0)),
+                Some(make_xy_lparam(120, 70)),
+            );
+            SendMessageW(hwnd, WM_CHAR, Some(WPARAM('F' as usize)), Some(LPARAM(0)));
+            SendMessageW(hwnd, WM_KILLFOCUS, Some(WPARAM(0)), Some(LPARAM(0)));
+        }
+        assert!(!rc.borrow().text_focus_active);
+        assert_eq!(engine.lock().doc.texts.len(), 2);
+        assert_eq!(engine.lock().doc.texts[1].markdown, "F");
+
+        // 4. Fourth session auto-committed when switching away from TextBlock tool
+        // SAFETY: Sending fourth TextBlock session before switching tool to Pen.
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_LBUTTONDOWN,
+                Some(WPARAM(1)),
+                Some(make_xy_lparam(140, 80)),
+            );
+            SendMessageW(
+                hwnd,
+                WM_LBUTTONUP,
+                Some(WPARAM(0)),
+                Some(make_xy_lparam(140, 80)),
+            );
+            SendMessageW(hwnd, WM_CHAR, Some(WPARAM('T' as usize)), Some(LPARAM(0)));
+        }
+        dispatch_action(hwnd, &rc, Action::SelectTool(ToolKind::Pen));
+        assert!(!rc.borrow().text_focus_active);
+        assert_eq!(engine.lock().doc.texts.len(), 3);
+        assert_eq!(engine.lock().doc.texts[2].markdown, "T");
+    }
+
+    #[test]
+    fn hidden_overlay_fading_ink_timer_and_pointer_wintab_proximity_lifecycle() {
+        let _lock = OVERLAY_TEST_LOCK.lock();
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(None);
+
+        // 1. Fading ink stroke arms WM_TIMER and expires cleanly
+        engine.lock().fading_ink_enabled = true;
+        let ptr_down = DecodedPointer {
+            source: PointerSource::Pen,
+            button: PenButton::Primary,
+            phase: PointerPhase::Down,
+            sample: PointSample::new(0.2, 0.2, 0.6, 1_000),
+            is_hover: false,
+        };
+        let ptr_move = DecodedPointer {
+            source: PointerSource::Pen,
+            button: PenButton::Primary,
+            phase: PointerPhase::Move,
+            sample: PointSample::new(0.5, 0.5, 0.8, 2_000),
+            is_hover: false,
+        };
+        let ptr_up = DecodedPointer {
+            source: PointerSource::Pen,
+            button: PenButton::Primary,
+            phase: PointerPhase::Up,
+            sample: PointSample::new(0.7, 0.7, 0.5, 3_000),
+            is_hover: false,
+        };
+        let hover_pen = DecodedPointer {
+            source: PointerSource::Pen,
+            button: PenButton::Primary,
+            phase: PointerPhase::Move,
+            sample: PointSample::new(0.1, 0.1, 0.5, 500),
+            is_hover: true,
+        };
+
+        process_decoded_pointers(
+            hwnd,
+            &rc,
+            &[hover_pen, ptr_down.clone(), ptr_move, ptr_up],
+            3_000,
+            false,
+            false,
+        );
+        assert!(engine.lock().has_active_animations());
+        assert!(rc.borrow().timer_active);
+
+        // Tick while still alive, then backdate stroke timestamp so WM_TIMER expires it and kills timer
+        // SAFETY: Sending WM_TIMER(ANIMATION_TIMER_ID) to hidden overlay HWND.
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_TIMER,
+                Some(WPARAM(ANIMATION_TIMER_ID)),
+                Some(LPARAM(0)),
+            );
+        }
+        {
+            let mut eng = engine.lock();
+            if let Some(s) = eng.doc.strokes.first_mut() {
+                s.created_at_us = 1;
+            }
+        }
+        // SAFETY: Sending WM_TIMER(ANIMATION_TIMER_ID) after stroke lifetime elapsed.
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_TIMER,
+                Some(WPARAM(ANIMATION_TIMER_ID)),
+                Some(LPARAM(0)),
+            );
+        }
+        assert!(!engine.lock().has_active_animations());
+        assert!(!rc.borrow().timer_active);
+        assert!(engine.lock().doc.strokes.is_empty());
+
+        // 2. Active pen contact finished via WM_POINTERCAPTURECHANGED
+        engine.lock().fading_ink_enabled = false;
+        process_decoded_pointers(
+            hwnd,
+            &rc,
+            std::slice::from_ref(&ptr_down),
+            10_000,
+            false,
+            false,
+        );
+        assert!(rc.borrow().active_pen_contact.is_some());
+        // SAFETY: Sending WM_POINTERCAPTURECHANGED to hidden overlay HWND.
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_POINTERCAPTURECHANGED,
+                Some(WPARAM(0)),
+                Some(LPARAM(0)),
+            );
+        }
+        assert!(rc.borrow().active_pen_contact.is_none());
+        assert_eq!(engine.lock().doc.strokes.len(), 1);
+
+        // 3. Active pen contact finished via WT_PROXIMITY leave (LOWORD(lParam) == 0)
+        process_decoded_pointers(hwnd, &rc, &[ptr_down], 20_000, false, false);
+        assert!(rc.borrow().active_pen_contact.is_some());
+        // SAFETY: Sending WT_PROXIMITY enter (ignored for leave) then WT_PROXIMITY leave (lParam=0).
+        unsafe {
+            SendMessageW(hwnd, WT_PROXIMITY, Some(WPARAM(0)), Some(LPARAM(1)));
+            assert!(rc.borrow().active_pen_contact.is_some());
+            SendMessageW(hwnd, WT_PROXIMITY, Some(WPARAM(0)), Some(LPARAM(0)));
+        }
+        assert!(rc.borrow().active_pen_contact.is_none());
+        assert_eq!(engine.lock().doc.strokes.len(), 2);
+    }
+
+    #[test]
+    fn hidden_overlay_window_messages_and_isolated_obscure_hotkeys() {
+        let _lock = OVERLAY_TEST_LOCK.lock();
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(None);
+
+        // SAFETY: Exercising Win32 window message handlers on hidden overlay HWND.
+        unsafe {
+            let gesture = SendMessageW(
+                hwnd,
+                WM_TABLET_QUERYSYSTEMGESTURESTATUS,
+                Some(WPARAM(0)),
+                Some(LPARAM(0)),
+            );
+            assert_ne!(gesture.0, 0);
+
+            let pwr = SendMessageW(
+                hwnd,
+                WM_POWERBROADCAST,
+                Some(WPARAM(PBT_APMPOWERSTATUSCHANGE)),
+                Some(LPARAM(0)),
+            );
+            assert_eq!(pwr.0, 1);
+
+            let cur_cross = SendMessageW(
+                hwnd,
+                WM_SETCURSOR,
+                Some(WPARAM(hwnd.0 as usize)),
+                Some(LPARAM(HTCLIENT as isize)),
+            );
+            assert_eq!(cur_cross.0, 1);
+            engine.lock().active_tool = ToolKind::TextBlock;
+            let cur_ibeam = SendMessageW(
+                hwnd,
+                WM_SETCURSOR,
+                Some(WPARAM(hwnd.0 as usize)),
+                Some(LPARAM(HTCLIENT as isize)),
+            );
+            assert_eq!(cur_ibeam.0, 1);
+            engine.lock().active_tool = ToolKind::Pen;
+
+            let _ = InvalidateRect(Some(hwnd), None, false);
+            SendMessageW(hwnd, WM_PAINT, Some(WPARAM(0)), Some(LPARAM(0)));
+            SendMessageW(
+                hwnd,
+                WM_APP_SYNC_AND_RENDER,
+                Some(WPARAM(0)),
+                Some(LPARAM(0)),
+            );
+
+            // WM_APP_TRAY double-click toggles overlay visibility
+            SendMessageW(
+                hwnd,
+                WM_APP_TRAY,
+                Some(WPARAM(0)),
+                Some(LPARAM(WM_LBUTTONDBLCLK as isize)),
+            );
+            assert!(!engine.lock().overlay_visible);
+            SendMessageW(
+                hwnd,
+                WM_APP_TRAY,
+                Some(WPARAM(0)),
+                Some(LPARAM(WM_LBUTTONDBLCLK as isize)),
+            );
+            assert!(engine.lock().overlay_visible);
+
+            // WM_SIZE resizes surface_dims
+            SendMessageW(
+                hwnd,
+                WM_SIZE,
+                Some(WPARAM(0)),
+                Some(LPARAM(((270usize << 16) | 480usize) as isize)),
+            );
+            assert_eq!(rc.borrow().surface_dims, (480, 270));
+
+            // WM_DPICHANGED null lparam safe + valid RECT updates dpi_scale and dims
+            SendMessageW(hwnd, WM_DPICHANGED, Some(WPARAM(0)), Some(LPARAM(0)));
+            let suggested = RECT {
+                left: 0,
+                top: 0,
+                right: 360,
+                bottom: 240,
+            };
+            SendMessageW(
+                hwnd,
+                WM_DPICHANGED,
+                Some(WPARAM((144usize << 16) | 144usize)),
+                Some(LPARAM((&suggested as *const RECT) as isize)),
+            );
+            assert!((rc.borrow().monitor.dpi_scale - 1.5).abs() < 1e-4);
+            assert_eq!(rc.borrow().surface_dims, (360, 240));
+
+            // WM_DISPLAYCHANGE re-enumerates monitors safely
+            SendMessageW(
+                hwnd,
+                WM_DISPLAYCHANGE,
+                Some(WPARAM(32)),
+                Some(LPARAM(((180usize << 16) | 320usize) as isize)),
+            );
+            assert!(rc.borrow().monitor.physical_width() > 0);
+        }
+
+        // Isolated obscure-chord hotkeys (Ctrl+Alt+Shift+F9 / F8)
+        let mut obscure_bindings = BTreeMap::new();
+        let obscure_mods = Modifiers {
+            ctrl: true,
+            shift: true,
+            alt: true,
+            meta: false,
+            right_alt_gr: false,
+        };
+        obscure_bindings.insert(
+            Action::ToggleClickThrough,
+            HotkeyBinding::new(obscure_mods, KeyCode::F9),
+        );
+        obscure_bindings.insert(Action::Undo, HotkeyBinding::new(obscure_mods, KeyCode::F8));
+        {
+            let mut st = rc.borrow_mut();
+            st.hotkey_profile = Some(HotkeyProfile {
+                name: "obscure-test".to_owned(),
+                layout: KeyboardLayout::UsAnsi,
+                bindings: obscure_bindings,
+            });
+            sync_scoped_hotkeys(hwnd, &mut st, true, false);
+            assert!(st.visible_hotkeys_registered);
+            assert!(!st.canvas_hotkeys_registered);
+        }
+        let hk_id_opt = rc
+            .borrow()
+            .hotkey_actions
+            .iter()
+            .find_map(|(&id, &act)| (act == Action::ToggleClickThrough).then_some(id));
+        if let Some(hk_id) = hk_id_opt {
+            let prev_ct = engine.lock().click_through;
+            // SAFETY: Dispatching WM_HOTKEY for our isolated test hotkey ID.
+            unsafe {
+                SendMessageW(
+                    hwnd,
+                    WM_HOTKEY,
+                    Some(WPARAM(hk_id as usize)),
+                    Some(LPARAM(0)),
+                );
+            }
+            assert_eq!(engine.lock().click_through, !prev_ct);
+        }
+        {
+            let mut st = rc.borrow_mut();
+            sync_scoped_hotkeys(hwnd, &mut st, true, true);
+            assert!(st.canvas_hotkeys_registered);
+            sync_scoped_hotkeys(hwnd, &mut st, false, false);
+            assert!(!st.visible_hotkeys_registered);
+            assert!(!st.canvas_hotkeys_registered);
+            assert!(st.hotkey_actions.is_empty());
+
+            // Also verify unregister_all_hotkeys clears everything cleanly
+            sync_scoped_hotkeys(hwnd, &mut st, true, true);
+            unregister_all_hotkeys(hwnd, &mut st.hotkey_actions);
+            assert!(st.hotkey_actions.is_empty());
+        }
+
+        // WM_APP_EXEC_ACTION toggle + quit
+        // SAFETY: Dispatching EXEC_ACTION_TOGGLE_OVERLAY and EXEC_ACTION_QUIT on hidden overlay HWND.
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_APP_EXEC_ACTION,
+                Some(WPARAM(EXEC_ACTION_TOGGLE_OVERLAY)),
+                Some(LPARAM(0)),
+            );
+            SendMessageW(
+                hwnd,
+                WM_APP_EXEC_ACTION,
+                Some(WPARAM(9999)),
+                Some(LPARAM(0)),
+            );
+            SendMessageW(
+                hwnd,
+                WM_APP_EXEC_ACTION,
+                Some(WPARAM(EXEC_ACTION_QUIT)),
+                Some(LPARAM(0)),
+            );
+        }
+        assert!(!is_overlay_alive(hwnd));
+        assert_eq!(OVERLAY_HWND.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn e2e_run_overlay_event_loop_with_config_path_cloaked_quits_cleanly() {
+        let _lock = OVERLAY_TEST_LOCK.lock();
+        // SAFETY: Draining any leftover thread messages before launching event loop test.
+        unsafe {
+            drain_thread_messages();
+        }
+        let temp_dir = make_test_temp_dir("e2e_loop");
+        let cfg_path = temp_dir.join("config.json");
+
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 320, 180, 1.0).unwrap();
+        let engine = Arc::new(Mutex::new(CapInkEngine::new(mon, EngineConfig::default())));
+        engine.lock().overlay_visible = false;
+
+        let cfg = AppConfig {
+            toolbar: ToolbarConfig {
+                visible: false,
+                ..Default::default()
+            },
+            hotkeys: HotkeysConfig {
+                global_enabled: false,
+                ..Default::default()
+            },
+            performance: PerformanceConfig {
+                renderer: RendererBackend::Software,
+                ..Default::default()
+            },
+            input: InputConfig {
+                tablet_backend: TabletBackend::WindowsInk,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let start = Instant::now();
+        let worker_engine = Arc::clone(&engine);
+        let worker = std::thread::spawn(move || {
+            run_overlay_event_loop_with_config_path(worker_engine, &cfg, Some(cfg_path))
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut quit_dispatched = false;
+        while !worker.is_finished() && Instant::now() < deadline {
+            if OVERLAY_HWND.load(Ordering::Acquire) != 0 {
+                notify_overlay_wakeup();
+                if notify_overlay_exec_action(EXEC_ACTION_QUIT) {
+                    quit_dispatched = true;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        assert!(
+            quit_dispatched,
+            "overlay HWND did not become ready within 15s timeout"
+        );
+        let join_res = worker.join().expect("overlay worker thread panicked");
+        let elapsed = start.elapsed();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+
+        assert!(join_res.is_ok(), "event loop failed: {join_res:?}");
+        assert!(
+            elapsed < Duration::from_secs(15),
+            "event loop took {elapsed:?}"
+        );
+        assert_eq!(OVERLAY_HWND.load(Ordering::Acquire), 0);
     }
 }

@@ -134,7 +134,7 @@ pub fn pressure_radius_dip_with(
     tilt_strength: f32,
 ) -> f32 {
     let base = if base_width_dip.is_finite() {
-        base_width_dip.max(0.0)
+        base_width_dip.clamp(0.0, 4096.0)
     } else {
         4.0
     };
@@ -154,10 +154,23 @@ pub fn pressure_radius_dip_with(
         0.25
     };
 
-    let p = sample.pressure.clamp(0.05, 1.0).powf(gamma);
-    let tilt_mag = (sample.tilt_x * sample.tilt_x + sample.tilt_y * sample.tilt_y)
-        .sqrt()
-        .min(60.0);
+    let pressure = if sample.pressure.is_finite() {
+        sample.pressure.clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    let p = pressure.powf(gamma);
+    let tx = if sample.tilt_x.is_finite() {
+        sample.tilt_x.clamp(-90.0, 90.0)
+    } else {
+        0.0
+    };
+    let ty = if sample.tilt_y.is_finite() {
+        sample.tilt_y.clamp(-90.0, 90.0)
+    } else {
+        0.0
+    };
+    let tilt_mag = (tx * tx + ty * ty).sqrt().min(60.0);
     let tilt_boost = 1.0 + (tilt_mag / 60.0) * tilt_k;
     (base * 0.5) * (min_ratio + (1.0 - min_ratio) * p) * tilt_boost
 }
@@ -379,6 +392,37 @@ mod tests {
             pressure_radius_dip_with(10.0, &s_half, -2.0, 0.0, -1.0),
             pressure_radius_dip_with(10.0, &s_half, 0.2, 0.05, 0.0)
         );
+
+        // Non-finite PointSample fields (pressure/tilt_x/tilt_y) never produce NaN/Inf
+        let bad_sample = PointSample {
+            x: 0.5,
+            y: 0.5,
+            pressure: f32::NAN,
+            tilt_x: f32::INFINITY,
+            tilt_y: f32::NEG_INFINITY,
+            timestamp_us: 0,
+        };
+        let r_bad = pressure_radius_dip_with(10.0, &bad_sample, 1.5, 0.25, 0.5);
+        let expected_fallback = pressure_radius_dip_with(10.0, &s_half, 1.5, 0.25, 0.5);
+        assert!(r_bad.is_finite());
+        assert_eq!(r_bad, expected_fallback);
+
+        let inf_pressure = PointSample {
+            pressure: f32::INFINITY,
+            tilt_x: f32::NAN,
+            tilt_y: f32::NAN,
+            ..s_half
+        };
+        let r_inf_p = pressure_radius_dip_with(10.0, &inf_pressure, 1.0, 0.25, 1.0);
+        assert!(r_inf_p.is_finite());
+        assert_eq!(
+            r_inf_p,
+            pressure_radius_dip_with(10.0, &s_half, 1.0, 0.25, 1.0)
+        );
+
+        // Huge finite base_width_dip stays finite even with max tilt boost
+        let r_huge_base = pressure_radius_dip_with(f32::MAX, &s_tilt, 1.0, 0.25, 2.0);
+        assert!(r_huge_base.is_finite());
     }
 
     #[test]

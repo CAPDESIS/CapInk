@@ -1,0 +1,11 @@
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "control-flow-guard=yes", "-C", "link-arg=/CETCOMPAT"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "control-flow-guard=yes"]
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "relro-level=full", "-C", "link-arg=-Wl,-z,noexecstack"]
+
+[target.aarch64-unknown-linux-gnu]
+rustflags = ["-C", "relro-level=full", "-C", "link-arg=-Wl,-z,noexecstack"]

@@ -219,45 +219,81 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> String {
 
     // Vector strokes
     for stroke in &doc.strokes {
-        if stroke.points.is_empty() {
+        if stroke.points.is_empty()
+            || !stroke.base_width_dip.is_finite()
+            || stroke.points.iter().any(|p| {
+                !p.x.is_finite()
+                    || !p.y.is_finite()
+                    || !(p.x * w).is_finite()
+                    || !(h - (p.y * h)).is_finite()
+            })
+        {
             continue;
         }
+        let base_width = stroke.base_width_dip.clamp(0.5, 1024.0);
         push_rgb_stroke(&mut stream, stroke.color);
-        push_dash_style(&mut stream, stroke.style, stroke.base_width_dip);
+        push_dash_style(&mut stream, stroke.style, base_width);
         if stroke.points.len() == 1 {
             let p = &stroke.points[0];
             let x = p.x * w;
             let y = h - (p.y * h);
-            let width = (pressure_radius_dip(stroke.base_width_dip, p) * 2.0).max(0.5);
+            let width = (pressure_radius_dip(base_width, p) * 2.0).max(0.5);
             let _ = writeln!(stream, "{width:.2} w {x:.2} {y:.2} m {x:.2} {y:.2} l S");
             continue;
         }
-        for pair in stroke.points.windows(2) {
-            let p0 = &pair[0];
-            let p1 = &pair[1];
-            let x0 = p0.x * w;
-            let y0 = h - (p0.y * h);
-            let x1 = p1.x * w;
-            let y1 = h - (p1.y * h);
-            let width = (pressure_radius_dip(stroke.base_width_dip, p1) * 2.0).max(0.5);
-            let _ = writeln!(stream, "{width:.2} w {x0:.2} {y0:.2} m {x1:.2} {y1:.2} l S");
+        match stroke.style {
+            StrokeStyleKind::Dashed | StrokeStyleKind::Dotted => {
+                let first = &stroke.points[0];
+                let x0 = first.x * w;
+                let y0 = h - (first.y * h);
+                let _ = write!(stream, "{base_width:.2} w {x0:.2} {y0:.2} m");
+                for p in &stroke.points[1..] {
+                    let xi = p.x * w;
+                    let yi = h - (p.y * h);
+                    let _ = write!(stream, " {xi:.2} {yi:.2} l");
+                }
+                stream.push_str(" S\n");
+            }
+            StrokeStyleKind::Solid => {
+                for pair in stroke.points.windows(2) {
+                    let p0 = &pair[0];
+                    let p1 = &pair[1];
+                    let x0 = p0.x * w;
+                    let y0 = h - (p0.y * h);
+                    let x1 = p1.x * w;
+                    let y1 = h - (p1.y * h);
+                    let width = (pressure_radius_dip(base_width, p1) * 2.0).max(0.5);
+                    let _ = writeln!(stream, "{width:.2} w {x0:.2} {y0:.2} m {x1:.2} {y1:.2} l S");
+                }
+            }
         }
     }
 
     // Vector shapes
     for shape in &doc.shapes {
-        push_rgb_stroke(&mut stream, shape.color);
-        if shape.filled {
-            push_rgb_fill(&mut stream, shape.color);
+        if !shape.width_dip.is_finite()
+            || !shape.start.0.is_finite()
+            || !shape.start.1.is_finite()
+            || !shape.end.0.is_finite()
+            || !shape.end.1.is_finite()
+        {
+            continue;
         }
-        let width = shape.width_dip.max(1.0);
-        let _ = writeln!(stream, "{width:.2} w");
-        push_dash_style(&mut stream, shape.style, width);
-
         let x0 = shape.start.0 * w;
         let y0 = h - (shape.start.1 * h);
         let x1 = shape.end.0 * w;
         let y1 = h - (shape.end.1 * h);
+        if !x0.is_finite() || !y0.is_finite() || !x1.is_finite() || !y1.is_finite() {
+            continue;
+        }
+
+        push_rgb_stroke(&mut stream, shape.color);
+        if shape.filled {
+            push_rgb_fill(&mut stream, shape.color);
+        }
+        let width = shape.width_dip.clamp(1.0, 1024.0);
+        let _ = writeln!(stream, "{width:.2} w");
+        push_dash_style(&mut stream, shape.style, width);
 
         match shape.kind {
             ShapeKind::Line => {
@@ -271,7 +307,7 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> String {
                 let len = (dx * dx + dy * dy).sqrt().max(1.0);
                 let ux = dx / len;
                 let uy = dy / len;
-                let head = (shape.width_dip * 3.5).max(10.0);
+                let head = (width * 3.5).max(10.0);
                 let px = -uy;
                 let py = ux;
                 let ax = x1 - ux * head + px * (head * 0.45);
@@ -307,9 +343,15 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> String {
 
     // Step badges (numbered filled circles)
     for step in &doc.steps {
+        if !step.pos.0.is_finite() || !step.pos.1.is_finite() || !step.radius_dip.is_finite() {
+            continue;
+        }
         let cx = step.pos.0 * w;
         let cy = h - (step.pos.1 * h);
-        let r = step.radius_dip.max(6.0);
+        if !cx.is_finite() || !cy.is_finite() {
+            continue;
+        }
+        let r = step.radius_dip.clamp(6.0, 1024.0);
         push_rgb_fill(&mut stream, step.color);
         push_circle_path(&mut stream, cx, cy, r, r);
         stream.push_str("f\n");
@@ -336,9 +378,15 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> String {
 
     // Text blocks (Markdown headings, bullets, fenced code blocks, and paragraphs)
     for text in &doc.texts {
+        if !text.pos.0.is_finite() || !text.pos.1.is_finite() || !text.font_size_dip.is_finite() {
+            continue;
+        }
         let base_x = text.pos.0 * w;
         let mut base_y = h - (text.pos.1 * h);
-        let size = text.font_size_dip.max(8.0);
+        if !base_x.is_finite() || !base_y.is_finite() {
+            continue;
+        }
+        let size = text.font_size_dip.clamp(8.0, 1024.0);
         let parsed = parse_markdown_lines(&text.markdown);
         for md_line in parsed.lines {
             match md_line {
@@ -422,8 +470,16 @@ pub fn export_deck_to_pdf(
     page_width_pt: f32,
     page_height_pt: f32,
 ) -> Vec<u8> {
-    let w = page_width_pt.max(72.0);
-    let h = page_height_pt.max(72.0);
+    let w = if page_width_pt.is_finite() {
+        page_width_pt.clamp(72.0, 14_400.0)
+    } else {
+        960.0
+    };
+    let h = if page_height_pt.is_finite() {
+        page_height_pt.clamp(72.0, 14_400.0)
+    } else {
+        540.0
+    };
     let rendered_pages: Vec<String> = if pages.is_empty() {
         vec![String::new()]
     } else {
@@ -879,5 +935,131 @@ mod tests {
         assert!(text.contains("(let x = 1;) Tj"));
         // Subsequent paragraph restores text color & /F1 16.0
         assert!(text.contains("0.067 0.094 0.153 rg\nBT /F1 16.0 Tf"));
+    }
+
+    #[test]
+    fn pdf_clamps_page_size_skips_non_finite_items_and_joins_dashed_subpath() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1000, 500, 1.0).unwrap();
+        let mut doc = BoardDocument::new(mon);
+        doc.grid = GridStyle::Grid;
+
+        // Non-finite page dimensions default to 960x540 (no infinite grid loop)
+        let pdf_inf = export_board_to_pdf(&doc, f32::INFINITY, f32::NAN);
+        let text_inf = String::from_utf8_lossy(&pdf_inf);
+        assert!(text_inf.contains("/MediaBox [0 0 960.00 540.00]"));
+
+        // Oversized page dimensions clamp to PDF 1.4 14_400 pt max
+        let mut blank_doc = BoardDocument::new(mon);
+        let pdf_huge = export_board_to_pdf(&blank_doc, 50_000.0, 20_000.0);
+        let text_huge = String::from_utf8_lossy(&pdf_huge);
+        assert!(text_huge.contains("/MediaBox [0 0 14400.00 14400.00]"));
+
+        // Non-finite stroke, shape, step, and text items are skipped without emitting inf/NaN
+        blank_doc.strokes.push(Stroke {
+            id: 1,
+            tool: ToolKind::Pen,
+            color: ColorRgba::BLUE_ACCENT,
+            base_width_dip: f32::NAN,
+            points: vec![
+                PointSample::new(0.1, 0.1, 0.5, 0),
+                PointSample::new(0.2, 0.2, 0.5, 1_000),
+            ],
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::EMPTY,
+            chunks: Vec::new(),
+        });
+        blank_doc.strokes.push(Stroke {
+            id: 2,
+            tool: ToolKind::Pen,
+            color: ColorRgba::BLUE_ACCENT,
+            base_width_dip: 4.0,
+            points: vec![PointSample {
+                x: f32::INFINITY,
+                y: 0.5,
+                pressure: 0.5,
+                tilt_x: 0.0,
+                tilt_y: 0.0,
+                timestamp_us: 0,
+            }],
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::EMPTY,
+            chunks: Vec::new(),
+        });
+        blank_doc.shapes.push(ShapeItem {
+            id: 3,
+            kind: ShapeKind::Line,
+            color: ColorRgba::CORAL_RED,
+            width_dip: 2.0,
+            start: (f32::NAN, 0.1),
+            end: (0.5, 0.5),
+            filled: false,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::EMPTY,
+        });
+        blank_doc.steps.push(StepBadgeItem {
+            id: 4,
+            number: 9,
+            pos: (0.5, 0.5),
+            color: ColorRgba::AMBER,
+            radius_dip: f32::INFINITY,
+        });
+        blank_doc.texts.push(TextItem {
+            id: 5,
+            color: ColorRgba::INK_BLACK,
+            pos: (0.2, f32::NEG_INFINITY),
+            font_size_dip: 16.0,
+            markdown: "SkippedText".to_owned(),
+            bounds: Aabb2D::EMPTY,
+        });
+
+        // 3-vertex Dashed & Dotted strokes emit continuous multi-vertex subpaths
+        blank_doc.strokes.push(Stroke {
+            id: 6,
+            tool: ToolKind::Pen,
+            color: ColorRgba::BLUE_ACCENT,
+            base_width_dip: 4.0,
+            points: vec![
+                PointSample::new(0.1, 0.5, 0.5, 0),
+                PointSample::new(0.3, 0.5, 0.5, 1_000),
+                PointSample::new(0.5, 0.5, 0.5, 2_000),
+            ],
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
+            style: StrokeStyleKind::Dashed,
+            bounds: Aabb2D::EMPTY,
+            chunks: Vec::new(),
+        });
+        blank_doc.strokes.push(Stroke {
+            id: 7,
+            tool: ToolKind::Pen,
+            color: ColorRgba::EMERALD,
+            base_width_dip: 3.0,
+            points: vec![
+                PointSample::new(0.2, 0.2, 0.5, 0),
+                PointSample::new(0.4, 0.2, 0.5, 1_000),
+                PointSample::new(0.6, 0.2, 0.5, 2_000),
+            ],
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
+            style: StrokeStyleKind::Dotted,
+            bounds: Aabb2D::EMPTY,
+            chunks: Vec::new(),
+        });
+
+        let pdf_clean = export_board_to_pdf(&blank_doc, 1000.0, 500.0);
+        let clean_text = String::from_utf8_lossy(&pdf_clean);
+        assert!(!clean_text.contains("NaN"));
+        assert!(!clean_text.contains("inf"));
+        assert!(!clean_text.contains("SkippedText"));
+        assert!(clean_text.contains("4.00 w 100.00 250.00 m 300.00 250.00 l 500.00 250.00 l S"));
+        assert!(clean_text.contains("3.00 w 200.00 400.00 m 400.00 400.00 l 600.00 400.00 l S"));
     }
 }

@@ -183,13 +183,16 @@ jobs:
       contents: write
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v7
         with:
           path: all-assets
           merge-multiple: true
-      - name: Generate combined SHA256SUMS.txt
+      - name: Stage reproducible lockfile manifests & generate combined SHA256SUMS.txt
         run: |
           set -euo pipefail
+          cp Cargo.lock all-assets/Cargo.lock
+          cp web/site/package-lock.json all-assets/package-lock.json
           (
             cd all-assets
             rm -f SHA256SUMS.txt

@@ -407,8 +407,8 @@ impl WindowsD2dSurface {
         backend: RendererBackend,
     ) -> Result<Self, RenderError> {
         let hwnd = HWND(hwnd as *mut core::ffi::c_void);
-        let w = width.max(1);
-        let h = height.max(1);
+        let w = width.clamp(1, 16_384);
+        let h = height.clamp(1, 16_384);
         let dpi = if dpi_scale.is_finite() {
             (dpi_scale * 96.0).max(96.0)
         } else {
@@ -489,8 +489,8 @@ impl WindowsD2dSurface {
     }
 
     fn resize_inner(&mut self, width: u32, height: u32, dpi_scale: f32) -> WinResult<()> {
-        let w = width.max(1);
-        let h = height.max(1);
+        let w = width.clamp(1, 16_384);
+        let h = height.clamp(1, 16_384);
         let dpi = if dpi_scale.is_finite() {
             (dpi_scale * 96.0).max(96.0)
         } else {
@@ -666,15 +666,22 @@ impl WindowsD2dSurface {
                 if self.res.is_none() {
                     self.recreate_resources()?;
                 }
-                self.sync_frozen_frame_if_needed(
-                    engine.frozen_frame.as_ref(),
-                    engine.frozen_frame_generation(),
-                )?;
+                let frame_res = self
+                    .sync_frozen_frame_if_needed(
+                        engine.frozen_frame.as_ref(),
+                        engine.frozen_frame_generation(),
+                    )
+                    .and_then(|()| self.draw_frame_once(engine));
 
-                match self.draw_frame_once(engine) {
+                match frame_res {
                     Ok(()) => return Ok(true),
-                    Err(err) if attempt == 0 && is_device_lost_hr(err.code()) => {
-                        self.recreate_resources()?;
+                    Err(err) if is_device_lost_hr(err.code()) => {
+                        if attempt == 0 {
+                            self.recreate_resources()?;
+                        } else {
+                            self.res = None;
+                            return Err(err);
+                        }
                     }
                     Err(err) => return Err(err),
                 }
@@ -1143,7 +1150,12 @@ unsafe fn draw_d2d_stroke(
     pressure_params: (f32, f32, f32),
     poly_scratch: &mut Vec<Vector2>,
 ) -> WinResult<()> {
-    if stroke.points.is_empty() {
+    if stroke.points.is_empty()
+        || !stroke.base_width_dip.is_finite()
+        || !stroke.opacity.is_finite()
+        || !mon_w.is_finite()
+        || !mon_h.is_finite()
+    {
         return Ok(());
     }
     let mut color = stroke.color;
@@ -1162,6 +1174,9 @@ unsafe fn draw_d2d_stroke(
     unsafe {
         if stroke.points.len() == 1 {
             let p = &stroke.points[0];
+            if !p.x.is_finite() || !p.y.is_finite() || !p.pressure.is_finite() {
+                return Ok(());
+            }
             let r = pressure_radius_dip_with(
                 stroke.base_width_dip,
                 p,
@@ -1169,6 +1184,9 @@ unsafe fn draw_d2d_stroke(
                 pressure_params.1,
                 pressure_params.2,
             );
+            if !r.is_finite() {
+                return Ok(());
+            }
             if draw_laser_halo {
                 res.set_brush_color(ColorRgba::new(255, 160, 180, color.a / 3));
                 let halo_dot = D2D1_ELLIPSE {
@@ -1191,6 +1209,14 @@ unsafe fn draw_d2d_stroke(
                 radiusY: r,
             };
             res.d2d_ctx.FillEllipse(&dot, &res.solid_brush);
+            return Ok(());
+        }
+
+        if stroke
+            .points
+            .iter()
+            .any(|p| !p.x.is_finite() || !p.y.is_finite() || !p.pressure.is_finite())
+        {
             return Ok(());
         }
 
@@ -1231,6 +1257,22 @@ unsafe fn draw_d2d_stroke(
             );
         }
 
+        if stroke.style != StrokeStyleKind::Solid {
+            // Render non-solid freehand strokes as a single ID2D1PathGeometry so dash phase continues across vertices.
+            let geom = create_polyline_geometry(
+                &res.d2d_factory,
+                &stroke.points,
+                mon_w,
+                mon_h,
+                poly_scratch,
+            )?;
+            let avg_w = stroke.base_width_dip.max(1.0);
+            res.set_brush_color(color);
+            res.d2d_ctx
+                .DrawGeometry(&geom, &res.solid_brush, avg_w, Some(style));
+            return Ok(());
+        }
+
         res.set_brush_color(color);
         for pair in stroke.points.windows(2) {
             let p0 = &pair[0];
@@ -1262,13 +1304,24 @@ unsafe fn draw_d2d_stroke(
 }
 
 unsafe fn draw_d2d_shape(res: &DeviceResources, shape: &ShapeItem, mon_w: f32, mon_h: f32) {
-    if shape.color.a == 0 {
+    if shape.color.a == 0
+        || !shape.start.0.is_finite()
+        || !shape.start.1.is_finite()
+        || !shape.end.0.is_finite()
+        || !shape.end.1.is_finite()
+        || !shape.width_dip.is_finite()
+        || !mon_w.is_finite()
+        || !mon_h.is_finite()
+    {
         return;
     }
     let x0 = shape.start.0 * mon_w;
     let y0 = shape.start.1 * mon_h;
     let x1 = shape.end.0 * mon_w;
     let y1 = shape.end.1 * mon_h;
+    if !x0.is_finite() || !y0.is_finite() || !x1.is_finite() || !y1.is_finite() {
+        return;
+    }
     let w = shape.width_dip.max(1.5);
     let style = res.stroke_style(shape.style);
 
@@ -1368,13 +1421,23 @@ unsafe fn draw_d2d_text(
     mon_h: f32,
     utf16: &mut Vec<u16>,
 ) -> WinResult<()> {
-    if text.color.a == 0 || text.markdown.is_empty() {
+    if text.color.a == 0
+        || text.markdown.is_empty()
+        || !text.pos.0.is_finite()
+        || !text.pos.1.is_finite()
+        || !text.font_size_dip.is_finite()
+        || !mon_w.is_finite()
+        || !mon_h.is_finite()
+    {
         return Ok(());
     }
     let origin_x = text.pos.0 * mon_w;
     let mut cur_y = text.pos.1 * mon_h;
-    let base_size = text.font_size_dip.max(8.0);
-    let max_w = (mon_w - origin_x).max(200.0);
+    if !origin_x.is_finite() || !cur_y.is_finite() {
+        return Ok(());
+    }
+    let base_size = text.font_size_dip.clamp(6.0, 256.0);
+    let max_w = (mon_w - origin_x).max(200.0).clamp(16.0, 16_384.0);
     let block = parse_markdown_lines(&text.markdown);
 
     let mut idx = 0usize;
@@ -1403,7 +1466,7 @@ unsafe fn draw_d2d_text(
                 dw,
                 &code_buf,
                 &dw.text_format_mono,
-                (base_size * 0.92).max(8.0),
+                (base_size * 0.92).clamp(6.0, 256.0),
                 false,
                 max_w,
                 mon_h,
@@ -1457,7 +1520,7 @@ unsafe fn draw_d2d_text(
                     2 => 1.2,
                     _ => 1.1,
                 };
-                (body.clone(), base_size * mul, true)
+                (body.clone(), (base_size * mul).clamp(6.0, 256.0), true)
             }
             MarkdownLine::Bullet { text: body } => (format!("• {body}"), base_size, false),
             MarkdownLine::Paragraph { text: body } => (body.clone(), base_size, false),
@@ -1508,10 +1571,21 @@ unsafe fn draw_d2d_active_text_session(
     mon_h: f32,
     utf16: &mut Vec<u16>,
 ) -> WinResult<()> {
+    if !session.pos.0.is_finite()
+        || !session.pos.1.is_finite()
+        || !session.font_size_dip.is_finite()
+        || !mon_w.is_finite()
+        || !mon_h.is_finite()
+    {
+        return Ok(());
+    }
     let origin_x = session.pos.0 * mon_w;
     let origin_y = session.pos.1 * mon_h;
-    let font_size = session.font_size_dip.max(8.0);
-    let max_w = (mon_w - origin_x).max(200.0);
+    if !origin_x.is_finite() || !origin_y.is_finite() {
+        return Ok(());
+    }
+    let font_size = session.font_size_dip.clamp(6.0, 256.0);
+    let max_w = (mon_w - origin_x).max(200.0).clamp(16.0, 16_384.0);
 
     let layout = create_text_layout(
         dw,
@@ -1602,12 +1676,21 @@ unsafe fn draw_d2d_step_badge(
     mon_h: f32,
     utf16: &mut Vec<u16>,
 ) -> WinResult<()> {
-    if step.color.a == 0 {
+    if step.color.a == 0
+        || !step.pos.0.is_finite()
+        || !step.pos.1.is_finite()
+        || !step.radius_dip.is_finite()
+        || !mon_w.is_finite()
+        || !mon_h.is_finite()
+    {
         return Ok(());
     }
     let cx = step.pos.0 * mon_w;
     let cy = step.pos.1 * mon_h;
-    let r = step.radius_dip.max(6.0);
+    if !cx.is_finite() || !cy.is_finite() {
+        return Ok(());
+    }
+    let r = step.radius_dip.clamp(6.0, 512.0);
     let circle = D2D1_ELLIPSE {
         point: Vector2 { X: cx, Y: cy },
         radiusX: r,
@@ -1617,7 +1700,7 @@ unsafe fn draw_d2d_step_badge(
     let mut num_buf = [0u8; 16];
     let label = format_u32_stack(step.number, &mut num_buf);
     let digit_count = label.len().max(1) as f32;
-    let font_size = ((r * 1.15) / (1.0 + (digit_count - 1.0) * 0.28)).max(8.0);
+    let font_size = ((r * 1.15) / (1.0 + (digit_count - 1.0) * 0.28)).clamp(6.0, 256.0);
     encode_utf16_into(label, utf16);
 
     let mut fg = contrast_text_color(step.color);
@@ -1632,9 +1715,10 @@ unsafe fn draw_d2d_step_badge(
         res.d2d_ctx
             .DrawEllipse(&circle, &res.solid_brush, 1.5, None);
 
+        let box_dim = (r * 2.0).clamp(16.0, 16_384.0);
         let layout = dw
             .factory
-            .CreateTextLayout(utf16, &dw.text_format_badge, r * 2.0, r * 2.0)?;
+            .CreateTextLayout(utf16, &dw.text_format_badge, box_dim, box_dim)?;
         let range = DWRITE_TEXT_RANGE {
             startPosition: 0,
             length: utf16.len() as u32,
@@ -1642,8 +1726,8 @@ unsafe fn draw_d2d_step_badge(
         layout.SetFontSize(font_size, range)?;
         res.d2d_ctx.DrawTextLayout(
             Vector2 {
-                X: cx - r,
-                Y: cy - r,
+                X: cx - box_dim * 0.5,
+                Y: cy - box_dim * 0.5,
             },
             &layout,
             &res.solid_brush,
@@ -1662,7 +1746,15 @@ unsafe fn draw_d2d_spotlight(
     radius_norm: f32,
     dim_alpha: u8,
 ) -> WinResult<()> {
-    let radius = (mon_h * radius_norm).max(70.0);
+    if !sx.is_finite()
+        || !sy.is_finite()
+        || !radius_norm.is_finite()
+        || !mon_w.is_finite()
+        || !mon_h.is_finite()
+    {
+        return Ok(());
+    }
+    let radius = (mon_h * radius_norm.clamp(0.0, 4.0)).max(70.0);
     let ring = D2D1_ELLIPSE {
         point: Vector2 {
             X: sx * mon_w,
@@ -1711,16 +1803,31 @@ fn create_text_layout(
     utf16: &mut Vec<u16>,
 ) -> WinResult<IDWriteTextLayout> {
     encode_utf16_into(text, utf16);
+    let safe_size = if font_size.is_finite() {
+        font_size.clamp(6.0, 256.0)
+    } else {
+        16.0
+    };
+    let safe_max_w = if max_width.is_finite() {
+        max_width.clamp(16.0, 16_384.0)
+    } else {
+        200.0
+    };
+    let safe_max_h = if max_height.is_finite() {
+        max_height.clamp(16.0, 16_384.0)
+    } else {
+        1080.0
+    };
     let range = DWRITE_TEXT_RANGE {
         startPosition: 0,
-        length: utf16.len() as u32,
+        length: utf16.len().min(u32::MAX as usize) as u32,
     };
     // SAFETY: Valid DirectWrite CreateTextLayout and property setters on live factory/layout.
     unsafe {
         let layout = dw
             .factory
-            .CreateTextLayout(utf16, format, max_width, max_height)?;
-        layout.SetFontSize(font_size.max(6.0), range)?;
+            .CreateTextLayout(utf16, format, safe_max_w, safe_max_h)?;
+        layout.SetFontSize(safe_size, range)?;
         if bold {
             layout.SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, range)?;
         }
@@ -2060,5 +2167,894 @@ mod tests {
                 engine.frozen_frame_generation(),
             )
         );
+    }
+
+    static REGISTER_TEST_WND_CLASS: std::sync::Once = std::sync::Once::new();
+
+    unsafe extern "system" fn test_wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: windows::Win32::Foundation::WPARAM,
+        lparam: windows::Win32::Foundation::LPARAM,
+    ) -> windows::Win32::Foundation::LRESULT {
+        // SAFETY: Forwarding all test window messages to DefWindowProcW.
+        unsafe {
+            windows::Win32::UI::WindowsAndMessaging::DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+    }
+
+    struct HiddenD2dTestWindow {
+        hwnd: HWND,
+    }
+
+    impl HiddenD2dTestWindow {
+        fn new(width: i32, height: i32) -> Self {
+            use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+            use windows::Win32::UI::WindowsAndMessaging::{
+                CreateWindowExW, RegisterClassW, WNDCLASSW, WS_EX_NOACTIVATE,
+                WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_POPUP,
+            };
+
+            let class_name = windows::core::w!("CapInkD2dTestWindow");
+            // SAFETY: Getting current module handle and registering a minimal DefWindowProcW class once.
+            let hinstance = unsafe { GetModuleHandleW(None).unwrap() };
+            REGISTER_TEST_WND_CLASS.call_once(|| {
+                let wc = WNDCLASSW {
+                    lpfnWndProc: Some(test_wnd_proc),
+                    hInstance: hinstance.into(),
+                    lpszClassName: class_name,
+                    ..Default::default()
+                };
+                // SAFETY: Valid WNDCLASSW passed to RegisterClassW.
+                unsafe {
+                    RegisterClassW(&wc);
+                }
+            });
+            // SAFETY: Creating an unshown popup HWND (never shown) for offscreen DComp/D2D1 testing.
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    class_name,
+                    windows::core::w!("CapInk D2D Test"),
+                    WS_POPUP,
+                    0,
+                    0,
+                    width,
+                    height,
+                    None,
+                    None,
+                    Some(hinstance.into()),
+                    None,
+                )
+                .expect("CreateWindowExW failed for HiddenD2dTestWindow")
+            };
+            Self { hwnd }
+        }
+    }
+
+    impl Drop for HiddenD2dTestWindow {
+        fn drop(&mut self) {
+            if !self.hwnd.0.is_null() {
+                // SAFETY: Destroying the test HWND owned by this RAII guard.
+                unsafe {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(self.hwnd);
+                }
+            }
+        }
+    }
+
+    fn read_committed_cache_bgra(surface: &WindowsD2dSurface) -> Option<Vec<u8>> {
+        use windows::Win32::Graphics::Direct2D::{
+            D2D1_BITMAP_OPTIONS_CPU_READ, D2D1_MAP_OPTIONS_READ, ID2D1Bitmap,
+        };
+
+        let res = surface.res.as_ref()?;
+        let cache_bmp = res.committed_cache.as_ref()?;
+        // SAFETY: Creating a CPU-readable staging bitmap matching `cache_bmp`, copying pixels, and mapping for read.
+        unsafe {
+            let size = cache_bmp.GetPixelSize();
+            if size.width == 0 || size.height == 0 {
+                return None;
+            }
+            let mut dpi_x = 96.0f32;
+            let mut dpi_y = 96.0f32;
+            cache_bmp.GetDpi(&mut dpi_x, &mut dpi_y);
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: dpi_x,
+                dpiY: dpi_y,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                ..Default::default()
+            };
+            let staging = res.d2d_ctx.CreateBitmap(size, None, 0, &props).ok()?;
+            let src_bmp: &ID2D1Bitmap = cache_bmp;
+            staging.CopyFromBitmap(None, src_bmp, None).ok()?;
+            let mapped = staging.Map(D2D1_MAP_OPTIONS_READ).ok()?;
+            let row_bytes = (size.width as usize) * 4;
+            let mut out = vec![0u8; row_bytes * (size.height as usize)];
+            if !mapped.bits.is_null() && mapped.pitch as usize >= row_bytes {
+                for y in 0..size.height as usize {
+                    let src_row = std::slice::from_raw_parts(
+                        mapped.bits.add(y * mapped.pitch as usize),
+                        row_bytes,
+                    );
+                    let dst_off = y * row_bytes;
+                    out[dst_off..dst_off + row_bytes].copy_from_slice(src_row);
+                }
+            }
+            let _ = staging.Unmap();
+            Some(out)
+        }
+    }
+
+    #[test]
+    fn live_warp_board_modes_and_grids_pixel_readback() {
+        use capink_core::{EngineConfig, MonitorId, MonitorRect};
+
+        let win = HiddenD2dTestWindow::new(640, 360);
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 360, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        let mut surface = WindowsD2dSurface::new_with_backend(
+            win.hwnd.0 as isize,
+            640,
+            360,
+            1.75,
+            RendererBackend::Software,
+        )
+        .unwrap();
+
+        let pixel_at = |bgra: &[u8], x: u32, y: u32| -> [u8; 4] {
+            let idx = ((y * 640 + x) as usize) * 4;
+            [bgra[idx], bgra[idx + 1], bgra[idx + 2], bgra[idx + 3]]
+        };
+
+        // 1. Whiteboard + Dots -> white pixels + non-uniform grid dot pixels
+        engine.set_board_mode(BoardMode::Whiteboard);
+        engine.set_grid_style(GridStyle::Dots);
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+        let wb_px = read_committed_cache_bgra(&surface).unwrap();
+        assert_eq!(wb_px.len(), 640 * 360 * 4);
+        let bg_wb = pixel_at(&wb_px, 16, 16);
+        assert!(bg_wb[2] >= 248 && bg_wb[1] >= 248 && bg_wb[0] >= 250 && bg_wb[3] == 255);
+        // At dpi_scale = 1.75, 32 DIP spacing = 56 px; dot around (56, 56) differs from white bg.
+        let mut dot_pixels = 0usize;
+        for py in 52..=60 {
+            for px in 52..=60 {
+                if pixel_at(&wb_px, px, py) != bg_wb {
+                    dot_pixels += 1;
+                }
+            }
+        }
+        assert!(dot_pixels > 0, "expected grid dot pixels near (56, 56)");
+
+        // 2. Blackboard + Ruled -> dark background + ruled lines
+        engine.set_board_mode(BoardMode::Blackboard);
+        engine.set_grid_style(GridStyle::Ruled);
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+        let bb_px = read_committed_cache_bgra(&surface).unwrap();
+        let bg_bb = pixel_at(&bb_px, 16, 16);
+        assert!(bg_bb[2] <= 25 && bg_bb[1] <= 30 && bg_bb[0] <= 36 && bg_bb[3] == 255);
+        let ruled_line_px = (54..=58)
+            .filter(|&py| pixel_at(&bb_px, 16, py) != bg_bb)
+            .count();
+        assert!(
+            ruled_line_px > 0,
+            "expected horizontal ruled line near y=56"
+        );
+
+        // 3. Transparent + Grid -> transparent background + horizontal and vertical grid lines
+        engine.set_board_mode(BoardMode::Transparent);
+        engine.set_grid_style(GridStyle::Grid);
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+        let tr_px = read_committed_cache_bgra(&surface).unwrap();
+        assert_eq!(pixel_at(&tr_px, 16, 16), [0, 0, 0, 0]);
+        let h_grid = (54..=58)
+            .filter(|&py| pixel_at(&tr_px, 16, py)[3] > 0)
+            .count();
+        let v_grid = (54..=58)
+            .filter(|&px| pixel_at(&tr_px, px, 16)[3] > 0)
+            .count();
+        assert!(
+            h_grid > 0 && v_grid > 0,
+            "expected both horizontal and vertical grid lines"
+        );
+    }
+
+    #[test]
+    fn live_warp_frozen_frame_reuse_zoom_and_scratch_reclaim() {
+        use capink_core::{EngineConfig, MonitorId, MonitorRect};
+
+        let win = HiddenD2dTestWindow::new(640, 360);
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 360, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        engine.set_board_mode(BoardMode::FrozenScreen);
+
+        let mut surface = WindowsD2dSurface::new_with_backend(
+            win.hwnd.0 as isize,
+            640,
+            360,
+            1.75,
+            RendererBackend::Software,
+        )
+        .unwrap();
+
+        // 4. Initial CreateBitmap with 4-quadrant FrozenFrame (TL Red, TR Green, BL Blue, BR White)
+        let mut quad_rgba = Vec::with_capacity(4 * 4 * 4);
+        for y in 0..4 {
+            for x in 0..4 {
+                let px = match (x < 2, y < 2) {
+                    (true, true) => [240, 20, 20, 255],
+                    (false, true) => [20, 240, 20, 255],
+                    (true, false) => [20, 20, 240, 255],
+                    (false, false) => [240, 240, 240, 255],
+                };
+                quad_rgba.extend_from_slice(&px);
+            }
+        }
+        engine.set_frozen_frame(Some(FrozenFrame {
+            width: 4,
+            height: 4,
+            rgba: quad_rgba.clone(),
+        }));
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+        assert!(surface.res.as_ref().unwrap().frozen_bitmap.is_some());
+        let px1 = read_committed_cache_bgra(&surface).unwrap();
+        let tl = ((45 * 640 + 80) as usize) * 4;
+        assert!(px1[tl + 2] >= 220 && px1[tl + 1] <= 40 && px1[tl] <= 40);
+
+        // Second frame with same dimensions (4x4) exercises CopyFromMemory reuse path
+        let mut green_rgba = Vec::with_capacity(4 * 4 * 4);
+        for _ in 0..16 {
+            green_rgba.extend_from_slice(&[20, 235, 20, 255]);
+        }
+        engine.set_frozen_frame(Some(FrozenFrame {
+            width: 4,
+            height: 4,
+            rgba: green_rgba,
+        }));
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+        let px2 = read_committed_cache_bgra(&surface).unwrap();
+        assert!(px2[tl + 1] >= 210 && px2[tl + 2] <= 40 && px2[tl] <= 40);
+
+        // Zoom 2.0 around (0.25, 0.25) on 4-quadrant frame -> center (320, 180) samples TL Red
+        engine.set_frozen_frame(Some(FrozenFrame {
+            width: 4,
+            height: 4,
+            rgba: quad_rgba,
+        }));
+        engine.set_zoom(2.0, (0.25, 0.25));
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+        let px_zoom = read_committed_cache_bgra(&surface).unwrap();
+        let center = ((180 * 640 + 320) as usize) * 4;
+        assert!(px_zoom[center + 2] >= 220 && px_zoom[center + 1] <= 40);
+
+        // set_frozen_frame(None) reclaims bgra_scratch and clears frozen_bitmap
+        engine.set_frozen_frame(None);
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+        assert_eq!(surface.bgra_scratch.capacity(), 0);
+        assert!(surface.res.as_ref().unwrap().frozen_bitmap.is_none());
+    }
+
+    #[test]
+    fn live_warp_strokes_styles_opacity_and_laser_quality_tiers() {
+        use capink_core::model::Aabb2D;
+        use capink_core::{EngineConfig, MonitorId, MonitorRect};
+
+        let win = HiddenD2dTestWindow::new(640, 360);
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 360, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        let mut surface = WindowsD2dSurface::new_with_backend(
+            win.hwnd.0 as isize,
+            640,
+            360,
+            1.75,
+            RendererBackend::Software,
+        )
+        .unwrap();
+
+        // 5. Empty, alpha == 0, opacity < 1.0, single-point Pen & Laser, multi-point Pen (Solid/Dashed/Dotted), Highlighter
+        engine.doc.strokes.push(Stroke {
+            id: 1,
+            tool: ToolKind::Pen,
+            color: ColorRgba::CORAL_RED,
+            base_width_dip: 4.0,
+            points: Vec::new(),
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::EMPTY,
+            chunks: Vec::new(),
+        });
+        engine.doc.strokes.push(Stroke {
+            id: 2,
+            tool: ToolKind::Pen,
+            color: ColorRgba::new(255, 0, 0, 0),
+            base_width_dip: 8.0,
+            points: vec![
+                PointSample::new(0.1, 0.05, 0.8, 0),
+                PointSample::new(0.9, 0.05, 0.8, 1_000),
+            ],
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::from_points(0.1, 0.05, 0.9, 0.05),
+            chunks: Vec::new(),
+        });
+        engine.doc.strokes.push(Stroke {
+            id: 3,
+            tool: ToolKind::Pen,
+            color: ColorRgba::BLUE_ACCENT,
+            base_width_dip: 6.0,
+            points: vec![PointSample::new(0.1, 0.15, 0.8, 0)],
+            fading: false,
+            opacity: 0.5,
+            created_at_us: 0,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::from_points(0.1, 0.15, 0.1, 0.15),
+            chunks: Vec::new(),
+        });
+        engine.doc.strokes.push(Stroke {
+            id: 4,
+            tool: ToolKind::Laser,
+            color: ColorRgba::CORAL_RED,
+            base_width_dip: 5.0,
+            points: vec![PointSample::new(0.2, 0.15, 0.8, 0)],
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::from_points(0.2, 0.15, 0.2, 0.15),
+            chunks: Vec::new(),
+        });
+        // Multi-point Solid, Dashed, Dotted Pen strokes
+        engine.doc.strokes.push(Stroke {
+            id: 5,
+            tool: ToolKind::Pen,
+            color: ColorRgba::EMERALD,
+            base_width_dip: 4.0,
+            points: vec![
+                PointSample::new(0.1, 0.30, 0.6, 0),
+                PointSample::new(0.5, 0.30, 0.9, 1_000),
+                PointSample::new(0.9, 0.30, 0.7, 2_000),
+            ],
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::from_points(0.1, 0.30, 0.9, 0.30),
+            chunks: Vec::new(),
+        });
+        engine.doc.strokes.push(Stroke {
+            id: 6,
+            tool: ToolKind::Pen,
+            color: ColorRgba::CORAL_RED,
+            base_width_dip: 4.0,
+            points: vec![
+                PointSample::new(0.1, 0.45, 0.7, 0),
+                PointSample::new(0.5, 0.45, 0.7, 1_000),
+                PointSample::new(0.9, 0.45, 0.7, 2_000),
+            ],
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
+            style: StrokeStyleKind::Dashed,
+            bounds: Aabb2D::from_points(0.1, 0.45, 0.9, 0.45),
+            chunks: Vec::new(),
+        });
+        engine.doc.strokes.push(Stroke {
+            id: 7,
+            tool: ToolKind::Pen,
+            color: ColorRgba::AMBER,
+            base_width_dip: 4.0,
+            points: vec![
+                PointSample::new(0.1, 0.60, 0.7, 0),
+                PointSample::new(0.5, 0.60, 0.7, 1_000),
+                PointSample::new(0.9, 0.60, 0.7, 2_000),
+            ],
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
+            style: StrokeStyleKind::Dotted,
+            bounds: Aabb2D::from_points(0.1, 0.60, 0.9, 0.60),
+            chunks: Vec::new(),
+        });
+        engine.doc.strokes.push(Stroke {
+            id: 8,
+            tool: ToolKind::Highlighter,
+            color: ColorRgba::HIGHLIGHT_YELLOW,
+            base_width_dip: 14.0,
+            points: vec![
+                PointSample::new(0.1, 0.78, 1.0, 0),
+                PointSample::new(0.9, 0.78, 1.0, 1_000),
+            ],
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::from_points(0.1, 0.78, 0.9, 0.78),
+            chunks: Vec::new(),
+        });
+
+        engine.mark_all_dirty();
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+        let px = read_committed_cache_bgra(&surface).unwrap();
+        let alpha_at = |x: u32, y: u32| -> u8 { px[((y * 640 + x) as usize) * 4 + 3] };
+
+        // alpha == 0 stroke at y=18 left transparent
+        assert_eq!(alpha_at(320, 18), 0);
+        // Opacity < 1.0 single point at (64, 54) is semi-transparent
+        let single_a = alpha_at(64, 54);
+        assert!(
+            single_a > 0 && single_a < 200,
+            "expected semi-transparent alpha, got {single_a}"
+        );
+        // Dashed stroke at y = 0.45 * 360 = 162 has both ink and transparent gaps
+        let dashed_ink = (80..560).filter(|&x| alpha_at(x, 162) > 0).count();
+        let dashed_gaps = (80..560).filter(|&x| alpha_at(x, 162) == 0).count();
+        assert!(dashed_ink > 40 && dashed_gaps > 40);
+        // Dotted stroke at y = 0.60 * 360 = 216 has both dots and transparent gaps
+        let dotted_ink = (80..560).filter(|&x| alpha_at(x, 216) > 0).count();
+        let dotted_gaps = (80..560).filter(|&x| alpha_at(x, 216) == 0).count();
+        assert!(dotted_ink > 15 && dotted_gaps > 80);
+
+        // Multi-point Laser in Q3Ultra (halo drawn) vs Q0LowLatency (ALIASED, halo skipped)
+        let mut laser_engine = CapInkEngine::new(mon, EngineConfig::default());
+        laser_engine.clear(); // Bump committed_revision so CommittedCacheKey differs from `engine`.
+        laser_engine.doc.strokes.push(Stroke {
+            id: 10,
+            tool: ToolKind::Laser,
+            color: ColorRgba::CORAL_RED,
+            base_width_dip: 8.0,
+            points: vec![
+                PointSample::new(0.2, 0.5, 0.8, 0),
+                PointSample::new(0.8, 0.5, 0.8, 1_000),
+            ],
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::from_points(0.2, 0.5, 0.8, 0.5),
+            chunks: Vec::new(),
+        });
+        laser_engine.mark_all_dirty();
+        assert!(surface.render_if_dirty(&mut laser_engine).unwrap());
+        let px_q3 = read_committed_cache_bgra(&surface).unwrap();
+        let q3_col = (0..360)
+            .filter(|&y| px_q3[((y * 640 + 320) as usize) * 4 + 3] > 0)
+            .count();
+
+        laser_engine.set_on_battery(true);
+        assert_eq!(laser_engine.quality_tier(), QualityTier::Q0LowLatency);
+        assert!(surface.render_if_dirty(&mut laser_engine).unwrap());
+        let px_q0 = read_committed_cache_bgra(&surface).unwrap();
+        let q0_col = (0..360)
+            .filter(|&y| px_q0[((y * 640 + 320) as usize) * 4 + 3] > 0)
+            .count();
+        assert!(q0_col > 0);
+        assert!(
+            q3_col > q0_col,
+            "expected Q3Ultra laser halo ({q3_col}) wider than Q0LowLatency ({q0_col})"
+        );
+    }
+
+    #[test]
+    fn live_warp_shapes_and_active_preview() {
+        use capink_core::model::Aabb2D;
+        use capink_core::{
+            EngineConfig, MonitorId, MonitorRect, PenButton, PointerPhase, PointerSource,
+        };
+
+        let win = HiddenD2dTestWindow::new(640, 360);
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 360, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        let mut surface = WindowsD2dSurface::new_with_backend(
+            win.hwnd.0 as isize,
+            640,
+            360,
+            1.75,
+            RendererBackend::Software,
+        )
+        .unwrap();
+
+        // 6. alpha == 0, Line, Arrow, Rect (filled & outlined), Ellipse (filled & outlined dashed/dotted)
+        engine.doc.shapes.push(ShapeItem {
+            id: 1,
+            kind: ShapeKind::Rect,
+            color: ColorRgba::new(255, 0, 0, 0),
+            width_dip: 4.0,
+            start: (0.02, 0.02),
+            end: (0.10, 0.10),
+            filled: true,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::from_points(0.02, 0.02, 0.10, 0.10),
+        });
+        engine.doc.shapes.push(ShapeItem {
+            id: 2,
+            kind: ShapeKind::Line,
+            color: ColorRgba::CORAL_RED,
+            width_dip: 4.0,
+            start: (0.1, 0.15),
+            end: (0.4, 0.15),
+            filled: false,
+            style: StrokeStyleKind::Dashed,
+            bounds: Aabb2D::from_points(0.1, 0.15, 0.4, 0.15),
+        });
+        engine.doc.shapes.push(ShapeItem {
+            id: 3,
+            kind: ShapeKind::Arrow,
+            color: ColorRgba::EMERALD,
+            width_dip: 4.0,
+            start: (0.1, 0.30),
+            end: (0.4, 0.30),
+            filled: false,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::from_points(0.1, 0.30, 0.4, 0.30),
+        });
+        engine.doc.shapes.push(ShapeItem {
+            id: 4,
+            kind: ShapeKind::Rect,
+            color: ColorRgba::BLUE_ACCENT,
+            width_dip: 4.0,
+            start: (0.5, 0.10),
+            end: (0.7, 0.35),
+            filled: true,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::from_points(0.5, 0.10, 0.7, 0.35),
+        });
+        engine.doc.shapes.push(ShapeItem {
+            id: 5,
+            kind: ShapeKind::Rect,
+            color: ColorRgba::AMBER,
+            width_dip: 4.0,
+            start: (0.75, 0.10),
+            end: (0.95, 0.35),
+            filled: false,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::from_points(0.75, 0.10, 0.95, 0.35),
+        });
+        engine.doc.shapes.push(ShapeItem {
+            id: 6,
+            kind: ShapeKind::Ellipse,
+            color: ColorRgba::CORAL_RED,
+            width_dip: 4.0,
+            start: (0.1, 0.50),
+            end: (0.35, 0.85),
+            filled: true,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::from_points(0.1, 0.50, 0.35, 0.85),
+        });
+        engine.doc.shapes.push(ShapeItem {
+            id: 7,
+            kind: ShapeKind::Ellipse,
+            color: ColorRgba::CHALK_WHITE,
+            width_dip: 4.0,
+            start: (0.42, 0.50),
+            end: (0.67, 0.85),
+            filled: false,
+            style: StrokeStyleKind::Dashed,
+            bounds: Aabb2D::from_points(0.42, 0.50, 0.67, 0.85),
+        });
+        engine.doc.shapes.push(ShapeItem {
+            id: 8,
+            kind: ShapeKind::Ellipse,
+            color: ColorRgba::EMERALD,
+            width_dip: 4.0,
+            start: (0.72, 0.50),
+            end: (0.95, 0.85),
+            filled: false,
+            style: StrokeStyleKind::Dotted,
+            bounds: Aabb2D::from_points(0.72, 0.50, 0.95, 0.85),
+        });
+
+        engine.mark_all_dirty();
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+        let px = read_committed_cache_bgra(&surface).unwrap();
+        let alpha_at = |x: u32, y: u32| -> u8 { px[((y * 640 + x) as usize) * 4 + 3] };
+
+        assert_eq!(alpha_at(30, 20), 0); // alpha==0 skipped
+        assert_eq!(alpha_at((0.60 * 640.0) as u32, (0.225 * 360.0) as u32), 255); // filled rect center
+        assert_eq!(alpha_at((0.85 * 640.0) as u32, (0.225 * 360.0) as u32), 0); // outlined rect center
+        assert_eq!(
+            alpha_at((0.225 * 640.0) as u32, (0.675 * 360.0) as u32),
+            255
+        ); // filled ellipse center
+        assert_eq!(alpha_at((0.545 * 640.0) as u32, (0.675 * 360.0) as u32), 0); // outlined ellipse center
+
+        // Active shape preview (Down -> Move)
+        engine.active_tool = ToolKind::Rect;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.5, 1_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Move,
+            PointSample::new(0.4, 0.4, 0.5, 10_000),
+        );
+        assert!(engine.active_shape_preview().is_some());
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+    }
+
+    #[test]
+    fn live_warp_lazy_dwrite_markdown_active_text_and_step_badges() {
+        use capink_core::model::Aabb2D;
+        use capink_core::{EngineConfig, MonitorId, MonitorRect};
+
+        let win = HiddenD2dTestWindow::new(640, 360);
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 360, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        let mut surface = WindowsD2dSurface::new_with_backend(
+            win.hwnd.0 as isize,
+            640,
+            360,
+            1.75,
+            RendererBackend::Software,
+        )
+        .unwrap();
+
+        // 7. Verify dwrite is None BEFORE first text/badge
+        engine.mark_all_dirty();
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+        assert!(surface.res.as_ref().unwrap().dwrite.is_none());
+
+        // Render Markdown TextItem covering H1, H2, H3, bullet, blank line, paragraph, multi-line code block, empty code block
+        engine.active_color = ColorRgba::CHALK_WHITE;
+        engine.add_text_block(
+            (0.05, 0.05),
+            12.0,
+            "# H1\n## H2\n### H3\n- bullet\n\nParagraph\n```\nline1\nline2\n```\nsep\n```\n\n```"
+                .to_owned(),
+        );
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+        assert!(surface.res.as_ref().unwrap().dwrite.is_some());
+        let md_px = read_committed_cache_bgra(&surface).unwrap();
+        let ink_count = md_px.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count();
+        assert!(
+            ink_count > 500,
+            "expected rendered markdown text/card pixels, got {ink_count}"
+        );
+
+        // 8. ActiveTextSession: empty buffer AND "Hola 🎨" on INK_BLACK (light pill) AND CHALK_WHITE (dark pill)
+        engine.active_color = ColorRgba::INK_BLACK;
+        engine.begin_text_edit((0.2, 0.2));
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+        for ch in "Hola 🎨".chars() {
+            engine.text_insert_char(ch);
+        }
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+        engine.cancel_text_edit();
+
+        engine.active_color = ColorRgba::CHALK_WHITE;
+        engine.begin_text_edit((0.2, 0.4));
+        for ch in "Hola 🎨".chars() {
+            engine.text_insert_char(ch);
+        }
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+        engine.cancel_text_edit();
+
+        // 9. StepBadge: alpha == 0, badge 1 (blue -> white text), badge 42 (CHALK_WHITE -> dark contrast text)
+        engine.clear(); // Clears texts and bumps committed_revision so CommittedCacheKey misses.
+        engine.doc.steps.push(StepBadgeItem {
+            id: 1,
+            number: 9,
+            pos: (0.15, 0.5),
+            radius_dip: 16.0,
+            color: ColorRgba::new(0, 0, 255, 0),
+        });
+        engine.doc.steps.push(StepBadgeItem {
+            id: 2,
+            number: 1,
+            pos: (0.40, 0.5),
+            radius_dip: 16.0,
+            color: ColorRgba::BLUE_ACCENT,
+        });
+        engine.doc.steps.push(StepBadgeItem {
+            id: 3,
+            number: 42,
+            pos: (0.70, 0.5),
+            radius_dip: 16.0,
+            color: ColorRgba::CHALK_WHITE,
+        });
+        engine.mark_all_dirty();
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+        let badge_px = read_committed_cache_bgra(&surface).unwrap();
+        let px_at = |x: u32, y: u32| -> [u8; 4] {
+            let i = ((y * 640 + x) as usize) * 4;
+            [
+                badge_px[i],
+                badge_px[i + 1],
+                badge_px[i + 2],
+                badge_px[i + 3],
+            ]
+        };
+        assert_eq!(px_at(96, 180), [0, 0, 0, 0]); // alpha==0 skipped
+        // Badge 1 at (256, 180): blue bg & white text pixels inside circle
+        let b1_white = (172..=188)
+            .flat_map(|y| (248..=264).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let p = px_at(x, y);
+                p[3] == 255 && p[0] > 200 && p[1] > 200 && p[2] > 200
+            })
+            .count();
+        assert!(b1_white > 5, "expected white text inside blue badge 1");
+        // Badge 42 at (448, 180): white bg & dark contrast text pixels inside circle
+        let b42_dark = (172..=188)
+            .flat_map(|y| (440..=456).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let p = px_at(x, y);
+                p[3] == 255 && p[0] < 80 && p[1] < 80 && p[2] < 80
+            })
+            .count();
+        assert!(
+            b42_dark > 5,
+            "expected dark contrast text inside CHALK_WHITE badge 42"
+        );
+
+        // Sanitized extreme/non-finite TextItem, StepBadgeItem, and ActiveTextSession never return E_INVALIDARG
+        engine.add_text_block((0.1, 0.1), 1e30, "Clamped".to_owned());
+        engine.doc.texts.push(TextItem {
+            id: 100,
+            pos: (f32::NAN, 0.1),
+            font_size_dip: f32::NAN,
+            color: ColorRgba::CHALK_WHITE,
+            markdown: "Skipped".to_owned(),
+            bounds: Aabb2D::EMPTY,
+        });
+        engine.doc.steps.push(StepBadgeItem {
+            id: 101,
+            number: 7,
+            pos: (0.85, 0.8),
+            radius_dip: 1e30,
+            color: ColorRgba::EMERALD,
+        });
+        engine.mark_all_dirty();
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+
+        let res = surface.res.as_ref().unwrap();
+        let dw = res.dwrite.as_ref().unwrap();
+        let mut utf16 = Vec::new();
+        // SAFETY: Direct helper check inside unit test; validates clamping prevents E_INVALIDARG.
+        unsafe {
+            res.d2d_ctx
+                .SetTarget(res.backbuffer_target.as_ref().unwrap());
+            res.d2d_ctx.BeginDraw();
+            draw_d2d_active_text_session(
+                res,
+                dw,
+                &ActiveTextSession {
+                    pos: (0.1, 0.1),
+                    buffer: "Huge".to_owned(),
+                    font_size_dip: 1e30,
+                    color: ColorRgba::CHALK_WHITE,
+                    cursor_char_idx: 2,
+                },
+                365.7,
+                205.7,
+                &mut utf16,
+            )
+            .unwrap();
+            draw_d2d_active_text_session(
+                res,
+                dw,
+                &ActiveTextSession {
+                    pos: (f32::NAN, 0.1),
+                    buffer: "NaN".to_owned(),
+                    font_size_dip: f32::NAN,
+                    color: ColorRgba::CHALK_WHITE,
+                    cursor_char_idx: 0,
+                },
+                365.7,
+                205.7,
+                &mut utf16,
+            )
+            .unwrap();
+            res.d2d_ctx.EndDraw(None, None).unwrap();
+        }
+    }
+
+    #[test]
+    fn live_warp_spotlight_cache_hit_resize_lifecycle_and_trait() {
+        use capink_core::config::AppConfig;
+        use capink_core::model::Aabb2D;
+        use capink_core::{
+            EngineConfig, MonitorId, MonitorRect, PenButton, PointerPhase, PointerSource,
+        };
+
+        let win = HiddenD2dTestWindow::new(640, 360);
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 360, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        let mut surface = WindowsD2dSurface::new_with_backend(
+            win.hwnd.0 as isize,
+            640,
+            360,
+            1.75,
+            RendererBackend::Software,
+        )
+        .unwrap();
+
+        // 10. Spotlight at (0.5, 0.5) with dim_opacity = 0.6 and 0.0
+        let mut cfg = AppConfig::default();
+        cfg.canvas.spotlight.dim_opacity = 0.6;
+        engine.apply_app_config(&cfg);
+        engine.spotlight_pos = Some((0.5, 0.5));
+        engine.mark_all_dirty();
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+
+        cfg.canvas.spotlight.dim_opacity = 0.0;
+        engine.apply_app_config(&cfg);
+        engine.mark_all_dirty();
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+        engine.spotlight_pos = None;
+
+        // 11. Clean second frame returns Ok(false)
+        assert!(!surface.render_if_dirty(&mut engine).unwrap());
+
+        // Dynamic fading stroke + active stroke on top of committed_cache hit
+        let prev_key = surface.res.as_ref().unwrap().committed_cache_key;
+        engine.doc.strokes.push(Stroke {
+            id: 1,
+            tool: ToolKind::Laser,
+            color: ColorRgba::CORAL_RED,
+            base_width_dip: 4.0,
+            points: vec![
+                PointSample::new(0.2, 0.2, 0.7, 0),
+                PointSample::new(0.4, 0.2, 0.7, 1_000),
+            ],
+            fading: true,
+            opacity: 0.8,
+            created_at_us: 0,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::from_points(0.2, 0.2, 0.4, 0.2),
+            chunks: Vec::new(),
+        });
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.5, 0.5, 0.7, 2_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Move,
+            PointSample::new(0.6, 0.6, 0.7, 5_000),
+        );
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+        assert_eq!(surface.res.as_ref().unwrap().committed_cache_key, prev_key);
+
+        // Resize dimension+DPI, DPI-only, and no-op resize
+        surface.resize(800, 450, 2.0).unwrap();
+        assert!(surface.res.as_ref().unwrap().committed_cache.is_none());
+        engine.mark_all_dirty();
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+
+        surface.resize(800, 450, 1.5).unwrap();
+        assert!(surface.res.as_ref().unwrap().committed_cache.is_none());
+        surface.resize(800, 450, 1.5).unwrap();
+
+        // recreate_resources + trim_gpu_memory + SurfaceRenderer trait calls
+        surface.recreate_resources().unwrap();
+        surface.trim_gpu_memory();
+        {
+            let trait_surf: &mut dyn SurfaceRenderer = &mut surface;
+            trait_surf.resize(640, 360, 1.0).unwrap();
+            engine.mark_all_dirty();
+            assert!(trait_surf.render_if_dirty(&mut engine).unwrap());
+            trait_surf.trim_memory();
+        }
+        drop(surface);
+
+        // WindowsD2dSurface::new(...) + RenderError::from
+        let _default_surface = WindowsD2dSurface::new(win.hwnd, 640, 360, 1.0).unwrap();
+        let err = RenderError::from(windows::core::Error::from_hresult(D2DERR_RECREATE_TARGET));
+        assert!(matches!(err, RenderError::Backend(_)));
     }
 }

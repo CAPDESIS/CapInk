@@ -12,7 +12,7 @@ CapInk is a pure-Rust, zero-WebView screen annotation workspace engineered by **
 
 - **Website:** [https://capink.pro/](https://capink.pro/)
 - **Releases & Prebuilt Binaries:** [GitHub Releases](https://github.com/CAPDESIS/CapInk/releases) · [Homebrew Formula Template](distribution/homebrew/capink.rb)
-- **Docs:** [Architecture](docs/ARCHITECTURE.md) · [Master Plan](docs/PLAN.md) · [Mobile FFI](docs/MOBILE_FFI.md) · [Changelog](CHANGELOG.md)
+- **Docs:** [Architecture](docs/ARCHITECTURE.md) · [Master Plan](docs/PLAN.md) · [Security & Compliance](docs/SECURITY_COMPLIANCE.md) · [Mobile FFI](docs/MOBILE_FFI.md) · [Changelog](CHANGELOG.md)
 
 ---
 
@@ -33,13 +33,14 @@ CapInk is a pure-Rust, zero-WebView screen annotation workspace engineered by **
   - **XML-AST allowlist SVG sanitizer** (`capink-protocol`) rejecting scripts, event handlers, and unsafe URIs.
   - Hardened **TCP JSON-RPC (`127.0.0.1:9002`) & OSC 1.0 (`127.0.0.1:9001`)** control plane for Stream Deck / Bitfocus Companion / Mobile Companion (`require_auth: true` default enforces constant-time SHA-256 `auth_token` checks on TCP and rejects unauthenticated side-effect OSC commands `ExportPdf`, `ScreenshotClipboard`, and `ToggleToolbarCaptureVisibility`).
   - Privacy-first `diag.zip` exporter with **user-path, email, and token scrubber** (`capink-diag`).
+  - **Compliance & Binary Hardening ([`docs/SECURITY_COMPLIANCE.md`](docs/SECURITY_COMPLIANCE.md)):** Traceability to **NIST SP 800-218 (SSDF)**, **MITRE ATT&CK**, and **OWASP Top 10 / ASVS**, enforced by `cargo audit` + `npm audit` zero-CVE CI gates, Windows `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)` DLL hardening, MSVC Control Flow Guard (`/guard:cf`) + `/CETCOMPAT` & Linux Full RELRO, and a strict `<meta>` CSP on `https://capink.pro/`.
 
 ---
 
 ## Verified Metrics & Release Targets (`v0.1.0`)
 
-- **Test Suite:** **`180+` tests on Windows** (including GPU/Win32 platform suites) and **`140+` cross-platform tests on Linux & macOS**.
-- **Code Coverage:** **`~94.3%` core/Unix line coverage** measured via `cargo-llvm-cov`; CI gates enforce **`>= 85%` on Linux** (`--fail-under-lines 85`) and **`>= 70%` on Windows** (`--fail-under-lines 70`).
+- **Test Suite:** **`240+` tests on Windows** (including GPU/Win32 platform suites) and **`170+` cross-platform tests on Linux & macOS**.
+- **Code Coverage:** **`~94.3%` core/Unix line coverage** measured via `cargo-llvm-cov`; CI gates enforce **`>= 85%` on both Windows and Linux** (`--fail-under-lines 85`).
 - **Binary & Memory Footprint:** **`~1.5–2.0 MB` single-arch** (`< 2.5 MiB` / `2,621,440` bytes hard CI ceiling; **`~3.4 MB` macOS Universal** Mach-O); **`<= 24 MiB` Windows / `<= 16 MiB` Unix startup RSS** (`P09` gate) and **`~20–45 MB` active GPU working set**.
 - **Latency Budgets:** **`< 1 ms p95`** on the synthetic 10,000-segment incremental CPU benchmark (`848 µs` Win x64 / `< 16 ms` CI gate via `--smoke --bench`), paired with **`< 10 ms`** live interactive GPU overlay target (`240Hz+` stylus input · `0` idle repaints / `0%` idle CPU).
 
@@ -135,6 +136,7 @@ npm run build
 - [Changelog (`CHANGELOG.md`)](CHANGELOG.md)
 - [Contributing Guide (`CONTRIBUTING.md`)](CONTRIBUTING.md)
 - [Security Policy (`SECURITY.md`)](SECURITY.md)
+- [Security & Compliance Mapping (`docs/SECURITY_COMPLIANCE.md`)](docs/SECURITY_COMPLIANCE.md)
 - [Code of Conduct (`CODE_OF_CONDUCT.md`)](CODE_OF_CONDUCT.md)
 - [Master Architecture & Product Plan (`docs/PLAN.md`)](docs/PLAN.md)
 - [System Architecture (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md)
@@ -145,7 +147,7 @@ npm run build
 
 ## Resumen en Español
 
-**CapInk `v0.1.0`** *(Arquitectura v2.1)* es una aplicación open source en **Rust nativo** para anotar sobre cualquier pantalla en clases en vivo de programación, matemáticas y arquitectura de sistemas. Elimina por completo WebView/Electron para ofrecer un objetivo de overlay GPU en vivo `< 10 ms` en Windows (`Direct2D 1.1 + DirectWrite + DirectComposition`, entrada de lápiz `240Hz+`, `0` repintados en reposo y `< 1 ms p95` en el benchmark sintético incremental de CPU de 10k segmentos — `848 µs` Win x64 / `< 16 ms` gate CI), Zoom+Congelado real (`BitBlt` + `ID2D1Bitmap1` + `Matrix3x2`), texto interactivo con Markdown/código, callouts numerados (`1, 2, 3`), figuras geométricas con relleno/guiones y restricción `Shift`, fondos con cuadrícula, multi-pizarra `BoardDeck` con exportación PDF multipágina, `AppConfig` persistente (con modo compacto por defecto en la barra flotante), rechazo estricto de palma (`GetPointerPenInfoHistory` + `Wintab32` + `WM_POINTERLEAVE`), mini-toolbar arrastrable en el monitor activo ocultable en OBS/Zoom/Teams (`WDA_EXCLUDEFROMCAPTURE`), hotkeys globales (`RegisterHotKey` compatibles con **LATAM `AltGr`** y **US**), bandeja del sistema (`Shell_NotifyIconW` con cambio de `Board Mode`, `Switch Monitor` y `Export Diagnostics`), verificador Ed25519 RFC 8032 en tiempo constante, sanitizador SVG por AST XML, `180+` pruebas en Windows (`140+` multiplataforma en Linux/macOS), cobertura `~94.3%` core/Unix (`>= 85%` Linux / `>= 70%` Windows en CI), RSS inicial `<= 24 MiB` Win / `<= 16 MiB` Unix (`~20–45 MB` trabajando en GPU) y binarios de `~1.5–2.0 MB` (`~3.4 MB` macOS Universal) junto con 31 exportaciones FFI C-ABI para Android e iOS/iPadOS.
+**CapInk `v0.1.0`** *(Arquitectura v2.1)* es una aplicación open source en **Rust nativo** para anotar sobre cualquier pantalla en clases en vivo de programación, matemáticas y arquitectura de sistemas. Elimina por completo WebView/Electron para ofrecer un objetivo de overlay GPU en vivo `< 10 ms` en Windows (`Direct2D 1.1 + DirectWrite + DirectComposition`, entrada de lápiz `240Hz+`, `0` repintados en reposo y `< 1 ms p95` en el benchmark sintético incremental de CPU de 10k segmentos — `848 µs` Win x64 / `< 16 ms` gate CI), Zoom+Congelado real (`BitBlt` + `ID2D1Bitmap1` + `Matrix3x2`), texto interactivo con Markdown/código, callouts numerados (`1, 2, 3`), figuras geométricas con relleno/guiones y restricción `Shift`, fondos con cuadrícula, multi-pizarra `BoardDeck` con exportación PDF multipágina, `AppConfig` persistente (con modo compacto por defecto en la barra flotante), rechazo estricto de palma (`GetPointerPenInfoHistory` + `Wintab32` + `WM_POINTERLEAVE`), mini-toolbar arrastrable en el monitor activo ocultable en OBS/Zoom/Teams (`WDA_EXCLUDEFROMCAPTURE`), hotkeys globales (`RegisterHotKey` compatibles con **LATAM `AltGr`** y **US**), bandeja del sistema (`Shell_NotifyIconW` con cambio de `Board Mode`, `Switch Monitor` y `Export Diagnostics`), verificador Ed25519 RFC 8032 en tiempo constante, sanitizador SVG por AST XML, trazabilidad de cumplimiento ([`docs/SECURITY_COMPLIANCE.md`](docs/SECURITY_COMPLIANCE.md): NIST SP 800-218 SSDF, MITRE ATT&CK, OWASP Top 10 / ASVS, gates cero-CVE `cargo audit` + `npm audit`, `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`, MSVC CFG/`/CETCOMPAT`, Full RELRO Linux y `<meta>` CSP en `https://capink.pro/`), `240+` pruebas en Windows (`170+` multiplataforma en Linux/macOS), cobertura `~94.3%` core/Unix (`>= 85%` Win / `>= 85%` Linux en CI), RSS inicial `<= 24 MiB` Win / `<= 16 MiB` Unix (`~20–45 MB` trabajando en GPU) y binarios de `~1.5–2.0 MB` (`~3.4 MB` macOS Universal) junto con 31 exportaciones FFI C-ABI para Android e iOS/iPadOS.
 
 ---
 

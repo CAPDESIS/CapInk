@@ -88,10 +88,10 @@ En la versión v1.0 del plan existía una contradicción crítica: se proponía 
   - **Sanitización SVG (`capink-protocol`):** Parser XML-AST con allowlist estricta de elementos y atributos seguros (bloqueo de `<script>`, atributos `on*`, `<foreignObject>` y URIs externas).
   - **Control Plane TCP/OSC (`capink-protocol` + `apps/desktop`):** Límites de trama, validación de PIN en `PairingChallenge`, `require_auth: true` por defecto (verificación constante SHA-256 de `auth_token` en TCP JSON-RPC y rechazo de comandos OSC con efectos secundarios `ExportPdf`, `ScreenshotClipboard` y `ToggleToolbarCaptureVisibility` cuando no están autenticados), y bindings locales seguros (`127.0.0.1:9002` TCP / `9001` UDP).
   - **Scrubber `diag.zip` (`capink-diag`):** Redacción automática de rutas de usuario, correos electrónicos, tokens `CAPINK1.*` y `network.auth_token`.
-  - **Escaneo de secretos y árbol de dependencias en CI:** `gitleaks` con `.gitleaks.toml` (`[[allowlists]]` con `condition = "AND"`), verificación `cargo tree --locked -p capink --edges normal --prefix none` contra crates pesados prohibidos (`tracing-subscriber`, `tokio`, `winit`, `egui`), y chequeo `capink[.]com` -> `capink.pro`.
+  - **Escaneo de secretos, cumplimiento y árbol de dependencias en CI:** `gitleaks` con `.gitleaks.toml` (`[[allowlists]]` con `condition = "AND"`), gates de cero CVEs (`cargo audit` + `npm audit --audit-level=moderate`), verificación `cargo tree --locked -p capink --edges normal --prefix none` contra crates pesados prohibidos (`tracing-subscriber`, `tokio`, `winit`, `egui`), chequeo `capink[.]com` -> `https://capink.pro/`, endurecimiento binario/DLL (`SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`, MSVC `/guard:cf` + `/CETCOMPAT` en Windows, Full RELRO en Linux), `<meta>` CSP estricto en `https://capink.pro/` y matriz de trazabilidad **NIST SP 800-218 (SSDF)**, **MITRE ATT&CK** y **OWASP Top 10 / ASVS** en [`docs/SECURITY_COMPLIANCE.md`](SECURITY_COMPLIANCE.md).
 - **Canales comerciales, distribución y firma digital (`Planned` para `v0.2+`):**
-  - Código abierto gratuito desde fuente en `v0.1.0`; `distribution/homebrew/capink.rb` se incluye como plantilla de fórmula Homebrew (requiere poblar los `sha256` desde `SHA256SUMS.txt` al publicar el tag `v0.1.0`). La venta de binarios oficiales firmados de pago único (sin suscripción) vía **Stripe MX** (`CAPDESIS S.A. de C.V.`), **Microsoft Store (MSIX)**, **Apple App Store** y **Google Play** está marcada honestamente como **`Planned` para `v0.2+`**.
-  - Builds reproducibles y verificados en GitHub Actions (`ci.yml`, `release.yml`, `deploy-site.yml`, `mirror.yml`) en **6 objetivos OS × arquitectura**: `windows-latest` (`x86_64`), `windows-11-arm` (`arm64`), `ubuntu-latest` (`x86_64`), `ubuntu-24.04-arm` (`arm64`), `macos-latest` (`arm64` + `x86_64` Rosetta + `macos-universal`), más cobertura `cargo-llvm-cov` (`--fail-under-lines 85` en Linux, `--fail-under-lines 70` en Windows).
+  - Código abierto gratuito desde fuente en `v0.1.0`; `distribution/homebrew/capink.rb` se publica como plantilla de fórmula Homebrew (requiere poblar los `sha256` desde `SHA256SUMS.txt` al publicar el tag `v0.1.0`). La venta de binarios oficiales firmados de pago único (sin suscripción) vía **Stripe MX** (`CAPDESIS S.A. de C.V.`), **Microsoft Store (MSIX)**, **Apple App Store** y **Google Play** está marcada honestamente como **`Planned` para `v0.2+`**.
+  - Builds reproducibles y verificados en GitHub Actions (`ci.yml`, `release.yml`, `deploy-site.yml`, `mirror.yml`) en **6 objetivos OS × arquitectura**: `windows-latest` (`x86_64`), `windows-11-arm` (`arm64`), `ubuntu-latest` (`x86_64`), `ubuntu-24.04-arm` (`arm64`), `macos-latest` (`arm64` + `x86_64` Rosetta + `macos-universal`), más cobertura `cargo-llvm-cov` (`--fail-under-lines 85` tanto en Linux como en Windows).
 
 ---
 
@@ -108,7 +108,7 @@ En la versión v1.0 del plan existía una contradicción crítica: se proponía 
 | Teclado LATAM `AltGr` | 0 colisiones con `Ctrl+RAlt` en perfil por defecto | Tests `capink-core::hotkeys` |
 | Memoria RSS inicial (P09) y working set GPU | **`<= 24 MiB` Win / `<= 16 MiB` Unix RSS inicial**; `~20–45 MB` working set GPU | Test P09 (`--smoke`) |
 | Export PDF 1.4 multipágina / PNG / `diag.zip` | WinAnsi + `BoardDeck` multipágina + scrubbing paths/email/tokens | Tests `export_pdf`, `software`, `diag` |
-| Suite de pruebas y cobertura | **`180+` tests Windows / `140+` Linux & macOS** · **`~94.3%` core/Unix** (`>= 85%` Linux / `>= 70%` Win CI) | `cargo test` + `cargo-llvm-cov` |
+| Suite de pruebas y cobertura | **`240+` tests Windows / `170+` Linux & macOS** · **`~94.3%` core/Unix** (`>= 85%` Win / `>= 85%` Linux CI gates) | `cargo test` + `cargo-llvm-cov` |
 | Tamaño binario release | **Techo `< 2.5 MiB` (`2,621,440` B)** (`~1.5–2.0 MB` single-arch, `~3.4 MB` universal) | Gate CI en `ci.yml` y `release.yml` |
 
 ---
@@ -156,5 +156,6 @@ CapInk/
 └── docs/
     ├── PLAN.md                 # Este plan maestro (v0.1.0 · Arquitectura v2.1)
     ├── ARCHITECTURE.md         # Detalle técnico de pipelines, QualityTier, AppConfig, CI/CD y matriz por plataforma
+    ├── SECURITY_COMPLIANCE.md  # Mapeo NIST SP 800-218 SSDF, MITRE ATT&CK, OWASP Top 10 / ASVS y headers CSP/TLS
     └── MOBILE_FFI.md           # Integración downstream Android Overlay/Companion e iOS PencilKit (31 exports)
 ```

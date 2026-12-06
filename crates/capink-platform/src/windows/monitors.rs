@@ -122,30 +122,33 @@ unsafe extern "system" fn enum_monitor_cb(
     _rc: *mut RECT,
     lparam: LPARAM,
 ) -> BOOL {
-    let vec_ptr = lparam.0 as *mut Vec<(bool, MonitorRect)>;
-    if vec_ptr.is_null() {
-        return BOOL(0);
-    }
-    // SAFETY: Valid non-null pointer passed from `enumerate_monitors`.
-    let out = unsafe { &mut *vec_ptr };
-
-    let mut info = MONITORINFOEXW::default();
-    info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
-    // SAFETY: Valid `MONITORINFOEXW` buffer passed to `GetMonitorInfoW`.
-    if unsafe { GetMonitorInfoW(hmon, &mut info.monitorInfo) }.as_bool() {
-        let mut dpi_x: u32 = 96;
-        let mut dpi_y: u32 = 96;
-        // SAFETY: Valid HMONITOR queried for effective DPI.
-        let _ = unsafe { GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
-        let scale = (dpi_x.max(96) as f32) / 96.0;
-        let r = info.monitorInfo.rcMonitor;
-        let is_primary = (info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0;
-        let id = MonitorId((out.len() as u32) + 1);
-        if let Some(rect) = monitor_rect_from_win32_rect(id, r, scale) {
-            out.push((is_primary, rect));
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let vec_ptr = lparam.0 as *mut Vec<(bool, MonitorRect)>;
+        if vec_ptr.is_null() {
+            return BOOL(0);
         }
-    }
-    BOOL(1)
+        // SAFETY: Valid non-null pointer passed from `enumerate_monitors`.
+        let out = unsafe { &mut *vec_ptr };
+
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        // SAFETY: Valid `MONITORINFOEXW` buffer passed to `GetMonitorInfoW`.
+        if unsafe { GetMonitorInfoW(hmon, &mut info.monitorInfo) }.as_bool() {
+            let mut dpi_x: u32 = 96;
+            let mut dpi_y: u32 = 96;
+            // SAFETY: Valid HMONITOR queried for effective DPI.
+            let _ = unsafe { GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
+            let scale = (dpi_x.max(96) as f32) / 96.0;
+            let r = info.monitorInfo.rcMonitor;
+            let is_primary = (info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0;
+            let id = MonitorId((out.len() as u32) + 1);
+            if let Some(rect) = monitor_rect_from_win32_rect(id, r, scale) {
+                out.push((is_primary, rect));
+            }
+        }
+        BOOL(1)
+    }))
+    .unwrap_or(BOOL(1))
 }
 
 #[cfg(test)]
@@ -274,5 +277,19 @@ mod tests {
         assert!(ww > 0 && wh > 0);
         assert!(ww <= mons[0].physical_width() || mons[0].physical_width() > 0);
         let _ = (wx, wy);
+    }
+
+    #[test]
+    fn enum_monitor_cb_rejects_null_lparam_safely() {
+        // SAFETY: Testing null LPARAM guard inside `enum_monitor_cb`.
+        let res = unsafe {
+            enum_monitor_cb(
+                HMONITOR::default(),
+                HDC::default(),
+                std::ptr::null_mut(),
+                LPARAM(0),
+            )
+        };
+        assert_eq!(res, BOOL(0));
     }
 }

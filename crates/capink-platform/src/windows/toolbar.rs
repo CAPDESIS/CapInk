@@ -58,7 +58,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CREATESTRUCTW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
     DestroyWindow, GWL_EXSTYLE, GWLP_USERDATA, GetCursorPos, GetWindowLongPtrW, GetWindowRect,
-    HTCAPTION, HWND_TOPMOST, IDC_HAND, IDC_SIZEALL, KillTimer, LWA_ALPHA, LoadCursorW,
+    HMENU, HTCAPTION, HWND_TOPMOST, IDC_HAND, IDC_SIZEALL, KillTimer, LWA_ALPHA, LoadCursorW,
     MA_NOACTIVATE, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, PostMessageW,
     RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SWP_NOZORDER, SetCursor, SetForegroundWindow, SetLayeredWindowAttributes, SetTimer,
@@ -429,6 +429,17 @@ unsafe extern "system" fn tooltip_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // SAFETY: Dispatching tooltip window message inside a panic-safe FFI boundary.
+        unsafe { tooltip_wnd_proc_inner(hwnd, msg, wparam, lparam) }
+    }))
+    .unwrap_or_else(|_| {
+        // SAFETY: Falling back to default Win32 proc if tooltip WndProc panics.
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    })
+}
+
+unsafe fn tooltip_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == WM_CREATE {
         // SAFETY: Moving boxed `TooltipState` from `CREATESTRUCTW.lpCreateParams` into `GWLP_USERDATA`.
         unsafe {
@@ -1182,31 +1193,15 @@ fn execute_slot_action(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>, idx: usize) {
     }
 }
 
-fn show_toolbar_context_menu(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
-    hide_tooltip(rc);
-    if !is_toolbar_alive(hwnd) {
-        return;
-    }
-
-    let (compact, excluded_from_capture, scale, position, overlay_hwnd) = {
-        let Ok(st) = rc.try_borrow() else {
-            return;
-        };
-        (
-            st.config.compact,
-            st.config.excluded_from_capture,
-            st.config.scale,
-            st.config.position,
-            st.overlay_hwnd,
-        )
-    };
-
-    // SAFETY: Creating, populating, tracking, and destroying a native Win32 toolbar customization menu
-    // with zero `RefCell` borrows active across `TrackPopupMenu`.
-    let selected = unsafe {
-        let Ok(hmenu) = CreatePopupMenu() else {
-            return;
-        };
+fn build_toolbar_context_menu(
+    compact: bool,
+    excluded_from_capture: bool,
+    scale: f32,
+    position: ToolbarPosition,
+) -> Option<HMENU> {
+    // SAFETY: Creating and populating a native Win32 toolbar customization popup menu.
+    unsafe {
+        let hmenu = CreatePopupMenu().ok()?;
         let check_flag =
             |checked: bool| MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED };
 
@@ -1288,28 +1283,26 @@ fn show_toolbar_context_menu(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
         let _ = AppendMenuW(hmenu, MF_STRING, IDM_TB_QUIT, w!("Quit CapInk"));
 
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let _ = SetForegroundWindow(hwnd);
-        let cmd = TrackPopupMenu(
-            hmenu,
-            TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
-            pt.x,
-            pt.y,
-            None,
-            hwnd,
-            None,
-        );
-        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
-        let _ = DestroyMenu(hmenu);
-        cmd.0 as usize
-    };
+        Some(hmenu)
+    }
+}
 
+fn apply_toolbar_context_menu_selection(
+    hwnd: HWND,
+    rc: &Rc<RefCell<ToolbarState>>,
+    selected: usize,
+) {
     if !is_toolbar_alive(hwnd) {
         return;
     }
 
     if selected == IDM_TB_QUIT {
+        let overlay_hwnd = {
+            let Ok(st) = rc.try_borrow() else {
+                return;
+            };
+            st.overlay_hwnd
+        };
         // SAFETY: Posting quit request to overlay HWND after user clicked Quit CapInk.
         unsafe {
             let _ = PostMessageW(
@@ -1390,12 +1383,69 @@ fn show_toolbar_context_menu(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
     }
 }
 
+fn show_toolbar_context_menu(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
+    hide_tooltip(rc);
+    if !is_toolbar_alive(hwnd) {
+        return;
+    }
+
+    let (compact, excluded_from_capture, scale, position) = {
+        let Ok(st) = rc.try_borrow() else {
+            return;
+        };
+        (
+            st.config.compact,
+            st.config.excluded_from_capture,
+            st.config.scale,
+            st.config.position,
+        )
+    };
+
+    let Some(hmenu) = build_toolbar_context_menu(compact, excluded_from_capture, scale, position)
+    else {
+        return;
+    };
+
+    // SAFETY: Tracking and destroying a native Win32 toolbar customization menu
+    // with zero `RefCell` borrows active across `TrackPopupMenu`.
+    let selected = unsafe {
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let _ = SetForegroundWindow(hwnd);
+        let cmd = TrackPopupMenu(
+            hmenu,
+            TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+            pt.x,
+            pt.y,
+            None,
+            hwnd,
+            None,
+        );
+        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+        let _ = DestroyMenu(hmenu);
+        cmd.0 as usize
+    };
+
+    apply_toolbar_context_menu_selection(hwnd, rc, selected);
+}
+
 unsafe extern "system" fn toolbar_wnd_proc(
     hwnd: HWND,
     msg: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // SAFETY: Dispatching toolbar window message inside a panic-safe FFI boundary.
+        unsafe { toolbar_wnd_proc_inner(hwnd, msg, wparam, lparam) }
+    }))
+    .unwrap_or_else(|_| {
+        // SAFETY: Falling back to default Win32 proc if toolbar WndProc panics.
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    })
+}
+
+unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == WM_CREATE {
         // SAFETY: Moving `Rc<RefCell<ToolbarState>>` from `CREATESTRUCTW.lpCreateParams` into `GWLP_USERDATA`.
         unsafe {
@@ -1912,6 +1962,8 @@ struct ToolbarPaintSnapshot {
 }
 
 fn ensure_d2d_resources(hwnd: HWND, st: &mut ToolbarState, width: u32, height: u32) -> bool {
+    let width = width.max(1);
+    let height = height.max(1);
     let Some(factory) = st.d2d_factory.as_ref() else {
         return false;
     };
@@ -2024,12 +2076,16 @@ fn paint_toolbar(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
                 let (_, _, btn_h, total_w) =
                     toolbar_dimensions_for_scale(st.slots.len(), st.dpi, st.config.scale);
 
-                let (d2d_ok, recreate_inval) =
-                    if ensure_d2d_resources(hwnd, &mut st, total_w as u32, btn_h as u32) {
-                        paint_toolbar_d2d(&mut st, snap)
-                    } else {
-                        (false, false)
-                    };
+                let (d2d_ok, recreate_inval) = if ensure_d2d_resources(
+                    hwnd,
+                    &mut st,
+                    total_w.max(1) as u32,
+                    btn_h.max(1) as u32,
+                ) {
+                    paint_toolbar_d2d(&mut st, snap)
+                } else {
+                    (false, false)
+                };
 
                 if !d2d_ok {
                     paint_toolbar_gdi_double_buffered(hdc, &st, snap);
@@ -3101,5 +3157,1103 @@ mod tests {
             assert!(seen.insert(tip.clone()), "duplicate tooltip {tip:?}");
         }
         assert_eq!(seen.len(), 26);
+    }
+
+    static TEST_CFG_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+    struct HiddenOwnerWindow(HWND);
+
+    impl HiddenOwnerWindow {
+        fn new() -> Self {
+            use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+
+            // SAFETY: Creating an unshown WS_POPUP owner HWND for hidden toolbar Win32 tests.
+            unsafe {
+                let hinstance: HINSTANCE = GetModuleHandleW(None)
+                    .expect("GetModuleHandleW should succeed")
+                    .into();
+                unsafe extern "system" fn test_owner_wnd_proc(
+                    h: HWND,
+                    m: u32,
+                    w: WPARAM,
+                    l: LPARAM,
+                ) -> LRESULT {
+                    unsafe { DefWindowProcW(h, m, w, l) }
+                }
+                let class_name = w!("CapInkToolbarTestOwner");
+                let wc = WNDCLASSW {
+                    lpfnWndProc: Some(test_owner_wnd_proc),
+                    hInstance: hinstance,
+                    lpszClassName: class_name,
+                    ..Default::default()
+                };
+                RegisterClassW(&wc);
+                let hwnd = CreateWindowExW(
+                    Default::default(),
+                    class_name,
+                    w!("CapInk Toolbar Test Owner"),
+                    WS_POPUP,
+                    0,
+                    0,
+                    120,
+                    120,
+                    None,
+                    None,
+                    Some(hinstance),
+                    None,
+                )
+                .expect("hidden test owner CreateWindowExW should succeed");
+                Self(hwnd)
+            }
+        }
+    }
+
+    impl Drop for HiddenOwnerWindow {
+        fn drop(&mut self) {
+            use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+            // SAFETY: Destroying owned hidden test HWND if still alive.
+            unsafe {
+                if IsWindow(Some(self.0)).as_bool() {
+                    let _ = DestroyWindow(self.0);
+                }
+            }
+        }
+    }
+
+    struct ToolbarWindowGuard(Option<HWND>);
+
+    impl ToolbarWindowGuard {
+        fn new(hwnd: HWND) -> Self {
+            Self(Some(hwnd))
+        }
+
+        fn take(&mut self) -> HWND {
+            self.0.take().expect("ToolbarWindowGuard already taken")
+        }
+    }
+
+    impl Drop for ToolbarWindowGuard {
+        fn drop(&mut self) {
+            use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+            if let Some(hwnd) = self.0.take() {
+                // SAFETY: Destroying toolbar HWND on test exit/panic.
+                unsafe {
+                    if IsWindow(Some(hwnd)).as_bool() {
+                        let _ = DestroyWindow(hwnd);
+                    }
+                }
+            }
+        }
+    }
+
+    struct TempConfigGuard(PathBuf);
+
+    impl TempConfigGuard {
+        fn new(tag: &str) -> Self {
+            let seq = TEST_CFG_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "capink_toolbar_test_{tag}_{}_{seq}.json",
+                std::process::id()
+            ));
+            Self(path)
+        }
+    }
+
+    impl Drop for TempConfigGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn all_23_toolbar_items() -> Vec<ToolbarItem> {
+        vec![
+            ToolbarItem::Pen,
+            ToolbarItem::Highlighter,
+            ToolbarItem::Eraser,
+            ToolbarItem::Arrow,
+            ToolbarItem::Rect,
+            ToolbarItem::Ellipse,
+            ToolbarItem::Line,
+            ToolbarItem::Text,
+            ToolbarItem::StepBadge,
+            ToolbarItem::Laser,
+            ToolbarItem::Spotlight,
+            ToolbarItem::BoardMode,
+            ToolbarItem::GridStyle,
+            ToolbarItem::FreezeZoom,
+            ToolbarItem::ColorCycle,
+            ToolbarItem::Undo,
+            ToolbarItem::Redo,
+            ToolbarItem::ClearBoard,
+            ToolbarItem::PrevPage,
+            ToolbarItem::NextPage,
+            ToolbarItem::StealthCapture,
+            ToolbarItem::ClickThrough,
+            ToolbarItem::HideOrQuit,
+        ]
+    }
+
+    fn full_hidden_toolbar_config() -> ToolbarConfig {
+        ToolbarConfig {
+            visible: false,
+            compact: false,
+            full_items: all_23_toolbar_items(),
+            scale: 1.0,
+            position: ToolbarPosition::BottomCenter,
+            excluded_from_capture: false,
+            opacity: 0.9,
+            ..Default::default()
+        }
+    }
+
+    fn test_monitor_1080p() -> MonitorRect {
+        MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap()
+    }
+
+    struct TestToolbarFixture {
+        engine: Arc<Mutex<CapInkEngine>>,
+        tb: ToolbarWindow,
+        guard: ToolbarWindowGuard,
+        rc: Rc<RefCell<ToolbarState>>,
+    }
+
+    fn create_hidden_full_toolbar(
+        owner: &HiddenOwnerWindow,
+        cfg_path: Option<PathBuf>,
+    ) -> TestToolbarFixture {
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+
+        // SAFETY: Obtaining current module HINSTANCE for test window creation.
+        let hinstance: HINSTANCE = unsafe { GetModuleHandleW(None) }
+            .expect("GetModuleHandleW should succeed")
+            .into();
+        let mon = test_monitor_1080p();
+        let mut engine = CapInkEngine::new(mon, capink_core::EngineConfig::default());
+        engine.toolbar_excluded_from_capture = false;
+        let engine = Arc::new(Mutex::new(engine));
+        let tb = ToolbarWindow::create_with_config(
+            hinstance,
+            Arc::clone(&engine),
+            owner.0,
+            mon,
+            full_hidden_toolbar_config(),
+            ColorRgba::default_palette().to_vec(),
+            cfg_path,
+            None,
+        )
+        .expect("ToolbarWindow::create_with_config should succeed");
+        let guard = ToolbarWindowGuard::new(tb.hwnd);
+        // SAFETY: Cloning Rc<RefCell<ToolbarState>> on creating test UI thread.
+        let rc = unsafe { clone_toolbar_rc(tb.hwnd) }.expect("ToolbarState Rc should exist");
+        TestToolbarFixture {
+            engine,
+            tb,
+            guard,
+            rc,
+        }
+    }
+
+    fn force_paint_hwnd(hwnd: HWND) {
+        use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+        // SAFETY: Synchronously invalidating and triggering WM_PAINT without UpdateWindow on hidden HWNDs.
+        unsafe {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+            let _ = SendMessageW(hwnd, WM_PAINT, Some(WPARAM(0)), Some(LPARAM(0)));
+        }
+    }
+
+    #[inline]
+    fn pack_xy_lparam(x: i32, y: i32) -> LPARAM {
+        LPARAM((((y as i16 as u16) as isize) << 16) | ((x as i16 as u16) as isize))
+    }
+
+    fn slot_center_client(
+        slots: &[ToolbarSlot],
+        target: ToolbarSlot,
+        dpi: u32,
+        scale: f32,
+    ) -> (usize, i32, i32) {
+        let idx = slots
+            .iter()
+            .position(|&s| s == target)
+            .expect("target slot should exist");
+        let (grip_w, btn_w, btn_h, _) = toolbar_dimensions_for_scale(slots.len(), dpi, scale);
+        let (left, right) = slot_bounds_px(idx, grip_w, btn_w);
+        (idx, ((left + right) * 0.5).round() as i32, btn_h / 2)
+    }
+
+    fn click_slot(
+        hwnd: HWND,
+        slots: &[ToolbarSlot],
+        target: ToolbarSlot,
+        dpi: u32,
+        scale: f32,
+    ) -> usize {
+        use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+        let (idx, cx, cy) = slot_center_client(slots, target, dpi, scale);
+        let lp = pack_xy_lparam(cx, cy);
+        // SAFETY: Sending synthetic WM_LBUTTONDOWN + WM_LBUTTONUP to hidden toolbar HWND.
+        unsafe {
+            let _ = SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(lp));
+            let _ = SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(0)), Some(lp));
+        }
+        idx
+    }
+
+    fn drain_posted_messages(hwnd: HWND) -> Vec<(u32, usize, isize)> {
+        use windows::Win32::UI::WindowsAndMessaging::{MSG, PM_REMOVE, PeekMessageW};
+        let mut msgs = Vec::new();
+        let mut msg = MSG::default();
+        // SAFETY: Non-blocking queue drain for posted notifications targeting `hwnd`.
+        unsafe {
+            while PeekMessageW(&mut msg, Some(hwnd), 0, 0, PM_REMOVE).as_bool() {
+                msgs.push((msg.message, msg.wParam.0, msg.lParam.0));
+            }
+        }
+        msgs
+    }
+
+    fn pump_hwnd_messages(hwnd: HWND) -> usize {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DispatchMessageW, MSG, PM_REMOVE, PeekMessageW,
+        };
+        let mut count = 0;
+        let mut msg = MSG::default();
+        // SAFETY: Non-blocking message pump dispatching queued messages for `hwnd`.
+        unsafe {
+            while PeekMessageW(&mut msg, Some(hwnd), 0, 0, PM_REMOVE).as_bool() {
+                let _ = DispatchMessageW(&msg);
+                count += 1;
+            }
+        }
+        count
+    }
+
+    #[test]
+    fn pillar2_full_23_item_d2d_and_gdi_fallback_paint_across_all_states() {
+        let _hwnd_lock = super::super::WIN32_HWND_TEST_LOCK.lock();
+        let owner = HiddenOwnerWindow::new();
+        let tmp = TempConfigGuard::new("paint");
+        let TestToolbarFixture {
+            engine,
+            tb,
+            guard: _guard,
+            rc,
+        } = create_hidden_full_toolbar(&owner, Some(tmp.0.clone()));
+
+        let (slots_len, dpi, scale) = {
+            let st = rc.borrow();
+            assert_eq!(st.slots.len(), 25);
+            assert!(!st.config.compact);
+            (st.slots.len(), st.dpi, st.config.scale)
+        };
+        let (_, _, btn_h, total_w) = toolbar_dimensions_for_scale(slots_len, dpi, scale);
+
+        // Zero-size D2D target clamping guard
+        {
+            let mut st = rc.borrow_mut();
+            if st.d2d_factory.is_some() {
+                assert!(ensure_d2d_resources(tb.hwnd, &mut st, 0, 0));
+                let rt = st.d2d_target.as_ref().expect("D2D target should exist");
+                // SAFETY: Reading pixel size of newly created D2D target.
+                let px = unsafe { rt.GetPixelSize() };
+                assert_eq!(
+                    px,
+                    D2D_SIZE_U {
+                        width: 1,
+                        height: 1
+                    }
+                );
+            }
+        }
+
+        let matrix = [
+            (
+                BoardMode::Transparent,
+                false,
+                false,
+                false,
+                Some(1usize),
+                ToolKind::Pen,
+            ),
+            (
+                BoardMode::Whiteboard,
+                true,
+                true,
+                true,
+                Some(12usize),
+                ToolKind::Spotlight,
+            ),
+            (
+                BoardMode::Blackboard,
+                true,
+                false,
+                true,
+                Some(24usize),
+                ToolKind::Pen,
+            ),
+        ];
+
+        // 1. Direct2D paint across all 23 items & visual states
+        for (mode, frozen, excluded, click_through, hover, tool) in matrix {
+            {
+                let mut eng = engine.lock();
+                eng.set_board_mode(mode);
+                eng.zoom_scale = if frozen { 2.0 } else { 1.0 };
+                eng.toolbar_excluded_from_capture = excluded;
+                eng.click_through = click_through;
+                eng.active_tool = tool;
+            }
+            {
+                let mut st = rc.borrow_mut();
+                st.anim.set_hover(hover);
+                if let Some(idx) = hover {
+                    st.anim.hover_t[idx] = 1.0;
+                }
+            }
+            force_paint_hwnd(tb.hwnd);
+
+            let st = rc.borrow();
+            if st.d2d_factory.is_some() {
+                let rt = st
+                    .d2d_target
+                    .as_ref()
+                    .expect("D2D render target should remain valid");
+                // SAFETY: Verifying render target resized cleanly to full toolbar pixel bounds.
+                let px = unsafe { rt.GetPixelSize() };
+                assert_eq!(
+                    px,
+                    D2D_SIZE_U {
+                        width: total_w.max(1) as u32,
+                        height: btn_h.max(1) as u32,
+                    }
+                );
+                assert!(st.cached_icons.is_some());
+            }
+        }
+
+        // 2. GDI double-buffered fallback paint across the same states
+        {
+            let mut st = rc.borrow_mut();
+            st.d2d_factory = None;
+            st.d2d_target = None;
+            st.d2d_brush = None;
+        }
+        for (mode, frozen, excluded, click_through, hover, tool) in matrix {
+            {
+                let mut eng = engine.lock();
+                eng.set_board_mode(mode);
+                eng.zoom_scale = if frozen { 2.0 } else { 1.0 };
+                eng.toolbar_excluded_from_capture = excluded;
+                eng.click_through = click_through;
+                eng.active_tool = tool;
+            }
+            {
+                let mut st = rc.borrow_mut();
+                st.anim.set_hover(hover);
+                if let Some(idx) = hover {
+                    st.anim.hover_t[idx] = 1.0;
+                }
+            }
+            force_paint_hwnd(tb.hwnd);
+            assert!(rc.borrow().d2d_target.is_none());
+        }
+
+        // Verify slot_gdi_label across all 25 slots and compact/board variants
+        let snap_white = ToolbarPaintSnapshot {
+            active_tool: ToolKind::Pen,
+            active_color: ColorRgba::BLUE_ACCENT,
+            board_mode: BoardMode::Whiteboard,
+            click_through: false,
+            frozen: false,
+            excluded: false,
+            compact: true,
+        };
+        let snap_black = ToolbarPaintSnapshot {
+            board_mode: BoardMode::Blackboard,
+            compact: false,
+            ..snap_white
+        };
+        for &slot in &rc.borrow().slots {
+            assert!(!slot_gdi_label(slot, snap_white).is_empty());
+            assert!(!slot_gdi_label(slot, snap_black).is_empty());
+        }
+        assert_eq!(slot_gdi_label(ToolbarSlot::ToggleCompact, snap_white), ">>");
+        assert_eq!(slot_gdi_label(ToolbarSlot::ToggleCompact, snap_black), "<<");
+    }
+
+    #[test]
+    fn pillar2_wndproc_hittest_cursor_nc_tooltip_hover_and_timer_settle() {
+        use windows::Win32::UI::WindowsAndMessaging::{HTCLIENT, IsWindowVisible, SendMessageW};
+
+        let _hwnd_lock = super::super::WIN32_HWND_TEST_LOCK.lock();
+        let owner = HiddenOwnerWindow::new();
+        let TestToolbarFixture {
+            engine: _engine,
+            tb,
+            guard: _guard,
+            rc,
+        } = create_hidden_full_toolbar(&owner, None);
+        let (slots, dpi, scale) = {
+            let st = rc.borrow();
+            (st.slots.clone(), st.dpi, st.config.scale)
+        };
+        let (grip_w, btn_w, btn_h, _) = toolbar_dimensions_for_scale(slots.len(), dpi, scale);
+
+        // SAFETY: Dispatching Win32 probe messages directly to hidden toolbar HWND.
+        unsafe {
+            assert_eq!(
+                SendMessageW(
+                    tb.hwnd,
+                    WM_TABLET_QUERYSYSTEMGESTURESTATUS,
+                    Some(WPARAM(0)),
+                    Some(LPARAM(0)),
+                ),
+                LRESULT(0x0000_0001 | 0x0000_0100 | 0x0001_0000)
+            );
+            assert_eq!(
+                SendMessageW(tb.hwnd, WM_ERASEBKGND, Some(WPARAM(0)), Some(LPARAM(0))),
+                LRESULT(1)
+            );
+            assert_eq!(
+                SendMessageW(tb.hwnd, WM_MOUSEACTIVATE, Some(WPARAM(0)), Some(LPARAM(0))),
+                LRESULT(MA_NOACTIVATE as isize)
+            );
+
+            let mut wr = RECT::default();
+            GetWindowRect(tb.hwnd, &mut wr).expect("GetWindowRect should succeed");
+            assert_eq!(
+                SendMessageW(
+                    tb.hwnd,
+                    WM_NCHITTEST,
+                    Some(WPARAM(0)),
+                    Some(pack_xy_lparam(wr.left + grip_w / 2, wr.top + btn_h / 2)),
+                ),
+                LRESULT(HTCAPTION as isize)
+            );
+            assert_eq!(
+                SendMessageW(
+                    tb.hwnd,
+                    WM_NCHITTEST,
+                    Some(WPARAM(0)),
+                    Some(pack_xy_lparam(
+                        wr.left + grip_w + btn_w / 2,
+                        wr.top + btn_h / 2
+                    )),
+                ),
+                LRESULT(HTCLIENT as isize)
+            );
+
+            assert_eq!(
+                SendMessageW(
+                    tb.hwnd,
+                    WM_SETCURSOR,
+                    Some(WPARAM(tb.hwnd.0 as usize)),
+                    Some(LPARAM(HTCAPTION as isize)),
+                ),
+                LRESULT(1)
+            );
+            let _ = SendMessageW(
+                tb.hwnd,
+                WM_SETCURSOR,
+                Some(WPARAM(tb.hwnd.0 as usize)),
+                Some(LPARAM(HTCLIENT as isize)),
+            );
+
+            // Non-client grip hover -> tooltip + WM_NCMOUSELEAVE
+            let _ = SendMessageW(
+                tb.hwnd,
+                WM_NCMOUSEMOVE,
+                Some(WPARAM(HTCAPTION as usize)),
+                Some(LPARAM(0)),
+            );
+            assert_eq!(rc.borrow().anim.hovered_btn, Some(0));
+            assert_eq!(rc.borrow().tooltip_slot, Some(0));
+
+            let _ = SendMessageW(tb.hwnd, WM_NCMOUSELEAVE, Some(WPARAM(0)), Some(LPARAM(0)));
+            assert_eq!(rc.borrow().anim.hovered_btn, None);
+            assert_eq!(rc.borrow().tooltip_slot, None);
+            assert!(!rc.borrow().tracking_nc_mouse_leave);
+
+            // Client tool slot hover -> tooltip HWND painted via WM_PAINT -> WM_SHOWWINDOW(0) & WM_MOUSELEAVE
+            let (pen_idx, px, py) =
+                slot_center_client(&slots, ToolbarSlot::Item(ToolbarItem::Pen), dpi, scale);
+            let _ = SendMessageW(
+                tb.hwnd,
+                WM_MOUSEMOVE,
+                Some(WPARAM(0)),
+                Some(pack_xy_lparam(px, py)),
+            );
+            let tip_hwnd = {
+                let st = rc.borrow();
+                assert_eq!(st.anim.hovered_btn, Some(pen_idx));
+                assert_eq!(st.tooltip_slot, Some(pen_idx));
+                assert!(st.timer_active);
+                st.tooltip_hwnd.expect("tooltip HWND should exist")
+            };
+            assert_eq!(
+                SendMessageW(tip_hwnd, WM_ERASEBKGND, Some(WPARAM(0)), Some(LPARAM(0))),
+                LRESULT(1)
+            );
+            assert_eq!(
+                SendMessageW(tip_hwnd, WM_MOUSEACTIVATE, Some(WPARAM(0)), Some(LPARAM(0))),
+                LRESULT(MA_NOACTIVATE as isize)
+            );
+            force_paint_hwnd(tip_hwnd);
+
+            let _ = SendMessageW(tb.hwnd, WM_SHOWWINDOW, Some(WPARAM(0)), Some(LPARAM(0)));
+            assert_eq!(rc.borrow().tooltip_slot, None);
+            assert!(!IsWindowVisible(tip_hwnd).as_bool());
+
+            let (hi_idx, hx, hy) = slot_center_client(
+                &slots,
+                ToolbarSlot::Item(ToolbarItem::Highlighter),
+                dpi,
+                scale,
+            );
+            let _ = SendMessageW(
+                tb.hwnd,
+                WM_MOUSEMOVE,
+                Some(WPARAM(0)),
+                Some(pack_xy_lparam(hx, hy)),
+            );
+            assert_eq!(rc.borrow().anim.hovered_btn, Some(hi_idx));
+            assert_eq!(rc.borrow().tooltip_slot, Some(hi_idx));
+
+            let _ = SendMessageW(tb.hwnd, WM_MOUSELEAVE, Some(WPARAM(0)), Some(LPARAM(0)));
+            assert_eq!(rc.borrow().anim.hovered_btn, None);
+            assert_eq!(rc.borrow().tooltip_slot, None);
+            assert!(!rc.borrow().tracking_mouse_leave);
+            assert!(!IsWindowVisible(tip_hwnd).as_bool());
+
+            // Step WM_TIMER until idle animation stops cleanly
+            for _ in 0..240 {
+                if !rc.borrow().timer_active {
+                    break;
+                }
+                let _ = SendMessageW(
+                    tb.hwnd,
+                    WM_TIMER,
+                    Some(WPARAM(TIMER_TOOLBAR_ANIM)),
+                    Some(LPARAM(0)),
+                );
+            }
+            assert!(!rc.borrow().timer_active);
+            assert!(!rc.borrow().anim.is_animating());
+        }
+    }
+
+    #[test]
+    fn pillar2_slot_clicks_capture_cancel_and_out_of_bounds() {
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindowDisplayAffinity, SendMessageW};
+
+        let _hwnd_lock = super::super::WIN32_HWND_TEST_LOCK.lock();
+        let owner = HiddenOwnerWindow::new();
+        let tmp = TempConfigGuard::new("clicks");
+        let TestToolbarFixture {
+            engine,
+            tb,
+            guard: _guard,
+            rc,
+        } = create_hidden_full_toolbar(&owner, Some(tmp.0.clone()));
+        force_paint_hwnd(tb.hwnd);
+
+        let (slots, dpi, scale) = {
+            let st = rc.borrow();
+            (st.slots.clone(), st.dpi, st.config.scale)
+        };
+
+        // Seed board item for ClearBoard verification
+        engine.lock().doc.steps.push(capink_core::StepBadgeItem {
+            id: 1,
+            number: 1,
+            pos: (0.5, 0.5),
+            color: ColorRgba::new(239, 68, 68, 255),
+            radius_dip: 14.0,
+        });
+
+        click_slot(
+            tb.hwnd,
+            &slots,
+            ToolbarSlot::Item(ToolbarItem::Eraser),
+            dpi,
+            scale,
+        );
+        assert_eq!(engine.lock().active_tool, ToolKind::EraserStroke);
+
+        click_slot(
+            tb.hwnd,
+            &slots,
+            ToolbarSlot::Item(ToolbarItem::Pen),
+            dpi,
+            scale,
+        );
+        assert_eq!(engine.lock().active_tool, ToolKind::Pen);
+
+        let _ = drain_posted_messages(owner.0);
+        click_slot(
+            tb.hwnd,
+            &slots,
+            ToolbarSlot::Item(ToolbarItem::ClearBoard),
+            dpi,
+            scale,
+        );
+        assert!(engine.lock().doc.steps.is_empty());
+        assert!(
+            drain_posted_messages(owner.0)
+                .iter()
+                .any(|&(m, _, _)| m == WM_APP_SYNC_AND_RENDER)
+        );
+
+        click_slot(
+            tb.hwnd,
+            &slots,
+            ToolbarSlot::Item(ToolbarItem::BoardMode),
+            dpi,
+            scale,
+        );
+        assert_eq!(engine.lock().doc.mode, BoardMode::Whiteboard);
+        assert!(
+            drain_posted_messages(owner.0)
+                .iter()
+                .any(|&(m, _, _)| m == WM_APP_SYNC_AND_RENDER)
+        );
+
+        let prev_color = engine.lock().active_color;
+        click_slot(
+            tb.hwnd,
+            &slots,
+            ToolbarSlot::Item(ToolbarItem::ColorCycle),
+            dpi,
+            scale,
+        );
+        assert_ne!(engine.lock().active_color, prev_color);
+
+        click_slot(
+            tb.hwnd,
+            &slots,
+            ToolbarSlot::Item(ToolbarItem::StealthCapture),
+            dpi,
+            scale,
+        );
+        assert!(engine.lock().toolbar_excluded_from_capture);
+        assert_eq!(
+            rc.borrow().visibility,
+            CaptureVisibility::ExcludedFromCapture
+        );
+        let mut aff = 0u32;
+        // SAFETY: Querying Win32 display affinity on toolbar HWND.
+        if unsafe { GetWindowDisplayAffinity(tb.hwnd, &mut aff) }.is_ok() {
+            assert_eq!(aff, WDA_EXCLUDEFROMCAPTURE.0);
+        }
+        let saved_cfg = AppConfig::load_or_default(&tmp.0);
+        assert!(saved_cfg.toolbar.excluded_from_capture);
+
+        let _ = drain_posted_messages(owner.0);
+        click_slot(
+            tb.hwnd,
+            &slots,
+            ToolbarSlot::Item(ToolbarItem::FreezeZoom),
+            dpi,
+            scale,
+        );
+        assert!(
+            drain_posted_messages(owner.0).iter().any(|&(m, w, _)| {
+                m == WM_APP_EXEC_ACTION && w == EXEC_ACTION_TOGGLE_FREEZE_ZOOM
+            })
+        );
+
+        click_slot(
+            tb.hwnd,
+            &slots,
+            ToolbarSlot::Item(ToolbarItem::ClickThrough),
+            dpi,
+            scale,
+        );
+        assert!(engine.lock().click_through);
+
+        let _ = drain_posted_messages(owner.0);
+        // SAFETY: Checking live Shift key state so HideOrQuit assertion matches current modifier state.
+        let shift_held = unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 };
+        click_slot(
+            tb.hwnd,
+            &slots,
+            ToolbarSlot::Item(ToolbarItem::HideOrQuit),
+            dpi,
+            scale,
+        );
+        let hide_msgs = drain_posted_messages(owner.0);
+        if shift_held {
+            assert!(
+                hide_msgs
+                    .iter()
+                    .any(|&(m, w, _)| m == WM_APP_EXEC_ACTION && w == EXEC_ACTION_QUIT)
+            );
+        } else {
+            assert!(!engine.lock().overlay_visible);
+            assert!(
+                hide_msgs
+                    .iter()
+                    .any(|&(m, _, _)| m == WM_APP_SYNC_AND_RENDER)
+            );
+        }
+
+        // ToggleCompact flips compact, changes slot count, and resizes D2D render target
+        click_slot(tb.hwnd, &slots, ToolbarSlot::ToggleCompact, dpi, scale);
+        {
+            let st = rc.borrow();
+            assert!(st.config.compact);
+            assert_eq!(st.slots.len(), 9);
+            let (_, _, compact_h, compact_w) =
+                toolbar_dimensions_for_scale(st.slots.len(), st.dpi, st.config.scale);
+            if let Some(rt) = st.d2d_target.as_ref() {
+                // SAFETY: Verifying D2D render target resized cleanly to compact dimensions.
+                let px = unsafe { rt.GetPixelSize() };
+                assert_eq!(
+                    px,
+                    D2D_SIZE_U {
+                        width: compact_w.max(1) as u32,
+                        height: compact_h.max(1) as u32,
+                    }
+                );
+            }
+        }
+        assert!(AppConfig::load_or_default(&tmp.0).toolbar.compact);
+
+        // Toggle back to full for capture-cancel & out-of-bounds checks
+        let compact_slots = rc.borrow().slots.clone();
+        click_slot(
+            tb.hwnd,
+            &compact_slots,
+            ToolbarSlot::ToggleCompact,
+            dpi,
+            scale,
+        );
+        assert!(!rc.borrow().config.compact);
+
+        // WM_LBUTTONDOWN + WM_CAPTURECHANGED cancels cleanly
+        let (eraser_idx, ex, ey) =
+            slot_center_client(&slots, ToolbarSlot::Item(ToolbarItem::Eraser), dpi, scale);
+        // SAFETY: Sending WM_LBUTTONDOWN followed by WM_CAPTURECHANGED and out-of-bounds WM_LBUTTONUP.
+        unsafe {
+            let _ = SendMessageW(
+                tb.hwnd,
+                WM_LBUTTONDOWN,
+                Some(WPARAM(1)),
+                Some(pack_xy_lparam(ex, ey)),
+            );
+            assert_eq!(rc.borrow().press_anchor_idx, Some(eraser_idx));
+            let _ = SendMessageW(tb.hwnd, WM_CAPTURECHANGED, Some(WPARAM(0)), Some(LPARAM(0)));
+            let _ = ReleaseCapture();
+            assert_eq!(rc.borrow().press_anchor_idx, None);
+            assert_eq!(rc.borrow().anim.pressed_btn, None);
+
+            // WM_LBUTTONDOWN + WM_LBUTTONUP out-of-bounds does NOT trigger Eraser
+            let (cur_slots, cur_dpi, cur_scale) = {
+                let st = rc.borrow();
+                (st.slots.clone(), st.dpi, st.config.scale)
+            };
+            let (ex2, ey2) = (
+                slot_center_client(
+                    &cur_slots,
+                    ToolbarSlot::Item(ToolbarItem::Eraser),
+                    cur_dpi,
+                    cur_scale,
+                )
+                .1,
+                slot_center_client(
+                    &cur_slots,
+                    ToolbarSlot::Item(ToolbarItem::Eraser),
+                    cur_dpi,
+                    cur_scale,
+                )
+                .2,
+            );
+            let _ = SendMessageW(
+                tb.hwnd,
+                WM_LBUTTONDOWN,
+                Some(WPARAM(1)),
+                Some(pack_xy_lparam(ex2, ey2)),
+            );
+            assert_eq!(rc.borrow().press_anchor_idx, Some(eraser_idx));
+            let _ = SendMessageW(
+                tb.hwnd,
+                WM_LBUTTONUP,
+                Some(WPARAM(0)),
+                Some(pack_xy_lparam(-25, -25)),
+            );
+            assert_eq!(rc.borrow().press_anchor_idx, None);
+            assert_eq!(rc.borrow().anim.pressed_btn, None);
+            assert_eq!(engine.lock().active_tool, ToolKind::Pen);
+        }
+    }
+
+    #[test]
+    fn pillar2_monitor_dpi_opacity_exitsizemove_and_default_create() {
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowDisplayAffinity, IsWindow, SendMessageW,
+        };
+
+        let _hwnd_lock = super::super::WIN32_HWND_TEST_LOCK.lock();
+        let owner = HiddenOwnerWindow::new();
+        let tmp = TempConfigGuard::new("env");
+        let TestToolbarFixture {
+            engine,
+            tb,
+            guard: _guard,
+            rc,
+        } = create_hidden_full_toolbar(&owner, Some(tmp.0.clone()));
+        force_paint_hwnd(tb.hwnd);
+
+        // reposition_to_monitor via PostMessageW + queue pump
+        let mon2 = MonitorRect::new(MonitorId(2), 1920, 0, 2560, 1440, 1.5).unwrap();
+        tb.reposition_to_monitor(mon2);
+        assert!(pump_hwnd_messages(tb.hwnd) > 0);
+        assert_eq!(rc.borrow().monitor, mon2);
+        assert_eq!(rc.borrow().dpi, 144);
+
+        // set_capture_visibility both directions
+        tb.set_capture_visibility(CaptureVisibility::ExcludedFromCapture);
+        let _ = pump_hwnd_messages(tb.hwnd);
+        assert_eq!(
+            rc.borrow().visibility,
+            CaptureVisibility::ExcludedFromCapture
+        );
+        let mut aff = 0u32;
+        // SAFETY: Querying Win32 display affinity after ExcludedFromCapture message.
+        if unsafe { GetWindowDisplayAffinity(tb.hwnd, &mut aff) }.is_ok() {
+            assert_eq!(aff, WDA_EXCLUDEFROMCAPTURE.0);
+        }
+
+        tb.set_capture_visibility(CaptureVisibility::VisibleInCapture);
+        let _ = pump_hwnd_messages(tb.hwnd);
+        assert_eq!(rc.borrow().visibility, CaptureVisibility::VisibleInCapture);
+        // SAFETY: Querying Win32 display affinity after VisibleInCapture message.
+        if unsafe { GetWindowDisplayAffinity(tb.hwnd, &mut aff) }.is_ok() {
+            assert_eq!(aff, WDA_NONE.0);
+        }
+
+        // WM_DPICHANGED with lparam == 0 (no-op) and valid 144-DPI RECT
+        rc.borrow_mut().dpi = 96;
+        // SAFETY: Sending WM_DPICHANGED with null and valid RECTs, WM_EXITSIZEMOVE, and opacity updates.
+        unsafe {
+            assert_eq!(
+                SendMessageW(
+                    tb.hwnd,
+                    WM_DPICHANGED,
+                    Some(WPARAM((192 << 16) | 192)),
+                    Some(LPARAM(0)),
+                ),
+                LRESULT(0)
+            );
+            assert_eq!(rc.borrow().dpi, 96);
+
+            let mut suggested = RECT {
+                left: 120,
+                top: 80,
+                right: 1120,
+                bottom: 180,
+            };
+            assert_eq!(
+                SendMessageW(
+                    tb.hwnd,
+                    WM_DPICHANGED,
+                    Some(WPARAM((144 << 16) | 144)),
+                    Some(LPARAM((&mut suggested as *mut RECT) as isize)),
+                ),
+                LRESULT(0)
+            );
+            assert_eq!(rc.borrow().dpi, 144);
+            let (_, _, exp_h, exp_w) = toolbar_dimensions_for_scale(
+                rc.borrow().slots.len(),
+                144,
+                rc.borrow().config.scale,
+            );
+            let mut wr = RECT::default();
+            GetWindowRect(tb.hwnd, &mut wr).expect("GetWindowRect should succeed");
+            assert_eq!(wr.left, 120);
+            assert_eq!(wr.top, 80);
+            assert_eq!(wr.right - wr.left, exp_w);
+            assert_eq!(wr.bottom - wr.top, exp_h);
+
+            // WM_EXITSIZEMOVE persists Custom position
+            let _ = SendMessageW(tb.hwnd, WM_EXITSIZEMOVE, Some(WPARAM(0)), Some(LPARAM(0)));
+            assert!(matches!(
+                rc.borrow().config.position,
+                ToolbarPosition::Custom { .. }
+            ));
+            let saved = AppConfig::load_or_default(&tmp.0);
+            assert!(matches!(
+                saved.toolbar.position,
+                ToolbarPosition::Custom { .. }
+            ));
+
+            // apply_toolbar_opacity(0.6, 1.0, f32::NAN)
+            apply_toolbar_opacity(tb.hwnd, 0.6);
+            assert_ne!(
+                GetWindowLongPtrW(tb.hwnd, GWL_EXSTYLE) & (WS_EX_LAYERED.0 as isize),
+                0
+            );
+            apply_toolbar_opacity(tb.hwnd, 1.0);
+            assert_eq!(
+                GetWindowLongPtrW(tb.hwnd, GWL_EXSTYLE) & (WS_EX_LAYERED.0 as isize),
+                0
+            );
+            apply_toolbar_opacity(tb.hwnd, 0.5);
+            apply_toolbar_opacity(tb.hwnd, f32::NAN);
+            assert_eq!(
+                GetWindowLongPtrW(tb.hwnd, GWL_EXSTYLE) & (WS_EX_LAYERED.0 as isize),
+                0
+            );
+
+            // ToolbarWindow::create smoke test
+            let hinstance: HINSTANCE = GetModuleHandleW(None)
+                .expect("GetModuleHandleW should succeed")
+                .into();
+            let tb_def = ToolbarWindow::create(
+                hinstance,
+                Arc::clone(&engine),
+                owner.0,
+                CaptureVisibility::ExcludedFromCapture,
+            )
+            .expect("ToolbarWindow::create should succeed");
+            let _ = ShowWindow(tb_def.hwnd, SW_HIDE);
+            assert!(IsWindow(Some(tb_def.hwnd)).as_bool());
+            assert!(is_toolbar_alive(tb_def.hwnd));
+            DestroyWindow(tb_def.hwnd).expect("DestroyWindow(tb_def) should succeed");
+            assert!(!IsWindow(Some(tb_def.hwnd)).as_bool());
+        }
+    }
+
+    #[test]
+    fn pillar2_context_menu_build_apply_and_destroy_window_cleanup() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetMenuItemCount, GetMenuState, GetSubMenu, IsWindow, MF_BYCOMMAND, SendMessageW,
+        };
+
+        let _hwnd_lock = super::super::WIN32_HWND_TEST_LOCK.lock();
+        let owner = HiddenOwnerWindow::new();
+        let tmp = TempConfigGuard::new("menu");
+        let TestToolbarFixture {
+            engine: _engine,
+            tb,
+            mut guard,
+            rc,
+        } = create_hidden_full_toolbar(&owner, Some(tmp.0.clone()));
+
+        // Verify build_toolbar_context_menu structure, submenus, checked flags, and DestroyMenu
+        let hmenu = build_toolbar_context_menu(true, true, 1.25, ToolbarPosition::TopRight)
+            .expect("build_toolbar_context_menu should succeed");
+        // SAFETY: Inspecting built HMENU structure and destroying menu handle cleanly.
+        unsafe {
+            assert_eq!(GetMenuItemCount(Some(hmenu)), 8);
+            assert_ne!(
+                GetMenuState(hmenu, IDM_TB_COMPACT as u32, MF_BYCOMMAND) & MF_CHECKED.0,
+                0
+            );
+            assert_ne!(
+                GetMenuState(hmenu, IDM_TB_STEALTH as u32, MF_BYCOMMAND) & MF_CHECKED.0,
+                0
+            );
+
+            let scale_sub = GetSubMenu(hmenu, 2);
+            assert!(!scale_sub.is_invalid());
+            assert_eq!(GetMenuItemCount(Some(scale_sub)), 4);
+            assert_ne!(
+                GetMenuState(scale_sub, IDM_TB_SCALE_125 as u32, MF_BYCOMMAND) & MF_CHECKED.0,
+                0
+            );
+            assert_eq!(
+                GetMenuState(scale_sub, IDM_TB_SCALE_100 as u32, MF_BYCOMMAND) & MF_CHECKED.0,
+                0
+            );
+
+            let pos_sub = GetSubMenu(hmenu, 3);
+            assert!(!pos_sub.is_invalid());
+            assert_eq!(GetMenuItemCount(Some(pos_sub)), 4);
+            assert_ne!(
+                GetMenuState(pos_sub, IDM_TB_POS_TOP_RIGHT as u32, MF_BYCOMMAND) & MF_CHECKED.0,
+                0
+            );
+            assert_eq!(
+                GetMenuState(pos_sub, IDM_TB_POS_BOTTOM_CENTER as u32, MF_BYCOMMAND) & MF_CHECKED.0,
+                0
+            );
+
+            DestroyMenu(hmenu).expect("DestroyMenu(hmenu) should succeed");
+        }
+
+        // Exercise apply_toolbar_context_menu_selection across all 12 IDM_TB_* IDs + unknown
+        apply_toolbar_context_menu_selection(tb.hwnd, &rc, IDM_TB_COMPACT);
+        assert!(rc.borrow().config.compact);
+
+        apply_toolbar_context_menu_selection(tb.hwnd, &rc, IDM_TB_STEALTH);
+        assert!(rc.borrow().config.excluded_from_capture);
+
+        for (cmd, expected_scale) in [
+            (IDM_TB_SCALE_80, 0.8),
+            (IDM_TB_SCALE_100, 1.0),
+            (IDM_TB_SCALE_125, 1.25),
+            (IDM_TB_SCALE_150, 1.5),
+        ] {
+            apply_toolbar_context_menu_selection(tb.hwnd, &rc, cmd);
+            assert!((rc.borrow().config.scale - expected_scale).abs() < 1e-4);
+        }
+
+        for (cmd, expected_pos) in [
+            (IDM_TB_POS_BOTTOM_CENTER, ToolbarPosition::BottomCenter),
+            (IDM_TB_POS_TOP_CENTER, ToolbarPosition::TopCenter),
+            (IDM_TB_POS_TOP_RIGHT, ToolbarPosition::TopRight),
+            (IDM_TB_POS_BOTTOM_RIGHT, ToolbarPosition::BottomRight),
+        ] {
+            apply_toolbar_context_menu_selection(tb.hwnd, &rc, cmd);
+            assert_eq!(rc.borrow().config.position, expected_pos);
+        }
+
+        apply_toolbar_context_menu_selection(tb.hwnd, &rc, IDM_TB_RESET);
+        assert_eq!(rc.borrow().config, ToolbarConfig::default());
+
+        let _ = drain_posted_messages(owner.0);
+        apply_toolbar_context_menu_selection(tb.hwnd, &rc, 9999);
+        assert!(drain_posted_messages(owner.0).is_empty());
+
+        apply_toolbar_context_menu_selection(tb.hwnd, &rc, IDM_TB_QUIT);
+        assert!(
+            drain_posted_messages(owner.0)
+                .iter()
+                .any(|&(m, w, _)| m == WM_APP_EXEC_ACTION && w == EXEC_ACTION_QUIT)
+        );
+
+        // Trigger active hover + tooltip + timer before DestroyWindow to verify full teardown
+        let (slots, dpi, scale) = {
+            let st = rc.borrow();
+            (st.slots.clone(), st.dpi, st.config.scale)
+        };
+        let (_, px, py) =
+            slot_center_client(&slots, ToolbarSlot::Item(ToolbarItem::Pen), dpi, scale);
+        // SAFETY: Activating tooltip + animation timer before DestroyWindow teardown.
+        unsafe {
+            let _ = SendMessageW(
+                tb.hwnd,
+                WM_MOUSEMOVE,
+                Some(WPARAM(0)),
+                Some(pack_xy_lparam(px, py)),
+            );
+        }
+        let tip_hwnd = rc.borrow().tooltip_hwnd.expect("tooltip HWND should exist");
+        assert!(rc.borrow().timer_active);
+
+        let weak_rc = Rc::downgrade(&rc);
+        drop(rc);
+        let hwnd = guard.take();
+        // SAFETY: Destroying live hidden toolbar HWND and verifying tooltip/state reclamation.
+        unsafe {
+            DestroyWindow(hwnd).expect("DestroyWindow should succeed");
+            assert!(!IsWindow(Some(hwnd)).as_bool());
+            assert!(!IsWindow(Some(tip_hwnd)).as_bool());
+        }
+        assert!(!is_toolbar_alive(hwnd));
+        assert!(weak_rc.upgrade().is_none());
     }
 }

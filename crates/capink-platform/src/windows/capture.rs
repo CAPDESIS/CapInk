@@ -156,7 +156,7 @@ pub(crate) fn write_rgba_as_bottom_up_bgra(
 }
 
 /// Validates dimensions and RGBA buffer length before allocating a `CF_DIB` clipboard block.
-pub(crate) fn validate_clipboard_image(
+pub fn validate_clipboard_image(
     width: u32,
     height: u32,
     rgba: &[u8],
@@ -192,13 +192,18 @@ pub(crate) fn validate_clipboard_image(
     Ok((pixel_bytes, total_bytes))
 }
 
-/// Copies an RGBA8 image to the Windows clipboard as standard bottom-up `CF_DIB` (`BITMAPINFOHEADER` + BGRA pixels).
-pub fn copy_rgba_to_clipboard(width: u32, height: u32, rgba: &[u8]) -> Result<(), PlatformError> {
+/// Builds an unlocked `GMEM_MOVEABLE` `HGLOBAL` containing a standard bottom-up `CF_DIB`
+/// (`BITMAPINFOHEADER` + BGRA pixels). Caller owns the returned `HGLOBAL` until transferred
+/// to `SetClipboardData` or freed via `GlobalFree`.
+pub(crate) fn build_cf_dib_hglobal(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+) -> Result<HGLOBAL, PlatformError> {
     let header_len = size_of::<BITMAPINFOHEADER>();
     let (pixel_bytes, total_bytes) = validate_clipboard_image(width, height, rgba)?;
 
-    // SAFETY: Standard Win32 clipboard bottom-up CF_DIB transfer using GMEM_MOVEABLE allocation,
-    // calling GlobalFree on every failure path before SetClipboardData takes ownership.
+    // SAFETY: Standard Win32 GMEM_MOVEABLE CF_DIB allocation, freeing `hmem` if `GlobalLock` fails.
     unsafe {
         let hmem: HGLOBAL = GlobalAlloc(GMEM_MOVEABLE, total_bytes)
             .map_err(|e| PlatformError::Os(e.to_string()))?;
@@ -232,7 +237,17 @@ pub fn copy_rgba_to_clipboard(width: u32, height: u32, rgba: &[u8]) -> Result<()
             dst_pixels,
         );
         let _ = GlobalUnlock(hmem);
+        Ok(hmem)
+    }
+}
 
+/// Copies an RGBA8 image to the Windows clipboard as standard bottom-up `CF_DIB` (`BITMAPINFOHEADER` + BGRA pixels).
+pub fn copy_rgba_to_clipboard(width: u32, height: u32, rgba: &[u8]) -> Result<(), PlatformError> {
+    let hmem = build_cf_dib_hglobal(width, height, rgba)?;
+
+    // SAFETY: `hmem` is a valid unlocked GMEM_MOVEABLE CF_DIB block; `GlobalFree` is called on every
+    // failure path before `SetClipboardData` takes ownership.
+    unsafe {
         if let Err(e) = OpenClipboard(None) {
             let _ = GlobalFree(Some(hmem));
             return Err(PlatformError::Os(e.to_string()));
@@ -651,5 +666,103 @@ mod tests {
         assert!(capture_screen_region(0, 0, 100, 0).is_err());
         assert!(capture_screen_region(0, 0, (i32::MAX as u32) + 1, 10).is_err());
         assert!(capture_screen_region(0, 0, 10, u32::MAX).is_err());
+    }
+
+    #[test]
+    fn live_capture_screen_region_16x16_produces_opaque_rgba_and_png_roundtrips() {
+        let snap = match capture_screen_region(0, 0, 16, 16) {
+            Ok(snap) => {
+                assert_eq!(snap.width, 16);
+                assert_eq!(snap.height, 16);
+                assert_eq!(snap.rgba.len(), 1024);
+                assert!(
+                    snap.rgba.as_chunks::<4>().0.iter().all(|px| px[3] == 255),
+                    "every captured pixel must have opaque alpha 255"
+                );
+                snap
+            }
+            // Restricted Low-IL / headless Windows stations block GetDC(None) screen BitBlt;
+            // still exercise exact 16x16 opaque PNG roundtrip cleanly.
+            Err(PlatformError::Os(msg)) if msg.contains("BitBlt/GetDIBits") => ScreenSnapshot {
+                width: 16,
+                height: 16,
+                rgba: vec![255; 16 * 16 * 4],
+            },
+            Err(other) => panic!("unexpected capture_screen_region error: {other}"),
+        };
+
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let out_path = std::env::temp_dir().join(format!(
+            "capink_live_cap_{}_{unique}.png",
+            std::process::id()
+        ));
+        save_snapshot_png(&snap, &out_path).unwrap();
+        let encoded = std::fs::read(&out_path).unwrap();
+        let _ = std::fs::remove_file(&out_path);
+
+        let (dw, dh, decoded) = decode_rgba_png_for_test(&encoded);
+        assert_eq!((dw, dh), (16, 16));
+        assert_eq!(decoded, snap.rgba);
+    }
+
+    #[test]
+    fn build_cf_dib_hglobal_encodes_header_and_bottom_up_bgra_without_touching_clipboard() {
+        assert!(build_cf_dib_hglobal(0, 2, &[0u8; 16]).is_err());
+        assert!(build_cf_dib_hglobal(2, 2, &[0u8; 8]).is_err());
+
+        // 2x2 top-down RGBA:
+        // Row 0 (top):    Red(255,0,0,255), Green(0,255,0,255)
+        // Row 1 (bottom): Blue(0,0,255,255), White(255,255,255,128)
+        let rgba = [
+            255, 0, 0, 255, 0, 255, 0, 255, // top
+            0, 0, 255, 255, 255, 255, 255, 128, // bottom
+        ];
+        let hmem = build_cf_dib_hglobal(2, 2, &rgba).expect("valid 2x2 CF_DIB HGLOBAL");
+
+        let (hdr, pixels) = {
+            struct HGlobalGuard(HGLOBAL, bool);
+            impl Drop for HGlobalGuard {
+                fn drop(&mut self) {
+                    // SAFETY: Unlocking (if locked) and freeing test-owned HGLOBAL on every exit path.
+                    unsafe {
+                        if self.1 {
+                            let _ = GlobalUnlock(self.0);
+                        }
+                        let _ = GlobalFree(Some(self.0));
+                    }
+                }
+            }
+
+            let mut guard = HGlobalGuard(hmem, false);
+            // SAFETY: Locking test-owned `HGLOBAL` allocated by `build_cf_dib_hglobal` (40 + 16 bytes).
+            unsafe {
+                let ptr = GlobalLock(guard.0) as *const u8;
+                assert!(!ptr.is_null(), "GlobalLock on test CF_DIB HGLOBAL failed");
+                guard.1 = true;
+                let hdr = std::ptr::read_unaligned(ptr.cast::<BITMAPINFOHEADER>());
+                let px_ptr = ptr.add(size_of::<BITMAPINFOHEADER>());
+                let pixels = std::slice::from_raw_parts(px_ptr, 16).to_vec();
+                (hdr, pixels)
+            }
+        };
+
+        assert_eq!(size_of::<BITMAPINFOHEADER>(), 40);
+        assert_eq!(hdr.biSize, 40);
+        assert_eq!(hdr.biWidth, 2);
+        assert_eq!(hdr.biHeight, 2);
+        assert_eq!(hdr.biPlanes, 1);
+        assert_eq!(hdr.biBitCount, 32);
+        assert_eq!(hdr.biCompression, BI_RGB.0);
+        assert_eq!(hdr.biSizeImage, 16);
+        assert_eq!(
+            pixels,
+            vec![
+                255, 0, 0, 255, 255, 255, 255, 128, // bottom row first (BGRA)
+                0, 0, 255, 255, 0, 255, 0, 255, // top row second (BGRA)
+            ]
+        );
     }
 }

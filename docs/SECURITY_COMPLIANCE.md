@@ -1,0 +1,60 @@
+# CapInk Security & Compliance Mapping
+
+This document maps CapInk's implemented technical controls across desktop, protocol, plugin, CI/CD, and web surfaces to **NIST SP 800-218 (SSDF)**, **MITRE ATT&CK**, and **OWASP Top 10 / ASVS / API Security Top 10**, and provides edge HTTP header hardening for `capink.pro`.
+
+---
+
+## 1. NIST SP 800-218 (SSDF) Mapping
+
+| SSDF Practice | Description | CapInk Control & Evidence |
+|---|---|---|
+| **PO.3** | Implement supporting toolchains for reproducible, automated security checks | `.github/workflows/ci.yml` enforces `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test --locked`, `cargo-llvm-cov` (`--fail-under-lines 85` on Linux & Windows), `gitleaks` (pinned SHA-256), `cargo audit`, and `npm audit --audit-level=moderate`. |
+| **PS.1** | Protect all forms of code from unauthorized access and tampering | Branch CI gates on `main`, pinned release tool checksums (`gitleaks_8.30.1_linux_x64.tar.gz` verified via hardcoded SHA-256), and `permissions: contents: read` by default across workflows. |
+| **PS.2** | Provide a mechanism for verifying software release integrity | `.github/workflows/release.yml` publishes per-asset `.sha256` digests, a combined `SHA256SUMS.txt`, and locked dependency manifests (`Cargo.lock`, `package-lock.json`). |
+| **PW.4** | Reuse existing, well-secured software components and memory-safe boundaries | `#![forbid(unsafe_code)]` enforced on `capink-core`, `capink-license`, `capink-protocol`, and `capink-diag`; pure-Rust RFC 8032 Ed25519 verification (`subtle`, `zeroize`); banned heavy-crate exclusion (`tokio`, `winit`, `egui`, `tracing-subscriber`). |
+| **PW.7** | Review and analyze human-readable code to identify vulnerabilities and verify compliance | Automated `clippy -D warnings`, C11 FFI header syntax verification (`cc -std=c11 -Wall -Wextra -Werror -fsyntax-only`), and CI MITRE `T1056.001` API guard preventing global keyboard hook regressions. |
+| **PW.8** | Configure compilation and build processes to improve executable security | MSVC Control Flow Guard (`/guard:cf`) + CET Shadow Stack (`/CETCOMPAT`) on Windows; Full RELRO (`-Wl,-z,relro,-z,now`) on Linux; Windows DLL hardening via `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`. |
+| **RV.1** | Identify and confirm vulnerabilities on an ongoing basis | Continuous CVE scanning via `cargo audit` and `npm audit --audit-level=moderate` on every CI run and site deployment, plus private GitHub Security Advisories (`SECURITY.md`). |
+
+---
+
+## 2. MITRE ATT&CK Mapping
+
+| Technique ID | Technique Name | CapInk Mitigation |
+|---|---|---|
+| **T1574.001** | Hijack Execution Flow: DLL Search Order Hijacking | Windows initialization enforces `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`, and dynamic tablet loading uses `LoadLibraryExW("Wintab32.dll", ..., LOAD_LIBRARY_SEARCH_SYSTEM32)`. |
+| **T1056.001** | Input Capture: Keylogging | CapInk uses scoped `RegisterHotKey` registrations rather than global hooks; CI `security` job fails if `SetWindowsHookEx[AW]?`, `GetAsyncKeyState`, or `GetKeyboardState` appears in `crates/` or `apps/`. |
+| **T1113** | Screen Capture | Unauthenticated OSC UDP commands that capture or expose screen state (`ExportPdf`, `ScreenshotClipboard`, `ToggleToolbarCapture`, `ToggleFreezeZoom`) are rejected when `require_auth: true` (default). |
+| **T1552.001** | Unsecured Credentials: Credentials In Files | `capink_diag::scrub_sensitive` redacts `auth_token`, `CAPINK1.*` license tokens, emails, and user home paths from `diag.zip`; Stream Deck `bridge.js` refuses to transmit `auth_token` to non-loopback hosts without explicit `allowRemote` opt-in; CI runs `gitleaks`. |
+| **T1195.002** | Supply Chain Compromise: Compromise Software Supply Chain | `--locked` Cargo builds, `npm ci`, hardcoded Gitleaks SHA-256 verification, `cargo audit`, `npm audit --audit-level=moderate`, and release-archived `Cargo.lock` + `package-lock.json`. |
+| **T1499** | Endpoint Denial of Service | Local control listeners enforce bounded frame/packet sizes, connection/command rate limiting, and `MAX_RESPONSE_BYTES` (`8192`) caps in both the desktop server and Stream Deck WebSocket/TCP bridge. |
+
+---
+
+## 3. OWASP Top 10 / ASVS & API Security Top 10 Mapping
+
+| Category | Standard | CapInk Control |
+|---|---|---|
+| **A01** | Broken Access Control (OWASP Top 10) | TCP JSON-RPC and OSC UDP listeners are disabled by default (`tcp_enabled: false`, `osc_enabled: false`), bind to `127.0.0.1`, require constant-time SHA-256 `auth_token` validation (`require_auth: true`), and block side-effect OSC commands (`ExportPdf`, `ScreenshotClipboard`, `ToggleToolbarCapture`, `ToggleFreezeZoom`) when auth is required. |
+| **A02** | Cryptographic Failures (OWASP Top 10) | Constant-time RFC 8032 Ed25519 signature verification (`capink-license`) with canonical scalar checks and small-order torsion point rejection; constant-time SHA-256 token comparison; `zeroize` key material hygiene; FTPS (`ssl-force`, `ssl-protect-data`) for site deployment. |
+| **A03 / XSS / SVG** | Injection & Cross-Site Scripting (OWASP Top 10 / ASVS V5) | `capink-protocol` SVG sticker sanitizer enforces a strict XML-AST allowlist blocking `<script>`, `on*` handlers, `<foreignObject>`, and external URIs. Landing page uses `.textContent` (zero `innerHTML`) and bounds canvas text input via `maxlength="120"`. |
+| **A05 / CSP** | Security Misconfiguration & Content Security Policy (OWASP Top 10 / ASVS V14) | `web/site/src/pages/index.astro` enforces `<meta http-equiv="Content-Security-Policy">` (`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests`) and `<meta name="referrer" content="strict-origin-when-cross-origin" />`, verified in CI and deploy checks. |
+| **A06 / CVE** | Vulnerable and Outdated Components (OWASP Top 10) | `cargo audit` and `npm audit --audit-level=moderate` gate CI (`ci.yml`) and production web deploys (`deploy-site.yml`). |
+| **API4 / RateLimit** | Unrestricted Resource Consumption (OWASP API Top 10) | Control-plane listeners enforce request rate limiting, bounded socket timeouts, and payload caps (`MAX_RESPONSE_BYTES = 8192` in `bridge.js` and bounded TCP/OSC buffers in `apps/desktop`). |
+
+---
+
+## 4. Hostinger `.htaccess` HTTP Response Header Hardening (`capink.pro`)
+
+Because `.htaccess` is excluded from FTPS `--delete` mirroring in `.github/workflows/deploy-site.yml` (`--exclude-glob .htaccess`), preserve Hostinger's existing HTTPS rewrite rules and append the following `<IfModule mod_headers.c>` block in `public_html/.htaccess`:
+
+```apache
+# Preserve existing Hostinger HTTPS rewrite rules above this block.
+
+<IfModule mod_headers.c>
+  Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "DENY"
+  Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+</IfModule>
+```

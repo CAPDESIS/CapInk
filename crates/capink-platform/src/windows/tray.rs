@@ -7,7 +7,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
-    HICON, IDI_APPLICATION, LR_DEFAULTCOLOR, LoadIconW, MF_CHECKED, MF_POPUP, MF_SEPARATOR,
+    HICON, HMENU, IDI_APPLICATION, LR_DEFAULTCOLOR, LoadIconW, MF_CHECKED, MF_POPUP, MF_SEPARATOR,
     MF_STRING, MF_UNCHECKED, PostMessageW, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_NONOTIFY,
     TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
 };
@@ -83,6 +83,104 @@ pub struct TrayIcon {
     custom_hicon: Option<HICON>,
 }
 
+fn build_context_menu(state: TrayMenuState) -> Option<HMENU> {
+    // SAFETY: Creating and populating a Win32 popup menu with optional Board Mode and Switch Monitor submenus.
+    unsafe {
+        let hmenu = CreatePopupMenu().ok()?;
+        let check_flag =
+            |checked: bool| MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED };
+
+        let _ = AppendMenuW(
+            hmenu,
+            check_flag(state.overlay_visible),
+            IDM_TOGGLE_OVERLAY,
+            w!("Toggle Overlay"),
+        );
+        let _ = AppendMenuW(
+            hmenu,
+            check_flag(state.click_through),
+            IDM_TOGGLE_CLICK_THROUGH,
+            w!("Toggle Click-Through"),
+        );
+        let _ = AppendMenuW(
+            hmenu,
+            check_flag(state.toolbar_excluded_from_capture),
+            IDM_TOGGLE_TOOLBAR_CAPTURE,
+            w!("Hide Toolbar from Capture"),
+        );
+        let _ = AppendMenuW(
+            hmenu,
+            check_flag(state.frozen),
+            IDM_FREEZE_ZOOM,
+            w!("Freeze + Zoom"),
+        );
+        if let Ok(hboard_menu) = CreatePopupMenu() {
+            let _ = AppendMenuW(
+                hboard_menu,
+                check_flag(state.board_mode == BoardMode::Transparent),
+                IDM_BOARD_TRANSPARENT,
+                w!("Transparent Overlay"),
+            );
+            let _ = AppendMenuW(
+                hboard_menu,
+                check_flag(state.board_mode == BoardMode::Whiteboard),
+                IDM_BOARD_WHITEBOARD,
+                w!("Whiteboard"),
+            );
+            let _ = AppendMenuW(
+                hboard_menu,
+                check_flag(state.board_mode == BoardMode::Blackboard),
+                IDM_BOARD_BLACKBOARD,
+                w!("Blackboard"),
+            );
+            if AppendMenuW(hmenu, MF_POPUP, hboard_menu.0 as usize, w!("Board Mode")).is_err() {
+                let _ = DestroyMenu(hboard_menu);
+            }
+        }
+        if state.monitor_count > 1
+            && let Ok(hmon_menu) = CreatePopupMenu()
+        {
+            let count = state.monitor_count.min(MAX_TRAY_MONITORS);
+            for idx in 0..count {
+                let label = if idx == 0 {
+                    "Monitor 1 (Primary)\0".to_owned()
+                } else {
+                    format!("Monitor {}\0", idx + 1)
+                };
+                let wide: Vec<u16> = label.encode_utf16().collect();
+                let _ = AppendMenuW(
+                    hmon_menu,
+                    check_flag(idx == state.active_monitor_idx),
+                    IDM_SWITCH_MONITOR_BASE + idx,
+                    PCWSTR(wide.as_ptr()),
+                );
+            }
+            if AppendMenuW(hmenu, MF_POPUP, hmon_menu.0 as usize, w!("Switch Monitor")).is_err() {
+                let _ = DestroyMenu(hmon_menu);
+            }
+        }
+        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
+        let _ = AppendMenuW(
+            hmenu,
+            MF_STRING,
+            IDM_SCREENSHOT,
+            w!("Screenshot to Clipboard"),
+        );
+        let _ = AppendMenuW(hmenu, MF_STRING, IDM_EXPORT_PDF, w!("Export PDF"));
+        let _ = AppendMenuW(hmenu, MF_STRING, IDM_CLEAR_BOARD, w!("Clear Board"));
+        let _ = AppendMenuW(
+            hmenu,
+            MF_STRING,
+            IDM_EXPORT_DIAG,
+            w!("Export Diagnostics (diag.zip)..."),
+        );
+        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
+        let _ = AppendMenuW(hmenu, MF_STRING, IDM_QUIT, w!("Quit CapInk"));
+
+        Some(hmenu)
+    }
+}
+
 impl TrayIcon {
     /// Registers a Win32 system tray icon bound to `hwnd` (`WM_APP_TRAY`).
     pub fn create(hwnd: HWND) -> Result<Self, PlatformError> {
@@ -132,103 +230,9 @@ impl TrayIcon {
 
     /// Displays the Win32 context menu at the cursor position and returns the chosen `TrayAction`.
     pub fn show_context_menu(hwnd: HWND, state: TrayMenuState) -> Option<TrayAction> {
-        // SAFETY: Creating, populating, tracking, and destroying a transient Win32 popup menu.
+        let hmenu = build_context_menu(state)?;
+        // SAFETY: Tracking and destroying a transient Win32 popup menu created by `build_context_menu`.
         unsafe {
-            let Ok(hmenu) = CreatePopupMenu() else {
-                return None;
-            };
-
-            let check_flag =
-                |checked: bool| MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED };
-
-            let _ = AppendMenuW(
-                hmenu,
-                check_flag(state.overlay_visible),
-                IDM_TOGGLE_OVERLAY,
-                w!("Toggle Overlay"),
-            );
-            let _ = AppendMenuW(
-                hmenu,
-                check_flag(state.click_through),
-                IDM_TOGGLE_CLICK_THROUGH,
-                w!("Toggle Click-Through"),
-            );
-            let _ = AppendMenuW(
-                hmenu,
-                check_flag(state.toolbar_excluded_from_capture),
-                IDM_TOGGLE_TOOLBAR_CAPTURE,
-                w!("Hide Toolbar from Capture"),
-            );
-            let _ = AppendMenuW(
-                hmenu,
-                check_flag(state.frozen),
-                IDM_FREEZE_ZOOM,
-                w!("Freeze + Zoom"),
-            );
-            if let Ok(hboard_menu) = CreatePopupMenu() {
-                let _ = AppendMenuW(
-                    hboard_menu,
-                    check_flag(state.board_mode == BoardMode::Transparent),
-                    IDM_BOARD_TRANSPARENT,
-                    w!("Transparent Overlay"),
-                );
-                let _ = AppendMenuW(
-                    hboard_menu,
-                    check_flag(state.board_mode == BoardMode::Whiteboard),
-                    IDM_BOARD_WHITEBOARD,
-                    w!("Whiteboard"),
-                );
-                let _ = AppendMenuW(
-                    hboard_menu,
-                    check_flag(state.board_mode == BoardMode::Blackboard),
-                    IDM_BOARD_BLACKBOARD,
-                    w!("Blackboard"),
-                );
-                if AppendMenuW(hmenu, MF_POPUP, hboard_menu.0 as usize, w!("Board Mode")).is_err() {
-                    let _ = DestroyMenu(hboard_menu);
-                }
-            }
-            if state.monitor_count > 1
-                && let Ok(hmon_menu) = CreatePopupMenu()
-            {
-                let count = state.monitor_count.min(MAX_TRAY_MONITORS);
-                for idx in 0..count {
-                    let label = if idx == 0 {
-                        "Monitor 1 (Primary)\0".to_owned()
-                    } else {
-                        format!("Monitor {}\0", idx + 1)
-                    };
-                    let wide: Vec<u16> = label.encode_utf16().collect();
-                    let _ = AppendMenuW(
-                        hmon_menu,
-                        check_flag(idx == state.active_monitor_idx),
-                        IDM_SWITCH_MONITOR_BASE + idx,
-                        PCWSTR(wide.as_ptr()),
-                    );
-                }
-                if AppendMenuW(hmenu, MF_POPUP, hmon_menu.0 as usize, w!("Switch Monitor")).is_err()
-                {
-                    let _ = DestroyMenu(hmon_menu);
-                }
-            }
-            let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
-            let _ = AppendMenuW(
-                hmenu,
-                MF_STRING,
-                IDM_SCREENSHOT,
-                w!("Screenshot to Clipboard"),
-            );
-            let _ = AppendMenuW(hmenu, MF_STRING, IDM_EXPORT_PDF, w!("Export PDF"));
-            let _ = AppendMenuW(hmenu, MF_STRING, IDM_CLEAR_BOARD, w!("Clear Board"));
-            let _ = AppendMenuW(
-                hmenu,
-                MF_STRING,
-                IDM_EXPORT_DIAG,
-                w!("Export Diagnostics (diag.zip)..."),
-            );
-            let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
-            let _ = AppendMenuW(hmenu, MF_STRING, IDM_QUIT, w!("Quit CapInk"));
-
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
             let _ = SetForegroundWindow(hwnd);
@@ -387,5 +391,188 @@ mod tests {
 
         let icns: &[u8] = include_bytes!("../../../../assets/icons/capink.icns");
         assert!(icns.starts_with(b"icns"));
+    }
+
+    struct HiddenTrayOwnerHwnd(HWND);
+
+    impl HiddenTrayOwnerHwnd {
+        fn new() -> Self {
+            use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+            use windows::Win32::UI::WindowsAndMessaging::{
+                CreateWindowExW, DefWindowProcW, RegisterClassW, WNDCLASSW, WS_POPUP,
+            };
+
+            // SAFETY: Creating an unshown WS_POPUP owner HWND for TrayIcon registration tests.
+            unsafe {
+                let hinstance = GetModuleHandleW(None)
+                    .expect("GetModuleHandleW should succeed")
+                    .into();
+                unsafe extern "system" fn test_tray_owner_wnd_proc(
+                    h: HWND,
+                    m: u32,
+                    w: WPARAM,
+                    l: LPARAM,
+                ) -> windows::Win32::Foundation::LRESULT {
+                    unsafe { DefWindowProcW(h, m, w, l) }
+                }
+                let class_name = w!("CapInkTrayTestOwner");
+                let wc = WNDCLASSW {
+                    lpfnWndProc: Some(test_tray_owner_wnd_proc),
+                    hInstance: hinstance,
+                    lpszClassName: class_name,
+                    ..Default::default()
+                };
+                RegisterClassW(&wc);
+                let hwnd = CreateWindowExW(
+                    Default::default(),
+                    class_name,
+                    w!("CapInk Tray Test Owner"),
+                    WS_POPUP,
+                    0,
+                    0,
+                    64,
+                    64,
+                    None,
+                    None,
+                    Some(hinstance),
+                    None,
+                )
+                .expect("hidden tray test owner CreateWindowExW should succeed");
+                Self(hwnd)
+            }
+        }
+    }
+
+    impl Drop for HiddenTrayOwnerHwnd {
+        fn drop(&mut self) {
+            use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, IsWindow};
+            // SAFETY: Destroying owned hidden test HWND if still alive.
+            unsafe {
+                if IsWindow(Some(self.0)).as_bool() {
+                    let _ = DestroyWindow(self.0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tray_context_menu_verifies_submenus_and_checked_states() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetMenuItemCount, GetMenuState, GetSubMenu, MF_BYCOMMAND,
+        };
+
+        let is_checked = |hmenu: HMENU, cmd_id: usize| -> bool {
+            // SAFETY: Querying Win32 menu item state on live HMENU built by `build_context_menu`.
+            let state = unsafe { GetMenuState(hmenu, cmd_id as u32, MF_BYCOMMAND) };
+            assert_ne!(state, u32::MAX, "menu item {cmd_id} missing from HMENU");
+            (state & MF_CHECKED.0) != 0
+        };
+
+        let state1 = TrayMenuState {
+            overlay_visible: true,
+            click_through: false,
+            toolbar_excluded_from_capture: true,
+            frozen: false,
+            board_mode: BoardMode::Whiteboard,
+            monitor_count: 3,
+            active_monitor_idx: 1,
+        };
+        let hmenu1 = build_context_menu(state1).expect("build_context_menu should succeed");
+        // SAFETY: Inspecting item counts, submenus, and check states, then destroying `hmenu1`.
+        unsafe {
+            assert_eq!(GetMenuItemCount(Some(hmenu1)), 13);
+            assert!(is_checked(hmenu1, IDM_TOGGLE_OVERLAY));
+            assert!(!is_checked(hmenu1, IDM_TOGGLE_CLICK_THROUGH));
+            assert!(is_checked(hmenu1, IDM_TOGGLE_TOOLBAR_CAPTURE));
+            assert!(!is_checked(hmenu1, IDM_FREEZE_ZOOM));
+
+            let board_sub = GetSubMenu(hmenu1, 4);
+            assert!(!board_sub.is_invalid());
+            assert_eq!(GetMenuItemCount(Some(board_sub)), 3);
+            assert!(!is_checked(board_sub, IDM_BOARD_TRANSPARENT));
+            assert!(is_checked(board_sub, IDM_BOARD_WHITEBOARD));
+            assert!(!is_checked(board_sub, IDM_BOARD_BLACKBOARD));
+
+            let mon_sub = GetSubMenu(hmenu1, 5);
+            assert!(!mon_sub.is_invalid());
+            assert_eq!(GetMenuItemCount(Some(mon_sub)), 3);
+            assert!(!is_checked(mon_sub, IDM_SWITCH_MONITOR_BASE));
+            assert!(is_checked(mon_sub, IDM_SWITCH_MONITOR_BASE + 1));
+            assert!(!is_checked(mon_sub, IDM_SWITCH_MONITOR_BASE + 2));
+
+            DestroyMenu(hmenu1).expect("DestroyMenu(hmenu1) should succeed");
+        }
+
+        // Toggled flags + single monitor (Switch Monitor submenu omitted)
+        let state2 = TrayMenuState {
+            overlay_visible: false,
+            click_through: true,
+            toolbar_excluded_from_capture: false,
+            frozen: true,
+            board_mode: BoardMode::Blackboard,
+            monitor_count: 1,
+            active_monitor_idx: 0,
+        };
+        let hmenu2 = build_context_menu(state2).expect("build_context_menu(state2) should succeed");
+        // SAFETY: Inspecting toggled menu states and destroying `hmenu2`.
+        unsafe {
+            assert_eq!(GetMenuItemCount(Some(hmenu2)), 12);
+            assert!(!is_checked(hmenu2, IDM_TOGGLE_OVERLAY));
+            assert!(is_checked(hmenu2, IDM_TOGGLE_CLICK_THROUGH));
+            assert!(!is_checked(hmenu2, IDM_TOGGLE_TOOLBAR_CAPTURE));
+            assert!(is_checked(hmenu2, IDM_FREEZE_ZOOM));
+
+            let board_sub = GetSubMenu(hmenu2, 4);
+            assert!(!board_sub.is_invalid());
+            assert_eq!(GetMenuItemCount(Some(board_sub)), 3);
+            assert!(!is_checked(board_sub, IDM_BOARD_TRANSPARENT));
+            assert!(!is_checked(board_sub, IDM_BOARD_WHITEBOARD));
+            assert!(is_checked(board_sub, IDM_BOARD_BLACKBOARD));
+            assert!(GetSubMenu(hmenu2, 5).is_invalid());
+
+            DestroyMenu(hmenu2).expect("DestroyMenu(hmenu2) should succeed");
+        }
+
+        // Monitor count above MAX_TRAY_MONITORS is clamped cleanly
+        let state3 = TrayMenuState {
+            overlay_visible: true,
+            click_through: false,
+            toolbar_excluded_from_capture: false,
+            frozen: false,
+            board_mode: BoardMode::Transparent,
+            monitor_count: MAX_TRAY_MONITORS + 4,
+            active_monitor_idx: MAX_TRAY_MONITORS - 1,
+        };
+        let hmenu3 = build_context_menu(state3).expect("build_context_menu(state3) should succeed");
+        // SAFETY: Verifying clamped monitor submenu count and destroying `hmenu3`.
+        unsafe {
+            assert_eq!(GetMenuItemCount(Some(hmenu3)), 13);
+            let mon_sub = GetSubMenu(hmenu3, 5);
+            assert!(!mon_sub.is_invalid());
+            assert_eq!(GetMenuItemCount(Some(mon_sub)), MAX_TRAY_MONITORS as i32);
+            assert!(is_checked(
+                mon_sub,
+                IDM_SWITCH_MONITOR_BASE + MAX_TRAY_MONITORS - 1
+            ));
+            DestroyMenu(hmenu3).expect("DestroyMenu(hmenu3) should succeed");
+        }
+    }
+
+    #[test]
+    fn tray_icon_create_and_drop_on_hidden_hwnd_handles_headless_cleanly() {
+        let owner = HiddenTrayOwnerHwnd::new();
+        match TrayIcon::create(owner.0) {
+            Ok(tray) => {
+                assert!(tray.added);
+                drop(tray);
+            }
+            Err(PlatformError::Os(msg)) => {
+                assert!(
+                    msg.contains("Shell_NotifyIconW"),
+                    "unexpected OS error message: {msg}"
+                );
+            }
+            Err(other) => panic!("unexpected TrayIcon::create error: {other:?}"),
+        }
     }
 }

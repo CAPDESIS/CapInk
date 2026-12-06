@@ -1,0 +1,221 @@
+use flate2::read::DeflateDecoder;
+use std::collections::BTreeMap;
+use std::io::Read as _;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+struct TempDirGuard(PathBuf);
+
+impl TempDirGuard {
+    fn new(prefix: &str) -> Self {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("{prefix}_{unique}_{seq}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn capink_bin() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_capink"))
+}
+
+fn inflate_zip_text_entries(zip: &[u8]) -> BTreeMap<String, String> {
+    let mut cursor = 0usize;
+    let mut entries = BTreeMap::new();
+    while cursor + 30 <= zip.len() && &zip[cursor..cursor + 4] == b"PK\x03\x04" {
+        let method = u16::from_le_bytes(zip[cursor + 8..cursor + 10].try_into().unwrap());
+        assert_eq!(method, 8, "expected deflate method 8");
+        let comp_size =
+            u32::from_le_bytes(zip[cursor + 18..cursor + 22].try_into().unwrap()) as usize;
+        let name_len =
+            u16::from_le_bytes(zip[cursor + 26..cursor + 28].try_into().unwrap()) as usize;
+        let extra_len =
+            u16::from_le_bytes(zip[cursor + 28..cursor + 30].try_into().unwrap()) as usize;
+        let name_start = cursor + 30;
+        let data_start = name_start + name_len + extra_len;
+        let data_end = data_start + comp_size;
+        assert!(data_end <= zip.len(), "truncated zip local entry");
+        let name = std::str::from_utf8(&zip[name_start..name_start + name_len])
+            .unwrap()
+            .to_owned();
+        let mut decoder = DeflateDecoder::new(&zip[data_start..data_end]);
+        let mut text = String::new();
+        decoder.read_to_string(&mut text).unwrap();
+        entries.insert(name, text);
+        cursor = data_end;
+    }
+    entries
+}
+
+#[test]
+fn cli_check_env_json_outputs_valid_capabilities() {
+    let out = capink_bin()
+        .args(["--check-env", "--json"])
+        .output()
+        .expect("failed to execute capink --check-env --json");
+    assert!(
+        out.status.success(),
+        "status={}, stderr={}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert!(!v["os"].as_str().unwrap_or_default().is_empty());
+    assert!(v["monitors"].as_array().is_some_and(|m| !m.is_empty()));
+    assert!(!v["gpu_backend"].as_str().unwrap_or_default().is_empty());
+}
+
+#[test]
+fn cli_check_env_text_outputs_header() {
+    let out = capink_bin()
+        .arg("--check-env")
+        .output()
+        .expect("failed to execute capink --check-env");
+    assert!(
+        out.status.success(),
+        "status={}, stderr={}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains("CapInk Environment Check:"));
+}
+
+#[test]
+fn cli_diag_zip_scrubs_config_tokens_and_rolling_logs() {
+    let tmp = TempDirGuard::new("capink_cli_diag_zip");
+    let cfg_path = tmp.0.join("config.json");
+    let log_dir = tmp.0.join("logs");
+    let zip_path = tmp.0.join("diag.zip");
+    std::fs::create_dir_all(&log_dir).unwrap();
+
+    let mut cfg = capink_core::AppConfig::default();
+    cfg.network.auth_token = "cli-secret-token-999".to_owned();
+    cfg.save_atomic(&cfg_path).unwrap();
+
+    std::fs::write(
+        log_dir.join("capink-2026-12-06.log"),
+        "[INFO] loaded C:\\Users\\secretuser999\\Desktop\\notes.txt for secretuser999@example.com token=CAPINK1.deadbeefcafe.1234567890\n",
+    )
+    .unwrap();
+
+    let out = capink_bin()
+        .arg("--diag-zip")
+        .arg(&zip_path)
+        .arg("--config")
+        .arg(&cfg_path)
+        .output()
+        .expect("failed to execute capink --diag-zip");
+    assert!(
+        out.status.success(),
+        "status={}, stderr={}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(zip_path.exists());
+
+    let raw_zip = std::fs::read(&zip_path).unwrap();
+    let entries = inflate_zip_text_entries(&raw_zip);
+    assert_eq!(entries.len(), 4);
+
+    let raw_zip_lossy = String::from_utf8_lossy(&raw_zip);
+    assert!(!raw_zip_lossy.contains("cli-secret-token-999"));
+
+    for (name, txt) in &entries {
+        for secret in [
+            "cli-secret-token-999",
+            "secretuser999",
+            "secretuser999@example.com",
+            "CAPINK1.deadbeefcafe",
+        ] {
+            assert!(
+                !txt.contains(secret),
+                "secret {secret:?} leaked into diag zip entry {name}"
+            );
+        }
+    }
+    assert!(entries["settings.json"].contains("<REDACTED>"));
+}
+
+#[test]
+fn cli_smoke_json_passes_all_checks() {
+    let out = capink_bin()
+        .args(["--smoke", "--json"])
+        .output()
+        .expect("failed to execute capink --smoke --json");
+    assert!(
+        out.status.success(),
+        "status={}, stderr={}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(v["passed"].as_bool(), Some(true));
+    let checks = v["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 12);
+    assert!(checks.iter().all(|c| c[1].as_bool() == Some(true)));
+
+    let out_full = capink_bin()
+        .args(["--smoke", "--bench", "--json"])
+        .output()
+        .expect("failed to execute capink --smoke --bench --json");
+    assert!(
+        out_full.status.success(),
+        "status={}, stderr={}",
+        out_full.status,
+        String::from_utf8_lossy(&out_full.stderr)
+    );
+    let stdout_full = String::from_utf8(out_full.stdout).unwrap();
+    let v_full: serde_json::Value = serde_json::from_str(&stdout_full).unwrap();
+    assert_eq!(v_full["passed"].as_bool(), Some(true));
+    let checks_full = v_full["checks"].as_array().unwrap();
+    assert_eq!(checks_full.len(), 13);
+    assert!(checks_full.iter().all(|c| c[1].as_bool() == Some(true)));
+}
+
+#[test]
+fn cli_smoke_text_prints_pass_markers() {
+    let out = capink_bin()
+        .arg("--smoke")
+        .output()
+        .expect("failed to execute capink --smoke");
+    assert!(
+        out.status.success(),
+        "status={}, stderr={}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains("[PASS]"));
+}
+
+#[test]
+fn cli_bench_text_prints_percentiles() {
+    let out = capink_bin()
+        .arg("--bench")
+        .output()
+        .expect("failed to execute capink --bench");
+    assert!(
+        out.status.success(),
+        "status={}, stderr={}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains("[BENCH] p50="));
+}

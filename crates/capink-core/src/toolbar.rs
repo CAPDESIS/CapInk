@@ -449,8 +449,8 @@ pub fn compute_toolbar_origin_in_rect(
     tb_w: i32,
     tb_h: i32,
 ) -> (i32, i32) {
-    let pw = work_w.max(1) as i32;
-    let ph = work_h.max(1) as i32;
+    let pw = work_w.max(1).min(i32::MAX as u32) as i32;
+    let ph = work_h.max(1).min(i32::MAX as u32) as i32;
     let w = tb_w.max(1).min(pw.saturating_sub(16).max(1));
     let h = tb_h.max(1).min(ph.saturating_sub(16).max(1));
     let scale = if dpi_scale.is_finite() {
@@ -484,7 +484,7 @@ pub fn compute_toolbar_origin_in_rect(
             )
         }
     };
-    (work_x + dx, work_y + dy)
+    (work_x.saturating_add(dx), work_y.saturating_add(dy))
 }
 
 /// Computes pixel-exact toolbar `(x, y)` inside `monitor` for explicit toolbar pixel dimensions `(tb_w, tb_h)`.
@@ -731,9 +731,252 @@ mod tests {
             Action::SelectTool(ToolKind::TextBlock),
             HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::F10),
         );
+        custom.bindings.insert(
+            Action::Undo,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::F11),
+        );
         assert_eq!(
             button_tooltip_for_slot(ToolbarSlot::Item(ToolbarItem::Text), false, Some(&custom)),
             "Text Block (Ctrl+Shift+F10)"
         );
+        assert_eq!(
+            button_tooltip_for_slot(ToolbarSlot::Item(ToolbarItem::Undo), false, Some(&custom)),
+            "Undo (Ctrl+Shift+F11)"
+        );
+        assert_eq!(
+            button_tooltip_for_slot(
+                ToolbarSlot::Item(ToolbarItem::BoardMode),
+                false,
+                Some(&custom)
+            ),
+            "Board Mode (White / Black / Clear)"
+        );
+        assert_eq!(
+            button_tooltip_for_slot(
+                ToolbarSlot::Item(ToolbarItem::GridStyle),
+                false,
+                Some(&custom)
+            ),
+            "Cycle Canvas Grid"
+        );
+        assert_eq!(
+            button_tooltip_for_slot(
+                ToolbarSlot::Item(ToolbarItem::HideOrQuit),
+                false,
+                Some(&custom)
+            ),
+            "Hide to Tray (Shift+Click to Quit)"
+        );
+    }
+
+    #[test]
+    fn compact_vs_expanded_slots_dividers_and_anim_press_settle() {
+        let compact_cfg = ToolbarConfig {
+            compact: true,
+            ..Default::default()
+        };
+        let full_cfg = ToolbarConfig {
+            compact: false,
+            ..Default::default()
+        };
+        let compact_slots = build_slots(&compact_cfg);
+        let full_slots = build_slots(&full_cfg);
+
+        assert_eq!(compact_slots.len(), compact_cfg.compact_items.len() + 2);
+        assert_eq!(full_slots.len(), full_cfg.full_items.len() + 2);
+        assert!(full_slots.len() > compact_slots.len());
+        assert_eq!(compact_slots.first(), Some(&ToolbarSlot::Grip));
+        assert_eq!(compact_slots.last(), Some(&ToolbarSlot::ToggleCompact));
+        assert_eq!(full_slots.first(), Some(&ToolbarSlot::Grip));
+        assert_eq!(full_slots.last(), Some(&ToolbarSlot::ToggleCompact));
+
+        // Compact defaults omit Line/Ellipse/Spotlight/StepBadge/Laser so tool_slot_index returns None
+        assert_eq!(tool_slot_index(&compact_slots, ToolKind::Ellipse), None);
+        assert_eq!(tool_slot_index(&compact_slots, ToolKind::Laser), None);
+        assert!(tool_slot_index(&full_slots, ToolKind::Laser).is_some());
+        let custom_ellipse_slots = build_slots(&ToolbarConfig {
+            compact: false,
+            full_items: vec![ToolbarItem::Pen, ToolbarItem::Ellipse],
+            ..Default::default()
+        });
+        assert_eq!(
+            tool_slot_index(&custom_ellipse_slots, ToolKind::Ellipse),
+            Some(2)
+        );
+
+        // Group boundary dividers in expanded toolbar (group 1 -> 2 -> 3 -> 4)
+        let board_idx = full_slots
+            .iter()
+            .position(|&s| s == ToolbarSlot::Item(ToolbarItem::BoardMode))
+            .unwrap();
+        let undo_idx = full_slots
+            .iter()
+            .position(|&s| s == ToolbarSlot::Item(ToolbarItem::Undo))
+            .unwrap();
+        let stealth_idx = full_slots
+            .iter()
+            .position(|&s| s == ToolbarSlot::Item(ToolbarItem::StealthCapture))
+            .unwrap();
+        assert!(is_divider_before(&full_slots, board_idx));
+        assert!(is_divider_before(&full_slots, undo_idx));
+        assert!(is_divider_before(&full_slots, stealth_idx));
+        assert!(!is_divider_before(&full_slots, full_slots.len()));
+
+        // slot_bounds_px for grip & action slots
+        let (grip_w, btn_w, _, _) = toolbar_dimensions_for(full_slots.len(), 96);
+        assert_eq!(slot_bounds_px(0, grip_w, btn_w), (0.0, grip_w as f32));
+        assert_eq!(
+            slot_bounds_px(1, grip_w, btn_w),
+            (grip_w as f32, (grip_w + btn_w) as f32)
+        );
+
+        // ToolbarAnimState hover + press + active pill settling and layout reset
+        let mut anim = ToolbarAnimState::new(&full_slots, ToolKind::Pen, 96, 1.0);
+        anim.set_hover(Some(999)); // OOB ignored
+        anim.set_pressed(Some(999)); // OOB ignored
+        assert_eq!(anim.hovered_btn, None);
+        assert_eq!(anim.pressed_btn, None);
+        assert!(!anim.is_animating());
+
+        anim.set_hover(Some(3));
+        anim.set_pressed(Some(3));
+        anim.set_active_tool(&full_slots, ToolKind::Arrow, 96, 1.0);
+        assert!(anim.is_animating());
+        for _ in 0..180 {
+            anim.step(1.0 / 60.0);
+        }
+        assert!(!anim.is_animating());
+        assert_eq!(anim.hover_t[3], 1.0);
+        assert_eq!(anim.press_t[3], 1.0);
+
+        // Release hover & press and verify settling back to 0.0
+        anim.set_hover(None);
+        anim.set_pressed(None);
+        assert!(anim.is_animating());
+        for _ in 0..180 {
+            anim.step(1.0 / 60.0);
+        }
+        assert!(!anim.is_animating());
+        assert_eq!(anim.hover_t[3], 0.0);
+        assert_eq!(anim.press_t[3], 0.0);
+
+        // sync_layout & reset_for_slots resize cleanly when switching compact <-> full
+        anim.set_hover(Some(full_slots.len() - 1));
+        anim.sync_layout(&compact_slots, 144, 1.25);
+        assert_eq!(anim.hover_t.len(), compact_slots.len());
+        assert_eq!(anim.hovered_btn, None);
+
+        anim.reset_for_slots(&compact_slots, ToolKind::Line, 96, 1.0);
+        assert_eq!(anim.active_pill_idx, None);
+        assert_eq!(anim.active_pill_alpha, 0.0);
+        assert!(!anim.is_animating());
+    }
+
+    #[test]
+    fn toolbar_origin_all_positions_custom_clamping_zero_and_huge_work_rects() {
+        let w = 400;
+        let h = 36;
+        let wx = 100;
+        let wy = 50;
+        let ww = 1600;
+        let wh = 900;
+        let margin = 24;
+
+        assert_eq!(
+            compute_toolbar_origin_in_rect(wx, wy, ww, wh, 1.0, ToolbarPosition::TopLeft, w, h),
+            (wx + margin, wy + margin)
+        );
+        assert_eq!(
+            compute_toolbar_origin_in_rect(wx, wy, ww, wh, 1.0, ToolbarPosition::TopCenter, w, h),
+            (wx + (ww as i32 - w) / 2, wy + margin)
+        );
+        assert_eq!(
+            compute_toolbar_origin_in_rect(wx, wy, ww, wh, 1.0, ToolbarPosition::TopRight, w, h),
+            (wx + ww as i32 - w - margin, wy + margin)
+        );
+        assert_eq!(
+            compute_toolbar_origin_in_rect(wx, wy, ww, wh, 1.0, ToolbarPosition::BottomLeft, w, h),
+            (wx + margin, wy + wh as i32 - h - margin)
+        );
+        assert_eq!(
+            compute_toolbar_origin_in_rect(
+                wx,
+                wy,
+                ww,
+                wh,
+                1.0,
+                ToolbarPosition::BottomCenter,
+                w,
+                h
+            ),
+            (wx + (ww as i32 - w) / 2, wy + wh as i32 - h - margin)
+        );
+        assert_eq!(
+            compute_toolbar_origin_in_rect(wx, wy, ww, wh, 1.0, ToolbarPosition::BottomRight, w, h),
+            (wx + ww as i32 - w - margin, wy + wh as i32 - h - margin)
+        );
+
+        // Custom positioning + clamping + non-finite fallback
+        assert_eq!(
+            compute_toolbar_origin_in_rect(
+                0,
+                0,
+                1000,
+                800,
+                1.0,
+                ToolbarPosition::Custom {
+                    x_norm: -2.0,
+                    y_norm: 5.0
+                },
+                200,
+                40
+            ),
+            (0, 760)
+        );
+        assert_eq!(
+            compute_toolbar_origin_in_rect(
+                0,
+                0,
+                1000,
+                800,
+                1.0,
+                ToolbarPosition::Custom {
+                    x_norm: f32::NAN,
+                    y_norm: f32::INFINITY
+                },
+                200,
+                40
+            ),
+            (500, 720)
+        );
+
+        // Zero work rect clamps safely without panic/negative wrap
+        assert_eq!(
+            compute_toolbar_origin_in_rect(
+                10,
+                20,
+                0,
+                0,
+                1.0,
+                ToolbarPosition::BottomRight,
+                400,
+                36
+            ),
+            (10, 20)
+        );
+
+        // Huge (u32::MAX) work rect clamps to i32::MAX without wrapping negative
+        let (hx, hy) = compute_toolbar_origin_in_rect(
+            0,
+            0,
+            u32::MAX,
+            u32::MAX,
+            1.0,
+            ToolbarPosition::BottomRight,
+            400,
+            36,
+        );
+        assert_eq!(hx, i32::MAX - 400 - 24);
+        assert_eq!(hy, i32::MAX - 36 - 24);
     }
 }

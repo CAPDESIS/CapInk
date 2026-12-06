@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use thiserror::Error;
 
 #[inline]
@@ -722,8 +723,10 @@ impl AppConfig {
         cfg
     }
 
-    /// Atomically saves a sanitized copy of this config using `<path>.tmp` -> `sync_all()` -> `rename`.
+    /// Atomically saves a sanitized copy of this config using a unique temp file -> `sync_all()` -> `rename`.
     pub fn save_atomic(&self, path: impl AsRef<Path>) -> Result<(), ConfigError> {
+        static SAVE_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
         let path = path.as_ref();
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
@@ -736,17 +739,21 @@ impl AppConfig {
             }
         }
 
+        ensure_not_symlink(path)?;
+
         let mut clean = self.clone();
         clean.sanitize();
         let json = serde_json::to_string_pretty(&clean)?;
 
+        let seq = SAVE_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
         let mut tmp_os = path.as_os_str().to_os_string();
-        tmp_os.push(".tmp");
+        tmp_os.push(format!(".{pid}.{seq}.tmp"));
         let tmp_path = PathBuf::from(tmp_os);
 
-        {
+        let write_result = (|| -> std::io::Result<()> {
             let mut opts = fs::OpenOptions::new();
-            opts.write(true).create(true).truncate(true);
+            opts.write(true).create_new(true);
             #[cfg(unix)]
             {
                 use std::os::unix::fs::OpenOptionsExt;
@@ -755,13 +762,31 @@ impl AppConfig {
             let mut file = opts.open(&tmp_path)?;
             file.write_all(json.as_bytes())?;
             file.sync_all()?;
+            Ok(())
+        })();
+
+        if let Err(err) = write_result {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err.into());
         }
 
-        if let Err(err) = fs::rename(&tmp_path, path) {
+        if let Err(err) = ensure_not_symlink(path).and_then(|()| fs::rename(&tmp_path, path)) {
             let _ = fs::remove_file(&tmp_path);
             return Err(err.into());
         }
         Ok(())
+    }
+}
+
+fn ensure_not_symlink(path: &Path) -> std::io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "refusing to overwrite symlink config path",
+        )),
+        Ok(_) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
     }
 }
 
@@ -1083,5 +1108,48 @@ mod tests {
         let debug_str = format!("{net:?}");
         assert!(!debug_str.contains("super-secret-token-123"));
         assert!(debug_str.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn save_atomic_leaves_no_tmp_files_and_refuses_symlinks() {
+        let path = temp_config_path("atomic_unique");
+        let dir = path.parent().unwrap();
+        let cfg = AppConfig::default();
+
+        cfg.save_atomic(&path).unwrap();
+        cfg.save_atomic(&path).unwrap();
+
+        let entries: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["config.json".to_owned()]);
+
+        // Symlink refusal check
+        let target_path = dir.join("real_target.json");
+        fs::write(&target_path, "sentinel").unwrap();
+        let link_path = dir.join("symlink_config.json");
+
+        #[cfg(unix)]
+        let link_created = std::os::unix::fs::symlink(&target_path, &link_path).is_ok();
+        #[cfg(windows)]
+        let link_created = std::os::windows::fs::symlink_file(&target_path, &link_path).is_ok();
+
+        if link_created {
+            let err = cfg.save_atomic(&link_path).unwrap_err();
+            assert!(matches!(
+                err,
+                ConfigError::Io(ref io_err) if io_err.kind() == std::io::ErrorKind::InvalidInput
+            ));
+            assert_eq!(fs::read_to_string(&target_path).unwrap(), "sentinel");
+            let remaining_tmp = fs::read_dir(dir)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .any(|e| e.file_name().to_string_lossy().ends_with(".tmp"));
+            assert!(!remaining_tmp);
+        }
+
+        let _ = fs::remove_dir_all(dir);
     }
 }

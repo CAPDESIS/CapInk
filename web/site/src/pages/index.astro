@@ -6,6 +6,11 @@ import "../styles/global.css";
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests"
+    />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
     <title>CapInk — Native Rust Screen Annotation Overlay (&lt;10 ms Live / &lt;1 ms Bench)</title>
     <meta
       name="description"
@@ -254,7 +259,7 @@ import "../styles/global.css";
               </div>
               <div class="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 text-center">
                 <div data-i18n="kpi_cov_val" class="text-lg font-bold tracking-tight text-[#93B4FF]">~94.3% Core</div>
-                <div data-i18n="kpi_cov_label" class="mt-0.5 text-[11px] text-slate-300">180+ Win / 140+ Unix</div>
+                <div data-i18n="kpi_cov_label" class="mt-0.5 text-[11px] text-slate-300">240+ Win / 170+ Unix</div>
               </div>
             </div>
           </div>
@@ -617,6 +622,7 @@ import "../styles/global.css";
               <input
                 id="canvas-text-input"
                 type="text"
+                maxlength="120"
                 placeholder="Type note, Enter commits..."
                 aria-label="Live canvas text annotation"
                 class="hidden absolute z-10 min-w-[160px] rounded border border-[#4F7CFF] bg-[#090d16]/90 px-2 py-0.5 font-sans text-base font-semibold text-white shadow-lg focus:outline-none sm:text-sm"
@@ -639,6 +645,26 @@ import "../styles/global.css";
           <p data-i18n="arch_subtitle" class="mt-2 max-w-2xl text-sm text-slate-300">
             Every OS integration bug that plagues screen annotation tools is solved at the architecture level.
           </p>
+          <div class="mt-4 flex flex-wrap items-center gap-2 text-[11px]">
+            <span
+              data-i18n="arch_pill_cov"
+              class="hud-telemetry-pill inline-flex items-center rounded-full px-3 py-1 font-mono text-amber-300"
+            >
+              &gt;= 85% Win &amp; Linux CI gates
+            </span>
+            <span
+              data-i18n="arch_pill_compliance"
+              class="hud-telemetry-pill inline-flex items-center rounded-full px-3 py-1 font-mono text-[#93B4FF]"
+            >
+              NIST SSDF / MITRE ATT&amp;CK / OWASP ASVS
+            </span>
+            <span
+              data-i18n="arch_pill_cve"
+              class="hud-telemetry-pill inline-flex items-center rounded-full px-3 py-1 font-mono text-emerald-300"
+            >
+              0 Known CVEs · cargo audit + npm audit
+            </span>
+          </div>
           <div class="mt-8 grid gap-6 md:grid-cols-3">
             <div class="capink-glass-card capink-card-hover rounded-2xl p-6">
               <h3 data-i18n="pillar1_title" class="font-semibold text-white">Direct2D + DirectComposition</h3>
@@ -698,7 +724,7 @@ import "../styles/global.css";
               </div>
               <div data-i18n="bench4_val" class="mt-1.5 text-2xl font-bold text-white">~94.3% Core Coverage</div>
               <p data-i18n="bench4_desc" class="mt-1.5 text-xs leading-relaxed text-slate-300">
-                Core/Unix line coverage via cargo-llvm-cov (CI gates &gt;= 85% Linux / &gt;= 70% Win) backed by 180+ Win / 140+ Unix tests.
+                Core/Unix line coverage via cargo-llvm-cov (&gt;= 85% Win &amp; Linux CI gates) backed by 240+ Win / 170+ Unix tests.
               </p>
             </div>
           </div>
@@ -801,7 +827,7 @@ import "../styles/global.css";
               <div data-i18n="tier1_name" class="text-sm font-semibold text-slate-200">Open-Source &amp; CI Binaries</div>
               <div data-i18n="tier1_price" class="mt-2 text-3xl font-bold text-white">$0</div>
               <p data-i18n="tier1_desc" class="mt-2 flex-1 text-xs leading-relaxed text-slate-300">
-                Dual MIT / Apache-2.0. ~94.3% core/Unix coverage via cargo-llvm-cov (CI gates &gt;= 85% Linux / &gt;= 70% Win; 180+ Win / 140+ Unix tests) and ~1.5–2.0 MB single-arch binaries (~3.4 MB macOS Universal).
+                Dual MIT / Apache-2.0. ~94.3% core/Unix coverage via cargo-llvm-cov (&gt;= 85% Win &amp; Linux CI gates; 240+ Win / 170+ Unix tests) and ~1.5–2.0 MB single-arch binaries (~3.4 MB macOS Universal).
               </p>
               <a
                 href="https://github.com/CAPDESIS/CapInk/releases"
@@ -911,7 +937,7 @@ import "../styles/global.css";
           kpi_bin_val: "~1.5–2.0 MB",
           kpi_bin_label: "~3.4 MB macOS Univ.",
           kpi_cov_val: "~94.3% Core",
-          kpi_cov_label: "180+ Win / 140+ Unix",
+          kpi_cov_label: "240+ Win / 170+ Unix",
           tool_pen: "Pen",
           tool_highlighter: "Highlight",
           tool_eraser: "Eraser",
@@ -939,6 +965,9 @@ import "../styles/global.css";
           arch_title: "Engineered without shortcuts",
           arch_subtitle:
             "Every OS integration bug that plagues screen annotation tools is solved at the architecture level.",
+          arch_pill_cov: ">= 85% Win & Linux CI gates",
+          arch_pill_compliance: "NIST SSDF / MITRE ATT&CK / OWASP ASVS",
+          arch_pill_cve: "0 Known CVEs · cargo audit + npm audit",
           pillar1_title: "Direct2D + DirectComposition",
           pillar1_p1: "Uses ",
           pillar1_p2: ", ",
@@ -967,7 +996,7 @@ import "../styles/global.css";
           bench4_eyebrow: "Deterministic Quality",
           bench4_val: "~94.3% Core Coverage",
           bench4_desc:
-            "Core/Unix line coverage via cargo-llvm-cov (CI gates >= 85% Linux / >= 70% Win) backed by 180+ Win / 140+ Unix tests.",
+            "Core/Unix line coverage via cargo-llvm-cov (>= 85% Win & Linux CI gates) backed by 240+ Win / 170+ Unix tests.",
           platforms_title: "One Rust Core. Five Platforms.",
           platforms_subtitle: "Transparent maturity status across desktop and mobile targets.",
           plat_win_name: "Windows 10/11",
@@ -1000,7 +1029,7 @@ import "../styles/global.css";
           tier1_name: "Open-Source & CI Binaries",
           tier1_price: "$0",
           tier1_desc:
-            "Dual MIT / Apache-2.0. ~94.3% core/Unix coverage via cargo-llvm-cov (CI gates >= 85% Linux / >= 70% Win; 180+ Win / 140+ Unix tests) and ~1.5–2.0 MB single-arch binaries (~3.4 MB macOS Universal).",
+            "Dual MIT / Apache-2.0. ~94.3% core/Unix coverage via cargo-llvm-cov (>= 85% Win & Linux CI gates; 240+ Win / 170+ Unix tests) and ~1.5–2.0 MB single-arch binaries (~3.4 MB macOS Universal).",
           tier1_cta: "Download on GitHub Releases",
           tier2_name: "All-Platforms Pro (Planned)",
           tier2_badge: "Early Access / Planned",
@@ -1040,7 +1069,7 @@ import "../styles/global.css";
           kpi_bin_val: "~1.5–2.0 MB",
           kpi_bin_label: "~3.4 MB macOS Univ.",
           kpi_cov_val: "~94.3% Core",
-          kpi_cov_label: "180+ Win / 140+ Unix",
+          kpi_cov_label: "240+ Win / 170+ Unix",
           tool_pen: "Lápiz",
           tool_highlighter: "Resaltador",
           tool_eraser: "Borrador",
@@ -1068,6 +1097,9 @@ import "../styles/global.css";
           arch_title: "Diseñado sin atajos",
           arch_subtitle:
             "Cada fallo de integración con el sistema operativo que arruina otras herramientas de anotación se resuelve desde la arquitectura.",
+          arch_pill_cov: "Gates CI >= 85% Win y Linux",
+          arch_pill_compliance: "NIST SSDF / MITRE ATT&CK / OWASP ASVS",
+          arch_pill_cve: "0 CVEs Conocidos · cargo audit + npm audit",
           pillar1_title: "Direct2D + DirectComposition",
           pillar1_p1: "Usa ",
           pillar1_p2: ", ",
@@ -1096,7 +1128,7 @@ import "../styles/global.css";
           bench4_eyebrow: "Calidad Determinista",
           bench4_val: "~94.3% Cobertura Core",
           bench4_desc:
-            "Cobertura de líneas core/Unix vía cargo-llvm-cov (gates CI >= 85% Linux / >= 70% Win) respaldada por 180+ tests Win / 140+ Unix.",
+            "Cobertura de líneas core/Unix vía cargo-llvm-cov (gates CI >= 85% Win y Linux) respaldada por 240+ tests Win / 170+ Unix.",
           platforms_title: "Un Núcleo Rust. Cinco Plataformas.",
           platforms_subtitle: "Estado transparente de madurez en escritorio y dispositivos móviles.",
           plat_win_name: "Windows 10/11",
@@ -1129,7 +1161,7 @@ import "../styles/global.css";
           tier1_name: "Open Source y Binarios CI",
           tier1_price: "$0",
           tier1_desc:
-            "Licencia dual MIT / Apache-2.0. ~94.3% cobertura core/Unix vía cargo-llvm-cov (gates CI >= 85% Linux / >= 70% Win; 180+ Win / 140+ Unix tests) y binarios single-arch de ~1.5–2.0 MB (~3.4 MB macOS Universal).",
+            "Licencia dual MIT / Apache-2.0. ~94.3% cobertura core/Unix vía cargo-llvm-cov (gates CI >= 85% Win y Linux; 240+ Win / 170+ Unix tests) y binarios single-arch de ~1.5–2.0 MB (~3.4 MB macOS Universal).",
           tier1_cta: "Descargar en GitHub Releases",
           tier2_name: "All-Platforms Pro (Planificado)",
           tier2_badge: "Acceso Anticipado / Planificado",

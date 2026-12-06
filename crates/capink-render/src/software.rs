@@ -15,6 +15,9 @@ pub struct RenderStats {
     pub total_dirty_pixels: usize,
 }
 
+const MAX_RENDER_DIM: u32 = 16_384;
+const MAX_DASH_STEPS: usize = 32_768;
+
 #[derive(Debug, Clone, Copy)]
 struct ZoomXform {
     scale: f32,
@@ -27,16 +30,22 @@ struct ZoomXform {
 impl ZoomXform {
     #[inline]
     fn new(scale: f32, center_norm: (f32, f32), width: u32, height: u32) -> Self {
+        let valid = scale.is_finite() && center_norm.0.is_finite() && center_norm.1.is_finite();
+        let (safe_scale, safe_cx, safe_cy) = if valid {
+            (
+                scale.clamp(1.0, 8.0),
+                center_norm.0.clamp(0.0, 1.0),
+                center_norm.1.clamp(0.0, 1.0),
+            )
+        } else {
+            (1.0, 0.5, 0.5)
+        };
         Self {
-            scale: if scale.is_finite() {
-                scale.clamp(1.0, 8.0)
-            } else {
-                1.0
-            },
-            cx_norm: center_norm.0.clamp(0.0, 1.0),
-            cy_norm: center_norm.1.clamp(0.0, 1.0),
-            width: width as f32,
-            height: height as f32,
+            scale: safe_scale,
+            cx_norm: safe_cx,
+            cy_norm: safe_cy,
+            width: width.clamp(1, MAX_RENDER_DIM) as f32,
+            height: height.clamp(1, MAX_RENDER_DIM) as f32,
         }
     }
 
@@ -109,8 +118,8 @@ pub struct SoftwareTiledRenderer {
 
 impl SoftwareTiledRenderer {
     pub fn new(width: u32, height: u32) -> Self {
-        let w = width.max(1);
-        let h = height.max(1);
+        let w = width.clamp(1, MAX_RENDER_DIM);
+        let h = height.clamp(1, MAX_RENDER_DIM);
         Self {
             width: w,
             height: h,
@@ -120,8 +129,8 @@ impl SoftwareTiledRenderer {
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
-        let w = width.max(1);
-        let h = height.max(1);
+        let w = width.clamp(1, MAX_RENDER_DIM);
+        let h = height.clamp(1, MAX_RENDER_DIM);
         if w != self.width || h != self.height {
             self.width = w;
             self.height = h;
@@ -156,7 +165,11 @@ impl SoftwareTiledRenderer {
         let pressure_params = engine.pressure_params();
         let spotlight_radius_norm = engine.spotlight_radius_norm();
         let spotlight_dim_alpha = spotlight_alpha(engine.spotlight_dim_opacity());
-        let dpi = engine.doc.monitor.dpi_scale;
+        let dpi = if engine.doc.monitor.dpi_scale.is_finite() {
+            engine.doc.monitor.dpi_scale.clamp(0.5, 8.0)
+        } else {
+            1.0
+        };
         let xform = ZoomXform::new(
             engine.zoom_scale,
             engine.zoom_center,
@@ -224,7 +237,10 @@ impl SoftwareTiledRenderer {
             if let Some(frame) = frozen
                 && frame.width > 0
                 && frame.height > 0
-                && frame.rgba.len() >= (frame.width as usize) * (frame.height as usize) * 4
+                && (frame.width as usize)
+                    .checked_mul(frame.height as usize)
+                    .and_then(|n| n.checked_mul(4))
+                    .is_some_and(|expected| frame.rgba.len() >= expected)
             {
                 self.blit_frozen_frame_clipped(rect, frame, xform);
                 return;
@@ -351,11 +367,11 @@ impl SoftwareTiledRenderer {
         dpi: f32,
         xform: ZoomXform,
     ) {
-        if grid == GridStyle::Blank {
+        if grid == GridStyle::Blank || !dpi.is_finite() || dpi <= 0.0 {
             return;
         }
         let spacing_px = 32.0 * dpi * xform.scale;
-        if spacing_px < 4.0 {
+        if !spacing_px.is_finite() || spacing_px < 4.0 {
             return;
         }
         let (ox_px, oy_px) = xform.map_norm_to_px(0.0, 0.0);
@@ -439,7 +455,12 @@ impl SoftwareTiledRenderer {
         pressure_params: (f32, f32, f32),
         xform: ZoomXform,
     ) {
-        if stroke.points.is_empty() {
+        if stroke.points.is_empty()
+            || !stroke.base_width_dip.is_finite()
+            || !stroke.opacity.is_finite()
+            || !dpi.is_finite()
+            || dpi <= 0.0
+        {
             return;
         }
         let mut color = stroke.color;
@@ -450,7 +471,7 @@ impl SoftwareTiledRenderer {
             return;
         }
 
-        let max_pad_px = (stroke.base_width_dip
+        let max_pad_px = (stroke.base_width_dip.max(0.0)
             * 0.5
             * 1.25
             * dpi
@@ -473,6 +494,9 @@ impl SoftwareTiledRenderer {
 
         if stroke.points.len() == 1 {
             let p = &stroke.points[0];
+            if !p.x.is_finite() || !p.y.is_finite() || !p.pressure.is_finite() {
+                return;
+            }
             let (px, py) = xform.map_norm_to_px(p.x, p.y);
             let r = (pressure_radius_dip_with(
                 stroke.base_width_dip,
@@ -483,6 +507,9 @@ impl SoftwareTiledRenderer {
             ) * dpi
                 * xform.scale)
                 .max(1.0);
+            if !px.is_finite() || !py.is_finite() || !r.is_finite() {
+                return;
+            }
             if stroke.tool == ToolKind::Laser
                 && matches!(tier, QualityTier::Q3Ultra | QualityTier::Q2High)
             {
@@ -588,6 +615,14 @@ impl SoftwareTiledRenderer {
         for pair in points.windows(2) {
             let p0 = &pair[0];
             let p1 = &pair[1];
+            if !p0.x.is_finite()
+                || !p0.y.is_finite()
+                || !p1.x.is_finite()
+                || !p1.y.is_finite()
+                || !p1.pressure.is_finite()
+            {
+                continue;
+            }
             let (x0, y0) = xform.map_norm_to_px(p0.x, p0.y);
             let (x1, y1) = xform.map_norm_to_px(p1.x, p1.y);
             let r = (pressure_radius_dip_with(
@@ -600,6 +635,14 @@ impl SoftwareTiledRenderer {
                 * xform.scale)
                 .max(1.0)
                 * radius_mult;
+            if !x0.is_finite()
+                || !y0.is_finite()
+                || !x1.is_finite()
+                || !y1.is_finite()
+                || !r.is_finite()
+            {
+                continue;
+            }
             let pad = r + 1.5;
             if x0.max(x1) + pad < clip_x0
                 || x0.min(x1) - pad > clip_x1
@@ -609,7 +652,13 @@ impl SoftwareTiledRenderer {
                 if style != StrokeStyleKind::Solid {
                     let dx = x1 - x0;
                     let dy = y1 - y0;
-                    dist_acc += (dx * dx + dy * dy).sqrt();
+                    let seg_len = (dx * dx + dy * dy).sqrt();
+                    if seg_len.is_finite() {
+                        let next_acc = dist_acc + seg_len;
+                        if next_acc.is_finite() {
+                            dist_acc = next_acc;
+                        }
+                    }
                 }
                 continue;
             }
@@ -642,6 +691,19 @@ impl SoftwareTiledRenderer {
         clip: DirtyRect,
         aa: bool,
     ) {
+        if !x0.is_finite()
+            || !y0.is_finite()
+            || !x1.is_finite()
+            || !y1.is_finite()
+            || !r.is_finite()
+            || r < 0.0
+        {
+            return;
+        }
+        if !dist_acc.is_finite() || *dist_acc < 0.0 {
+            *dist_acc = 0.0;
+        }
+
         let clip_x0 = clip.x as f32;
         let clip_y0 = clip.y as f32;
         let clip_x1 = (clip.x + clip.width) as f32;
@@ -662,42 +724,63 @@ impl SoftwareTiledRenderer {
                 let dx = x1 - x0;
                 let dy = y1 - y0;
                 let seg_len = (dx * dx + dy * dy).sqrt();
-                if seg_len <= 1e-4 {
+                if !seg_len.is_finite() || seg_len <= 1e-4 {
                     return;
                 }
                 if !overlaps {
-                    *dist_acc += seg_len;
+                    let next_acc = *dist_acc + seg_len;
+                    if next_acc.is_finite() {
+                        *dist_acc = next_acc;
+                    }
                     return;
                 }
                 let dash = (r * 6.0).max(10.0);
                 let gap = (r * 4.0).max(7.0);
                 let period = dash + gap;
+                if !period.is_finite() || period <= 0.0 {
+                    return;
+                }
                 let inv_len = 1.0 / seg_len;
                 let ux = dx * inv_len;
                 let uy = dy * inv_len;
                 let mut s = 0.0f32;
-                while s < seg_len {
+                let mut steps = 0usize;
+                while s < seg_len && steps < MAX_DASH_STEPS {
+                    steps += 1;
                     let phase = (*dist_acc + s) % period;
-                    if phase < dash {
+                    if !phase.is_finite() {
+                        break;
+                    }
+                    let next_s = if phase < dash {
                         let run = (dash - phase).min(seg_len - s);
                         let ax = x0 + ux * s;
                         let ay = y0 + uy * s;
                         let bx = x0 + ux * (s + run);
                         let by = y0 + uy * (s + run);
                         self.draw_capsule_clipped(ax, ay, bx, by, r, color, clip, aa);
-                        s += run;
+                        s + run
                     } else {
                         let skip = (period - phase).min(seg_len - s);
-                        s += skip.max(1e-3);
+                        s + skip.max(1e-3)
+                    };
+                    if !next_s.is_finite() || next_s <= s {
+                        break;
                     }
+                    s = next_s;
                 }
-                *dist_acc += seg_len;
+                let next_acc = *dist_acc + seg_len;
+                if next_acc.is_finite() {
+                    *dist_acc = next_acc;
+                }
             }
             StrokeStyleKind::Dotted => {
                 let dx = x1 - x0;
                 let dy = y1 - y0;
                 let seg_len = (dx * dx + dy * dy).sqrt();
                 let step = (r * 3.4).max(5.0);
+                if !seg_len.is_finite() || !step.is_finite() || step <= 0.0 {
+                    return;
+                }
                 if seg_len <= 1e-4 {
                     if overlaps && *dist_acc == 0.0 {
                         self.draw_capsule_clipped(x0, y0, x0, y0, r, color, clip, aa);
@@ -705,23 +788,39 @@ impl SoftwareTiledRenderer {
                     return;
                 }
                 if !overlaps {
-                    *dist_acc += seg_len;
+                    let next_acc = *dist_acc + seg_len;
+                    if next_acc.is_finite() {
+                        *dist_acc = next_acc;
+                    }
                     return;
                 }
                 let inv_len = 1.0 / seg_len;
                 let ux = dx * inv_len;
                 let uy = dy * inv_len;
-                let first_k = (*dist_acc / step).ceil() as i32;
-                let last_k = ((*dist_acc + seg_len) / step).floor() as i32;
-                for k in first_k..=last_k {
-                    let d = (k as f32) * step - *dist_acc;
-                    if d >= 0.0 && d <= seg_len {
-                        let px = x0 + ux * d;
-                        let py = y0 + uy * d;
-                        self.draw_capsule_clipped(px, py, px, py, r, color, clip, aa);
+                let first_f = (*dist_acc / step).ceil();
+                let last_f = ((*dist_acc + seg_len) / step).floor();
+                if first_f.is_finite() && last_f.is_finite() {
+                    let first_k = first_f.clamp(0.0, (i64::MAX / 2) as f32) as i64;
+                    let last_k = last_f.clamp(0.0, (i64::MAX / 2) as f32) as i64;
+                    for (steps, k) in (first_k..=last_k).enumerate() {
+                        if steps >= MAX_DASH_STEPS {
+                            break;
+                        }
+                        let d = (k as f32) * step - *dist_acc;
+                        if !d.is_finite() {
+                            break;
+                        }
+                        if d >= 0.0 && d <= seg_len {
+                            let px = x0 + ux * d;
+                            let py = y0 + uy * d;
+                            self.draw_capsule_clipped(px, py, px, py, r, color, clip, aa);
+                        }
                     }
                 }
-                *dist_acc += seg_len;
+                let next_acc = *dist_acc + seg_len;
+                if next_acc.is_finite() {
+                    *dist_acc = next_acc;
+                }
             }
         }
     }
@@ -734,7 +833,15 @@ impl SoftwareTiledRenderer {
         dpi: f32,
         xform: ZoomXform,
     ) {
-        if shape.color.a == 0 {
+        if shape.color.a == 0
+            || !shape.start.0.is_finite()
+            || !shape.start.1.is_finite()
+            || !shape.end.0.is_finite()
+            || !shape.end.1.is_finite()
+            || !shape.width_dip.is_finite()
+            || !dpi.is_finite()
+            || dpi <= 0.0
+        {
             return;
         }
         let bounds = if shape.bounds.is_valid() {
@@ -743,11 +850,11 @@ impl SoftwareTiledRenderer {
             Aabb2D::from_points(shape.start.0, shape.start.1, shape.end.0, shape.end.1)
         };
         let arrow_pad = if shape.kind == ShapeKind::Arrow {
-            (shape.width_dip * ARROW_HEAD_RATIO * dpi).max(12.0) * xform.scale
+            (shape.width_dip.max(0.0) * ARROW_HEAD_RATIO * dpi).max(12.0) * xform.scale
         } else {
             0.0
         };
-        let pad_px = (shape.width_dip * 0.5 * dpi * xform.scale) + arrow_pad + 4.0;
+        let pad_px = (shape.width_dip.max(0.0) * 0.5 * dpi * xform.scale) + arrow_pad + 4.0;
         let (pad_nx, pad_ny) = xform.pad_px_to_doc_norm(pad_px);
         if !aabb_intersects_padded(bounds, doc_clip, pad_nx, pad_ny) {
             return;
@@ -755,7 +862,15 @@ impl SoftwareTiledRenderer {
 
         let (x0, y0) = xform.map_norm_to_px(shape.start.0, shape.start.1);
         let (x1, y1) = xform.map_norm_to_px(shape.end.0, shape.end.1);
-        let r = (shape.width_dip * 0.5 * dpi * xform.scale).max(1.2);
+        let r = (shape.width_dip.max(0.0) * 0.5 * dpi * xform.scale).max(1.2);
+        if !x0.is_finite()
+            || !y0.is_finite()
+            || !x1.is_finite()
+            || !y1.is_finite()
+            || !r.is_finite()
+        {
+            return;
+        }
         let mut dist_acc = 0.0f32;
 
         match shape.kind {
@@ -789,9 +904,16 @@ impl SoftwareTiledRenderer {
                 let dx = x1 - x0;
                 let dy = y1 - y0;
                 let len = (dx * dx + dy * dy).sqrt().max(1.0);
+                if !len.is_finite() {
+                    return;
+                }
                 let ux = dx / len;
                 let uy = dy / len;
-                let head = (shape.width_dip * ARROW_HEAD_RATIO * dpi).max(12.0) * xform.scale;
+                let head =
+                    (shape.width_dip.max(0.0) * ARROW_HEAD_RATIO * dpi).max(12.0) * xform.scale;
+                if !head.is_finite() {
+                    return;
+                }
                 let px = -uy;
                 let py = ux;
                 self.draw_capsule_clipped(
@@ -912,6 +1034,9 @@ impl SoftwareTiledRenderer {
         color: ColorRgba,
         clip: DirtyRect,
     ) {
+        if !left.is_finite() || !top.is_finite() || !right.is_finite() || !bottom.is_finite() {
+            return;
+        }
         let min_x = left.floor().max(clip.x as f32) as i32;
         let min_y = top.floor().max(clip.y as f32) as i32;
         let max_x = right
@@ -940,7 +1065,13 @@ impl SoftwareTiledRenderer {
         color: ColorRgba,
         clip: DirtyRect,
     ) {
-        if rx <= 0.5 || ry <= 0.5 {
+        if !cx.is_finite()
+            || !cy.is_finite()
+            || !rx.is_finite()
+            || !ry.is_finite()
+            || rx <= 0.5
+            || ry <= 0.5
+        {
             return;
         }
         let min_x = (cx - rx - 1.0).floor().max(clip.x as f32) as i32;
@@ -987,15 +1118,23 @@ impl SoftwareTiledRenderer {
         mon_h_dip: f32,
         xform: ZoomXform,
     ) {
-        if text.color.a == 0 || text.markdown.is_empty() {
+        if text.color.a == 0
+            || text.markdown.is_empty()
+            || !text.pos.0.is_finite()
+            || !text.pos.1.is_finite()
+            || !text.font_size_dip.is_finite()
+            || !dpi.is_finite()
+            || dpi <= 0.0
+        {
             return;
         }
+        let safe_font_dip = text.font_size_dip.clamp(1.0, 4096.0);
         let bounds = if text.bounds.is_valid() {
             text.bounds
         } else {
             TextItem::estimate_bounds(
                 text.pos,
-                text.font_size_dip,
+                safe_font_dip,
                 &text.markdown,
                 mon_w_dip,
                 mon_h_dip,
@@ -1009,10 +1148,13 @@ impl SoftwareTiledRenderer {
             return;
         }
 
-        let base_scale = ((text.font_size_dip * dpi * xform.scale) / 7.0)
+        let base_scale = (((safe_font_dip * dpi * xform.scale) / 7.0)
             .round()
-            .max(1.0) as i32;
+            .clamp(1.0, 64.0)) as i32;
         let (bx_f, by_f) = xform.map_norm_to_px(text.pos.0, text.pos.1);
+        if !bx_f.is_finite() || !by_f.is_finite() {
+            return;
+        }
         let base_x = bx_f.round() as i32;
         let mut cur_y = by_f.round() as i32;
 
@@ -1033,28 +1175,31 @@ impl SoftwareTiledRenderer {
                         2 => 1.2,
                         _ => 1.1,
                     };
-                    let sc = (((text.font_size_dip * mul * dpi * xform.scale) / 7.0).round())
-                        .max(1.0) as i32;
+                    let sc = (((safe_font_dip * mul * dpi * xform.scale) / 7.0)
+                        .round()
+                        .clamp(1.0, 64.0)) as i32;
                     self.draw_string_5x7(body, base_x, cur_y, sc, text.color, clip);
-                    cur_y += sc * 9;
+                    cur_y = cur_y.saturating_add(sc.saturating_mul(9));
                 }
                 MarkdownLine::Bullet { text: body } => {
                     self.draw_glyph_5x7('*', base_x, cur_y, base_scale, text.color, clip);
                     self.draw_string_5x7(
                         body,
-                        base_x + base_scale * 10,
+                        base_x.saturating_add(base_scale.saturating_mul(10)),
                         cur_y,
                         base_scale,
                         text.color,
                         clip,
                     );
-                    cur_y += base_scale * 9;
+                    cur_y = cur_y.saturating_add(base_scale.saturating_mul(9));
                 }
                 MarkdownLine::CodeLine { text: body } => {
-                    let card_w = ((body.chars().count().max(8) as i32) * base_scale * 6
-                        + base_scale * 4) as f32;
-                    let card_h = (base_scale * 9) as f32;
-                    let pad = (base_scale * 2) as f32;
+                    let char_w = (body.chars().count().clamp(8, 4096) as i32)
+                        .saturating_mul(base_scale)
+                        .saturating_mul(6);
+                    let card_w = char_w.saturating_add(base_scale.saturating_mul(4)) as f32;
+                    let card_h = base_scale.saturating_mul(9) as f32;
+                    let pad = base_scale.saturating_mul(2) as f32;
                     self.fill_rect_clipped(
                         (base_x as f32) - pad,
                         (cur_y as f32) - (base_scale as f32),
@@ -1064,11 +1209,11 @@ impl SoftwareTiledRenderer {
                         clip,
                     );
                     self.draw_string_5x7(body, base_x, cur_y, base_scale, code_fg, clip);
-                    cur_y += base_scale * 9;
+                    cur_y = cur_y.saturating_add(base_scale.saturating_mul(9));
                 }
                 MarkdownLine::Paragraph { text: body } => {
                     self.draw_string_5x7(body, base_x, cur_y, base_scale, text.color, clip);
-                    cur_y += base_scale * 9;
+                    cur_y = cur_y.saturating_add(base_scale.saturating_mul(9));
                 }
             }
         }
@@ -1081,10 +1226,22 @@ impl SoftwareTiledRenderer {
         dpi: f32,
         xform: ZoomXform,
     ) {
-        let scale = ((session.font_size_dip * dpi * xform.scale) / 7.0)
+        if !session.pos.0.is_finite()
+            || !session.pos.1.is_finite()
+            || !session.font_size_dip.is_finite()
+            || !dpi.is_finite()
+            || dpi <= 0.0
+        {
+            return;
+        }
+        let safe_font_dip = session.font_size_dip.clamp(1.0, 4096.0);
+        let scale = (((safe_font_dip * dpi * xform.scale) / 7.0)
             .round()
-            .max(1.0) as i32;
+            .clamp(1.0, 64.0)) as i32;
         let (bx_f, by_f) = xform.map_norm_to_px(session.pos.0, session.pos.1);
+        if !bx_f.is_finite() || !by_f.is_finite() {
+            return;
+        }
         let base_x = bx_f.round() as i32;
         let base_y = by_f.round() as i32;
 
@@ -1101,13 +1258,13 @@ impl SoftwareTiledRenderer {
                 caret_placed = true;
             }
             if ch == '\n' {
-                line_idx += 1;
+                line_idx = line_idx.saturating_add(1);
                 col_idx = 0;
             } else {
-                let lx = base_x + col_idx * scale * 6;
-                let ly = base_y + line_idx * scale * 9;
+                let lx = base_x.saturating_add(col_idx.saturating_mul(scale).saturating_mul(6));
+                let ly = base_y.saturating_add(line_idx.saturating_mul(scale).saturating_mul(9));
                 self.draw_glyph_5x7(ch, lx, ly, scale, session.color, clip);
-                col_idx += 1;
+                col_idx = col_idx.saturating_add(1);
             }
         }
         if !caret_placed {
@@ -1115,15 +1272,15 @@ impl SoftwareTiledRenderer {
             caret_col = col_idx;
         }
 
-        let caret_x = base_x + caret_col * scale * 6;
-        let caret_y = base_y + caret_line * scale * 9;
+        let caret_x = base_x.saturating_add(caret_col.saturating_mul(scale).saturating_mul(6));
+        let caret_y = base_y.saturating_add(caret_line.saturating_mul(scale).saturating_mul(9));
         let caret_w = (scale.max(2) / 2).max(2);
-        let caret_h = scale * 7;
+        let caret_h = scale.saturating_mul(7);
         self.fill_rect_clipped(
             caret_x as f32,
             caret_y as f32,
-            (caret_x + caret_w) as f32,
-            (caret_y + caret_h) as f32,
+            caret_x.saturating_add(caret_w) as f32,
+            caret_y.saturating_add(caret_h) as f32,
             session.color,
             clip,
         );
@@ -1137,10 +1294,16 @@ impl SoftwareTiledRenderer {
         dpi: f32,
         xform: ZoomXform,
     ) {
-        if step.color.a == 0 {
+        if step.color.a == 0
+            || !step.pos.0.is_finite()
+            || !step.pos.1.is_finite()
+            || !step.radius_dip.is_finite()
+            || !dpi.is_finite()
+            || dpi <= 0.0
+        {
             return;
         }
-        let r = (step.radius_dip * dpi * xform.scale).max(4.0);
+        let r = (step.radius_dip.max(0.0) * dpi * xform.scale).clamp(4.0, 2048.0);
         let (pad_nx, pad_ny) = xform.pad_px_to_doc_norm(r + 4.0);
         let center_aabb = Aabb2D::new(step.pos.0, step.pos.1, step.pos.0, step.pos.1);
         if !aabb_intersects_padded(center_aabb, doc_clip, pad_nx, pad_ny) {
@@ -1148,18 +1311,24 @@ impl SoftwareTiledRenderer {
         }
 
         let (cx, cy) = xform.map_norm_to_px(step.pos.0, step.pos.1);
+        if !cx.is_finite() || !cy.is_finite() {
+            return;
+        }
         self.draw_capsule_clipped(cx, cy, cx, cy, r, step.color, clip, true);
 
         let mut num_buf = [0u8; 12];
         let label = format_u32_stack(step.number, &mut num_buf);
         let char_count = label.len() as i32;
-        let max_scale_h = ((r * 1.15) / 7.0).floor().max(1.0) as i32;
+        let max_scale_h = ((r * 1.15) / 7.0).floor().clamp(1.0, 64.0) as i32;
         let max_scale_w = ((r * 1.65) / ((char_count * 6 - 1).max(5) as f32))
             .floor()
-            .max(1.0) as i32;
-        let scale = max_scale_h.min(max_scale_w).max(1);
-        let text_w = char_count * scale * 6 - scale;
-        let text_h = 7 * scale;
+            .clamp(1.0, 64.0) as i32;
+        let scale = max_scale_h.min(max_scale_w).clamp(1, 64);
+        let text_w = char_count
+            .saturating_mul(scale)
+            .saturating_mul(6)
+            .saturating_sub(scale);
+        let text_h = scale.saturating_mul(7);
         let tx = (cx - (text_w as f32) * 0.5).round() as i32;
         let ty = (cy - (text_h as f32) * 0.5).round() as i32;
         let mut fg = contrast_text_color(step.color);
@@ -1176,8 +1345,15 @@ impl SoftwareTiledRenderer {
         color: ColorRgba,
         clip: DirtyRect,
     ) {
+        let scale = scale.clamp(1, 64);
+        let step_x = scale.saturating_mul(6);
+        let clip_right = (clip.x + clip.width) as i32;
         for (ch_idx, ch) in text.chars().enumerate() {
-            let lx = x0 + (ch_idx as i32) * scale * 6;
+            let idx_i32 = ch_idx.min(i32::MAX as usize) as i32;
+            let lx = x0.saturating_add(idx_i32.saturating_mul(step_x));
+            if lx >= clip_right {
+                break;
+            }
             self.draw_glyph_5x7(ch, lx, y0, scale, color, clip);
         }
     }
@@ -1191,10 +1367,11 @@ impl SoftwareTiledRenderer {
         color: ColorRgba,
         clip: DirtyRect,
     ) {
-        let gw = 5 * scale;
-        let gh = 7 * scale;
-        if x0 + gw <= clip.x as i32
-            || y0 + gh <= clip.y as i32
+        let scale = scale.clamp(1, 64);
+        let gw = 5i32.saturating_mul(scale);
+        let gh = 7i32.saturating_mul(scale);
+        if x0.saturating_add(gw) <= clip.x as i32
+            || y0.saturating_add(gh) <= clip.y as i32
             || x0 >= (clip.x + clip.width) as i32
             || y0 >= (clip.y + clip.height) as i32
         {
@@ -1205,13 +1382,19 @@ impl SoftwareTiledRenderer {
             if bits == 0 {
                 continue;
             }
-            for col in 0..5 {
+            for col in 0_i32..5 {
                 if (bits >> (4 - col)) & 1 == 1 {
-                    let px0 = x0 + col * scale;
-                    let py0 = y0 + (row as i32) * scale;
+                    let px0 = x0.saturating_add(col.saturating_mul(scale));
+                    let py0 = y0.saturating_add((row as i32).saturating_mul(scale));
                     for dy in 0..scale {
                         for dx in 0..scale {
-                            self.blend_pixel_checked(px0 + dx, py0 + dy, color, clip, 1.0);
+                            self.blend_pixel_checked(
+                                px0.saturating_add(dx),
+                                py0.saturating_add(dy),
+                                color,
+                                clip,
+                                1.0,
+                            );
                         }
                     }
                 }
@@ -1227,12 +1410,13 @@ impl SoftwareTiledRenderer {
         radius_norm: f32,
         dim_alpha: u8,
     ) {
-        if dim_alpha == 0 {
+        if dim_alpha == 0 || !norm_x.is_finite() || !norm_y.is_finite() || !radius_norm.is_finite()
+        {
             return;
         }
         let cx = norm_x * self.width as f32;
         let cy = norm_y * self.height as f32;
-        let radius = (self.height as f32 * radius_norm).max(80.0);
+        let radius = (self.height as f32 * radius_norm.clamp(0.0, 4.0)).max(80.0);
         let r2 = radius * radius;
         let vignette = ColorRgba::new(0, 0, 0, dim_alpha);
 
@@ -1260,7 +1444,14 @@ impl SoftwareTiledRenderer {
         clip: DirtyRect,
         aa: bool,
     ) {
-        if color.a == 0 {
+        if color.a == 0
+            || !x0.is_finite()
+            || !y0.is_finite()
+            || !x1.is_finite()
+            || !y1.is_finite()
+            || !radius.is_finite()
+            || radius < 0.0
+        {
             return;
         }
         let outer_r = if aa { radius + 0.75 } else { radius };
@@ -2516,5 +2707,203 @@ mod tests {
             "expected corner alpha ~204, got {}",
             renderer.rgba_buf[corner + 3]
         );
+    }
+
+    #[test]
+    fn overflow_nan_and_extreme_coords_terminate_without_panic_or_oom() {
+        // 1. Dimension clamping in new() and resize() to 1..=16_384
+        let mut r_clamped = SoftwareTiledRenderer::new(0, 0);
+        assert_eq!(r_clamped.dimensions(), (1, 1));
+        r_clamped.resize(16_385, 1);
+        assert_eq!(r_clamped.dimensions(), (16_384, 1));
+        r_clamped.resize(1, 16_385);
+        assert_eq!(r_clamped.dimensions(), (1, 16_384));
+
+        // 2. ZoomXform non-finite inputs fall back cleanly to identity (1.0, (0.5, 0.5))
+        for bad in [
+            ZoomXform::new(f32::NAN, (0.2, 0.3), 640, 360),
+            ZoomXform::new(f32::INFINITY, (0.2, 0.3), 640, 360),
+            ZoomXform::new(2.0, (f32::NAN, 0.5), 640, 360),
+            ZoomXform::new(2.0, (0.5, f32::NEG_INFINITY), 640, 360),
+        ] {
+            assert!(bad.is_identity());
+            assert_eq!(bad.scale.to_bits(), 1.0f32.to_bits());
+            assert_eq!(bad.cx_norm.to_bits(), 0.5f32.to_bits());
+            assert_eq!(bad.cy_norm.to_bits(), 0.5f32.to_bits());
+        }
+
+        // 3. u32::MAX frozen frame overflow in clear_rect_for_mode must not panic or OOB read
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 128, 128, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        engine.set_board_mode(BoardMode::FrozenScreen);
+        engine.set_frozen_frame(Some(FrozenFrame {
+            width: u32::MAX,
+            height: 2,
+            rgba: vec![255; 16],
+        }));
+        let mut renderer = SoftwareTiledRenderer::new(128, 128);
+        let stats = renderer.render_incremental(&mut engine);
+        assert!(stats.repainted_tiles > 0);
+        assert!(renderer.rgba_buf.iter().all(|&b| b == 0));
+
+        // 4. 1e36, 1e18, NaN, and Infinity Dashed and Dotted segments terminate cleanly
+        let clip = DirtyRect {
+            x: 0,
+            y: 0,
+            width: 128,
+            height: 128,
+        };
+        for style in [StrokeStyleKind::Dashed, StrokeStyleKind::Dotted] {
+            let mut acc = 0.0f32;
+            renderer.draw_styled_segment_clipped(
+                0.0,
+                64.0,
+                1e36,
+                64.0,
+                2.0,
+                ColorRgba::CORAL_RED,
+                style,
+                &mut acc,
+                clip,
+                true,
+            );
+            renderer.draw_styled_segment_clipped(
+                0.0,
+                64.0,
+                1e18,
+                64.0,
+                2.0,
+                ColorRgba::CORAL_RED,
+                style,
+                &mut acc,
+                clip,
+                true,
+            );
+            renderer.draw_styled_segment_clipped(
+                f32::NAN,
+                64.0,
+                64.0,
+                64.0,
+                2.0,
+                ColorRgba::CORAL_RED,
+                style,
+                &mut acc,
+                clip,
+                true,
+            );
+            renderer.draw_styled_segment_clipped(
+                0.0,
+                64.0,
+                64.0,
+                64.0,
+                f32::NAN,
+                ColorRgba::CORAL_RED,
+                style,
+                &mut acc,
+                clip,
+                true,
+            );
+            // Huge dist_acc triggers next_s <= s float precision stall guard
+            let mut huge_acc = 1e12f32;
+            renderer.draw_styled_segment_clipped(
+                0.0,
+                64.0,
+                100.0,
+                64.0,
+                2.0,
+                ColorRgba::CORAL_RED,
+                style,
+                &mut huge_acc,
+                clip,
+                true,
+            );
+        }
+
+        // 5. Huge font_size_dip, huge coords, and NaN shapes/strokes/text/badges/zoom without panic/OOM
+        engine.set_board_mode(BoardMode::Transparent);
+        engine.set_zoom(f32::NAN, (f32::NAN, 0.5));
+        engine.doc.strokes.push(Stroke {
+            id: 10,
+            tool: ToolKind::Pen,
+            color: ColorRgba::BLUE_ACCENT,
+            base_width_dip: f32::NAN,
+            points: vec![
+                PointSample::new(f32::NAN, 0.5, 0.5, 0),
+                PointSample::new(1e36, 0.5, 0.5, 1),
+            ],
+            fading: false,
+            opacity: f32::NAN,
+            created_at_us: 0,
+            style: StrokeStyleKind::Dashed,
+            bounds: Aabb2D::EMPTY,
+            chunks: Vec::new(),
+        });
+        engine.doc.shapes.push(ShapeItem {
+            id: 11,
+            kind: ShapeKind::Rect,
+            color: ColorRgba::EMERALD,
+            width_dip: f32::NAN,
+            start: (f32::NAN, 0.1),
+            end: (0.9, 0.9),
+            filled: true,
+            style: StrokeStyleKind::Dotted,
+            bounds: Aabb2D::EMPTY,
+        });
+        engine.doc.texts.push(TextItem {
+            id: 12,
+            pos: (0.1, 0.1),
+            font_size_dip: 1e30,
+            color: ColorRgba::CHALK_WHITE,
+            markdown: "# Huge\n- Bullet\n```\ncode\n```".to_owned(),
+            bounds: Aabb2D::EMPTY,
+        });
+        engine.doc.texts.push(TextItem {
+            id: 13,
+            pos: (1e20, 1e20),
+            font_size_dip: f32::MAX,
+            color: ColorRgba::CHALK_WHITE,
+            markdown: "Far away text".to_owned(),
+            bounds: Aabb2D::EMPTY,
+        });
+        engine.doc.texts.push(TextItem {
+            id: 14,
+            pos: (f32::NAN, 0.2),
+            font_size_dip: f32::NAN,
+            color: ColorRgba::CHALK_WHITE,
+            markdown: "NaN text".to_owned(),
+            bounds: Aabb2D::EMPTY,
+        });
+        engine.doc.steps.push(StepBadgeItem {
+            id: 15,
+            number: 99,
+            pos: (0.5, 0.5),
+            radius_dip: 1e30,
+            color: ColorRgba::BLUE_ACCENT,
+        });
+        engine.doc.steps.push(StepBadgeItem {
+            id: 16,
+            number: 1,
+            pos: (f32::NAN, 0.5),
+            radius_dip: f32::NAN,
+            color: ColorRgba::BLUE_ACCENT,
+        });
+        engine.mark_all_dirty();
+        let _ = renderer.render_incremental(&mut engine);
+
+        let xform = ZoomXform::new(1.0, (0.5, 0.5), 128, 128);
+        for (pos, font_size) in [
+            ((0.2, 0.2), 1e30f32),
+            ((1e20, 1e20), f32::MAX),
+            ((f32::NAN, 0.2), f32::NAN),
+        ] {
+            let session = ActiveTextSession {
+                pos,
+                buffer: "Hi\nNext".to_owned(),
+                font_size_dip: font_size,
+                color: ColorRgba::CHALK_WHITE,
+                cursor_char_idx: 2,
+            };
+            renderer.draw_active_text_session_clipped(&session, clip, 1.0, xform);
+        }
     }
 }

@@ -14,6 +14,9 @@ use crate::tiles::{DirtyTile, TileGrid};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Maximum number of pages allowed in a single `CapInkEngine` deck.
+pub const MAX_PAGES: usize = 256;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PointerPhase {
     Down,
@@ -292,6 +295,9 @@ impl CapInkEngine {
     }
 
     pub fn set_zoom(&mut self, scale: f32, center_norm: (f32, f32)) {
+        if !scale.is_finite() || !center_norm.0.is_finite() || !center_norm.1.is_finite() {
+            return;
+        }
         self.zoom_scale = scale.clamp(1.0, 8.0);
         self.zoom_center = (center_norm.0.clamp(0.0, 1.0), center_norm.1.clamp(0.0, 1.0));
         self.tiles.mark_all_dirty();
@@ -358,6 +364,7 @@ impl CapInkEngine {
         self.doc.grid = clean.canvas.grid_style;
         self.active_color = clean.palette.colors[clean.palette.active_index];
 
+        self.committed_revision = self.committed_revision.wrapping_add(1);
         self.tiles.mark_all_dirty();
     }
 
@@ -388,6 +395,9 @@ impl CapInkEngine {
     }
 
     pub fn add_page(&mut self) -> usize {
+        if self.pages.len() >= MAX_PAGES {
+            return self.active_page_index;
+        }
         let mut new_doc = BoardDocument::new(self.doc.monitor);
         new_doc.mode = self.doc.mode;
         new_doc.grid = self.doc.grid;
@@ -569,6 +579,12 @@ impl CapInkEngine {
     }
 
     fn handle_freehand(&mut self, tool: ToolKind, phase: PointerPhase, sample: PointSample) {
+        if !sample.x.is_finite() || !sample.y.is_finite() {
+            if matches!(phase, PointerPhase::Up) {
+                self.active_stroke = None;
+            }
+            return;
+        }
         let base_width_dip = self
             .per_tool_widths
             .get(&tool)
@@ -720,7 +736,7 @@ impl CapInkEngine {
     }
 
     fn handle_eraser(&mut self, tool: ToolKind, phase: PointerPhase, sample: PointSample) {
-        if matches!(phase, PointerPhase::Up) {
+        if matches!(phase, PointerPhase::Up) || !sample.x.is_finite() || !sample.y.is_finite() {
             return;
         }
         let threshold_norm = match tool {
@@ -877,6 +893,13 @@ impl CapInkEngine {
         sample: PointSample,
         shift_held: bool,
     ) {
+        if !sample.x.is_finite() || !sample.y.is_finite() {
+            if matches!(phase, PointerPhase::Up) {
+                self.active_shape_start = None;
+                self.active_shape_preview = None;
+            }
+            return;
+        }
         let kind = match tool {
             ToolKind::Line => ShapeKind::Line,
             ToolKind::Arrow => ShapeKind::Arrow,
@@ -967,6 +990,9 @@ impl CapInkEngine {
         let prev = self.spotlight_pos;
         match phase {
             PointerPhase::Down | PointerPhase::Move => {
+                if !sample.x.is_finite() || !sample.y.is_finite() {
+                    return;
+                }
                 let next = (sample.x.clamp(0.0, 1.0), sample.y.clamp(0.0, 1.0));
                 self.spotlight_pos = Some(next);
                 match prev {
@@ -1001,6 +1027,9 @@ impl CapInkEngine {
     }
 
     fn place_step_badge(&mut self, pos_norm: (f32, f32)) {
+        if !pos_norm.0.is_finite() || !pos_norm.1.is_finite() {
+            return;
+        }
         let id = self.alloc_id();
         let number = self.next_step_number;
         self.next_step_number = self.next_step_number.saturating_add(1);
@@ -1023,6 +1052,9 @@ impl CapInkEngine {
     // --- Interactive text session ---
 
     pub fn begin_text_edit(&mut self, pos_norm: (f32, f32)) {
+        if !pos_norm.0.is_finite() || !pos_norm.1.is_finite() {
+            return;
+        }
         if let Some(existing) = &self.active_text_session
             && !existing.buffer.trim().is_empty()
         {
@@ -1134,6 +1166,9 @@ impl CapInkEngine {
     }
 
     pub fn add_text_block(&mut self, pos_norm: (f32, f32), font_size_dip: f32, markdown: String) {
+        if !pos_norm.0.is_finite() || !pos_norm.1.is_finite() || !font_size_dip.is_finite() {
+            return;
+        }
         let id = self.alloc_id();
         let mut item = TextItem {
             id,
@@ -1365,6 +1400,7 @@ impl CapInkEngine {
 
     pub fn load_json(&mut self, raw: &str) -> Result<(), serde_json::Error> {
         let mut doc: BoardDocument = serde_json::from_str(raw)?;
+        validate_board_document_finite(&doc)?;
         doc.recompute_all_bounds();
 
         let max_stroke_id = doc.strokes.iter().map(|s| s.id).max().unwrap_or(0);
@@ -1399,6 +1435,71 @@ impl CapInkEngine {
         );
         Ok(())
     }
+}
+
+fn validate_board_document_finite(doc: &BoardDocument) -> Result<(), serde_json::Error> {
+    if !doc.monitor.dpi_scale.is_finite() {
+        return Err(<serde_json::Error as serde::de::Error>::custom(
+            "non-finite monitor dpi_scale in board document",
+        ));
+    }
+    for stroke in &doc.strokes {
+        if !stroke.base_width_dip.is_finite() || !stroke.opacity.is_finite() {
+            return Err(<serde_json::Error as serde::de::Error>::custom(
+                "non-finite stroke width or opacity in board document",
+            ));
+        }
+        for pt in &stroke.points {
+            if !pt.x.is_finite()
+                || !pt.y.is_finite()
+                || !pt.pressure.is_finite()
+                || !pt.tilt_x.is_finite()
+                || !pt.tilt_y.is_finite()
+            {
+                return Err(<serde_json::Error as serde::de::Error>::custom(
+                    "non-finite stroke point value in board document",
+                ));
+            }
+        }
+    }
+    for shape in &doc.shapes {
+        if !shape.width_dip.is_finite()
+            || !shape.start.0.is_finite()
+            || !shape.start.1.is_finite()
+            || !shape.end.0.is_finite()
+            || !shape.end.1.is_finite()
+            || !shape.bounds.min_x.is_finite()
+            || !shape.bounds.min_y.is_finite()
+            || !shape.bounds.max_x.is_finite()
+            || !shape.bounds.max_y.is_finite()
+        {
+            return Err(<serde_json::Error as serde::de::Error>::custom(
+                "non-finite shape coordinate or width in board document",
+            ));
+        }
+    }
+    for text in &doc.texts {
+        if !text.pos.0.is_finite()
+            || !text.pos.1.is_finite()
+            || !text.font_size_dip.is_finite()
+            || !text.bounds.min_x.is_finite()
+            || !text.bounds.min_y.is_finite()
+            || !text.bounds.max_x.is_finite()
+            || !text.bounds.max_y.is_finite()
+        {
+            return Err(<serde_json::Error as serde::de::Error>::custom(
+                "non-finite text position or font_size in board document",
+            ));
+        }
+    }
+    for step in &doc.steps {
+        if !step.pos.0.is_finite() || !step.pos.1.is_finite() || !step.radius_dip.is_finite() {
+            return Err(<serde_json::Error as serde::de::Error>::custom(
+                "non-finite step badge position or radius in board document",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn char_to_byte_idx(s: &str, char_idx: usize) -> usize {
@@ -3078,5 +3179,130 @@ mod tests {
         );
         assert_eq!(engine.doc.shapes[0].width_dip, 7.5);
         assert_eq!(engine.doc.shapes[0].color.a, 128);
+    }
+
+    #[test]
+    fn add_page_caps_at_max_pages_and_apply_config_bumps_committed_revision() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+
+        for expected in 1..MAX_PAGES {
+            assert_eq!(engine.add_page(), expected);
+        }
+        assert_eq!(engine.page_count(), MAX_PAGES);
+        assert_eq!(engine.active_page_index(), MAX_PAGES - 1);
+
+        // Additional add_page calls at cap keep page_count and active_page_index unchanged
+        assert_eq!(engine.add_page(), MAX_PAGES - 1);
+        assert_eq!(engine.page_count(), MAX_PAGES);
+
+        // Switch to page 3 and verify add_page at cap returns current active index (3)
+        assert!(engine.switch_page(3));
+        assert_eq!(engine.add_page(), 3);
+        assert_eq!(engine.page_count(), MAX_PAGES);
+
+        // apply_app_config increments committed_revision and marks all dirty
+        let _ = engine.take_dirty_tiles();
+        let rev_before = engine.committed_revision();
+        let mut cfg = AppConfig::default();
+        cfg.input.pressure_gamma = 2.2;
+        engine.apply_app_config(&cfg);
+        assert_eq!(engine.committed_revision(), rev_before.wrapping_add(1));
+        assert!(engine.has_dirty());
+    }
+
+    #[test]
+    fn engine_guards_non_finite_zoom_spotlight_step_text_and_load_json() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+
+        // set_zoom ignores non-finite inputs without poisoning valid zoom state
+        engine.set_zoom(2.5, (0.3, 0.7));
+        engine.set_zoom(f32::NAN, (0.5, 0.5));
+        engine.set_zoom(3.0, (f32::INFINITY, 0.5));
+        engine.set_zoom(3.0, (0.5, f32::NEG_INFINITY));
+        assert_eq!(engine.zoom_scale, 2.5);
+        assert_eq!(engine.zoom_center, (0.3, 0.7));
+
+        // handle_spotlight ignores non-finite coordinates without poisoning spotlight_pos
+        engine.active_tool = ToolKind::Spotlight;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample {
+                x: f32::NAN,
+                y: 0.5,
+                pressure: 0.5,
+                tilt_x: 0.0,
+                tilt_y: 0.0,
+                timestamp_us: 1_000,
+            },
+        );
+        assert!(engine.spotlight_pos.is_none());
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.4, 0.6, 0.5, 2_000),
+        );
+        assert_eq!(engine.spotlight_pos, Some((0.4, 0.6)));
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Move,
+            PointSample {
+                x: 0.5,
+                y: f32::INFINITY,
+                pressure: 0.5,
+                tilt_x: 0.0,
+                tilt_y: 0.0,
+                timestamp_us: 3_000,
+            },
+        );
+        assert_eq!(engine.spotlight_pos, Some((0.4, 0.6)));
+
+        // place_step_badge ignores non-finite coordinates
+        engine.active_tool = ToolKind::StepBadge;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample {
+                x: f32::NEG_INFINITY,
+                y: 0.2,
+                pressure: 0.5,
+                tilt_x: 0.0,
+                tilt_y: 0.0,
+                timestamp_us: 4_000,
+            },
+        );
+        assert!(engine.doc.steps.is_empty());
+
+        // begin_text_edit ignores non-finite coordinates
+        engine.begin_text_edit((f32::NAN, 0.5));
+        assert!(engine.active_text_session().is_none());
+        engine.begin_text_edit((0.5, f32::INFINITY));
+        assert!(engine.active_text_session().is_none());
+
+        // load_json rejects documents containing overflowing/non-finite f32 fields (e.g., 1e39 -> inf)
+        let base_doc = engine.doc.clone();
+        let valid_json = serde_json::to_string(&base_doc).unwrap();
+        engine.load_json(&valid_json).unwrap();
+
+        let bad_stroke_pt = r#"{"schema_version":1,"monitor":{"id":1,"x":0,"y":0,"width":1920,"height":1080,"dpi_scale":1.0},"strokes":[{"id":1,"tool":"Pen","color":{"r":79,"g":124,"b":255,"a":255},"base_width_dip":4.0,"points":[{"x":1e39,"y":0.5,"pressure":0.5,"tilt_x":0.0,"tilt_y":0.0,"timestamp_us":0}],"fading":false,"opacity":1.0,"created_at_us":0}]}"#;
+        assert!(engine.load_json(bad_stroke_pt).is_err());
+
+        let bad_stroke_w = r#"{"schema_version":1,"monitor":{"id":1,"x":0,"y":0,"width":1920,"height":1080,"dpi_scale":1.0},"strokes":[{"id":1,"tool":"Pen","color":{"r":79,"g":124,"b":255,"a":255},"base_width_dip":1e39,"points":[],"fading":false,"opacity":1.0,"created_at_us":0}]}"#;
+        assert!(engine.load_json(bad_stroke_w).is_err());
+
+        let bad_shape = r#"{"schema_version":1,"monitor":{"id":1,"x":0,"y":0,"width":1920,"height":1080,"dpi_scale":1.0},"shapes":[{"id":1,"kind":"Rect","color":{"r":79,"g":124,"b":255,"a":255},"width_dip":2.0,"start":[0.1,1e39],"end":[0.4,0.5],"filled":false}]}"#;
+        assert!(engine.load_json(bad_shape).is_err());
+
+        let bad_text = r#"{"schema_version":1,"monitor":{"id":1,"x":0,"y":0,"width":1920,"height":1080,"dpi_scale":1.0},"texts":[{"id":1,"color":{"r":79,"g":124,"b":255,"a":255},"pos":[0.1,0.2],"font_size_dip":1e39,"markdown":"Hi"}]}"#;
+        assert!(engine.load_json(bad_text).is_err());
+
+        let bad_step = r#"{"schema_version":1,"monitor":{"id":1,"x":0,"y":0,"width":1920,"height":1080,"dpi_scale":1.0},"steps":[{"id":1,"number":1,"pos":[0.5,0.5],"color":{"r":79,"g":124,"b":255,"a":255},"radius_dip":1e39}]}"#;
+        assert!(engine.load_json(bad_step).is_err());
     }
 }

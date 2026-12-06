@@ -560,7 +560,7 @@ fn wintab_orientation_to_tilt(orient: WintabOrientation) -> (f32, f32) {
     if orient.or_azimuth == 0 && orient.or_altitude == 0 {
         return (0.0, 0.0);
     }
-    let alt_deg = (orient.or_altitude.abs() as f32 / 10.0).clamp(0.0, 90.0);
+    let alt_deg = (orient.or_altitude.unsigned_abs() as f32 / 10.0).clamp(0.0, 90.0);
     let tilt_mag = 90.0 - alt_deg;
     let az_rad = (orient.or_azimuth as f32 / 10.0).to_radians();
     let tilt_x = (tilt_mag * az_rad.sin()).clamp(-90.0, 90.0);
@@ -729,10 +729,10 @@ pub fn decode_wm_pointer_into(
     };
 
     if source == PointerSource::Pen {
-        let hist_count = info.historyCount.max(1);
+        let hist_count = (info.historyCount as usize).clamp(1, 256);
         if hist_count > 1 {
-            let mut count = hist_count;
-            hist_scratch.resize(hist_count as usize, POINTER_PEN_INFO::default());
+            let mut count = hist_count as u32;
+            hist_scratch.resize(hist_count, POINTER_PEN_INFO::default());
             // SAFETY: Querying coalesced `PT_PEN` history buffer sized by `info.historyCount`.
             if unsafe {
                 GetPointerPenInfoHistory(pointer_id, &mut count, Some(hist_scratch.as_mut_ptr()))
@@ -1174,5 +1174,512 @@ mod tests {
             &mut scratch,
         );
         assert!(out.is_empty());
+
+        let direct = decode_wm_pointer(
+            HWND::default(),
+            primary,
+            WPARAM(0xFFFF),
+            LPARAM(0),
+            100,
+            PointerPhase::Move,
+        );
+        assert!(direct.is_empty());
+
+        // Buggy driver reporting i32::MIN altitude must never panic on abs()
+        let extreme_tilt = wintab_orientation_to_tilt(WintabOrientation {
+            or_azimuth: 900,
+            or_altitude: i32::MIN,
+            or_twist: 0,
+        });
+        assert!(extreme_tilt.0.is_finite() && extreme_tilt.1.is_finite());
+    }
+
+    #[test]
+    fn wintab_loader_and_open_handle_absent_dll_cleanly() {
+        let mon = MonitorRect::new(capink_core::MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let present = WintabLoader::is_present();
+        if !present {
+            assert!(WintabContext::open(HWND::default()).is_none());
+            assert!(WintabContext::open_for_monitor(HWND::default(), mon).is_none());
+        } else {
+            drop(WintabContext::open(HWND::default()));
+            drop(WintabContext::open_for_monitor(HWND::default(), mon));
+        }
+    }
+
+    #[test]
+    fn query_wt_info_checked_validates_sizes_and_copy_results() {
+        unsafe extern "system" fn mock_valid(cat: u32, idx: u32, out: *mut c_void) -> u32 {
+            let sz = std::mem::size_of::<WintabAxis>() as u32;
+            if cat != 100 || idx != 15 {
+                return 0;
+            }
+            if out.is_null() {
+                return sz;
+            }
+            // SAFETY: Test passes valid `*mut WintabAxis` when `out` is non-null.
+            unsafe {
+                *(out as *mut WintabAxis) = WintabAxis {
+                    ax_min: 5,
+                    ax_max: 4095,
+                    ax_units: 1,
+                    ax_resolution: 2540,
+                };
+            }
+            sz
+        }
+
+        unsafe extern "system" fn mock_zero(_cat: u32, _idx: u32, _out: *mut c_void) -> u32 {
+            0
+        }
+
+        unsafe extern "system" fn mock_oversized(_cat: u32, _idx: u32, out: *mut c_void) -> u32 {
+            if out.is_null() {
+                return (std::mem::size_of::<WintabAxis>() + 8) as u32;
+            }
+            // Must never be invoked when size exceeds size_of::<T>()
+            panic!("query_wt_info_checked must not call copy when required size exceeds T");
+        }
+
+        unsafe extern "system" fn mock_fail_second_copy(
+            _cat: u32,
+            _idx: u32,
+            out: *mut c_void,
+        ) -> u32 {
+            if out.is_null() {
+                std::mem::size_of::<WintabAxis>() as u32
+            } else {
+                0
+            }
+        }
+
+        let mut ax = WintabAxis::default();
+        // SAFETY: Passing valid mock `FnWtInfoW` callbacks to `query_wt_info_checked`.
+        unsafe {
+            assert!(query_wt_info_checked(mock_valid, 100, 15, &mut ax));
+            assert_eq!(ax.ax_min, 5);
+            assert_eq!(ax.ax_max, 4095);
+
+            let mut untouched = WintabAxis::default();
+            assert!(!query_wt_info_checked(mock_zero, 100, 15, &mut untouched));
+            assert!(!query_wt_info_checked(
+                mock_oversized,
+                100,
+                15,
+                &mut untouched
+            ));
+            assert!(!query_wt_info_checked(
+                mock_fail_second_copy,
+                100,
+                15,
+                &mut untouched
+            ));
+            assert_eq!(untouched.ax_min, 0);
+            assert_eq!(untouched.ax_max, 0);
+        }
+    }
+
+    #[test]
+    fn wintab_context_lifecycle_mocks_cover_packets_sys_mode_overlap_set_and_drop() {
+        use capink_core::MonitorId;
+        use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WS_EX_TOOLWINDOW, WS_POPUP,
+        };
+
+        struct TestHwndGuard(HWND);
+        impl Drop for TestHwndGuard {
+            fn drop(&mut self) {
+                if !self.0.0.is_null() {
+                    // SAFETY: Destroying hidden test window created for ScreenToClient checks.
+                    unsafe {
+                        let _ = DestroyWindow(self.0);
+                    }
+                }
+            }
+        }
+
+        static MOCK_PKT_IDX: AtomicUsize = AtomicUsize::new(0);
+        static MOCK_PKT_FAIL: AtomicUsize = AtomicUsize::new(0);
+        static MOCK_CLOSE_COUNT: AtomicUsize = AtomicUsize::new(0);
+        static MOCK_OVERLAP_LAST: AtomicI32 = AtomicI32::new(-1);
+        static MOCK_OVERLAP_COUNT: AtomicUsize = AtomicUsize::new(0);
+        static MOCK_SET_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+        const FAKE_HCTX_ADDR: usize = 0x1234_5678;
+
+        unsafe extern "system" fn mock_wt_packet(
+            hctx: Hctx,
+            serial: u32,
+            pkt_out: *mut c_void,
+        ) -> i32 {
+            if hctx as usize != FAKE_HCTX_ADDR || MOCK_PKT_FAIL.load(Ordering::Acquire) != 0 {
+                return 0;
+            }
+            let seq = [
+                // 0: Down at (500, 250)
+                WintabPacket {
+                    pk_status: 0,
+                    pk_cursor: 1,
+                    pk_buttons: 0x01,
+                    pk_x: 500,
+                    pk_y: 250,
+                    pk_normal_pressure: 512,
+                    pk_orientation: WintabOrientation {
+                        or_azimuth: 900,
+                        or_altitude: 600,
+                        or_twist: 0,
+                    },
+                },
+                // 1: Move with barrel button
+                WintabPacket {
+                    pk_status: 0,
+                    pk_cursor: 1,
+                    pk_buttons: 0x03,
+                    pk_x: 750,
+                    pk_y: 375,
+                    pk_normal_pressure: 768,
+                    pk_orientation: WintabOrientation::default(),
+                },
+                // 2: Up
+                WintabPacket {
+                    pk_status: 0,
+                    pk_cursor: 1,
+                    pk_buttons: 0,
+                    pk_x: 750,
+                    pk_y: 375,
+                    pk_normal_pressure: 0,
+                    pk_orientation: WintabOrientation::default(),
+                },
+                // 3: Hover
+                WintabPacket {
+                    pk_status: TPS_INVERT,
+                    pk_cursor: 2,
+                    pk_buttons: 0,
+                    pk_x: 250,
+                    pk_y: 125,
+                    pk_normal_pressure: 0,
+                    pk_orientation: WintabOrientation::default(),
+                },
+                // 4: Sys-mode screen-space packet at (600, 450) for HWND at (100, 200) -> client (500, 250)
+                WintabPacket {
+                    pk_status: 0,
+                    pk_cursor: 1,
+                    pk_buttons: 0x01,
+                    pk_x: 600,
+                    pk_y: 450,
+                    pk_normal_pressure: 1024,
+                    pk_orientation: WintabOrientation::default(),
+                },
+            ];
+            let idx = (serial as usize).min(seq.len() - 1);
+            MOCK_PKT_IDX.store(idx, Ordering::Release);
+            // SAFETY: Caller passes valid `*mut WintabPacket`.
+            unsafe {
+                *(pkt_out as *mut WintabPacket) = seq[idx];
+            }
+            1
+        }
+
+        unsafe extern "system" fn mock_wt_close(hctx: Hctx) -> i32 {
+            if hctx as usize == FAKE_HCTX_ADDR {
+                MOCK_CLOSE_COUNT.fetch_add(1, Ordering::AcqRel);
+                1
+            } else {
+                0
+            }
+        }
+
+        unsafe extern "system" fn mock_wt_overlap(_hctx: Hctx, to_top: i32) -> i32 {
+            MOCK_OVERLAP_LAST.store(to_top, Ordering::Release);
+            MOCK_OVERLAP_COUNT.fetch_add(1, Ordering::AcqRel);
+            1
+        }
+
+        unsafe extern "system" fn mock_wt_set(_hctx: Hctx, _lc: *mut LogContextW) -> i32 {
+            MOCK_SET_COUNT.fetch_add(1, Ordering::AcqRel);
+            1
+        }
+
+        MOCK_PKT_FAIL.store(0, Ordering::Release);
+        MOCK_CLOSE_COUNT.store(0, Ordering::Release);
+        MOCK_OVERLAP_LAST.store(-1, Ordering::Release);
+        MOCK_OVERLAP_COUNT.store(0, Ordering::Release);
+        MOCK_SET_COUNT.store(0, Ordering::Release);
+
+        // SAFETY: Creating hidden popup window at (100, 200) 1000x500 for ScreenToClient verification.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP,
+                100,
+                200,
+                1000,
+                500,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("CreateWindowExW should create hidden test window")
+        };
+        let _guard = TestHwndGuard(hwnd);
+
+        let mon1 =
+            MonitorRect::with_physical_bounds(MonitorId(1), 0, 0, 1000, 500, 0, 0, 1000, 500, 1.0)
+                .unwrap();
+        let mon2 = MonitorRect::with_physical_bounds(
+            MonitorId(2),
+            1000,
+            0,
+            1000,
+            500,
+            1000,
+            0,
+            1000,
+            500,
+            1.0,
+        )
+        .unwrap();
+
+        {
+            let mut ctx = WintabContext {
+                module: HMODULE::default(),
+                hctx: FAKE_HCTX_ADDR as Hctx,
+                wt_packet: mock_wt_packet,
+                wt_close: mock_wt_close,
+                wt_overlap: mock_wt_overlap,
+                wt_set: Some(mock_wt_set),
+                lc: LogContextW::default(),
+                explicit_output_rect: false,
+                sys_mode: true,
+                out_org_x: 0,
+                out_org_y: 0,
+                out_ext_x: 1000,
+                out_ext_y: -500,
+                pressure_min: 0,
+                pressure_max: 1024,
+                prev_tip_down: false,
+            };
+
+            // 1. sys_mode = true uses ScreenToClient against hidden HWND at (100, 200)
+            let d_sys = ctx
+                .decode_packet(
+                    hwnd,
+                    mon1,
+                    WPARAM(4),
+                    LPARAM(FAKE_HCTX_ADDR as isize),
+                    5_000,
+                )
+                .expect("sys_mode packet should decode");
+            assert_eq!(d_sys.phase, PointerPhase::Down);
+            assert!((d_sys.sample.x - 0.5).abs() < 1e-4);
+            assert!((d_sys.sample.y - 0.5).abs() < 1e-4);
+
+            // reset_tip_state clears prev_tip_down
+            ctx.reset_tip_state();
+            assert!(!ctx.prev_tip_down);
+
+            // 2. set_overlap calls wt_overlap
+            ctx.set_overlap(true);
+            assert_eq!(MOCK_OVERLAP_LAST.load(Ordering::Acquire), 1);
+            ctx.set_overlap(false);
+            assert_eq!(MOCK_OVERLAP_LAST.load(Ordering::Acquire), 0);
+            assert_eq!(MOCK_OVERLAP_COUNT.load(Ordering::Acquire), 2);
+
+            // 3. update_output_rect switches to explicit rect & invokes wt_set
+            ctx.update_output_rect(mon1);
+            assert_eq!(MOCK_SET_COUNT.load(Ordering::Acquire), 1);
+            assert!(ctx.explicit_output_rect);
+            assert!(!ctx.sys_mode);
+
+            // 4. Wrong hctx -> None
+            assert!(
+                ctx.decode_packet(hwnd, mon1, WPARAM(0), LPARAM(0x9999), 10_000)
+                    .is_none()
+            );
+
+            // 5. wt_packet returning 0 -> None
+            MOCK_PKT_FAIL.store(1, Ordering::Release);
+            assert!(
+                ctx.decode_packet(
+                    hwnd,
+                    mon1,
+                    WPARAM(0),
+                    LPARAM(FAKE_HCTX_ADDR as isize),
+                    10_000
+                )
+                .is_none()
+            );
+            MOCK_PKT_FAIL.store(0, Ordering::Release);
+
+            // 6. Explicit rect Down -> Move -> Up -> Hover sequence
+            let d0 = ctx
+                .decode_packet(
+                    hwnd,
+                    mon1,
+                    WPARAM(0),
+                    LPARAM(FAKE_HCTX_ADDR as isize),
+                    1_000,
+                )
+                .unwrap();
+            assert_eq!(d0.phase, PointerPhase::Down);
+            assert!(!d0.is_hover);
+            assert!((d0.sample.x - 0.5).abs() < 1e-4);
+            assert!((d0.sample.y - 0.5).abs() < 1e-4);
+            assert!((d0.sample.pressure - 0.5).abs() < 0.01);
+
+            let d1 = ctx
+                .decode_packet(
+                    hwnd,
+                    mon1,
+                    WPARAM(1),
+                    LPARAM(FAKE_HCTX_ADDR as isize),
+                    2_000,
+                )
+                .unwrap();
+            assert_eq!(d1.phase, PointerPhase::Move);
+            assert_eq!(d1.button, PenButton::Barrel);
+            assert!((d1.sample.x - 0.75).abs() < 1e-4);
+            assert!((d1.sample.y - 0.75).abs() < 1e-4);
+
+            let d2 = ctx
+                .decode_packet(
+                    hwnd,
+                    mon1,
+                    WPARAM(2),
+                    LPARAM(FAKE_HCTX_ADDR as isize),
+                    3_000,
+                )
+                .unwrap();
+            assert_eq!(d2.phase, PointerPhase::Up);
+            assert!(!d2.is_hover);
+
+            let d3 = ctx
+                .decode_packet(
+                    hwnd,
+                    mon1,
+                    WPARAM(3),
+                    LPARAM(FAKE_HCTX_ADDR as isize),
+                    4_000,
+                )
+                .unwrap();
+            assert_eq!(MOCK_PKT_IDX.load(Ordering::Acquire), 3);
+            assert_eq!(d3.phase, PointerPhase::Move);
+            assert!(d3.is_hover);
+            assert_eq!(d3.button, PenButton::EraserTip);
+
+            // Update to secondary monitor rect
+            ctx.update_output_rect(mon2);
+            assert_eq!(MOCK_SET_COUNT.load(Ordering::Acquire), 2);
+            assert_eq!(ctx.out_org_x, 1000);
+            assert_eq!(ctx.out_ext_x, 1000);
+            assert_eq!(ctx.out_ext_y, -500);
+        }
+
+        // Drop must invoke wt_close exactly once and never crash on default HMODULE
+        assert_eq!(MOCK_CLOSE_COUNT.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn decode_single_pen_entry_handles_masks_flags_and_timestamps_with_hidden_hwnd() {
+        use capink_core::MonitorId;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WS_EX_TOOLWINDOW, WS_POPUP,
+        };
+
+        struct TestHwndGuard(HWND);
+        impl Drop for TestHwndGuard {
+            fn drop(&mut self) {
+                if !self.0.0.is_null() {
+                    // SAFETY: Destroying hidden test window after ScreenToClient checks.
+                    unsafe {
+                        let _ = DestroyWindow(self.0);
+                    }
+                }
+            }
+        }
+
+        // SAFETY: Creating hidden popup window at (100, 200) 1000x500 for ScreenToClient.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP,
+                100,
+                200,
+                1000,
+                500,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("CreateWindowExW should create hidden test window")
+        };
+        let _guard = TestHwndGuard(hwnd);
+
+        let mon =
+            MonitorRect::with_physical_bounds(MonitorId(1), 0, 0, 1000, 500, 0, 0, 1000, 500, 1.0)
+                .unwrap();
+
+        // 1. Pressure + tilt X/Y masks + barrel flag + QPC timestamp
+        let pen_qpc = POINTER_PEN_INFO {
+            pointerInfo: POINTER_INFO {
+                pointerType: PT_PEN,
+                pointerFlags: POINTER_FLAG_DOWN | POINTER_FLAG_INCONTACT,
+                ptPixelLocation: POINT { x: 600, y: 450 },
+                PerformanceCount: 20_000_000,
+                ..Default::default()
+            },
+            penFlags: PEN_FLAG_BARREL,
+            penMask: PEN_MASK_PRESSURE | PEN_MASK_TILT_X | PEN_MASK_TILT_Y,
+            pressure: 256,
+            tiltX: -15,
+            tiltY: 22,
+            ..Default::default()
+        };
+
+        let d1 = decode_single_pen_entry(hwnd, mon, &pen_qpc, PointerPhase::Move, 999, true);
+        assert_eq!(d1.source, PointerSource::Pen);
+        assert_eq!(d1.button, PenButton::Barrel);
+        assert_eq!(d1.phase, PointerPhase::Down);
+        assert!(!d1.is_hover);
+        assert!((d1.sample.x - 0.5).abs() < 1e-4);
+        assert!((d1.sample.y - 0.5).abs() < 1e-4);
+        assert!((d1.sample.pressure - 0.25).abs() < 1e-4);
+        assert_eq!(d1.sample.tilt_x, -15.0);
+        assert_eq!(d1.sample.tilt_y, 22.0);
+        assert_eq!(d1.sample.timestamp_us, qpc_to_us(20_000_000));
+
+        // 2. Absent masks + eraser flag + fallback timestamp + hover when not in contact
+        let pen_fb = POINTER_PEN_INFO {
+            pointerInfo: POINTER_INFO {
+                pointerType: PT_PEN,
+                ptPixelLocation: POINT { x: 350, y: 325 },
+                PerformanceCount: 0,
+                ..Default::default()
+            },
+            penFlags: PEN_FLAG_ERASER,
+            penMask: 0,
+            pressure: 1024,
+            tiltX: 45,
+            tiltY: -45,
+            ..Default::default()
+        };
+
+        let d2 = decode_single_pen_entry(hwnd, mon, &pen_fb, PointerPhase::Move, 777_888, true);
+        assert_eq!(d2.button, PenButton::EraserTip);
+        assert_eq!(d2.phase, PointerPhase::Move);
+        assert!(d2.is_hover);
+        assert!((d2.sample.x - 0.25).abs() < 1e-4);
+        assert!((d2.sample.y - 0.25).abs() < 1e-4);
+        assert!((d2.sample.pressure - 0.5).abs() < 1e-6);
+        assert_eq!(d2.sample.tilt_x, 0.0);
+        assert_eq!(d2.sample.tilt_y, 0.0);
+        assert_eq!(d2.sample.timestamp_us, 777_888);
     }
 }

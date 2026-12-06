@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use anyhow::Result;
 use capink_core::{
     Action, AppConfig, BoardMode, CapInkEngine, ColorRgba, EngineConfig, HotkeyProfile,
@@ -30,6 +32,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use subtle::ConstantTimeEq as _;
+use zeroize::Zeroize as _;
 
 const MAX_TCP_LINE_BYTES: u64 = 8_192;
 const MAX_CONCURRENT_TCP_CONNS: usize = 16;
@@ -81,6 +84,9 @@ struct SmokeReport {
 }
 
 fn main() -> Result<()> {
+    #[cfg(target_os = "windows")]
+    let _ = capink_platform::windows::harden_dll_search_path();
+
     let startup_rss_kb = current_process_rss_kb().unwrap_or(0);
 
     let cli = Cli::parse();
@@ -1039,9 +1045,77 @@ fn constant_time_auth_match(expected: &str, provided: Option<&str>) -> bool {
     let Some(tok) = provided else {
         return false;
     };
-    let expected_digest: [u8; 32] = sha2::Sha256::digest(expected.as_bytes()).into();
-    let provided_digest: [u8; 32] = sha2::Sha256::digest(tok.as_bytes()).into();
-    bool::from(expected_digest.ct_eq(&provided_digest))
+    let mut expected_digest: [u8; 32] = sha2::Sha256::digest(expected.as_bytes()).into();
+    let mut provided_digest: [u8; 32] = sha2::Sha256::digest(tok.as_bytes()).into();
+    let matched = bool::from(expected_digest.ct_eq(&provided_digest));
+    expected_digest.zeroize();
+    provided_digest.zeroize();
+    matched
+}
+
+#[derive(Debug, Clone)]
+struct FixedWindowLimiter {
+    window_start: Instant,
+    count: u32,
+    max_per_window: u32,
+    window: Duration,
+}
+
+impl FixedWindowLimiter {
+    fn new(max_per_window: u32, window: Duration) -> Self {
+        Self {
+            window_start: Instant::now(),
+            count: 0,
+            max_per_window,
+            window,
+        }
+    }
+
+    fn refresh_window(&mut self, now: Instant) {
+        if now.saturating_duration_since(self.window_start) >= self.window {
+            self.window_start = now;
+            self.count = 0;
+        }
+    }
+
+    fn is_exhausted(&mut self, now: Instant) -> bool {
+        self.refresh_window(now);
+        self.count >= self.max_per_window
+    }
+
+    fn allow(&mut self, now: Instant) -> bool {
+        self.refresh_window(now);
+        if self.count >= self.max_per_window {
+            return false;
+        }
+        self.count += 1;
+        true
+    }
+}
+
+struct ControlLimiters {
+    global_tcp: FixedWindowLimiter,
+    auth_failures: FixedWindowLimiter,
+    side_effect_cooldown: FixedWindowLimiter,
+}
+
+impl ControlLimiters {
+    fn new() -> Self {
+        Self {
+            global_tcp: FixedWindowLimiter::new(60, Duration::from_secs(1)),
+            auth_failures: FixedWindowLimiter::new(10, Duration::from_secs(60)),
+            side_effect_cooldown: FixedWindowLimiter::new(2, Duration::from_secs(1)),
+        }
+    }
+
+    #[cfg(test)]
+    fn with_windows(global_w: Duration, auth_w: Duration, cooldown_w: Duration) -> Self {
+        Self {
+            global_tcp: FixedWindowLimiter::new(60, global_w),
+            auth_failures: FixedWindowLimiter::new(10, auth_w),
+            side_effect_cooldown: FixedWindowLimiter::new(2, cooldown_w),
+        }
+    }
 }
 
 fn write_control_response(stream: &mut TcpStream, resp: &ControlResponse) {
@@ -1051,10 +1125,21 @@ fn write_control_response(stream: &mut TcpStream, resp: &ControlResponse) {
     }
 }
 
+#[cfg(test)]
 fn handle_tcp_connection(
+    stream: TcpStream,
+    engine: &Arc<Mutex<CapInkEngine>>,
+    net_cfg: &NetworkControlConfig,
+) {
+    let limiters = Arc::new(Mutex::new(ControlLimiters::new()));
+    handle_tcp_connection_with_limiters(stream, engine, net_cfg, &limiters);
+}
+
+fn handle_tcp_connection_with_limiters(
     mut stream: TcpStream,
     engine: &Arc<Mutex<CapInkEngine>>,
     net_cfg: &NetworkControlConfig,
+    limiters: &Arc<Mutex<ControlLimiters>>,
 ) {
     let deadline = Instant::now() + Duration::from_secs(2);
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
@@ -1159,19 +1244,76 @@ fn handle_tcp_connection(
         }
     };
 
+    let now = Instant::now();
+    {
+        let mut lim = limiters.lock();
+        if !lim.global_tcp.allow(now) {
+            write_control_response(
+                &mut stream,
+                &ControlResponse {
+                    id: req.id,
+                    ok: false,
+                    message: "rate limited".to_owned(),
+                },
+            );
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+            return;
+        }
+        if net_cfg.require_auth && lim.auth_failures.is_exhausted(now) {
+            write_control_response(
+                &mut stream,
+                &ControlResponse {
+                    id: req.id,
+                    ok: false,
+                    message: "too many authentication failures".to_owned(),
+                },
+            );
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+            return;
+        }
+    }
+
     if net_cfg.require_auth
         && !constant_time_auth_match(&net_cfg.auth_token, req.auth_token.as_deref())
     {
+        let mut lim = limiters.lock();
+        let msg = if lim.auth_failures.allow(now) {
+            "unauthorized"
+        } else {
+            "too many authentication failures"
+        };
+        drop(lim);
         write_control_response(
             &mut stream,
             &ControlResponse {
                 id: req.id,
                 ok: false,
-                message: "unauthorized".to_owned(),
+                message: msg.to_owned(),
             },
         );
         let _ = stream.shutdown(std::net::Shutdown::Both);
         return;
+    }
+
+    if matches!(
+        req.command,
+        RemoteCommand::ExportPdf
+            | RemoteCommand::ScreenshotClipboard
+            | RemoteCommand::ToggleFreezeZoom
+    ) {
+        let mut lim = limiters.lock();
+        if !lim.side_effect_cooldown.allow(now) {
+            write_control_response(
+                &mut stream,
+                &ControlResponse {
+                    id: req.id,
+                    ok: false,
+                    message: "rate limited: cooldown active".to_owned(),
+                },
+            );
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+            return;
+        }
     }
 
     match apply_remote_command(engine, req.command) {
@@ -1222,6 +1364,7 @@ fn handle_osc_datagram(
             RemoteCommand::ExportPdf
                 | RemoteCommand::ScreenshotClipboard
                 | RemoteCommand::ToggleToolbarCapture
+                | RemoteCommand::ToggleFreezeZoom
         )
     {
         return false;
@@ -1241,103 +1384,189 @@ fn log_line(logger: Option<&Arc<RollingLogger>>, level: &str, message: &str) {
     }
 }
 
+type ControlBindAddrs = (Option<std::net::SocketAddr>, Option<std::net::SocketAddr>);
+type InteractiveSessionInit = (
+    Arc<Mutex<CapInkEngine>>,
+    Option<Arc<RollingLogger>>,
+    ControlBindAddrs,
+);
+
 fn spawn_control_listeners(
     engine: Arc<Mutex<CapInkEngine>>,
     net_cfg: &NetworkControlConfig,
     logger: Option<&Arc<RollingLogger>>,
-) {
+) -> ControlBindAddrs {
+    let mut osc_bound = None;
+    let mut tcp_bound = None;
+
     if net_cfg.osc_enabled {
-        let eng_osc = Arc::clone(&engine);
-        let osc_cfg = net_cfg.clone();
-        let osc_logger = logger.cloned();
-        let addr = format!("{}:{}", net_cfg.osc_bind_addr, net_cfg.osc_port);
-        std::thread::spawn(move || match UdpSocket::bind(&addr) {
-            Ok(sock) => {
-                eprintln!("[capink] OSC control listener bound on {addr}");
-                log_line(
-                    osc_logger.as_ref(),
-                    "INFO",
-                    &format!("OSC control listener bound on {addr}"),
+        match net_cfg.osc_bind_addr.parse::<std::net::IpAddr>() {
+            Ok(ip) if !ip.is_loopback() && net_cfg.require_auth => {
+                eprintln!(
+                    "[capink] Refusing to bind unauthenticated OSC listener on non-loopback address {ip} while require_auth=true"
                 );
-                let mut buf = [0u8; MAX_OSC_PACKET_BYTES + 1];
-                loop {
-                    match sock.recv_from(&mut buf) {
-                        Ok((len, _)) => {
-                            if len > MAX_OSC_PACKET_BYTES {
-                                continue;
+                log_line(
+                    logger,
+                    "WARN",
+                    &format!(
+                        "Refusing to bind unauthenticated OSC listener on non-loopback address {ip} while require_auth=true"
+                    ),
+                );
+            }
+            Ok(ip) => {
+                let addr = std::net::SocketAddr::new(ip, net_cfg.osc_port);
+                match UdpSocket::bind(addr) {
+                    Ok(sock) => {
+                        let bound = sock.local_addr().unwrap_or(addr);
+                        osc_bound = Some(bound);
+                        eprintln!("[capink] OSC control listener bound on {bound}");
+                        log_line(
+                            logger,
+                            "INFO",
+                            &format!("OSC control listener bound on {bound}"),
+                        );
+                        let eng_osc = Arc::clone(&engine);
+                        let osc_cfg = net_cfg.clone();
+                        let osc_logger = logger.cloned();
+                        std::thread::spawn(move || {
+                            let mut osc_limiter =
+                                FixedWindowLimiter::new(60, Duration::from_secs(1));
+                            let mut buf = [0u8; MAX_OSC_PACKET_BYTES + 1];
+                            loop {
+                                match sock.recv_from(&mut buf) {
+                                    Ok((len, _)) => {
+                                        if len > MAX_OSC_PACKET_BYTES {
+                                            continue;
+                                        }
+                                        if !osc_limiter.allow(Instant::now()) {
+                                            continue;
+                                        }
+                                        let _ =
+                                            handle_osc_datagram(&buf[..len], &eng_osc, &osc_cfg);
+                                    }
+                                    Err(ref e) if is_transient_udp_err(e) => continue,
+                                    Err(err) => {
+                                        log_line(
+                                            osc_logger.as_ref(),
+                                            "ERROR",
+                                            &format!("OSC UDP recv_from stopped: {err}"),
+                                        );
+                                        break;
+                                    }
+                                }
                             }
-                            let _ = handle_osc_datagram(&buf[..len], &eng_osc, &osc_cfg);
-                        }
-                        Err(ref e) if is_transient_udp_err(e) => continue,
-                        Err(err) => {
-                            log_line(
-                                osc_logger.as_ref(),
-                                "ERROR",
-                                &format!("OSC UDP recv_from stopped: {err}"),
-                            );
-                            break;
-                        }
+                        });
+                    }
+                    Err(err) => {
+                        eprintln!("[capink] Failed to bind OSC UDP listener on {addr}: {err}");
+                        log_line(
+                            logger,
+                            "ERROR",
+                            &format!("Failed to bind OSC UDP listener on {addr}: {err}"),
+                        );
                     }
                 }
             }
             Err(err) => {
-                eprintln!("[capink] Failed to bind OSC UDP listener on {addr}: {err}");
+                eprintln!(
+                    "[capink] Invalid OSC bind address {}: {err}",
+                    net_cfg.osc_bind_addr
+                );
                 log_line(
-                    osc_logger.as_ref(),
+                    logger,
                     "ERROR",
-                    &format!("Failed to bind OSC UDP listener on {addr}: {err}"),
+                    &format!("Invalid OSC bind address {}: {err}", net_cfg.osc_bind_addr),
                 );
             }
-        });
+        }
     }
 
     if net_cfg.tcp_enabled {
-        let eng_tcp = Arc::clone(&engine);
-        let tcp_cfg = net_cfg.clone();
-        let tcp_logger = logger.cloned();
-        let addr = format!("{}:{}", net_cfg.tcp_bind_addr, net_cfg.tcp_port);
-        std::thread::spawn(move || match TcpListener::bind(&addr) {
-            Ok(listener) => {
-                eprintln!("[capink] TCP control listener bound on {addr}");
-                log_line(
-                    tcp_logger.as_ref(),
-                    "INFO",
-                    &format!("TCP control listener bound on {addr}"),
+        match net_cfg.tcp_bind_addr.parse::<std::net::IpAddr>() {
+            Ok(ip)
+                if !ip.is_loopback()
+                    && (!net_cfg.require_auth || net_cfg.auth_token.is_empty()) =>
+            {
+                eprintln!(
+                    "[capink] Refusing to bind TCP control listener on non-loopback address {ip} without require_auth and non-empty auth_token"
                 );
-                let active_conns = Arc::new(AtomicUsize::new(0));
-                for mut stream in listener.incoming().flatten() {
-                    if !try_acquire_conn(&active_conns) {
-                        let _ = stream.set_write_timeout(Some(Duration::from_millis(50)));
-                        write_control_response(
-                            &mut stream,
-                            &ControlResponse {
-                                id: 0,
-                                ok: false,
-                                message: "server busy: too many concurrent connections".to_owned(),
-                            },
+                log_line(
+                    logger,
+                    "WARN",
+                    &format!(
+                        "Refusing to bind TCP control listener on non-loopback address {ip} without require_auth and non-empty auth_token"
+                    ),
+                );
+            }
+            Ok(ip) => {
+                let addr = std::net::SocketAddr::new(ip, net_cfg.tcp_port);
+                match TcpListener::bind(addr) {
+                    Ok(listener) => {
+                        let bound = listener.local_addr().unwrap_or(addr);
+                        tcp_bound = Some(bound);
+                        eprintln!("[capink] TCP control listener bound on {bound}");
+                        log_line(
+                            logger,
+                            "INFO",
+                            &format!("TCP control listener bound on {bound}"),
                         );
-                        let _ = stream.shutdown(std::net::Shutdown::Both);
-                        continue;
+                        let eng_tcp = Arc::clone(&engine);
+                        let tcp_cfg = net_cfg.clone();
+                        std::thread::spawn(move || {
+                            let active_conns = Arc::new(AtomicUsize::new(0));
+                            let limiters = Arc::new(Mutex::new(ControlLimiters::new()));
+                            for mut stream in listener.incoming().flatten() {
+                                if !try_acquire_conn(&active_conns) {
+                                    let _ =
+                                        stream.set_write_timeout(Some(Duration::from_millis(50)));
+                                    write_control_response(
+                                        &mut stream,
+                                        &ControlResponse {
+                                            id: 0,
+                                            ok: false,
+                                            message: "server busy: too many concurrent connections"
+                                                .to_owned(),
+                                        },
+                                    );
+                                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                                    continue;
+                                }
+                                let guard = Arc::clone(&active_conns);
+                                let eng = Arc::clone(&eng_tcp);
+                                let cfg = tcp_cfg.clone();
+                                let lim = Arc::clone(&limiters);
+                                std::thread::spawn(move || {
+                                    let _conn_guard = ActiveConnGuard(guard);
+                                    handle_tcp_connection_with_limiters(stream, &eng, &cfg, &lim);
+                                });
+                            }
+                        });
                     }
-                    let guard = Arc::clone(&active_conns);
-                    let eng = Arc::clone(&eng_tcp);
-                    let cfg = tcp_cfg.clone();
-                    std::thread::spawn(move || {
-                        let _conn_guard = ActiveConnGuard(guard);
-                        handle_tcp_connection(stream, &eng, &cfg);
-                    });
+                    Err(err) => {
+                        eprintln!("[capink] Failed to bind TCP control listener on {addr}: {err}");
+                        log_line(
+                            logger,
+                            "ERROR",
+                            &format!("Failed to bind TCP control listener on {addr}: {err}"),
+                        );
+                    }
                 }
             }
             Err(err) => {
-                eprintln!("[capink] Failed to bind TCP control listener on {addr}: {err}");
+                eprintln!(
+                    "[capink] Invalid TCP bind address {}: {err}",
+                    net_cfg.tcp_bind_addr
+                );
                 log_line(
-                    tcp_logger.as_ref(),
+                    logger,
                     "ERROR",
-                    &format!("Failed to bind TCP control listener on {addr}: {err}"),
+                    &format!("Invalid TCP bind address {}: {err}", net_cfg.tcp_bind_addr),
                 );
             }
-        });
+        }
     }
+
+    (osc_bound, tcp_bound)
 }
 
 fn unique_temp_path(prefix: &str, ext: &str) -> PathBuf {
@@ -1379,17 +1608,32 @@ fn apply_remote_command(
                 mon.physical_height(),
             )
             .and_then(|snap| {
-                capink_platform::windows::capture::copy_rgba_to_clipboard(
-                    snap.width,
-                    snap.height,
-                    &snap.rgba,
-                )
-                .map(|()| {
-                    format!(
+                #[cfg(test)]
+                {
+                    capink_platform::windows::capture::validate_clipboard_image(
+                        snap.width,
+                        snap.height,
+                        &snap.rgba,
+                    )?;
+                    Ok(format!(
                         "copied {}x{} screenshot to clipboard",
                         snap.width, snap.height
+                    ))
+                }
+                #[cfg(not(test))]
+                {
+                    capink_platform::windows::capture::copy_rgba_to_clipboard(
+                        snap.width,
+                        snap.height,
+                        &snap.rgba,
                     )
-                })
+                    .map(|()| {
+                        format!(
+                            "copied {}x{} screenshot to clipboard",
+                            snap.width, snap.height
+                        )
+                    })
+                }
             })
             .map_err(|e| format!("clipboard copy failed: {e}"))
         }
@@ -1541,7 +1785,10 @@ fn apply_remote_command(
     result
 }
 
-fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()> {
+fn init_interactive_session(
+    config_path: &Path,
+    app_config: &AppConfig,
+) -> Result<InteractiveSessionInit> {
     let log_dir = capink_log_dir(config_path);
     let logger = match RollingLogger::new(log_dir.clone()) {
         Ok(lg) => Some(Arc::new(lg)),
@@ -1580,17 +1827,16 @@ fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()>
             .unwrap_or(MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0)?)
     };
     #[cfg(not(target_os = "windows"))]
-    let (caps, mon) = {
+    let mon = {
         let caps = probe_platform_capabilities();
-        let mon = caps.monitors.first().copied().unwrap_or(MonitorRect::new(
+        caps.monitors.first().copied().unwrap_or(MonitorRect::new(
             MonitorId(1),
             0,
             0,
             1920,
             1080,
             1.0,
-        )?);
-        (caps, mon)
+        )?)
     };
 
     log_line(
@@ -1622,7 +1868,14 @@ fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()>
         let _ = fallback.bindings.get(&Action::ToggleOverlay);
     }
 
-    spawn_control_listeners(Arc::clone(&engine), &app_config.network, logger.as_ref());
+    let bound_addrs =
+        spawn_control_listeners(Arc::clone(&engine), &app_config.network, logger.as_ref());
+
+    Ok((engine, logger, bound_addrs))
+}
+
+fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()> {
+    let (engine, logger, _bound_addrs) = init_interactive_session(config_path, app_config)?;
 
     #[cfg(target_os = "windows")]
     {
@@ -1644,6 +1897,7 @@ fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()>
     }
     #[cfg(not(target_os = "windows"))]
     {
+        let caps = probe_platform_capabilities();
         let osc_status = if app_config.network.osc_enabled {
             format!(
                 "{}:{}",
@@ -2485,5 +2739,411 @@ mod tests {
         truncated_zip[26..28].copy_from_slice(&4u16.to_le_bytes());
         let err_trunc = inflate_zip_entries(&truncated_zip).unwrap_err();
         assert!(err_trunc.to_string().contains("truncated zip local entry"));
+    }
+
+    struct TempDirGuard(PathBuf);
+
+    impl TempDirGuard {
+        fn new(prefix: &str) -> Self {
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let unique = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("{prefix}_{unique}_{seq}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if pred() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        pred()
+    }
+
+    fn send_tcp_json_line(addr: std::net::SocketAddr, line: &str) -> ControlResponse {
+        let mut cli = TcpStream::connect(addr).unwrap();
+        let _ = cli.set_read_timeout(Some(Duration::from_secs(2)));
+        cli.write_all(line.as_bytes()).unwrap();
+        cli.flush().unwrap();
+        let mut reader = StdBufReader::new(cli);
+        let mut resp_line = String::new();
+        reader.read_line(&mut resp_line).unwrap();
+        serde_json::from_str(&resp_line).unwrap()
+    }
+
+    #[test]
+    fn spawn_control_listeners_port_zero_roundtrip_and_osc_freeze_block() {
+        let temp = TempDirGuard::new("capink_live_ctrl");
+        let log_dir = temp.0.join("logs");
+        let logger = Arc::new(RollingLogger::new(log_dir.clone()).unwrap());
+        let eng = test_engine();
+
+        let net_cfg = NetworkControlConfig {
+            osc_enabled: true,
+            osc_bind_addr: "127.0.0.1".to_owned(),
+            osc_port: 0,
+            tcp_enabled: true,
+            tcp_bind_addr: "127.0.0.1".to_owned(),
+            tcp_port: 0,
+            require_auth: true,
+            auth_token: "live-roundtrip-token".to_owned(),
+        };
+
+        let (osc_opt, tcp_opt) = spawn_control_listeners(Arc::clone(&eng), &net_cfg, Some(&logger));
+        let osc_addr = osc_opt.expect("OSC listener should bind on 127.0.0.1:0");
+        let tcp_addr = tcp_opt.expect("TCP listener should bind on 127.0.0.1:0");
+        assert_ne!(osc_addr.port(), 0);
+        assert_ne!(tcp_addr.port(), 0);
+
+        let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let white_pkt = OscMessage {
+            address: "/capink/board/white".into(),
+            args: vec![],
+        }
+        .encode();
+        udp.send_to(&white_pkt, osc_addr).unwrap();
+        assert!(wait_until(Duration::from_secs(2), || {
+            eng.lock().doc.mode == BoardMode::Whiteboard
+        }));
+
+        // ToggleFreezeZoom must be blocked over OSC when require_auth = true
+        let freeze_pkt = OscMessage {
+            address: "/capink/freeze/toggle".into(),
+            args: vec![],
+        }
+        .encode();
+        assert!(!handle_osc_datagram(&freeze_pkt, &eng, &net_cfg));
+        let laser_pkt = OscMessage {
+            address: "/capink/tool".into(),
+            args: vec![OscArg::String("laser".into())],
+        }
+        .encode();
+        udp.send_to(&freeze_pkt, osc_addr).unwrap();
+        udp.send_to(&laser_pkt, osc_addr).unwrap();
+        assert!(wait_until(Duration::from_secs(2), || {
+            eng.lock().active_tool == ToolKind::Laser
+        }));
+        assert!((eng.lock().zoom_scale - 1.0).abs() < 1e-4);
+
+        // Oversized (> 8192 B) UDP packet must not kill the live listener
+        let oversized = vec![b'Z'; 8500];
+        let _ = udp.send_to(&oversized, osc_addr);
+        let black_pkt = OscMessage {
+            address: "/capink/board/black".into(),
+            args: vec![],
+        }
+        .encode();
+        udp.send_to(&black_pkt, osc_addr).unwrap();
+        assert!(wait_until(Duration::from_secs(2), || {
+            eng.lock().doc.mode == BoardMode::Blackboard
+        }));
+
+        // TCP wrong token -> unauthorized, right token Ping -> pong
+        let bad_resp = send_tcp_json_line(
+            tcp_addr,
+            "{\"id\":1,\"command\":\"Ping\",\"auth_token\":\"wrong-token\"}\n",
+        );
+        assert!(!bad_resp.ok);
+        assert_eq!(bad_resp.message, "unauthorized");
+
+        let ok_resp = send_tcp_json_line(
+            tcp_addr,
+            "{\"id\":2,\"command\":\"Ping\",\"auth_token\":\"live-roundtrip-token\"}\n",
+        );
+        assert_eq!(
+            ok_resp,
+            ControlResponse {
+                id: 2,
+                ok: true,
+                message: "pong".to_owned(),
+            }
+        );
+
+        let log_txt = read_latest_rolling_log(&log_dir);
+        assert!(log_txt.contains("OSC control listener bound"));
+        assert!(log_txt.contains("TCP control listener bound"));
+    }
+
+    #[test]
+    fn spawn_control_listeners_refuses_non_loopback_and_invalid_bind_addrs() {
+        let temp = TempDirGuard::new("capink_loopback_guard");
+        let log_dir = temp.0.join("logs");
+        let logger = Arc::new(RollingLogger::new(log_dir.clone()).unwrap());
+        let eng = test_engine();
+
+        // 1. Non-loopback TCP with require_auth = false refused; non-loopback OSC with require_auth = true refused
+        let non_loopback_no_auth = NetworkControlConfig {
+            osc_enabled: true,
+            osc_bind_addr: "0.0.0.0".to_owned(),
+            osc_port: 0,
+            tcp_enabled: true,
+            tcp_bind_addr: "0.0.0.0".to_owned(),
+            tcp_port: 0,
+            require_auth: false,
+            auth_token: String::new(),
+        };
+        let (osc_none_expected, tcp_refused) =
+            spawn_control_listeners(Arc::clone(&eng), &non_loopback_no_auth, Some(&logger));
+        assert!(tcp_refused.is_none(), "non-loopback unauth TCP must refuse");
+        // Clean up UDP socket if OS allowed 0.0.0.0 with require_auth=false by simply checking only non-auth OSC case:
+        let _ = osc_none_expected;
+
+        let non_loopback_osc_auth = NetworkControlConfig {
+            osc_enabled: true,
+            osc_bind_addr: "0.0.0.0".to_owned(),
+            osc_port: 0,
+            tcp_enabled: true,
+            tcp_bind_addr: "0.0.0.0".to_owned(),
+            tcp_port: 0,
+            require_auth: true,
+            auth_token: String::new(),
+        };
+        let (osc_refused, tcp_empty_tok_refused) =
+            spawn_control_listeners(Arc::clone(&eng), &non_loopback_osc_auth, Some(&logger));
+        assert!(
+            osc_refused.is_none(),
+            "non-loopback OSC with require_auth=true must refuse"
+        );
+        assert!(
+            tcp_empty_tok_refused.is_none(),
+            "non-loopback TCP with empty auth_token must refuse"
+        );
+
+        // 2. Invalid bind address ("256.256.256.256") degrades gracefully without panic
+        let invalid_cfg = NetworkControlConfig {
+            osc_enabled: true,
+            osc_bind_addr: "256.256.256.256".to_owned(),
+            osc_port: 0,
+            tcp_enabled: true,
+            tcp_bind_addr: "256.256.256.256".to_owned(),
+            tcp_port: 0,
+            require_auth: true,
+            auth_token: "tok".to_owned(),
+        };
+        let (osc_inv, tcp_inv) =
+            spawn_control_listeners(Arc::clone(&eng), &invalid_cfg, Some(&logger));
+        assert!(osc_inv.is_none());
+        assert!(tcp_inv.is_none());
+
+        let log_txt = read_latest_rolling_log(&log_dir);
+        assert!(log_txt.contains("Refusing to bind TCP control listener"));
+        assert!(log_txt.contains("Refusing to bind unauthenticated OSC listener"));
+        assert!(log_txt.contains("Invalid OSC bind address"));
+        assert!(log_txt.contains("Invalid TCP bind address"));
+    }
+
+    #[test]
+    fn fixed_window_limiter_and_tcp_rate_limits_enforce_quotas_and_cooldowns() {
+        let mut lim = FixedWindowLimiter::new(3, Duration::from_secs(1));
+        let t0 = lim.window_start;
+        assert!(lim.allow(t0));
+        assert!(lim.allow(t0 + Duration::from_millis(10)));
+        assert!(lim.allow(t0 + Duration::from_millis(20)));
+        assert!(!lim.allow(t0 + Duration::from_millis(999)));
+        assert!(lim.allow(t0 + Duration::from_secs(1)));
+
+        let send_with_limiters = |eng: &Arc<Mutex<CapInkEngine>>,
+                                  cfg: &NetworkControlConfig,
+                                  limiters: &Arc<Mutex<ControlLimiters>>,
+                                  payload: &'static [u8]|
+         -> ControlResponse {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let h = std::thread::spawn(move || {
+                let mut cli = TcpStream::connect(addr).unwrap();
+                cli.write_all(payload).unwrap();
+                cli.flush().unwrap();
+                let mut reader = StdBufReader::new(cli);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                serde_json::from_str::<ControlResponse>(&line).unwrap()
+            });
+            let (srv, _) = listener.accept().unwrap();
+            handle_tcp_connection_with_limiters(srv, eng, cfg, limiters);
+            h.join().unwrap()
+        };
+
+        let eng = test_engine();
+        let auth_cfg = NetworkControlConfig {
+            require_auth: true,
+            auth_token: "good-secret".to_owned(),
+            ..Default::default()
+        };
+
+        // 1. Failed auth limiter: 10 bad auths -> unauthorized, 11th -> too many authentication failures
+        let auth_limiters = Arc::new(Mutex::new(ControlLimiters::new()));
+        for i in 1..=10 {
+            let r = send_with_limiters(
+                &eng,
+                &auth_cfg,
+                &auth_limiters,
+                br#"{"id":1,"command":"Ping","auth_token":"bad"}
+"#,
+            );
+            assert!(!r.ok, "attempt {i} should fail");
+            assert_eq!(r.message, "unauthorized");
+        }
+        let locked = send_with_limiters(
+            &eng,
+            &auth_cfg,
+            &auth_limiters,
+            br#"{"id":11,"command":"Ping","auth_token":"good-secret"}
+"#,
+        );
+        assert!(!locked.ok);
+        assert_eq!(locked.message, "too many authentication failures");
+
+        // 2. Global TCP rate limiter: 60 allowed, 61st -> rate limited (60s window avoids CI timing flakes)
+        let long_win = Duration::from_secs(60);
+        let global_limiters = Arc::new(Mutex::new(ControlLimiters::with_windows(
+            long_win, long_win, long_win,
+        )));
+        for i in 1..=60 {
+            let r = send_with_limiters(
+                &eng,
+                &auth_cfg,
+                &global_limiters,
+                br#"{"id":20,"command":"Ping","auth_token":"good-secret"}
+"#,
+            );
+            assert!(r.ok, "request {i} should succeed: {}", r.message);
+        }
+        let throttled = send_with_limiters(
+            &eng,
+            &auth_cfg,
+            &global_limiters,
+            br#"{"id":61,"command":"Ping","auth_token":"good-secret"}
+"#,
+        );
+        assert!(!throttled.ok);
+        assert_eq!(throttled.message, "rate limited");
+
+        // 3. Side-effect cooldown: 2 ToggleFreezeZoom allowed, 3rd -> cooldown active
+        let cooldown_limiters = Arc::new(Mutex::new(ControlLimiters::with_windows(
+            long_win, long_win, long_win,
+        )));
+        for _ in 0..2 {
+            let r = send_with_limiters(
+                &eng,
+                &auth_cfg,
+                &cooldown_limiters,
+                br#"{"id":30,"command":"ToggleFreezeZoom","auth_token":"good-secret"}
+"#,
+            );
+            assert!(r.ok);
+        }
+        let cooled = send_with_limiters(
+            &eng,
+            &auth_cfg,
+            &cooldown_limiters,
+            br#"{"id":31,"command":"ToggleFreezeZoom","auth_token":"good-secret"}
+"#,
+        );
+        assert!(!cooled.ok);
+        assert!(cooled.message.contains("rate limited"));
+    }
+
+    #[test]
+    fn init_interactive_session_persists_config_logs_invalid_hotkey_and_binds() {
+        let temp = TempDirGuard::new("capink_init_session");
+        let cfg_path = temp.0.join("config.json");
+
+        let mut cfg = AppConfig::default();
+        cfg.canvas.default_board_mode = BoardMode::Blackboard;
+        cfg.network.osc_enabled = true;
+        cfg.network.osc_port = 0;
+        cfg.network.tcp_enabled = true;
+        cfg.network.tcp_port = 0;
+
+        let defaults = HotkeyProfile::default_for(cfg.hotkeys.layout);
+        let toggle_binding = defaults.bindings[&Action::ToggleOverlay];
+        cfg.hotkeys
+            .overrides
+            .insert(Action::ClearBoard, toggle_binding);
+
+        let (eng, logger, (osc_opt, tcp_opt)) =
+            init_interactive_session(&cfg_path, &cfg).expect("init_interactive_session succeeds");
+        assert!(cfg_path.exists());
+        assert!(logger.is_some());
+        assert!(osc_opt.is_some());
+        assert!(tcp_opt.is_some());
+        assert_eq!(eng.lock().doc.mode, BoardMode::Blackboard);
+
+        let log_txt = read_latest_rolling_log(&capink_log_dir(&cfg_path));
+        assert!(log_txt.contains("Invalid hotkey override in config"));
+        assert!(log_txt.contains("OSC control listener bound"));
+        assert!(log_txt.contains("TCP control listener bound"));
+    }
+
+    #[test]
+    fn read_latest_rolling_log_edge_cases_and_transient_udp_errors() {
+        let temp = TempDirGuard::new("capink_log_edges");
+        let log_dir = temp.0.join("logs");
+        std::fs::create_dir_all(&log_dir).unwrap();
+
+        // 1. Unrelated files ignored
+        std::fs::write(log_dir.join("notes.txt"), "ignore me").unwrap();
+        std::fs::write(log_dir.join("other.log"), "ignore me too").unwrap();
+        assert_eq!(
+            read_latest_rolling_log(&log_dir),
+            "No rolling log files present yet.\n"
+        );
+
+        // 2. Empty rolling log file
+        let log_file = log_dir.join("capink-2026-12-06.log");
+        std::fs::write(&log_file, "").unwrap();
+        assert_eq!(
+            read_latest_rolling_log(&log_dir),
+            "Latest rolling log file is empty.\n"
+        );
+
+        // 3. > 1 MiB multi-byte UTF-8 tail slicing without panic
+        let crab_count = (MAX_DIAG_LOG_TAIL_BYTES / 4) + 128;
+        let big_utf8 = "🦀".repeat(crab_count);
+        std::fs::write(&log_file, big_utf8.as_bytes()).unwrap();
+        let tail = read_latest_rolling_log(&log_dir);
+        assert!(tail.len() <= MAX_DIAG_LOG_TAIL_BYTES);
+        assert!(tail.starts_with('🦀'));
+        assert!(tail.ends_with('🦀'));
+        assert_eq!(tail.len() % 4, 0);
+
+        // 4. is_transient_udp_err coverage
+        for kind in [
+            std::io::ErrorKind::WouldBlock,
+            std::io::ErrorKind::TimedOut,
+            std::io::ErrorKind::Interrupted,
+            std::io::ErrorKind::ConnectionReset,
+        ] {
+            assert!(is_transient_udp_err(&std::io::Error::from(kind)));
+        }
+        assert!(is_transient_udp_err(&std::io::Error::from_raw_os_error(
+            10040
+        )));
+        assert!(is_transient_udp_err(&std::io::Error::from_raw_os_error(
+            10054
+        )));
+        assert!(!is_transient_udp_err(&std::io::Error::from(
+            std::io::ErrorKind::AddrInUse
+        )));
+        assert!(!is_transient_udp_err(&std::io::Error::from(
+            std::io::ErrorKind::PermissionDenied
+        )));
+        assert!(!is_transient_udp_err(&std::io::Error::from_raw_os_error(
+            99999
+        )));
     }
 }
