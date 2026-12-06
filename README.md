@@ -30,7 +30,7 @@
 CapInk is a pure-Rust, zero-WebView screen annotation workspace engineered by **CAPDESIS S.A. de C.V.** for educators, developers, and live streamers.
 
 - **Website:** [https://capink.pro/](https://capink.pro/) (including [Interactive Canvas Demo](https://capink.pro/#demo) & [9-Tool Competitor Comparison](https://capink.pro/#compare))
-- **Releases & Prebuilt Binaries:** [GitHub Releases](https://github.com/CAPDESIS/CapInk/releases) · [Homebrew Formula Template](distribution/homebrew/capink.rb)
+- **Releases & Prebuilt Binaries:** [GitHub Releases](https://github.com/CAPDESIS/CapInk/releases) · [Homebrew Formula (`v0.1.0`)](distribution/homebrew/capink.rb)
 - **Docs:** [Architecture](docs/ARCHITECTURE.md) · [Competitor Comparison](docs/COMPARISON.md) · [Hardware Profiles](docs/HARDWARE_PROFILES.md) · [Master Plan](docs/PLAN.md) · [Security & Compliance](docs/SECURITY_COMPLIANCE.md) · [Mobile FFI](docs/MOBILE_FFI.md) · [Changelog](CHANGELOG.md)
 
 ---
@@ -127,7 +127,7 @@ Every release workflow ([`.github/workflows/release.yml`](.github/workflows/rele
 | `capink-macos-arm64` / `x86_64` / `capink-macos-universal` & `.tar.gz` | Apple Silicon + Intel `lipo` | Standalone Mach-O binaries + Universal fat binary (`--smoke --bench` verified on both arches) |
 | `capink-ffi-*` (`.dll` / `.so` / `.dylib`) + `capink.h` | All 6 targets + `universal.dylib` | 40-export C-ABI libraries for Android (`.so`) and iOS/iPadOS (`.xcframework`) |
 | `capink-streamdeck-plugin.streamDeckPlugin` | Elgato Stream Deck SDK v2 | 23-action plugin package (`com.capdesis.capink.sdPlugin`, `bridge.js`, `pi.html`/`pi.js`) |
-| `SHA256SUMS.txt`, `*.sha256`, `Cargo.lock`, `package-lock.json` | Integrity & provenance | Verified end-to-end with `sha256sum -c` + [Homebrew formula template](distribution/homebrew/capink.rb) |
+| `SHA256SUMS.txt`, `*.sha256`, `Cargo.lock`, `package-lock.json` | Integrity & provenance | Verified end-to-end with `sha256sum -c` + [Homebrew formula](distribution/homebrew/capink.rb) (`v0.1.0` digests verified) |
 
 ---
 
@@ -187,12 +187,11 @@ cargo build --release --bin capink
 ./target/release/capink
 ```
 
-### Homebrew Release Formula Template (macOS / Linux)
+### Homebrew Release Formula (macOS / Linux)
 
-`distribution/homebrew/capink.rb` is a **release formula template**: its `sha256` digests must be populated from `SHA256SUMS.txt` once the `v0.1.0` GitHub Release tag is published before installing from a tap or formula:
+`distribution/homebrew/capink.rb` includes verified `v0.1.0` `sha256` checksums from `SHA256SUMS.txt`:
 
 ```bash
-# After populating v0.1.0 sha256 digests from SHA256SUMS.txt:
 brew install --formula distribution/homebrew/capink.rb
 ```
 
@@ -220,7 +219,7 @@ npm run build
 - [Monetization & Signed Auto-Updates (`docs/MONETIZATION_AND_UPDATES.md`)](docs/MONETIZATION_AND_UPDATES.md)
 - [Hardware & Multi-Core GPU Profiles (`docs/HARDWARE_PROFILES.md`)](docs/HARDWARE_PROFILES.md)
 - [AI Coding Agent Guides (`AGENTS.md`, `CLAUDE.md`)](AGENTS.md)
-- [Homebrew Formula Template (`distribution/homebrew/capink.rb`)](distribution/homebrew/capink.rb)
+- [Homebrew Formula (`distribution/homebrew/capink.rb`)](distribution/homebrew/capink.rb)
 
 ---
 
