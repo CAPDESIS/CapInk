@@ -1135,6 +1135,22 @@ fn handle_tcp_connection(
     handle_tcp_connection_with_limiters(stream, engine, net_cfg, &limiters);
 }
 
+fn finish_control_response(mut stream: TcpStream, response: &ControlResponse) {
+    write_control_response(&mut stream, response);
+    // Drain already-buffered request bytes without blocking so Windows/Winsock
+    // does not emit TCP RST on close and wipe the JSON response before the client reads it.
+    let _ = stream.set_nonblocking(true);
+    let mut sink = [0u8; 4096];
+    let mut drained = 0usize;
+    while drained < 65_536 {
+        match stream.read(&mut sink) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => drained += n,
+        }
+    }
+    let _ = stream.shutdown(std::net::Shutdown::Both);
+}
+
 fn handle_tcp_connection_with_limiters(
     mut stream: TcpStream,
     engine: &Arc<Mutex<CapInkEngine>>,
@@ -1203,43 +1219,40 @@ fn handle_tcp_connection_with_limiters(
 
     if line_bytes.len() > max_line || (line_bytes.len() == max_line && !line_bytes.ends_with(b"\n"))
     {
-        write_control_response(
-            &mut stream,
+        finish_control_response(
+            stream,
             &ControlResponse {
                 id: 0,
                 ok: false,
                 message: format!("request exceeds {MAX_TCP_LINE_BYTES} byte limit"),
             },
         );
-        let _ = stream.shutdown(std::net::Shutdown::Both);
         return;
     }
 
     let Ok(line_str) = std::str::from_utf8(&line_bytes) else {
-        write_control_response(
-            &mut stream,
+        finish_control_response(
+            stream,
             &ControlResponse {
                 id: 0,
                 ok: false,
                 message: "invalid UTF-8 control request".to_owned(),
             },
         );
-        let _ = stream.shutdown(std::net::Shutdown::Both);
         return;
     };
 
     let req: ControlRequest = match serde_json::from_str(line_str.trim_end()) {
         Ok(r) => r,
         Err(err) => {
-            write_control_response(
-                &mut stream,
+            finish_control_response(
+                stream,
                 &ControlResponse {
                     id: 0,
                     ok: false,
                     message: format!("malformed control request: {err}"),
                 },
             );
-            let _ = stream.shutdown(std::net::Shutdown::Both);
             return;
         }
     };
@@ -1897,6 +1910,8 @@ fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()>
     }
     #[cfg(not(target_os = "windows"))]
     {
+        // Keep the engine Arc alive for the background OSC/TCP listeners on headless Unix/macOS hosts.
+        let _ = &engine;
         let caps = probe_platform_capabilities();
         let osc_status = if app_config.network.osc_enabled {
             format!(
@@ -2019,8 +2034,18 @@ mod tests {
             let payload_owned = payload.to_vec();
             let handle = std::thread::spawn(move || {
                 let mut cli = TcpStream::connect(client_addr).unwrap();
-                cli.write_all(&payload_owned).unwrap();
-                cli.flush().unwrap();
+                match cli.write_all(&payload_owned) {
+                    Ok(()) => {
+                        let _ = cli.flush();
+                    }
+                    Err(err)
+                        if matches!(
+                            err.kind(),
+                            std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe
+                        ) => {}
+                    Err(err) => panic!("unexpected TCP write error: {err}"),
+                }
+                let _ = cli.shutdown(std::net::Shutdown::Write);
                 let mut reader = StdBufReader::new(cli);
                 let mut resp_line = String::new();
                 reader.read_line(&mut resp_line).unwrap();
