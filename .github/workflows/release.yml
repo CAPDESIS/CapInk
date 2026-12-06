@@ -174,13 +174,10 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  publish-release:
-    name: Publish GitHub Release
+  package-verify:
+    name: Package Portable Archives, Stream Deck & Verify Checksums
     timeout-minutes: 15
-    if: startsWith(github.ref, 'refs/tags/v')
     needs: [build-release, macos-universal]
-    permissions:
-      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -188,19 +185,85 @@ jobs:
         with:
           path: all-assets
           merge-multiple: true
-      - name: Stage reproducible lockfile manifests & generate combined SHA256SUMS.txt
+      - name: Stage headers, licenses, lockfiles & build verified archives
         run: |
           set -euo pipefail
+          if ! command -v zip >/dev/null 2>&1 || ! command -v unzip >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends zip unzip
+          fi
+
+          cp crates/capink-ffi/include/capink.h all-assets/capink.h
+          cp LICENSE-MIT all-assets/LICENSE-MIT
+          cp LICENSE-APACHE all-assets/LICENSE-APACHE
           cp Cargo.lock all-assets/Cargo.lock
           cp web/site/package-lock.json all-assets/package-lock.json
+
+          (
+            cd plugins/streamdeck
+            zip -9 -r ../../all-assets/capink-streamdeck-plugin.streamDeckPlugin com.capdesis.capink.sdPlugin
+          )
+          unzip -t all-assets/capink-streamdeck-plugin.streamDeckPlugin >/dev/null
+
+          STAGE="$(mktemp -d)"
+          trap 'rm -rf "$STAGE"' EXIT
+
+          pack_zip() {
+            local src_bin="$1" out_zip="$2"
+            local dir="${STAGE}/zip_${out_zip}"
+            mkdir -p "$dir"
+            cp "all-assets/${src_bin}" "${dir}/capink.exe"
+            cp README.md LICENSE-MIT LICENSE-APACHE "$dir/"
+            (cd "$dir" && zip -9 -q -r "${GITHUB_WORKSPACE}/all-assets/${out_zip}" .)
+            unzip -t "all-assets/${out_zip}" >/dev/null
+          }
+
+          pack_targz() {
+            local src_bin="$1" out_tgz="$2"
+            local dir="${STAGE}/tgz_${out_tgz}"
+            mkdir -p "$dir"
+            cp "all-assets/${src_bin}" "${dir}/capink"
+            chmod +x "${dir}/capink"
+            cp README.md LICENSE-MIT LICENSE-APACHE "$dir/"
+            tar -czf "all-assets/${out_tgz}" -C "$dir" capink README.md LICENSE-MIT LICENSE-APACHE
+            tar -tzf "all-assets/${out_tgz}" >/dev/null
+          }
+
+          pack_zip "capink-windows-x86_64.exe" "capink-windows-x86_64.zip"
+          pack_zip "capink-windows-arm64.exe" "capink-windows-arm64.zip"
+          pack_targz "capink-linux-x86_64" "capink-linux-x86_64.tar.gz"
+          pack_targz "capink-linux-arm64" "capink-linux-arm64.tar.gz"
+          pack_targz "capink-macos-universal" "capink-macos-universal.tar.gz"
+
           (
             cd all-assets
             rm -f SHA256SUMS.txt
             find . -maxdepth 1 -type f ! -name '*.sha256' ! -name 'SHA256SUMS.txt' -printf '%f\n' \
               | sort \
               | xargs sha256sum > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
             cat SHA256SUMS.txt
           )
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-bundle
+          path: all-assets/*
+          retention-days: 7
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    timeout-minutes: 15
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [package-verify]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-bundle
+          path: all-assets
       - uses: softprops/action-gh-release@v2
         with:
           files: all-assets/*

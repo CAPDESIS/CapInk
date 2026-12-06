@@ -37,6 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           test -f web/site/dist/index.html
+          test -f web/site/dist/_headers
           test -f web/site/dist/theme-init.js
           test -f web/site/dist/robots.txt
           test -f web/site/dist/sitemap-index.xml
@@ -121,6 +122,23 @@ jobs:
           echo "Resolved FTP target directory: ${TARGET_DIR}"
 
           lftp -e "set cmd:fail-exit true; set ftp:ssl-allow true; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ftp:passive-mode true; set ssl:verify-certificate ${SSL_VERIFY}; set net:max-retries 3; set net:timeout 20; open -p ${PORT} ${FTP_SERVER}; mirror --reverse --delete --verbose --parallel=4 --exclude-glob .htaccess --exclude-glob .well-known/ --exclude-glob .well-known/** --exclude-glob cgi-bin/ web/site/dist ${TARGET_DIR}; bye"
+      - name: Purge Cloudflare edge cache (if configured)
+        env:
+          CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          set +x
+          if [ -n "$CLOUDFLARE_ZONE_ID" ] && [ -n "$CLOUDFLARE_API_TOKEN" ]; then
+            RESP="$(curl -fsSL -X POST "https://api.cloudflare.com/client/v4/zones/${CLOUDFLARE_ZONE_ID}/purge_cache" \
+              -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+              -H "Content-Type: application/json" \
+              --data '{"purge_everything":true}')"
+            echo "$RESP" | grep -Fq '"success":true'
+            echo "Cloudflare cache purged cleanly for capink.pro."
+          else
+            echo "Cloudflare cache purge secrets not configured (CLOUDFLARE_ZONE_ID / CLOUDFLARE_API_TOKEN); skipping edge purge."
+          fi
       - name: Verify live site
         run: |
           set -euo pipefail
@@ -132,11 +150,15 @@ jobs:
               && grep -Fq "CapInk" "$TMP_HTML" \
               && grep -Fq "https://capink.pro/" "$TMP_HTML" \
               && grep -Fq 'application/ld+json' "$TMP_HTML" \
-              && grep -Fq '<meta http-equiv="Content-Security-Policy"' "$TMP_HTML"; then
+              && grep -Fq '<meta http-equiv="Content-Security-Policy"' "$TMP_HTML" \
+              && grep -Fq 'data-tool="redact"' "$TMP_HTML" \
+              && grep -Fq "Cursor Pro" "$TMP_HTML" \
+              && grep -Fq "Flameshot" "$TMP_HTML" \
+              && grep -Fq "2,456,064 B" "$TMP_HTML"; then
               break
             fi
             if [ "$attempt" -eq 5 ]; then
-              echo "ERROR: https://capink.pro/ did not serve expected CapInk landing after 5 attempts"
+              echo "ERROR: https://capink.pro/ did not serve expected updated CapInk landing after 5 attempts"
               exit 1
             fi
             sleep 5
@@ -150,10 +172,19 @@ jobs:
           curl -fsSL --max-time 20 "https://capink.pro/sitemap-index.xml" | grep -Fq "https://capink.pro/sitemap-0.xml"
           curl -fsSL --max-time 20 "https://capink.pro/favicon.svg" | grep -Fq "<svg"
           curl -fsSL --max-time 20 "https://capink.pro/og-preview.svg" | grep -Fq "<svg"
+          test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro/favicon.ico")" = "200"
+          test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro/apple-touch-icon.png")" = "200"
+          test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro/og-preview.png")" = "200"
 
           CSS_PATH="$(grep -oE '/_astro/[^"'"'"' >]+\.css' "$TMP_HTML" | head -n 1)"
           test -n "$CSS_PATH"
           STATUS="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro${CSS_PATH}")"
           echo "Verified ${CSS_PATH} -> HTTP ${STATUS}"
           test "$STATUS" = "200"
+
+          JS_PATH="$(grep -oE '/_astro/[^"'"'"' >]+\.js' "$TMP_HTML" | head -n 1)"
+          test -n "$JS_PATH"
+          JS_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro${JS_PATH}")"
+          echo "Verified ${JS_PATH} -> HTTP ${JS_STATUS}"
+          test "$JS_STATUS" = "200"
           echo "LIVE CHECK PASSED: https://capink.pro/"

@@ -1,18 +1,72 @@
-# CapInk (`v0.1.0`)
+<div align="center">
+  <img src="assets/icons/capink-icon.svg" alt="CapInk Logo" width="88" height="88" />
+  <h1>CapInk (<code>v0.1.0</code>)</h1>
+  <p>
+    <strong>Ultra-low-latency native Rust screen annotation overlay for live coding, teaching, and technical presentations.</strong>
+    <br />
+    <em>(Architecture v2.1 · Zero WebView · Zero Idle Repaints)</em>
+  </p>
 
-> **Ultra-low-latency native Rust screen annotation overlay for live coding, teaching, and technical presentations.** *(Architecture v2.1)*
+  <p>
+    <a href="https://github.com/CAPDESIS/CapInk/actions/workflows/ci.yml"><img src="https://github.com/CAPDESIS/CapInk/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/CAPDESIS/CapInk/releases"><img src="https://img.shields.io/github/v/release/CAPDESIS/CapInk?display_name=tag" alt="Release" /></a>
+    <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg" alt="License: MIT OR Apache-2.0" /></a>
+    <a href="https://capink.pro/"><img src="https://img.shields.io/badge/web-capink.pro-4F7CFF.svg" alt="Website capink.pro" /></a>
+    <a href="distribution/homebrew/capink.rb"><img src="https://img.shields.io/badge/homebrew-capink.rb-FBB040.svg" alt="Homebrew Formula" /></a>
+  </p>
 
-[![CI](https://github.com/CAPDESIS/CapInk/actions/workflows/ci.yml/badge.svg)](https://github.com/CAPDESIS/CapInk/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/CAPDESIS/CapInk?display_name=tag)](https://github.com/CAPDESIS/CapInk/releases)
-[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
-[![Website](https://img.shields.io/badge/web-capink.pro-4F7CFF.svg)](https://capink.pro/)
-[![Homebrew Formula](https://img.shields.io/badge/homebrew-capink.rb-FBB040.svg)](distribution/homebrew/capink.rb)
+  <p>
+    <a href="https://capink.pro/">Live Demo &amp; Website</a> ·
+    <a href="#screenshots--feature-showcase">Screenshots</a> ·
+    <a href="#measured-multi-platform-benchmarks--coverage">Benchmarks &amp; Coverage</a> ·
+    <a href="#packaging--release-assets">Packaging &amp; Downloads</a> ·
+    <a href="docs/COMPARISON.md">9-Tool Comparison</a> ·
+    <a href="#resumen-en-español">Español</a>
+  </p>
+</div>
+
+---
 
 CapInk is a pure-Rust, zero-WebView screen annotation workspace engineered by **CAPDESIS S.A. de C.V.** for educators, developers, and live streamers.
 
-- **Website:** [https://capink.pro/](https://capink.pro/) (including [Interactive Feature & Competitor Comparison](https://capink.pro/#compare))
+- **Website:** [https://capink.pro/](https://capink.pro/) (including [Interactive Canvas Demo](https://capink.pro/#demo) & [9-Tool Competitor Comparison](https://capink.pro/#compare))
 - **Releases & Prebuilt Binaries:** [GitHub Releases](https://github.com/CAPDESIS/CapInk/releases) · [Homebrew Formula Template](distribution/homebrew/capink.rb)
 - **Docs:** [Architecture](docs/ARCHITECTURE.md) · [Competitor Comparison](docs/COMPARISON.md) · [Hardware Profiles](docs/HARDWARE_PROFILES.md) · [Master Plan](docs/PLAN.md) · [Security & Compliance](docs/SECURITY_COMPLIANCE.md) · [Mobile FFI](docs/MOBILE_FFI.md) · [Changelog](CHANGELOG.md)
+
+---
+
+## Screenshots & Feature Showcase
+
+### Native Rust Ink Engine (`1440×810` Blackboard + Dot-Grid Render)
+
+Rendered directly by `SoftwareTiledRenderer::export_png_bytes()` from `CapInkEngine` (`256×256` dirty tiles): Markdown & code cards, amber highlighter sweep, HSV Rainbow Ink wave, circular Zoom Loupe (`2.5×`), translucent filled/dashed geometry, numbered Step callouts (`1, 2, 3`), Privacy Redact mosaic, Break Timer HUD, Click Ripple ring, and keylogger-free Action HUD.
+
+<p align="center">
+  <img src="docs/screenshots/capink-engine-showcase.png" alt="CapInk native engine showcase: Markdown code card, Rainbow Ink, Zoom Loupe, Privacy Redact Mosaic, Break Timer HUD, Click Ripples, Step Callouts, and Action HUD" width="100%" />
+</p>
+
+### Interactive Stealth Pill Toolbar & Canvas (`capink.pro/#demo`)
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/capink-demo-dark.png" alt="CapInk Dark Mode interactive demo with 256px Dirty Tiles, Break Timer, Rainbow Ink, Redact Mosaic, and Step badges" width="100%" />
+      <br />
+      <sub><strong>Dark Theme:</strong> <code>256px</code> Dirty-Tile grid overlay, live <code>BREAK</code> Timer HUD, Redact Mosaic, Step callouts, and Rainbow Ink.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/capink-demo-light.png" alt="CapInk Light Mode interactive demo with active Stealth Pill slider, Privacy Redact mosaic, and Rainbow Ink" width="100%" />
+      <br />
+      <sub><strong>Light Theme (WCAG AA+):</strong> Animated active pill slider, system-synced light palette, Privacy Redact mosaic, and Rainbow Ink.</sub>
+    </td>
+  </tr>
+</table>
+
+### Measured Proof Cards & 9-Tool Competitor Matrix (`capink.pro/#compare`)
+
+<p align="center">
+  <img src="docs/screenshots/capink-compare-matrix.png" alt="CapInk Measured Reproducible Proof Cards and 9-tool technical comparison matrix against Epic Pen Pro, ZoomIt, Presentify, ScreenBrush, Cursor Pro, ppInk/gInk, Flameshot, and Gromit-MPX" width="100%" />
+</p>
 
 ---
 
@@ -32,35 +86,49 @@ CapInk is a pure-Rust, zero-WebView screen annotation workspace engineered by **
   - **Multi-monitor & Ultrawide support:** Span across `AllMonitors` (`virtual_desktop_rect`), follow `ActiveMonitor` under cursor on reveal, or lock to `SpecificMonitor { index }`, with responsive clamping on compact screens and ergonomic corner insets on ultrawide displays (`3440×1440` / `5120×1440`).
   - **Accessibility & Click Protection:** Respects OS `prefers-reduced-motion` (`SPI_GETCLIENTAREAANIMATION` + user override) and includes `ActionDebouncer` (`220ms` toggle cooldown, `350ms`+single-flight export lock, zero lag on `Undo`/`Redo`/`Color`).
   - **Hardware-Adaptive CPU & GPU Scaling:** Runtime probes for 1–64+ logical CPU cores (work-stealing `SoftwareTiledRenderer`), SIMD tier, RAM, AC/battery power, and NVIDIA/AMD/Intel DXGI adapters (`Auto` / `Eco` / `Balanced` / `Performance` / `Ultra` profiles with honest user overrides and non-blocking `ProfileAdvisory`).
-  - Win32 Global Hotkeys (`RegisterHotKey` with **US ANSI** and **LATAM `AltGr`-safe** profiles), System Tray (`Shell_NotifyIconW` with **`Board Mode`**, **`Monitor Target`**, **`Theme`**, **`Language`**, **`Performance Profile`**, **`Reduced Motion`**, and **`Export Diagnostics (diag.zip)`**), and a DPI-aware `WS_EX_NOACTIVATE` Stealth Toolbar (`WDA_EXCLUDEFROMCAPTURE`).
+  - Win32 Global Hotkeys (`RegisterHotKey` with **US ANSI** and **LATAM `AltGr`-safe** profiles), System Tray (`Shell_NotifyIconW`), and a DPI-aware `WS_EX_NOACTIVATE` Stealth Toolbar (`WDA_EXCLUDEFROMCAPTURE`).
 - **Hardened Security, Protocol & Diagnostics:**
   - Pure-Rust constant-time **RFC 8032 Ed25519** offline license verifier with small-order point rejection (`capink-license`).
   - **XML-AST allowlist SVG sanitizer** (`capink-protocol`) rejecting scripts, event handlers, and unsafe URIs.
-  - Hardened **TCP JSON-RPC (`127.0.0.1:9002`) & OSC 1.0 (`127.0.0.1:9001`)** control plane for Stream Deck / Bitfocus Companion / Mobile Companion (`require_auth: true` default enforces constant-time SHA-256 `auth_token` checks on TCP and rejects unauthenticated side-effect OSC commands `ExportPdf`, `ScreenshotClipboard`, and `ToggleToolbarCaptureVisibility`).
+  - Hardened **TCP JSON-RPC (`127.0.0.1:9002`) & OSC 1.0 (`127.0.0.1:9001`)** control plane for the **21-action Stream Deck SDK v2** plugin (`require_auth: true` default enforces constant-time SHA-256 `auth_token` checks).
   - Privacy-first `diag.zip` exporter with **user-path, email, and token scrubber** (`capink-diag`).
-  - **Compliance & Binary Hardening ([`docs/SECURITY_COMPLIANCE.md`](docs/SECURITY_COMPLIANCE.md)):** Traceability to **NIST SP 800-218 (SSDF)**, **MITRE ATT&CK**, and **OWASP Top 10 / ASVS**, enforced by `cargo audit` + `npm audit` zero-CVE CI gates, Windows `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)` DLL hardening, MSVC Control Flow Guard (`/guard:cf`) + `/CETCOMPAT` & Linux Full RELRO, and a strict `<meta>` CSP on `https://capink.pro/`.
+  - **Compliance & Binary Hardening ([`docs/SECURITY_COMPLIANCE.md`](docs/SECURITY_COMPLIANCE.md)):** Traceability to **NIST SP 800-218 (SSDF)**, **MITRE ATT&CK**, and **OWASP Top 10 / ASVS**, `cargo audit` + `npm audit` zero-CVE CI gates, Windows DLL hardening, MSVC `/guard:cf` + `/CETCOMPAT`, Linux Full RELRO, and `<meta>` CSP (`script-src 'self'`) on `https://capink.pro/`.
 
 ---
 
-## Verified Metrics & Release Targets (`v0.1.0`)
+## Measured Multi-Platform Benchmarks & Coverage
 
-- **Test Suite:** **`298` tests on Windows** (full workspace unit, WARP/D2D, Win32 HWND, FFI, CLI & TCP concurrency suites) plus **`200+` cross-platform tests on Linux & macOS**.
-- **Code Coverage:** Automated **`cargo-llvm-cov`** CI gates enforce **`>= 85%` line coverage on both Windows and Linux** (`--fail-under-lines 85`).
-- **Binary & Memory Footprint:** **`2,456,064` bytes (`2.34 MiB`) measured Windows x64 single-arch release** (`< 2.5 MiB` / `2,621,440` bytes hard CI ceiling; **`~3.4 MB` macOS Universal** Mach-O); **`9,188 KiB` (`~9.0 MiB`) measured startup RSS** (`<= 24 MiB` Win / `<= 16 MiB` Unix `P09` gate) and **`~20–45 MB` active GPU working set**.
-- **Latency Budgets:** **`29 µs p50` / `87 µs p95`** (`P07` 120 Hz incremental frame) and **`1,218 µs` (`1.22 ms`) `p95`** (`413 µs` `p50`, `20,270 seg/s` on Zenbook Intel Arc 140V; `< 16 ms` CI gate) on the 10,000-segment CPU benchmark via `--smoke --bench --json`, paired with **`< 10 ms`** live interactive GPU overlay target (`240Hz+` stylus input · `0` idle repaints / `0%` idle CPU).
+- **Test Suite & Code Coverage:** **`298` tests on Windows** and **`200+` cross-platform tests on Linux & macOS**. CI run `47638739314` (`cargo-llvm-cov`, `--fail-under-lines 85`) measured:
+  - **`ubuntu-latest`:** **`93.57%` lines** (`94.18%` regions, `90.47%` functions)
+  - **`windows-latest`:** **`91.50%` lines** (`92.07%` regions, `90.13%` functions)
+- **Measured `--smoke --bench --json` Results Across All 6 CI Targets + Local Zenbook:**
 
-### Release Targets (6 OS × Arch Targets + Universal)
+| Target / Environment | `P03` 10k-Seg `p50` | `P03` 10k-Seg `p95` | `P09` Startup RSS | Status / Gate (`< 16 ms p95`, `< 2.5 MiB`) |
+|---|---|---|---|---|
+| **Local Zenbook (`Intel Arc 140V`, 8-Core AVX2)** | `413 µs` | **`1,218 µs`** (`29 µs` P07 p50) | `9,188 KiB` | `14/14` pass · **`2,456,064` B (`2.34 MiB`)** |
+| **`windows-x86_64` (`windows-latest` CI)** | `419 µs` | **`1,149 µs`** | `8,740 KiB` | `14/14` pass · `< 2.5 MiB` verified |
+| **`windows-arm64` (`windows-11-arm` CI)** | `349 µs` | **`929 µs`** | `11,128 KiB` | `14/14` pass · `< 2.5 MiB` verified |
+| **`linux-x86_64` (`ubuntu-latest` CI)** | `471 µs` | **`1,272 µs`** | `3,048 KiB` | `14/14` pass · `< 2.5 MiB` verified |
+| **`linux-arm64` (`ubuntu-24.04-arm` CI)** | `339 µs` | **`909 µs`** | `2,164 KiB` | `14/14` pass · `< 2.5 MiB` verified |
+| **`macos-arm64` (`macos-latest` CI)** | `246 µs` | **`907 µs`** | `5,760 KiB` | `14/14` pass · `< 2.5 MiB` verified |
+| **`macos-x86_64` (`macos-latest` Rosetta CI)** | `325 µs` | **`1,037 µs`** | `3,696 KiB` | `14/14` pass · `< 2.5 MiB` verified |
 
-| Artifact | Target Triple | Status |
+---
+
+## Packaging & Release Assets
+
+Every release workflow ([`.github/workflows/release.yml`](.github/workflows/release.yml)) builds, tests, packages, and verifies checksums (`sha256sum -c SHA256SUMS.txt`) for:
+
+| Artifact | Target / Format | Role |
 |---|---|---|
-| `capink-windows-x86_64.exe` | `x86_64-pc-windows-msvc` | **Native GPU Live** |
-| `capink-windows-arm64.exe` | `aarch64-pc-windows-msvc` | **Native GPU Live** |
-| `capink-macos-arm64` | `aarch64-apple-darwin` | **Core / CLI / Headless Control Bridge Ready · Native Overlay In Progress** |
-| `capink-macos-x86_64` | `x86_64-apple-darwin` | **Core / CLI / Headless Control Bridge Ready · Native Overlay In Progress** |
-| `capink-macos-universal` | `arm64` + `x86_64` (`lipo`) | **Core / CLI / Headless Control Bridge Ready · Verified on both arches** |
-| `capink-linux-x86_64` | `x86_64-unknown-linux-gnu` | **Core / CLI / Headless Control Bridge Ready · Native Overlay In Progress** |
-| `capink-linux-arm64` | `aarch64-unknown-linux-gnu` | **Core / CLI / Headless Control Bridge Ready · Native Overlay In Progress** |
-| `capink-ffi` (`dll` / `dylib` / `so` + `capink.h`) | All 6 targets + mobile cross-compile | **FFI Ready** (38 C-ABI exports; Android `.so` / iOS `.xcframework` shells downstream) |
+| `capink-windows-x86_64.exe` & `.zip` | `x86_64-pc-windows-msvc` | Standalone binary (`< 2.5 MiB`) & portable ZIP (`README.md` + licenses) |
+| `capink-windows-arm64.exe` & `.zip` | `aarch64-pc-windows-msvc` | Native Windows on ARM standalone binary & portable ZIP |
+| `capink-linux-x86_64` & `.tar.gz` | `x86_64-unknown-linux-gnu` | Standalone ELF binary (`Full RELRO`) & portable tarball |
+| `capink-linux-arm64` & `.tar.gz` | `aarch64-unknown-linux-gnu` | ARM64 ELF binary & portable tarball |
+| `capink-macos-arm64` / `x86_64` / `capink-macos-universal` & `.tar.gz` | Apple Silicon + Intel `lipo` | Standalone Mach-O binaries + Universal fat binary (`--smoke --bench` verified on both arches) |
+| `capink-ffi-*` (`.dll` / `.so` / `.dylib`) + `capink.h` | All 6 targets + `universal.dylib` | 38-export C-ABI libraries for Android (`.so`) and iOS/iPadOS (`.xcframework`) |
+| `capink-streamdeck-plugin.streamDeckPlugin` | Elgato Stream Deck SDK v2 | 21-action plugin package (`com.capdesis.capink.sdPlugin`, `bridge.js`, `pi.html`/`pi.js`) |
+| `SHA256SUMS.txt`, `*.sha256`, `Cargo.lock`, `package-lock.json` | Integrity & provenance | Verified end-to-end with `sha256sum -c` + [Homebrew formula template](distribution/homebrew/capink.rb) |
 
 ---
 
@@ -79,16 +147,16 @@ CapInk is a pure-Rust, zero-WebView screen annotation workspace engineered by **
 
 | Crate / App | Role | Safety |
 |---|---|---|
-| `crates/capink-core` | Normalized vector model, `BoardDeck`, One-Euro filter, palm rejection, 256px dirty tiles, `Q3→Q0` hysteresis quality controller, Shift-constrained filled/dashed shapes, Step callouts, Grid backgrounds, `ToolbarConfig` compact mode + responsive ultrawide layout, EN/ES `i18n`, `hardware` profiles, `ActionDebouncer`, US/LATAM hotkeys, undo/redo, multi-page WinAnsi PDF 1.4 export | `#![forbid(unsafe_code)]` |
-| `crates/capink-render` | `Direct2D 1.1 + DirectWrite + DirectComposition` GPU backend with DXGI vendor/tier adapter selection, dynamic DirectWrite locale, `committed_cache` + Freeze+Zoom (`ID2D1Bitmap1` + `Matrix3x2`) & work-stealing up-to-64-thread 256px `SoftwareTiledRenderer` + PNG encoder | GPU Win32 / Safe CPU |
+| `crates/capink-core` | Normalized vector model, `BoardDeck`, One-Euro filter, palm rejection, 256px dirty tiles, `Q3→Q0` hysteresis quality controller, Shift-constrained filled/dashed shapes, Step callouts, Redact mosaic, Break Timer, Zoom Loupe, Click Ripples, Rainbow Ink, Grid backgrounds, EN/ES `i18n`, `hardware` profiles, `ActionDebouncer`, US/LATAM hotkeys, multi-page WinAnsi PDF 1.4 export | `#![forbid(unsafe_code)]` |
+| `crates/capink-render` | `Direct2D 1.1 + DirectWrite + DirectComposition` GPU backend with DXGI adapter selection, dynamic DirectWrite locale, `committed_cache` + Freeze+Zoom & work-stealing up-to-64-thread 256px `SoftwareTiledRenderer` + PNG encoder | GPU Win32 / Safe CPU |
 | `crates/capink-platform` | Per-monitor DPI v2, `AllMonitors`/`ActiveMonitor`/`SpecificMonitor`, live Light/Dark/High-Contrast OS theme & locale probes, `GetPointerPenInfoHistory` + `Wintab32` + `WM_POINTERLEAVE`, CPU/RAM/GPU/power probes, `DWMWA_CLOAK`, `WDA_EXCLUDEFROMCAPTURE` stealth toolbar, `RegisterHotKey`, `Shell_NotifyIconW`, `BitBlt` capture; macOS & Linux adapters | OS-isolated `unsafe` |
 | `crates/capink-license` | Pure-Rust constant-time RFC 8032 Ed25519 offline-first license verifier with small-order rejection (Stripe/Store billing integrations *Planned for v0.2+*) | `#![forbid(unsafe_code)]` |
 | `crates/capink-protocol` | Hardened OSC 1.0 parser/serializer, TCP Stream Deck / Companion JSON-RPC, Mobile Companion sync, XML-AST allowlist SVG sanitizer | `#![forbid(unsafe_code)]` |
 | `crates/capink-diag` | Telemetry ring (`p50/p95/p99`), rolling daily logger, privacy-scrubbed `diag.zip` generator (path + email + token redaction) | `#![forbid(unsafe_code)]` |
 | `crates/capink-ffi` | Stable 38-function C-ABI bridge (`include/capink.h`) for downstream Android (`.so` / `SYSTEM_ALERT_WINDOW`) and iOS/iPadOS (`.xcframework` / `PencilKit`) apps | C-ABI boundary |
 | `apps/desktop` | `capink` binary (`AppConfig` persistence, CLI overrides `--profile`/`--lang`/`--theme`/`--monitor`, tray, global hotkeys, hardened OSC/TCP listeners, overlay + toolbar, `P01–P09` `--smoke`, `--bench`, `--check-env`, `--diag-zip`) | `#![forbid(unsafe_code)]` |
-| `plugins/streamdeck` | `com.capdesis.capink.sdPlugin` Stream Deck SDK v2 plugin (21 actions with multi-state icons, Property Inspector `pi.html`/`pi.js`, & TCP JSON-RPC bridge `127.0.0.1:9002`) | JS/JSON |
-| `web/site` | Official landing page, Light/Dark/System zero-FOUC theme switcher, full EN/ES UI, `#compare` matrix, & HTML5 pressure-ink canvas demo for [`capink.pro`](https://capink.pro/) (Astro + Tailwind v4) | Static Web |
+| `plugins/streamdeck` | `com.capdesis.capink.sdPlugin` Stream Deck SDK v2 plugin (21 actions with multi-state `@1x`/`@2x` icons, Property Inspector `pi.html`/`pi.js`, & TCP JSON-RPC bridge `127.0.0.1:9002`) | JS/JSON |
+| `web/site` | Official landing page, Light/Dark/System zero-FOUC theme switcher, full EN/ES UI, `#compare` matrix, & HTML5 pressure-ink canvas demo for [`capink.pro`](https://capink.pro/) (Astro + Tailwind v4 + `_headers`) | Static Web |
 
 ---
 
@@ -158,7 +226,7 @@ npm run build
 
 ## Resumen en Español
 
-**CapInk `v0.1.0`** *(Arquitectura v2.1)* es una aplicación open source en **Rust nativo** para anotar sobre cualquier pantalla en clases en vivo de programación, matemáticas y arquitectura de sistemas. Elimina por completo WebView/Electron para ofrecer un overlay GPU en vivo en Windows (`Direct2D 1.1 + DirectWrite + DirectComposition` con selección de adaptador NVIDIA/AMD/Intel DXGI, entrada de lápiz `240Hz+`, `0` repintados en reposo y `< 1.3 ms p95` observado / `< 1 ms p95` base pre-superset en el benchmark sintético incremental de CPU de 10k segmentos — `< 16 ms` gate CI, con rasterizador paralelo multi-núcleo `RenderWorkerPool` y perfiles `Auto`/`Eco`/`Balanced`/`Performance`/`Ultra` con advertencias locales no bloqueantes), Zoom+Congelado real (`BitBlt` BGRA + `ID2D1Bitmap1` + `Matrix3x2` + paneo), **Privacy Redact/Mosaic**, **Break Timer**, **Zoom Loupe**, **Click Ripples**, **Rainbow Ink**, **Action HUD sin keylogging**, texto interactivo con Markdown/código, callouts numerados (`1, 2, 3`), figuras geométricas con relleno/guiones y restricción `Shift`, fondos con cuadrícula, multi-pizarra `BoardDeck` con exportación PDF multipágina y PNG, idioma **Inglés/Español (`EN/ES`)** reactivo sin strings hardcodeados, temas **Sistema / Claro / Oscuro / Alto Contraste** reactivos en vivo, soporte **multi-monitor (`AllMonitors` / `ActiveMonitor` / `SpecificMonitor`) y ultrawide**, accesibilidad `prefers-reduced-motion`, antirrebote sin asignaciones (`ActionDebouncer`), rechazo estricto de palma, mini-toolbar horizontal/vertical con auto-ocultamiento ocultable en OBS/Zoom/Teams (`WDA_EXCLUDEFROMCAPTURE`), hotkeys globales compatibles con **LATAM `AltGr`**, bandeja del sistema con menú completo y autostart, plugin Stream Deck SDK v2 (21 acciones), verificador Ed25519 RFC 8032, sanitizador SVG por AST XML, trazabilidad de cumplimiento ([`docs/SECURITY_COMPLIANCE.md`](docs/SECURITY_COMPLIANCE.md)), comparativa transparente de 9 herramientas ([`docs/COMPARISON.md`](docs/COMPARISON.md) y `https://capink.pro/#compare`), **`>= 85%` gate de cobertura en CI (`90%+` objetivo)**, RSS inicial `<= 24 MiB` Win (`~9.0 MiB` medido) / `<= 16 MiB` Unix (`P09`) y binarios de `< 2.5 MiB` (`2,456,064` bytes medido) junto con 38 exportaciones FFI C-ABI para Android e iOS/iPadOS.
+**CapInk `v0.1.0`** *(Arquitectura v2.1)* es una aplicación open source en **Rust nativo** para anotar sobre cualquier pantalla en clases en vivo de programación, matemáticas y arquitectura de sistemas. Elimina por completo WebView/Electron para ofrecer un overlay GPU en vivo en Windows (`Direct2D 1.1 + DirectWrite + DirectComposition` con selección de adaptador NVIDIA/AMD/Intel DXGI, entrada de lápiz `240Hz+`, `0` repintados en reposo y `1,218 µs` (`1.22 ms`) `p95` medido en Zenbook / `29 µs p50` a 120 Hz — gate CI `< 16 ms`, con rasterizador paralelo multi-núcleo `RenderWorkerPool` y perfiles `Auto`/`Eco`/`Balanced`/`Performance`/`Ultra`), Zoom+Congelado real (`BitBlt` BGRA + `ID2D1Bitmap1` + `Matrix3x2` + paneo), **Privacy Redact/Mosaic**, **Break Timer**, **Zoom Loupe**, **Click Ripples**, **Rainbow Ink**, **Action HUD sin keylogging**, texto interactivo con Markdown/código, callouts numerados (`1, 2, 3`), figuras geométricas con relleno/guiones y restricción `Shift`, fondos con cuadrícula, multi-pizarra `BoardDeck` con exportación PDF multipágina y PNG, idioma **Inglés/Español (`EN/ES`)** reactivo sin strings hardcodeados, temas **Sistema / Claro / Oscuro / Alto Contraste** reactivos en vivo, soporte **multi-monitor (`AllMonitors` / `ActiveMonitor` / `SpecificMonitor`) y ultrawide**, accesibilidad `prefers-reduced-motion`, antirrebote sin asignaciones (`ActionDebouncer`), rechazo estricto de palma, mini-toolbar horizontal/vertical con auto-ocultamiento ocultable en OBS/Zoom/Teams (`WDA_EXCLUDEFROMCAPTURE`), hotkeys globales compatibles con **LATAM `AltGr`**, bandeja del sistema con menú completo y autostart, plugin Stream Deck SDK v2 (21 acciones + paquete `.streamDeckPlugin`), verificador Ed25519 RFC 8032, sanitizador SVG por AST XML, trazabilidad de cumplimiento ([`docs/SECURITY_COMPLIANCE.md`](docs/SECURITY_COMPLIANCE.md)), comparativa transparente de 9 herramientas ([`docs/COMPARISON.md`](docs/COMPARISON.md) y `https://capink.pro/#compare`), **`93.57%` cobertura en Linux / `91.50%` en Windows** (`>= 85%` gate CI), RSS inicial `9,188 KiB` Win (`<= 24 MiB`) / `<= 16 MiB` Unix (`P09`), binario single-arch de `2,456,064` bytes (`< 2.5 MiB`), archivos portables `.zip`/`.tar.gz` verificados con `SHA256SUMS.txt` y **38 exportaciones FFI C-ABI** para Android e iOS/iPadOS.
 
 ---
 

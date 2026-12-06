@@ -58,3 +58,14 @@ Because `.htaccess` is excluded from FTPS `--delete` mirroring in `.github/workf
   Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
 </IfModule>
 ```
+
+---
+
+## 5. Cloudflare Edge Configuration (`capink.pro`)
+
+When `capink.pro` is proxied behind Cloudflare in front of Hostinger or deployed to Cloudflare Pages:
+
+- **SSL/TLS Mode:** Set **SSL/TLS → Overview** to **`Full (Strict)`** so Cloudflare validates the origin TLS certificate.
+- **Security Headers:** Apply the equivalent Transform Rule headers on Cloudflare Edge (or deploy `web/site/dist` including `web/site/public/_headers` directly on Cloudflare Pages).
+- **Web Analytics vs. Strict `script-src 'self'` CSP:** Because `index.astro` enforces `script-src 'self'; connect-src 'none'`, disable Cloudflare's automatic RUM Web Analytics script injection (`static.cloudflareinsights.com/beacon.min.js`) to maintain zero CSP console errors and zero third-party browser requests.
+- **Optional CI Cache Purge:** Add `CLOUDFLARE_ZONE_ID` and `CLOUDFLARE_API_TOKEN` (scoped to `Zone:Cache Purge`) as GitHub Actions secrets so `.github/workflows/deploy-site.yml` automatically purges the edge cache on every `main` deploy.

@@ -1,5 +1,5 @@
 class Capink < Formula
-  desc "Sub-millisecond native Rust screen annotation overlay and ink engine"
+  desc "Low-latency native Rust screen annotation overlay and ink engine"
   homepage "https://capink.pro"
   license "MIT OR Apache-2.0"
   version "0.1.0"

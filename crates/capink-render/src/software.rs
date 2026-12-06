@@ -4466,4 +4466,175 @@ mod tests {
         let lidx = ((252 * 640 + 128) as usize) * 4;
         assert_ne!(&r.rgba_buf[lidx..lidx + 4], &[18, 22, 29, 255]);
     }
+
+    #[test]
+    fn render_showcase_scene_png() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1440, 810, 1.0).unwrap();
+        let mut eng = CapInkEngine::new(mon, EngineConfig::default());
+        eng.set_board_mode(BoardMode::Blackboard);
+        eng.set_grid_style(GridStyle::Dots);
+
+        // 1. Markdown / Code Architecture Card (top-left, safely within x < 0.45)
+        eng.active_color = ColorRgba::CHALK_WHITE;
+        eng.add_text_block(
+            (0.055, 0.08),
+            18.0,
+            "# CapInk Native Rust Overlay\n- 256x256 Dirty Tiles (0% Idle)\n- Direct2D + AVX2 Multi-Core\n```rust\nfn take_dirty(g: &mut TileGrid) {\n    blit_dirty(g.take_tiles());\n}\n```"
+                .to_owned(),
+        );
+
+        // 2. Highlighter sweep across bullet text
+        eng.active_tool = ToolKind::Highlighter;
+        eng.active_color = ColorRgba::HIGHLIGHT_YELLOW;
+        for i in 0..=8 {
+            let t = i as f32 / 8.0;
+            let x = 0.07 + t * 0.25;
+            let y = 0.142;
+            let phase = match i {
+                0 => PointerPhase::Down,
+                8 => PointerPhase::Up,
+                _ => PointerPhase::Move,
+            };
+            eng.handle_pointer(
+                PointerSource::Mouse,
+                PenButton::Primary,
+                phase,
+                capink_core::PointSample::new(x, y, 0.75, 10_000 + i as u64 * 8_000),
+            );
+        }
+
+        // 3. Rainbow Ink multi-hue wave (7 touching Rainbow arcs across lower-left)
+        eng.active_tool = ToolKind::Pen;
+        eng.toggle_rainbow_ink();
+        eng.rainbow_hue_deg = 0.0;
+        eng.config.base_pen_width_dip = 6.0;
+        let mut ts = 100_000u64;
+        for seg_idx in 0..7usize {
+            let t0 = seg_idx as f32 / 7.0;
+            let t1 = (seg_idx + 1) as f32 / 7.0;
+            for step in 0..=10usize {
+                let s = step as f32 / 10.0;
+                let t = t0 + (t1 - t0) * s;
+                let x = 0.05 + t * 0.40;
+                let y = 0.56 + (t * std::f32::consts::TAU * 1.4).sin() * 0.055;
+                let phase = match step {
+                    0 => PointerPhase::Down,
+                    10 => PointerPhase::Up,
+                    _ => PointerPhase::Move,
+                };
+                eng.handle_pointer(
+                    PointerSource::Mouse,
+                    PenButton::Primary,
+                    phase,
+                    capink_core::PointSample::new(x, y, 0.65 + 0.25 * s, ts),
+                );
+                ts += 16_000;
+            }
+            ts += 20_000;
+        }
+        eng.toggle_rainbow_ink();
+
+        // 4. Translucent Filled + Dashed Cobalt Rectangle + Arrow pointer (top-right quadrant)
+        eng.active_tool = ToolKind::Rect;
+        eng.shape_filled = true;
+        eng.stroke_style = StrokeStyleKind::Dashed;
+        eng.active_color = ColorRgba::new(79, 124, 255, 58);
+        eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            capink_core::PointSample::new(0.55, 0.14, 0.5, 450_000),
+        );
+        eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            capink_core::PointSample::new(0.92, 0.43, 0.5, 460_000),
+        );
+        eng.shape_filled = false;
+        eng.stroke_style = StrokeStyleKind::Solid;
+
+        eng.active_color = ColorRgba::CHALK_WHITE;
+        eng.add_text_block(
+            (0.58, 0.18),
+            18.0,
+            "# Real-Time Telemetry\n- P07 120Hz: 29 us p50\n- P03 10k: 1.22 ms p95\n- Release: 2.34 MiB"
+                .to_owned(),
+        );
+
+        eng.active_tool = ToolKind::Arrow;
+        eng.active_color = ColorRgba::CORAL_RED;
+        eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            capink_core::PointSample::new(0.45, 0.28, 0.5, 470_000),
+        );
+        eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            capink_core::PointSample::new(0.54, 0.28, 0.5, 480_000),
+        );
+
+        // 5. Privacy Redact Mosaic block (bottom-right)
+        eng.active_tool = ToolKind::Redact;
+        eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            capink_core::PointSample::new(0.56, 0.54, 0.5, 490_000),
+        );
+        eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            capink_core::PointSample::new(0.92, 0.72, 0.5, 500_000),
+        );
+
+        // 6. Numbered Step Callouts (1, 2, 3) placed cleanly outside boxes
+        eng.active_tool = ToolKind::StepBadge;
+        for (idx, ((sx, sy), col)) in [
+            ((0.03, 0.08), ColorRgba::EMERALD),
+            ((0.55, 0.14), ColorRgba::AMBER),
+            ((0.56, 0.54), ColorRgba::new(0x06, 0xB6, 0xD4, 0xFF)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            eng.active_color = col;
+            eng.handle_pointer(
+                PointerSource::Mouse,
+                PenButton::Primary,
+                PointerPhase::Down,
+                capink_core::PointSample::new(sx, sy, 0.5, 520_000 + idx as u64 * 250_000),
+            );
+        }
+
+        // 7. Timer HUD (04:42), Loupe lens, Click Ripple & Keylogger-Free Action HUD
+        eng.toggle_timer(1_500_000);
+        eng.tick(19_500_000);
+        eng.toggle_loupe();
+        eng.set_loupe_pos(0.22, 0.77);
+        eng.click_ripples_enabled = true;
+        eng.emit_click_ripple(0.49, 0.63, PenButton::Primary, 19_500_000);
+        eng.tick(19_620_000);
+        eng.push_action_hud("Privacy Redact + Rainbow + Timer", 19_620_000);
+
+        let mut r = SoftwareTiledRenderer::new(1440, 810);
+        eng.mark_all_dirty();
+        let stats = r.render_incremental(&mut eng);
+        assert!(stats.repainted_tiles >= 12);
+
+        let png = r.export_png_bytes().expect("showcase PNG encode succeeds");
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        if let Ok(out_path) = std::env::var("CAPINK_WRITE_SHOWCASE_PNG") {
+            let path = std::path::Path::new(&out_path);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+            std::fs::write(path, &png).unwrap();
+        }
+    }
 }

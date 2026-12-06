@@ -36,6 +36,9 @@ jobs:
       - if: matrix.os == 'ubuntu-latest'
         run: cargo fmt --all -- --check
       - if: matrix.os == 'ubuntu-latest'
+        name: Validate Homebrew formula syntax
+        run: ruby -c distribution/homebrew/capink.rb
+      - if: matrix.os == 'ubuntu-latest'
         name: Verify C11 FFI header syntax
         run: cc -std=c11 -Wall -Wextra -Werror -fsyntax-only crates/capink-ffi/include/capink.h
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
@@ -189,11 +192,11 @@ jobs:
             export CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER="arch -x86_64"
           fi
           cargo test --locked --workspace --target ${{ matrix.target }}
-      - name: Build release capink (${{ matrix.target }})
+      - name: Build release capink & capink-ffi (${{ matrix.target }})
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --locked --release --target ${{ matrix.target }} -p capink
+          cargo build --locked --release --target ${{ matrix.target }} -p capink -p capink-ffi
           if [ "${{ matrix.os }}" = "macos-latest" ]; then
             lipo -info "target/${{ matrix.target }}/release/capink"
           fi
@@ -254,15 +257,25 @@ jobs:
             const path = require("path");
             const base = "plugins/streamdeck/com.capdesis.capink.sdPlugin";
             const m = JSON.parse(fs.readFileSync(path.join(base, "manifest.json"), "utf8"));
-            if (!m.CategoryIcon || !Array.isArray(m.Actions) || m.Actions.length < 4) throw new Error("Invalid manifest");
+            const bridgeSrc = fs.readFileSync(path.join(base, "bridge.js"), "utf8");
+            if (!m.CategoryIcon || !Array.isArray(m.Actions) || m.Actions.length !== 21) {
+              throw new Error("Expected 21 Stream Deck actions, got " + (m.Actions ? m.Actions.length : 0));
+            }
             for (const a of m.Actions) {
               if (!Array.isArray(a.States) || a.States.length === 0 || !a.States[0].Image) {
                 throw new Error("Missing States.Image on action " + a.UUID);
               }
+              if (!bridgeSrc.includes(a.UUID)) {
+                throw new Error("Missing bridge.js mapping for action " + a.UUID);
+              }
               for (const rel of [a.Icon, a.States[0].Image]) {
-                if (!fs.existsSync(path.join(base, rel + ".png"))) throw new Error("Missing icon " + rel);
+                for (const suffix of [".png", "@2x.png"]) {
+                  const filePath = path.join(base, rel + suffix);
+                  if (!fs.existsSync(filePath)) throw new Error("Missing icon " + filePath);
+                }
               }
             }
+            console.log("Validated 21 Stream Deck actions, all @1x/@2x icons, and bridge.js UUID mappings.");
           '
       - working-directory: web/site
         run: |
