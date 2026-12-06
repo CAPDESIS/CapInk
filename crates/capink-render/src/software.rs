@@ -536,19 +536,33 @@ struct RenderWorkerPool {
 
 impl RenderWorkerPool {
     fn new() -> Self {
-        Self {
-            shared: Arc::new(PoolShared {
-                state: Mutex::new(PoolState {
-                    job_seq: 0,
-                    active_workers: 0,
-                    remaining: 0,
-                    shutdown: false,
-                    panicked: false,
-                    job: None,
-                }),
-                work_cv: Condvar::new(),
-                done_cv: Condvar::new(),
+        let shared = Arc::new(PoolShared {
+            state: Mutex::new(PoolState {
+                job_seq: 0,
+                active_workers: 0,
+                remaining: 0,
+                shutdown: false,
+                panicked: false,
+                job: None,
             }),
+            work_cv: Condvar::new(),
+            done_cv: Condvar::new(),
+        });
+        // Eagerly initialize OS condvar storage (e.g. macOS pthread `OnceBox`) so
+        // steady-state parallel frames perform strictly zero heap allocations.
+        let guard = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        let (guard, _) = shared
+            .done_cv
+            .wait_timeout(guard, std::time::Duration::from_nanos(1))
+            .unwrap_or_else(|e| e.into_inner());
+        let (guard, _) = shared
+            .work_cv
+            .wait_timeout(guard, std::time::Duration::from_nanos(1))
+            .unwrap_or_else(|e| e.into_inner());
+        drop(guard);
+
+        Self {
+            shared,
             workers: Vec::new(),
         }
     }
