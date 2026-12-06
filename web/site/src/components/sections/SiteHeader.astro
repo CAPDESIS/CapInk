@@ -39,7 +39,7 @@ const navLinks: readonly { href: string; key: TranslationKey }[] = [
     <nav
       aria-label={en.primary_nav_label}
       data-i18n-aria-label="primary_nav_label"
-      class="hidden items-center gap-4 text-xs text-[var(--text-secondary)] md:flex lg:gap-6 lg:text-sm"
+      class="hidden items-center gap-4 text-xs text-[var(--text-secondary)] lg:flex lg:gap-5 lg:text-sm xl:gap-6"
     >
       {navLinks.map((item) => (
         <a
@@ -130,7 +130,7 @@ const navLinks: readonly { href: string; key: TranslationKey }[] = [
         target="_blank"
         rel="noopener noreferrer"
         data-i18n="nav_github"
-        class="hidden min-h-9 items-center rounded-lg border border-[var(--border-strong)] px-3 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] md:inline-flex"
+        class="hidden min-h-9 items-center rounded-lg border border-[var(--border-strong)] px-3 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] lg:inline-flex"
       >
         {en.nav_github}
       </a>
@@ -141,7 +141,7 @@ const navLinks: readonly { href: string; key: TranslationKey }[] = [
         aria-expanded="false"
         aria-controls="mobile-nav"
         aria-label={en.nav_menu_open}
-        class="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] md:hidden"
+        class="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] lg:hidden"
       >
         <Icon id="mobile-menu-icon-open" name="menu" class="h-5 w-5" />
         <Icon id="mobile-menu-icon-close" name="close" class="hidden h-5 w-5" />
@@ -153,7 +153,7 @@ const navLinks: readonly { href: string; key: TranslationKey }[] = [
     id="mobile-nav"
     aria-label={en.mobile_nav_label}
     data-i18n-aria-label="mobile_nav_label"
-    class="hidden border-t border-[var(--border-subtle)] bg-[var(--bg-page)] px-4 pb-4 pt-2 md:hidden"
+    class="hidden border-t border-[var(--border-subtle)] bg-[var(--bg-page)] px-4 pb-4 pt-2 lg:hidden"
   >
     <div class="flex flex-col gap-1 text-sm text-[var(--text-secondary)]">
       {navLinks.map((item) => (
