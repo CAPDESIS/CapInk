@@ -1,0 +1,37 @@
+class Capink < Formula
+  desc "Sub-millisecond native Rust screen annotation overlay and ink engine"
+  homepage "https://capink.pro"
+  license "MIT OR Apache-2.0"
+  version "0.1.0"
+
+  on_macos do
+    if Hardware::CPU.arm?
+      url "https://github.com/CAPDESIS/CapInk/releases/download/v#{version}/capink-macos-arm64"
+    else
+      url "https://github.com/CAPDESIS/CapInk/releases/download/v#{version}/capink-macos-x86_64"
+    end
+  end
+
+  on_linux do
+    if Hardware::CPU.arm?
+      url "https://github.com/CAPDESIS/CapInk/releases/download/v#{version}/capink-linux-arm64"
+    else
+      url "https://github.com/CAPDESIS/CapInk/releases/download/v#{version}/capink-linux-x86_64"
+    end
+  end
+
+  def install
+    binary = if OS.mac?
+      Hardware::CPU.arm? ? "capink-macos-arm64" : "capink-macos-x86_64"
+    elsif Hardware::CPU.arm?
+      "capink-linux-arm64"
+    else
+      "capink-linux-x86_64"
+    end
+    bin.install binary => "capink"
+  end
+
+  test do
+    system "#{bin}/capink", "--smoke", "--bench"
+  end
+end

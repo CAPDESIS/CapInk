@@ -5,14 +5,33 @@ use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, IDI_APPLICATION, LoadIconW,
-    MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, PostMessageW, SetForegroundWindow,
-    TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
+    AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
+    HICON, IDI_APPLICATION, LR_DEFAULTCOLOR, LoadIconW, MF_CHECKED, MF_SEPARATOR, MF_STRING,
+    MF_UNCHECKED, PostMessageW, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
 };
 use windows::core::w;
 
 /// Custom window message dispatched when the user interacts with the CapInk system tray icon.
 pub const WM_APP_TRAY: u32 = WM_APP + 100;
+
+const EMBEDDED_APP_ICON_PNG: &[u8] = include_bytes!("../../../../assets/icons/capink-32.png");
+
+/// Creates a 32x32 Win32 `HICON` from the embedded CapInk PNG asset.
+pub(crate) fn create_embedded_app_icon() -> Option<HICON> {
+    // SAFETY: Creating a 32x32 icon from embedded PNG bytes (supported on Windows Vista+).
+    unsafe {
+        CreateIconFromResourceEx(
+            EMBEDDED_APP_ICON_PNG,
+            true,
+            0x0003_0000,
+            32,
+            32,
+            LR_DEFAULTCOLOR,
+        )
+        .ok()
+    }
+}
 
 const TRAY_ICON_ID: u32 = 1;
 
@@ -48,19 +67,25 @@ pub struct TrayMenuState {
 pub struct TrayIcon {
     nid: NOTIFYICONDATAW,
     added: bool,
+    custom_hicon: Option<HICON>,
 }
 
 impl TrayIcon {
     /// Registers a Win32 system tray icon bound to `hwnd` (`WM_APP_TRAY`).
     pub fn create(hwnd: HWND) -> Result<Self, PlatformError> {
+        let custom_hicon = create_embedded_app_icon();
+        let hicon = custom_hicon.unwrap_or_else(|| {
+            // SAFETY: Falling back to standard Win32 application icon handle if embedded icon fails.
+            unsafe { LoadIconW(None, IDI_APPLICATION) }.unwrap_or_default()
+        });
+
         let mut nid = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: hwnd,
             uID: TRAY_ICON_ID,
             uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
             uCallbackMessage: WM_APP_TRAY,
-            // SAFETY: Loading standard Win32 application icon handle for tray icon display.
-            hIcon: unsafe { LoadIconW(None, IDI_APPLICATION) }.unwrap_or_default(),
+            hIcon: hicon,
             ..Default::default()
         };
 
@@ -74,12 +99,22 @@ impl TrayIcon {
         // SAFETY: `nid` is fully initialized with `cbSize`, valid `hWnd`, and null-terminated `szTip`.
         let added = unsafe { Shell_NotifyIconW(NIM_ADD, &nid) }.as_bool();
         if !added {
+            if let Some(h) = custom_hicon {
+                // SAFETY: Releasing owned HICON on Shell_NotifyIconW registration failure.
+                unsafe {
+                    let _ = DestroyIcon(h);
+                }
+            }
             return Err(PlatformError::Os(
                 "Shell_NotifyIconW(NIM_ADD) failed".into(),
             ));
         }
 
-        Ok(Self { nid, added })
+        Ok(Self {
+            nid,
+            added,
+            custom_hicon,
+        })
     }
 
     /// Displays the Win32 context menu at the cursor position and returns the chosen `TrayAction`.
@@ -172,6 +207,12 @@ impl Drop for TrayIcon {
             }
             self.added = false;
         }
+        if let Some(hicon) = self.custom_hicon.take() {
+            // SAFETY: Destroying owned HICON created by `create_embedded_app_icon`.
+            unsafe {
+                let _ = DestroyIcon(hicon);
+            }
+        }
     }
 }
 
@@ -212,5 +253,39 @@ mod tests {
         assert_eq!(map_menu_id_to_action(IDM_QUIT), Some(TrayAction::Quit));
         assert_eq!(map_menu_id_to_action(0), None);
         assert_eq!(map_menu_id_to_action(9999), None);
+    }
+
+    #[test]
+    fn embedded_app_icon_png_and_hicon_creation_succeed() {
+        assert!(EMBEDDED_APP_ICON_PNG.len() > 26);
+        assert_eq!(
+            &EMBEDDED_APP_ICON_PNG[0..8],
+            &[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n']
+        );
+        assert_eq!(&EMBEDDED_APP_ICON_PNG[12..16], b"IHDR");
+        let width = u32::from_be_bytes(EMBEDDED_APP_ICON_PNG[16..20].try_into().unwrap());
+        let height = u32::from_be_bytes(EMBEDDED_APP_ICON_PNG[20..24].try_into().unwrap());
+        let bit_depth = EMBEDDED_APP_ICON_PNG[24];
+        let color_type = EMBEDDED_APP_ICON_PNG[25];
+        assert_eq!(width, 32);
+        assert_eq!(height, 32);
+        assert_eq!(bit_depth, 8);
+        assert_eq!(color_type, 6); // RGBA
+
+        let hicon = create_embedded_app_icon().expect("embedded 32x32 PNG should create HICON");
+        assert!(!hicon.is_invalid());
+        // SAFETY: Destroying test HICON created via `create_embedded_app_icon`.
+        unsafe {
+            DestroyIcon(hicon).expect("DestroyIcon should succeed");
+        }
+
+        let ico: &[u8] = include_bytes!("../../../../assets/icons/capink.ico");
+        assert!(ico.len() >= 6);
+        assert_eq!(u16::from_le_bytes([ico[0], ico[1]]), 0);
+        assert_eq!(u16::from_le_bytes([ico[2], ico[3]]), 1);
+        assert_eq!(u16::from_le_bytes([ico[4], ico[5]]), 6);
+
+        let icns: &[u8] = include_bytes!("../../../../assets/icons/capink.icns");
+        assert!(icns.starts_with(b"icns"));
     }
 }

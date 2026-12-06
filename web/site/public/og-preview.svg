@@ -1,38 +1,44 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" fill="none">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="630" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#090D16"/>
+      <stop offset="0%" stop-color="#070B14"/>
       <stop offset="100%" stop-color="#0F172A"/>
     </linearGradient>
+    <radialGradient id="glow" cx="24%" cy="22%" r="58%">
+      <stop offset="0%" stop-color="#4F7CFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#4F7CFF" stop-opacity="0"/>
+    </radialGradient>
     <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#4F7CFF"/>
-      <stop offset="100%" stop-color="#10B981"/>
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="50%" stop-color="#22D3EE"/>
+      <stop offset="100%" stop-color="#4F7CFF"/>
     </linearGradient>
   </defs>
   <rect width="1200" height="630" fill="url(#bg)"/>
-  <g opacity="0.18" stroke="#4F7CFF" stroke-width="1">
+  <rect width="1200" height="630" fill="url(#glow)"/>
+  <g opacity="0.14" stroke="#4F7CFF" stroke-width="1">
     <path d="M0 128H1200M0 256H1200M0 384H1200M0 512H1200"/>
     <path d="M256 0V630M512 0V630M768 0V630M1024 0V630"/>
   </g>
-  <rect x="64" y="64" width="1072" height="502" rx="28" fill="#0B101B" fill-opacity="0.88" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="2"/>
-  <rect x="112" y="112" width="56" height="56" rx="14" fill="#0F172A" stroke="#4F7CFF" stroke-width="2.5"/>
-  <path d="M126 152L147 131L152 136L131 157H126V152Z" fill="#4F7CFF" fill-opacity="0.25" stroke="#4F7CFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M142 136L147 141" stroke="#F8FAFC" stroke-width="2.5" stroke-linecap="round"/>
-  <text x="188" y="151" fill="#F8FAFC" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="34" font-weight="700">CapInk</text>
-  <rect x="322" y="124" width="142" height="32" rx="16" fill="#4F7CFF" fill-opacity="0.18" stroke="#4F7CFF" stroke-opacity="0.45"/>
-  <text x="393" y="145" text-anchor="middle" fill="#93B4FF" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="16" font-weight="600">Rust Native</text>
+  <rect x="64" y="64" width="1072" height="502" rx="28" fill="#0B1120" fill-opacity="0.92" stroke="#60A5FA" stroke-opacity="0.22" stroke-width="2"/>
+  <rect x="112" y="108" width="60" height="60" rx="16" fill="#0F172A" stroke="#4F7CFF" stroke-width="2.5"/>
+  <path d="M123 155C132 162 142 148 156 154" stroke="#10B981" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M132 141L153 120L159 126L138 147L129 150L132 141Z" fill="#4F7CFF" stroke="#38BDF8" stroke-width="1.6"/>
+  <text x="192" y="149" fill="#F8FAFC" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="36" font-weight="800">CapInk</text>
+  <rect x="332" y="122" width="144" height="32" rx="16" fill="#4F7CFF" fill-opacity="0.18" stroke="#4F7CFF" stroke-opacity="0.45"/>
+  <text x="404" y="143" text-anchor="middle" fill="#93B4FF" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="15" font-weight="600">capink.pro</text>
   <text x="112" y="248" fill="#F8FAFC" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="54" font-weight="800">Annotate your screen at 120Hz.</text>
-  <text x="112" y="314" fill="#93B4FF" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="54" font-weight="800">Zero WebView lag.</text>
-  <text x="112" y="376" fill="#CBD5E1" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="24">Direct2D + DirectComposition • Strict Palm Rejection • OBS-Hidden Toolbar</text>
-  <rect x="112" y="432" width="210" height="72" rx="14" fill="#0F172A" stroke="#FFFFFF" stroke-opacity="0.12"/>
-  <text x="136" y="466" fill="#F8FAFC" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="24" font-weight="700">&lt;10 ms</text>
-  <text x="136" y="490" fill="#94A3B8" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="15">120Hz GPU Ink</text>
-  <rect x="342" y="432" width="220" height="72" rx="14" fill="#0F172A" stroke="#FFFFFF" stroke-opacity="0.12"/>
-  <text x="366" y="466" fill="#10B981" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="24" font-weight="700">0 Repaints</text>
-  <text x="366" y="490" fill="#94A3B8" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="15">Idle CPU &lt; 1%</text>
-  <rect x="582" y="432" width="220" height="72" rx="14" fill="#0F172A" stroke="#FFFFFF" stroke-opacity="0.12"/>
-  <text x="606" y="466" fill="#F8FAFC" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="24" font-weight="700">256px Tiles</text>
-  <text x="606" y="490" fill="#94A3B8" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="15">Dirty Rect Invalidation</text>
-  <path d="M846 472C890 422 930 492 982 438C1018 400 1052 440 1084 398" stroke="url(#accent)" stroke-width="8" stroke-linecap="round"/>
-  <circle cx="1084" cy="398" r="10" fill="#FF4B5C"/>
+  <text x="112" y="314" fill="#93B4FF" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="54" font-weight="800">Zero WebView overhead.</text>
+  <text x="112" y="376" fill="#CBD5E1" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="23">Direct2D + DirectWrite + DirectComposition • Stealth OBS Toolbar • x86_64 &amp; ARM64</text>
+  <rect x="112" y="432" width="212" height="72" rx="14" fill="#0F172A" stroke="#FFFFFF" stroke-opacity="0.12"/>
+  <text x="136" y="466" fill="#F8FAFC" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="24" font-weight="700">&lt; 1 ms p95</text>
+  <text x="136" y="490" fill="#94A3B8" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="15">10k Segments Ink Bench</text>
+  <rect x="344" y="432" width="214" height="72" rx="14" fill="#0F172A" stroke="#FFFFFF" stroke-opacity="0.12"/>
+  <text x="368" y="466" fill="#10B981" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="24" font-weight="700">0 Repaints</text>
+  <text x="368" y="490" fill="#94A3B8" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="15">0% Idle CPU (256px Tiles)</text>
+  <rect x="578" y="432" width="224" height="72" rx="14" fill="#0F172A" stroke="#FFFFFF" stroke-opacity="0.12"/>
+  <text x="602" y="466" fill="#22D3EE" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="24" font-weight="700">1.5–1.9 MB</text>
+  <text x="602" y="490" fill="#94A3B8" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="15">Win • macOS • Linux ARM/x64</text>
+  <path d="M844 472C890 422 930 492 982 438C1018 400 1052 440 1084 398" stroke="url(#accent)" stroke-width="8" stroke-linecap="round"/>
+  <circle cx="1084" cy="398" r="10" fill="#10B981"/>
 </svg>

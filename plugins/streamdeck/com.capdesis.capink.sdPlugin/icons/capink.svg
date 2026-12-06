@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="capinkBg" x1="40" y1="36" x2="472" y2="476" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B1120"/>
+      <stop offset="100%" stop-color="#14203A"/>
+    </linearGradient>
+    <radialGradient id="capinkGlow" cx="34%" cy="28%" r="60%">
+      <stop offset="0%" stop-color="#4F7CFF" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#4F7CFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="capinkNib" x1="165" y1="345" x2="410" y2="105" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#4F7CFF"/>
+    </linearGradient>
+    <linearGradient id="capinkWave" x1="92" y1="400" x2="430" y2="322" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="55%" stop-color="#22D3EE"/>
+      <stop offset="100%" stop-color="#4F7CFF"/>
+    </linearGradient>
+  </defs>
+  <rect x="28" y="28" width="456" height="456" rx="110" fill="url(#capinkBg)"/>
+  <rect x="28" y="28" width="456" height="456" rx="110" fill="url(#capinkGlow)"/>
+  <rect x="31" y="31" width="450" height="450" rx="107" stroke="#60A5FA" stroke-opacity="0.35" stroke-width="5"/>
+  <path d="M92 399C159 445 225 348 317 389C369 415 415 369 430 323" stroke="url(#capinkWave)" stroke-width="26" stroke-linecap="round"/>
+  <path d="M182 279L233 330L427 136C434 129 434 117 427 110L390 73C383 66 371 66 364 73L182 279Z" fill="url(#capinkNib)"/>
+  <path d="M368 118L225 261" stroke="#E0F2FE" stroke-opacity="0.58" stroke-width="11" stroke-linecap="round"/>
+  <path d="M182 279L233 330L151 361L182 279Z" fill="#E2E8F0"/>
+  <path d="M187 274L238 325" stroke="#FFFFFF" stroke-width="12" stroke-linecap="round"/>
+  <circle cx="142" cy="370" r="13" fill="#10B981"/>
+</svg>

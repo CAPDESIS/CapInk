@@ -5,7 +5,7 @@ use super::toolbar::{
     EXEC_ACTION_QUIT, EXEC_ACTION_TOGGLE_FREEZE_ZOOM, EXEC_ACTION_TOGGLE_OVERLAY, ToolbarWindow,
     WM_APP_EXEC_ACTION, WM_APP_SYNC_AND_RENDER, apply_capture_visibility,
 };
-use super::tray::{TrayAction, TrayIcon, TrayMenuState, WM_APP_TRAY};
+use super::tray::{TrayAction, TrayIcon, TrayMenuState, WM_APP_TRAY, create_embedded_app_icon};
 use crate::{CaptureVisibility, PlatformError};
 use capink_core::{
     Action, AppConfig, BoardMode, CapInkEngine, ColorRgba, FrozenFrame, HotkeyBinding,
@@ -32,16 +32,17 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Input::Pointer::GetPointerType;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, GWL_EXSTYLE, GWLP_USERDATA, GetMessageExtraInfo, GetMessageW,
-    GetWindowLongPtrW, HWND_TOPMOST, IDC_CROSS, KillTimer, LoadCursorW, MSG, PT_PEN, PostMessageW,
-    PostQuitMessage, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CONTEXTMENU,
-    WM_CREATE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_KILLFOCUS,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
-    WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERLEAVE, WM_POINTERUP,
-    WM_POINTERUPDATE, WM_RBUTTONUP, WM_SIZE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
+    CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyIcon,
+    DestroyWindow, DispatchMessageW, GWL_EXSTYLE, GWLP_USERDATA, GetMessageExtraInfo, GetMessageW,
+    GetWindowLongPtrW, HICON, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDC_CROSS, KillTimer,
+    LoadCursorW, MSG, PT_PEN, PostMessageW, PostQuitMessage, RegisterClassW, SW_HIDE,
+    SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SendMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CONTEXTMENU, WM_CREATE, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT,
+    WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE,
+    WM_RBUTTONUP, WM_SETICON, WM_SIZE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::w;
@@ -89,6 +90,18 @@ struct OverlayState {
     last_click_through: bool,
     last_overlay_visible: bool,
     last_toolbar_excluded: bool,
+    app_icon: Option<HICON>,
+}
+
+impl Drop for OverlayState {
+    fn drop(&mut self) {
+        if let Some(hicon) = self.app_icon.take() {
+            // SAFETY: Destroying owned overlay window HICON created via `create_embedded_app_icon`.
+            unsafe {
+                let _ = DestroyIcon(hicon);
+            }
+        }
+    }
 }
 
 pub struct OverlayHandle {
@@ -613,6 +626,7 @@ pub fn run_overlay_event_loop_with_config(
             last_click_through: init_click_through,
             last_overlay_visible: init_visible,
             last_toolbar_excluded: init_excluded,
+            app_icon: create_embedded_app_icon(),
         }));
 
         let mut ex_style =
@@ -718,6 +732,20 @@ unsafe extern "system" fn overlay_wnd_proc(
                     let mut eng = boxed.engine.lock();
                     let _ = surface.render_if_dirty(&mut eng);
                 }
+                if let Some(hicon) = boxed.app_icon {
+                    SendMessageW(
+                        hwnd,
+                        WM_SETICON,
+                        Some(WPARAM(ICON_BIG as usize)),
+                        Some(LPARAM(hicon.0 as isize)),
+                    );
+                    SendMessageW(
+                        hwnd,
+                        WM_SETICON,
+                        Some(WPARAM(ICON_SMALL as usize)),
+                        Some(LPARAM(hicon.0 as isize)),
+                    );
+                }
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(boxed) as isize);
                 OVERLAY_HWND.store(hwnd.0 as isize, Ordering::Release);
             }
@@ -732,7 +760,11 @@ unsafe extern "system" fn overlay_wnd_proc(
             let state_ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut OverlayState;
             if !state_ptr.is_null() {
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-                drop(Box::from_raw(state_ptr));
+                let mut boxed = Box::from_raw(state_ptr);
+                if let Some(hicon) = boxed.app_icon.take() {
+                    let _ = DestroyIcon(hicon);
+                }
+                drop(boxed);
             }
             return DefWindowProcW(hwnd, msg, wparam, lparam);
         }

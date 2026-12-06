@@ -18,3 +18,4 @@ thiserror.workspace = true
 capink-render = { path = "../capink-render" }
 parking_lot.workspace = true
 windows.workspace = true
+windows-numerics.workspace = true
