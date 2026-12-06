@@ -328,4 +328,88 @@ mod tests {
             Err(LicenseError::Expired)
         );
     }
+
+    #[test]
+    fn rejects_signed_invalid_json_and_covers_all_tiers_channels() {
+        let seed = [23u8; 32];
+        let pk = public_key_from_seed(&seed).unwrap();
+
+        for bad_json in [b"{bad".as_slice(), b"{}".as_slice()] {
+            let payload_b64 = URL_SAFE_NO_PAD.encode(bad_json);
+            let signing_input = format!("{TOKEN_PREFIX}.{payload_b64}");
+            let sig = ed25519::sign(&seed, signing_input.as_bytes());
+            let tok = format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(sig));
+            assert!(
+                matches!(
+                    verify_token(&tok, &pk, 1_700_000_000),
+                    Err(LicenseError::InvalidPayload(_))
+                ),
+                "expected InvalidPayload for {:?}",
+                std::str::from_utf8(bad_json)
+            );
+        }
+
+        for tier in [
+            LicenseTier::Personal,
+            LicenseTier::AllPlatformsBundle,
+            LicenseTier::Team5Seats,
+        ] {
+            let mut payload = test_payload(None);
+            payload.tier = tier;
+            payload.channels = vec![];
+            let tok = sign_token(&payload, &seed).unwrap();
+            let verified = verify_token(&tok, &pk, 1_700_000_001).unwrap();
+            assert_eq!(verified.payload, payload);
+            assert!(!verified.in_grace_period);
+        }
+
+        for channel in [
+            LicenseChannel::StripeWeb,
+            LicenseChannel::MicrosoftStore,
+            LicenseChannel::AppleAppStore,
+            LicenseChannel::GooglePlay,
+            LicenseChannel::OpenSourceSelfBuild,
+        ] {
+            let mut payload = test_payload(None);
+            payload.channels = vec![channel];
+            let tok = sign_token(&payload, &seed).unwrap();
+            let verified = verify_token(&tok, &pk, 1_700_000_001).unwrap();
+            assert_eq!(verified.payload, payload);
+            assert!(!verified.in_grace_period);
+        }
+    }
+
+    #[test]
+    fn handles_whitespace_4_parts_noncanonical_b64_and_u64_max_grace() {
+        let seed = [29u8; 32];
+        let pk = public_key_from_seed(&seed).unwrap();
+        let payload = test_payload(None);
+        let tok = sign_token(&payload, &seed).unwrap();
+
+        let padded = format!("  {tok}\r\n");
+        let verified = verify_token(&padded, &pk, 1_700_000_001).unwrap();
+        assert_eq!(verified.payload, payload);
+        assert!(!verified.in_grace_period);
+
+        let four_parts = format!("{tok}.extra");
+        assert_eq!(
+            verify_token(&four_parts, &pk, 1_700_000_001),
+            Err(LicenseError::MalformedFormat)
+        );
+
+        let noncanonical_sig = format!("{}B", "A".repeat(85));
+        assert_eq!(noncanonical_sig.len(), 86);
+        let bad_b64_tok = format!("{TOKEN_PREFIX}.e30.{noncanonical_sig}");
+        assert_eq!(
+            verify_token(&bad_b64_tok, &pk, 0),
+            Err(LicenseError::InvalidBase64)
+        );
+
+        let mut max_grace = test_payload(Some(u64::MAX - 5));
+        max_grace.offline_grace_days = u32::MAX;
+        let max_tok = sign_token(&max_grace, &seed).unwrap();
+        let verified_max = verify_token(&max_tok, &pk, u64::MAX).unwrap();
+        assert!(verified_max.in_grace_period);
+        assert_eq!(verified_max.payload, max_grace);
+    }
 }

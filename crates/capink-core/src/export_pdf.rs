@@ -522,4 +522,247 @@ mod tests {
         assert!(text.contains("xref\n0 8"));
         assert!(text.trim_end().ends_with("%%EOF"));
     }
+
+    #[test]
+    fn pdf_structural_xref_offsets_and_stream_lengths_are_exact() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap();
+        let mut p1 = BoardDocument::new(mon);
+        p1.mode = BoardMode::Whiteboard;
+        p1.strokes.push(Stroke {
+            id: 1,
+            tool: ToolKind::Pen,
+            color: ColorRgba::BLUE_ACCENT,
+            base_width_dip: 4.0,
+            points: vec![
+                PointSample::new(0.1, 0.1, 0.5, 0),
+                PointSample::new(0.5, 0.5, 0.8, 1_000),
+            ],
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::EMPTY,
+            chunks: Vec::new(),
+        });
+        let mut p2 = BoardDocument::new(mon);
+        p2.texts.push(TextItem {
+            id: 2,
+            color: ColorRgba::INK_BLACK,
+            pos: (0.2, 0.2),
+            font_size_dip: 16.0,
+            markdown: "Page 2 (€)".to_owned(),
+            bounds: Aabb2D::EMPTY,
+        });
+
+        let pdf = export_deck_to_pdf(&[p1, p2], 960.0, 540.0);
+
+        fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+            haystack.windows(needle.len()).position(|w| w == needle)
+        }
+        fn rfind_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+            haystack.windows(needle.len()).rposition(|w| w == needle)
+        }
+
+        // Parse startxref offset and locate xref table using raw byte offsets
+        let startxref_pos = rfind_bytes(&pdf, b"startxref\n").expect("missing startxref");
+        let after_startxref = std::str::from_utf8(&pdf[startxref_pos + b"startxref\n".len()..])
+            .expect("xref trailer must be valid ASCII/UTF-8");
+        let xref_offset: usize = after_startxref
+            .lines()
+            .next()
+            .unwrap()
+            .trim()
+            .parse()
+            .expect("invalid startxref offset");
+        assert!(pdf[xref_offset..].starts_with(b"xref\n"));
+
+        // Parse every xref entry and verify exact byte offsets
+        let xref_tail =
+            std::str::from_utf8(&pdf[xref_offset..]).expect("xref table must be valid ASCII");
+        let mut xref_lines = xref_tail.lines();
+        assert_eq!(xref_lines.next().unwrap(), "xref");
+        let header_parts: Vec<&str> = xref_lines.next().unwrap().split_whitespace().collect();
+        assert_eq!(header_parts[0], "0");
+        let obj_count: usize = header_parts[1].parse().unwrap();
+        assert_eq!(obj_count, 8);
+
+        let obj0 = xref_lines.next().unwrap();
+        assert_eq!(obj0, "0000000000 65535 f ");
+
+        for id in 1..obj_count {
+            let entry = xref_lines.next().unwrap();
+            let parts: Vec<&str> = entry.split_whitespace().collect();
+            assert_eq!(parts[1], "00000");
+            assert_eq!(parts[2], "n");
+            let off: usize = parts[0].parse().unwrap();
+            let expected_prefix = format!("{id} 0 obj");
+            assert!(
+                pdf[off..].starts_with(expected_prefix.as_bytes()),
+                "xref id {id} at offset {off} did not start with {expected_prefix:?}"
+            );
+        }
+
+        // Verify every /Length N matches exact byte count between "stream\n" and "\nendstream"
+        let mut search_from = 0usize;
+        let mut stream_count = 0usize;
+        while let Some(rel) = find_bytes(&pdf[search_from..], b"<< /Length ") {
+            let len_start = search_from + rel + b"<< /Length ".len();
+            let len_end_rel =
+                find_bytes(&pdf[len_start..], b" >>\nstream\n").expect("missing stream header");
+            let declared_len: usize = std::str::from_utf8(&pdf[len_start..len_start + len_end_rel])
+                .unwrap()
+                .parse()
+                .unwrap();
+            let stream_data_start = len_start + len_end_rel + b" >>\nstream\n".len();
+            let endstream_rel =
+                find_bytes(&pdf[stream_data_start..], b"\nendstream").expect("missing endstream");
+            assert_eq!(
+                endstream_rel, declared_len,
+                "stream #{stream_count} length mismatch: declared {declared_len}, actual {endstream_rel}"
+            );
+            stream_count += 1;
+            search_from = stream_data_start + endstream_rel + b"\nendstream".len();
+        }
+        assert_eq!(stream_count, 2);
+    }
+
+    #[test]
+    fn pdf_all_shapes_steps_contrast_escaping_and_empty_deck() {
+        // Empty deck clamps page size to minimum 72.00 pt and emits 1 blank page
+        let empty_pdf = export_deck_to_pdf(&[], 10.0, 20.0);
+        let empty_text = String::from_utf8_lossy(&empty_pdf);
+        assert!(empty_text.contains("/Count 1"));
+        assert!(empty_text.contains("/MediaBox [0 0 72.00 72.00]"));
+
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut doc = BoardDocument::new(mon);
+
+        // 0-point stroke (skipped) & 1-point stroke
+        doc.strokes.push(Stroke {
+            id: 1,
+            tool: ToolKind::Pen,
+            color: ColorRgba::BLUE_ACCENT,
+            base_width_dip: 4.0,
+            points: Vec::new(),
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::EMPTY,
+            chunks: Vec::new(),
+        });
+        doc.strokes.push(Stroke {
+            id: 2,
+            tool: ToolKind::Pen,
+            color: ColorRgba::CORAL_RED,
+            base_width_dip: 6.0,
+            points: vec![PointSample::new(0.25, 0.5, 0.8, 1_000)],
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::EMPTY,
+            chunks: Vec::new(),
+        });
+
+        // Line, unfilled Rect, filled Ellipse, unfilled Ellipse
+        doc.shapes.push(ShapeItem {
+            id: 3,
+            kind: ShapeKind::Line,
+            color: ColorRgba::EMERALD,
+            width_dip: 2.0,
+            start: (0.1, 0.1),
+            end: (0.4, 0.2),
+            filled: false,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::EMPTY,
+        });
+        doc.shapes.push(ShapeItem {
+            id: 4,
+            kind: ShapeKind::Rect,
+            color: ColorRgba::BLUE_ACCENT,
+            width_dip: 2.0,
+            start: (0.2, 0.2),
+            end: (0.5, 0.4),
+            filled: false,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::EMPTY,
+        });
+        doc.shapes.push(ShapeItem {
+            id: 5,
+            kind: ShapeKind::Ellipse,
+            color: ColorRgba::EMERALD,
+            width_dip: 2.0,
+            start: (0.3, 0.3),
+            end: (0.5, 0.5),
+            filled: true,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::EMPTY,
+        });
+        doc.shapes.push(ShapeItem {
+            id: 6,
+            kind: ShapeKind::Ellipse,
+            color: ColorRgba::CORAL_RED,
+            width_dip: 2.0,
+            start: (0.6, 0.6),
+            end: (0.8, 0.8),
+            filled: false,
+            style: StrokeStyleKind::Dashed,
+            bounds: Aabb2D::EMPTY,
+        });
+
+        // Dark step badge (luma <= 160 -> CHALK_WHITE text) vs Light step badge (luma > 160 -> INK_BLACK text)
+        doc.steps.push(StepBadgeItem {
+            id: 7,
+            number: 1,
+            pos: (0.1, 0.8),
+            color: ColorRgba::INK_BLACK,
+            radius_dip: 14.0,
+        });
+        doc.steps.push(StepBadgeItem {
+            id: 8,
+            number: 2,
+            pos: (0.2, 0.8),
+            color: ColorRgba::AMBER,
+            radius_dip: 14.0,
+        });
+
+        // Escaping + multiline Y decrement
+        doc.texts.push(TextItem {
+            id: 9,
+            color: ColorRgba::INK_BLACK,
+            pos: (0.1, 0.2),
+            font_size_dip: 20.0,
+            markdown: "\\ ( ) € ™ — 🚀\nSecond".to_owned(),
+            bounds: Aabb2D::EMPTY,
+        });
+
+        let pdf = export_board_to_pdf(&doc, 960.0, 540.0);
+        let text = String::from_utf8_lossy(&pdf);
+
+        // 1-point stroke dot: x = 0.25*960 = 240.00, y = 540 - 0.5*540 = 270.00
+        assert!(text.contains("240.00 270.00 m 240.00 270.00 l S"));
+        // Line
+        assert!(text.contains("96.00 486.00 m 384.00 432.00 l S"));
+        // Unfilled Rect -> re S
+        assert!(text.contains("re S"));
+        // Filled & unfilled Ellipse -> c B and c S
+        assert!(text.contains("c B"));
+        assert!(text.contains("c S"));
+
+        // Step badge contrast text colors
+        assert!(text.contains("0.973 0.980 0.988 rg\nBT /F1 16.1 Tf"));
+        assert!(text.contains("0.067 0.094 0.153 rg\nBT /F1 16.1 Tf"));
+
+        // Escaping: \ ( ) € ™ — 🚀 -> \\ \( \) \200 \231 \227 ?
+        assert!(text.contains("(\\\\ \\( \\) \\200 \\231 \\227 ?) Tj"));
+
+        // Multiline Y decrement: 540 - 0.2*540 = 432.00, next = 432.00 - 20.0*1.35 = 405.00
+        assert!(
+            text.contains(
+                "BT /F1 20.0 Tf 96.00 432.00 Td (\\\\ \\( \\) \\200 \\231 \\227 ?) Tj ET"
+            )
+        );
+        assert!(text.contains("BT /F1 20.0 Tf 96.00 405.00 Td (Second) Tj ET"));
+    }
 }

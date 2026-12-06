@@ -7,11 +7,16 @@ use capink_core::{
 };
 use capink_license::verify_token;
 use parking_lot::Mutex;
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 const MAX_LICENSE_TOKEN_BYTES: usize = 16_384;
+const VERSION_CSTR: &CStr =
+    match CStr::from_bytes_with_nul(concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes()) {
+        Ok(s) => s,
+        Err(_) => panic!("CARGO_PKG_VERSION contains interior NUL byte"),
+    };
 
 /// Opaque thread-safe handle to a `CapInkEngine` instance.
 pub struct CapInkHandle {
@@ -20,7 +25,7 @@ pub struct CapInkHandle {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn capink_version() -> *const c_char {
-    catch_unwind(AssertUnwindSafe(|| c"0.1.0".as_ptr())).unwrap_or(std::ptr::null())
+    catch_unwind(AssertUnwindSafe(|| VERSION_CSTR.as_ptr())).unwrap_or(std::ptr::null())
 }
 
 /// Creates a new `CapInkHandle` for the given logical DIP dimensions and DPI scale.
@@ -249,7 +254,7 @@ mod tests {
             assert!(!ptr.is_null());
             CStr::from_ptr(ptr).to_str().unwrap()
         };
-        assert_eq!(ver, "0.1.0");
+        assert_eq!(ver, env!("CARGO_PKG_VERSION"));
     }
 
     #[test]
@@ -461,7 +466,7 @@ mod tests {
                                 0.0,
                                 tid * 10_000 + step * 100,
                             );
-                            assert!(res == 0 || res == 1);
+                            assert_eq!(res, 1);
                             let json = capink_engine_export_json(h);
                             assert!(!json.is_null());
                             capink_string_free(json);
@@ -474,8 +479,184 @@ mod tests {
         for th in handles {
             th.join().unwrap();
         }
-        // SAFETY: All worker threads joined; freeing handle once.
-        unsafe { capink_engine_free(h_usize as *mut CapInkHandle) };
+        // SAFETY: All worker threads joined; reading final JSON and freeing handle once.
+        unsafe {
+            let h = h_usize as *mut CapInkHandle;
+            let final_ptr = capink_engine_export_json(h);
+            assert!(!final_ptr.is_null());
+            let final_json = CStr::from_ptr(final_ptr).to_str().unwrap().to_owned();
+            capink_string_free(final_ptr);
+
+            let mut verifier = CapInkEngine::new(
+                MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap(),
+                EngineConfig::default(),
+            );
+            verifier.load_json(&final_json).unwrap();
+            assert!(!verifier.doc.strokes.is_empty());
+
+            capink_engine_free(h);
+        }
+    }
+
+    #[test]
+    fn pointer_event_mouse_move_tilt_clickthrough_and_precedence() {
+        // SAFETY: Testing C-ABI handle lifecycle, precedence, tilt, click-through, and eraser.
+        unsafe {
+            // dpi_scale <= 0 rejected
+            assert!(capink_engine_new(1920, 1080, 0.0).is_null());
+            assert!(capink_engine_new(1920, 1080, -1.0).is_null());
+
+            // Precedence: null handle with invalid source and NaN returns -1 (not -2)
+            assert_eq!(
+                capink_engine_pointer_event(
+                    std::ptr::null_mut(),
+                    255,
+                    0,
+                    255,
+                    f32::NAN,
+                    0.5,
+                    0.5,
+                    0.0,
+                    0.0,
+                    0
+                ),
+                -1
+            );
+
+            let h = capink_engine_new(1920, 1080, 1.0);
+            assert!(!h.is_null());
+
+            // undo on empty returns false
+            assert!(!capink_engine_undo(h));
+
+            // Mouse Down -> Move -> Up with tilt_x = 15.0, tilt_y = -20.0, pressure = 2.0 (clamped to 1.0), nx = 1.5
+            assert_eq!(
+                capink_engine_pointer_event(h, 2, 0, 0, 0.1, 0.2, 2.0, 15.0, -20.0, 1_000),
+                1
+            );
+            assert_eq!(
+                capink_engine_pointer_event(h, 2, 0, 1, 0.5, 0.5, 2.0, 15.0, -20.0, 17_000),
+                1
+            );
+            assert_eq!(
+                capink_engine_pointer_event(h, 2, 0, 2, 1.5, 0.8, 2.0, 15.0, -20.0, 33_000),
+                1
+            );
+
+            let json_ptr = capink_engine_export_json(h);
+            assert!(!json_ptr.is_null());
+            let json = CStr::from_ptr(json_ptr).to_str().unwrap().to_owned();
+            capink_string_free(json_ptr);
+
+            let mut verifier = CapInkEngine::new(
+                MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap(),
+                EngineConfig::default(),
+            );
+            verifier.load_json(&json).unwrap();
+            assert_eq!(verifier.doc.strokes.len(), 1);
+            let stroke = &verifier.doc.strokes[0];
+            assert!(stroke.points.len() >= 3);
+            for pt in &stroke.points {
+                assert_eq!(pt.tilt_x, 15.0);
+                assert_eq!(pt.tilt_y, -20.0);
+                assert_eq!(pt.pressure, 1.0);
+                assert!(pt.x.is_finite() && pt.y.is_finite());
+            }
+
+            // click_through = true causes pointer events to return 0
+            (*h).engine.lock().click_through = true;
+            assert_eq!(
+                capink_engine_pointer_event(h, 2, 0, 0, 0.5, 0.5, 0.5, 0.0, 0.0, 40_000),
+                0
+            );
+            (*h).engine.lock().click_through = false;
+
+            // is_eraser_tip = 255 erases the stroke at its start point
+            assert_eq!(
+                capink_engine_pointer_event(h, 0, 255, 0, 0.1, 0.2, 0.6, 0.0, 0.0, 50_000),
+                1
+            );
+            let erased_ptr = capink_engine_export_json(h);
+            let erased_json = CStr::from_ptr(erased_ptr).to_str().unwrap().to_owned();
+            capink_string_free(erased_ptr);
+            verifier.load_json(&erased_json).unwrap();
+            assert_eq!(verifier.doc.strokes.len(), 0);
+
+            capink_engine_free(h);
+        }
+    }
+
+    #[test]
+    fn verify_license_exact_16384_boundary_grace_invalid_key_and_unaligned_pk() {
+        #[repr(align(8))]
+        struct AlignedBuf([u8; 64]);
+
+        let seed = [55u8; 32];
+        let pk = public_key_from_seed(&seed).unwrap();
+        let exp = 1_750_000_000u64;
+        let payload = LicensePayload {
+            license_id: "ffi-boundary".to_owned(),
+            holder_hash: "sha256:boundary".to_owned(),
+            product: "capink".to_owned(),
+            tier: LicenseTier::Personal,
+            channels: vec![LicenseChannel::StripeWeb],
+            issued_at_unix: 1_700_000_000,
+            expires_at_unix: Some(exp),
+            offline_grace_days: 7,
+        };
+        let token = sign_token(&payload, &seed).unwrap();
+        let c_token = CString::new(token).unwrap();
+
+        // SAFETY: Passing valid pointers within allocated buffers.
+        unsafe {
+            // Exact MAX_LICENSE_TOKEN_BYTES + 1 non-NUL buffer returns false safely
+            let exact_over = vec![b'A'; MAX_LICENSE_TOKEN_BYTES + 1];
+            assert!(!capink_verify_license(
+                exact_over.as_ptr().cast(),
+                pk.as_ptr(),
+                1_740_000_000
+            ));
+
+            // Exact MAX_LICENSE_TOKEN_BYTES non-NUL bytes + NUL terminator returns false
+            let mut exact_max_bad = vec![b'A'; MAX_LICENSE_TOKEN_BYTES + 1];
+            exact_max_bad[MAX_LICENSE_TOKEN_BYTES] = 0;
+            assert!(!capink_verify_license(
+                exact_max_bad.as_ptr().cast(),
+                pk.as_ptr(),
+                1_740_000_000
+            ));
+
+            // Empty token rejected
+            assert!(!capink_verify_license(
+                c"".as_ptr(),
+                pk.as_ptr(),
+                1_740_000_000
+            ));
+
+            // Valid within offline grace window (exp + 3 days <= exp + 7 days)
+            assert!(capink_verify_license(
+                c_token.as_ptr(),
+                pk.as_ptr(),
+                exp + 3 * 86_400
+            ));
+
+            // Small-order torsion pubkey rejected
+            let small_order_pk = [0u8; 32];
+            assert!(!capink_verify_license(
+                c_token.as_ptr(),
+                small_order_pk.as_ptr(),
+                1_740_000_000
+            ));
+
+            // Unaligned pubkey pointer (&buf[1]) succeeds
+            let mut aligned = AlignedBuf([0u8; 64]);
+            aligned.0[1..33].copy_from_slice(&pk);
+            assert!(capink_verify_license(
+                c_token.as_ptr(),
+                aligned.0[1..].as_ptr(),
+                1_740_000_000
+            ));
+        }
     }
 
     #[test]

@@ -723,4 +723,120 @@ mod tests {
         let p = AppConfig::default_path();
         assert!(p.ends_with("config.json"));
     }
+
+    #[test]
+    fn sanitize_custom_toolbar_per_tool_maps_palette_truncation_and_resolve_errors() {
+        let mut cfg = AppConfig::default();
+
+        // Palette truncation: 30 -> 24 colors and out-of-range active_index -> 0
+        cfg.palette.colors = vec![ColorRgba::BLUE_ACCENT; 30];
+        cfg.palette.active_index = 25;
+
+        // ToolbarPosition::Custom NaN and out-of-bounds clamping
+        cfg.toolbar.position = ToolbarPosition::Custom {
+            x_norm: f32::NAN,
+            y_norm: 2.5,
+        };
+        cfg.tools.per_tool_widths.insert(ToolKind::Pen, f32::NAN);
+        cfg.tools
+            .per_tool_widths
+            .insert(ToolKind::Highlighter, 999.0);
+        cfg.tools.per_tool_opacities.insert(ToolKind::Pen, 0.0);
+        cfg.tools
+            .per_tool_opacities
+            .insert(ToolKind::Laser, f32::INFINITY);
+
+        cfg.sanitize();
+        assert_eq!(cfg.palette.colors.len(), PaletteConfig::MAX_COLORS);
+        assert_eq!(cfg.palette.active_index, 0);
+        assert_eq!(
+            cfg.toolbar.position,
+            ToolbarPosition::Custom {
+                x_norm: 0.5,
+                y_norm: 1.0,
+            }
+        );
+        assert_eq!(cfg.tools.per_tool_widths[&ToolKind::Pen], 4.0);
+        assert_eq!(cfg.tools.per_tool_widths[&ToolKind::Highlighter], 128.0);
+        assert_eq!(cfg.tools.per_tool_opacities[&ToolKind::Pen], 0.05);
+        assert_eq!(cfg.tools.per_tool_opacities[&ToolKind::Laser], 1.0);
+
+        let mut cfg2 = AppConfig::default();
+        cfg2.toolbar.position = ToolbarPosition::Custom {
+            x_norm: -1.0,
+            y_norm: f32::NEG_INFINITY,
+        };
+        cfg2.sanitize();
+        assert_eq!(
+            cfg2.toolbar.position,
+            ToolbarPosition::Custom {
+                x_norm: 0.0,
+                y_norm: 0.9,
+            }
+        );
+
+        // resolve_profile: valid override replaces default binding
+        let custom_binding = HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::F12);
+        cfg.hotkeys
+            .overrides
+            .insert(Action::ClearBoard, custom_binding);
+        let profile = cfg.hotkeys.resolve_profile().unwrap();
+        assert_eq!(profile.bindings[&Action::ClearBoard], custom_binding);
+
+        // resolve_profile: AltGrCollision on LatamEs
+        let mut altgr_cfg = AppConfig::default();
+        altgr_cfg.hotkeys.layout = KeyboardLayout::LatamEs;
+        altgr_cfg.hotkeys.overrides.insert(
+            Action::ClearBoard,
+            HotkeyBinding::new(
+                Modifiers {
+                    ctrl: true,
+                    alt: true,
+                    ..Modifiers::default()
+                },
+                KeyCode::X,
+            ),
+        );
+        assert_eq!(
+            altgr_cfg.hotkeys.resolve_profile(),
+            Err(HotkeyError::AltGrCollision {
+                action: Action::ClearBoard
+            })
+        );
+
+        // resolve_profile: DuplicateBinding
+        let mut dup_cfg = AppConfig::default();
+        dup_cfg.hotkeys.overrides.insert(
+            Action::ClearBoard,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Z), // same as Undo
+        );
+        assert!(matches!(
+            dup_cfg.hotkeys.resolve_profile(),
+            Err(HotkeyError::DuplicateBinding { .. })
+        ));
+
+        // save_atomic sanitizes NaN values before writing, and missing file -> default
+        let path = temp_config_path("sanitize_save");
+        let mut dirty_cfg = AppConfig::default();
+        dirty_cfg.tools.base_pen_width_dip = f32::NAN;
+        dirty_cfg.toolbar.position = ToolbarPosition::Custom {
+            x_norm: f32::NAN,
+            y_norm: -0.5,
+        };
+        dirty_cfg.save_atomic(&path).unwrap();
+        let reloaded = AppConfig::load_or_default(&path);
+        assert_eq!(reloaded.tools.base_pen_width_dip, 4.0);
+        assert_eq!(
+            reloaded.toolbar.position,
+            ToolbarPosition::Custom {
+                x_norm: 0.5,
+                y_norm: 0.0,
+            }
+        );
+
+        let missing = temp_config_path("does_not_exist");
+        assert_eq!(AppConfig::load_or_default(&missing), AppConfig::default());
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
 }

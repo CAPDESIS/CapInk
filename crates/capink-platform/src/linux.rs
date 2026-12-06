@@ -6,10 +6,29 @@ use capink_core::{MonitorId, MonitorRect};
 /// until native Wayland/X11 backends are built.
 pub fn probe_capabilities() -> PlatformCapabilities {
     let wayland = std::env::var("WAYLAND_DISPLAY").ok();
-    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-    let is_wsl = std::env::var("WSL_DISTRO_NAME").is_ok();
+    let x11 = std::env::var("DISPLAY").ok();
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
+    let wsl = std::env::var("WSL_DISTRO_NAME").ok();
+    probe_capabilities_from_env(
+        wayland.as_deref(),
+        x11.as_deref(),
+        desktop.as_deref(),
+        wsl.as_deref(),
+    )
+}
 
-    let (session_type, mut notes) = if wayland.is_some() {
+pub(crate) fn probe_capabilities_from_env(
+    wayland: Option<&str>,
+    x11: Option<&str>,
+    desktop: Option<&str>,
+    wsl: Option<&str>,
+) -> PlatformCapabilities {
+    let desktop = desktop.unwrap_or("");
+    let has_wayland = wayland.is_some_and(|s| !s.is_empty());
+    let has_x11 = x11.is_some_and(|s| !s.is_empty());
+    let is_wsl = wsl.is_some_and(|s| !s.is_empty());
+
+    let (session_type, mut notes) = if has_wayland {
         let lower = desktop.to_ascii_lowercase();
         if lower.contains("kde") || lower.contains("hyprland") || lower.contains("sway") {
             (
@@ -30,11 +49,18 @@ pub fn probe_capabilities() -> PlatformCapabilities {
                 ],
             )
         }
-    } else {
+    } else if has_x11 {
         (
             format!("x11 ({desktop})"),
             vec![
                 "Planned: ARGB visual + XShape click-through + XInput2 tablet support.".to_owned(),
+            ],
+        )
+    } else {
+        (
+            format!("headless ({desktop})"),
+            vec![
+                "No WAYLAND_DISPLAY or DISPLAY set; planned X11 ARGB + XShape / Wayland layer-shell.".to_owned(),
             ],
         )
     };

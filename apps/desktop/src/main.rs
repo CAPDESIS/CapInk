@@ -23,7 +23,7 @@ use std::io::{BufRead, BufReader, Cursor, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MAX_TCP_LINE_BYTES: u64 = 8_192;
@@ -371,12 +371,17 @@ fn run_smoke_and_bench(run_smoke: bool, run_bench: bool) -> Result<SmokeReport> 
         roundtrip.sanitize();
         cold_engine.apply_app_config(&roundtrip);
         let cold_us = t_cold.elapsed().as_micros() as u64;
-        let p05 = cold_us < 50_000 && roundtrip == cfg && cold_engine.fading_ink_enabled;
+        let p05_budget_us: u64 = if cfg!(debug_assertions) {
+            250_000
+        } else {
+            50_000
+        };
+        let p05 = cold_us < p05_budget_us && roundtrip == cfg && cold_engine.fading_ink_enabled;
         all_ok &= p05;
         checks.push((
             "P05_cold_init_and_config_roundtrip",
             p05,
-            format!("elapsed={cold_us}µs (<50000µs)"),
+            format!("elapsed={cold_us}µs (<{p05_budget_us}µs)"),
         ));
 
         // P06: Battery forces Q0LowLatency (captured while on_battery=true) + load Q3->Q0 degradation & recovery
@@ -436,14 +441,20 @@ fn run_smoke_and_bench(run_smoke: bool, run_bench: bool) -> Result<SmokeReport> 
             inc_ring.record_frame_us(t0.elapsed().as_micros() as u64);
         }
         let inc_summary = inc_ring.summary();
-        let p07 =
-            inc_summary.sample_count == 60 && repainted_frames >= 50 && inc_summary.p50_us < 8_333;
+        let p07_budget_us: u64 = if cfg!(debug_assertions) {
+            32_000
+        } else {
+            8_333
+        };
+        let p07 = inc_summary.sample_count == 60
+            && repainted_frames >= 50
+            && inc_summary.p50_us < p07_budget_us;
         all_ok &= p07;
         checks.push((
             "P07_120hz_incremental_frame_budget",
             p07,
             format!(
-                "p50={}µs (<8333µs), repainted_frames={repainted_frames}/60, samples={}",
+                "p50={}µs (<{p07_budget_us}µs), repainted_frames={repainted_frames}/60, samples={}",
                 inc_summary.p50_us, inc_summary.sample_count
             ),
         ));
@@ -929,6 +940,22 @@ fn handle_tcp_connection(
     }
 }
 
+fn handle_osc_datagram(buf: &[u8], engine: &Arc<Mutex<CapInkEngine>>) -> bool {
+    let Ok(msg) = OscMessage::parse(buf) else {
+        return false;
+    };
+    let Some(cmd) = msg.to_remote_command() else {
+        return false;
+    };
+    match apply_remote_command(engine, cmd) {
+        Ok(_) => true,
+        Err(err) => {
+            eprintln!("[capink] OSC command failed: {err}");
+            false
+        }
+    }
+}
+
 fn spawn_control_listeners(engine: Arc<Mutex<CapInkEngine>>, net_cfg: &NetworkControlConfig) {
     if net_cfg.osc_enabled {
         let eng_osc = Arc::clone(&engine);
@@ -938,12 +965,7 @@ fn spawn_control_listeners(engine: Arc<Mutex<CapInkEngine>>, net_cfg: &NetworkCo
                 eprintln!("[capink] OSC control listener bound on {addr}");
                 let mut buf = [0u8; 2048];
                 while let Ok((len, _)) = sock.recv_from(&mut buf) {
-                    if let Ok(msg) = OscMessage::parse(&buf[..len])
-                        && let Some(cmd) = msg.to_remote_command()
-                        && let Err(err) = apply_remote_command(&eng_osc, cmd)
-                    {
-                        eprintln!("[capink] OSC command failed: {err}");
-                    }
+                    let _ = handle_osc_datagram(&buf[..len], &eng_osc);
                 }
             }
             Err(err) => {
@@ -987,6 +1009,17 @@ fn spawn_control_listeners(engine: Arc<Mutex<CapInkEngine>>, net_cfg: &NetworkCo
             }
         });
     }
+}
+
+fn unique_temp_path(prefix: &str, ext: &str) -> PathBuf {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("{prefix}-{ts}-{pid}-{seq}.{ext}"))
 }
 
 fn apply_remote_command(
@@ -1088,10 +1121,19 @@ fn apply_remote_command(
                 }
                 #[cfg(not(target_os = "windows"))]
                 {
-                    renderer
+                    let png = renderer
                         .export_png_bytes()
-                        .map(|png| format!("rendered {w}x{h} screenshot ({} PNG bytes)", png.len()))
-                        .map_err(|e| format!("screenshot encode failed: {e}"))
+                        .map_err(|e| format!("screenshot encode failed: {e}"))?;
+                    let out_path = unique_temp_path("capink-screenshot", "png");
+                    std::fs::write(&out_path, &png)
+                        .map(|()| {
+                            format!(
+                                "rendered {w}x{h} screenshot ({} PNG bytes) to {}",
+                                png.len(),
+                                out_path.display()
+                            )
+                        })
+                        .map_err(|e| format!("screenshot export failed: {e}"))
                 }
             }
             RemoteCommand::ExportPdf => {
@@ -1101,11 +1143,7 @@ fn apply_remote_command(
                     eng.doc.monitor.width as f32,
                     eng.doc.monitor.height as f32,
                 );
-                let ts = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
-                let out_path = std::env::temp_dir().join(format!("capink-export-{ts}.pdf"));
+                let out_path = unique_temp_path("capink-export", "pdf");
                 std::fs::write(&out_path, &pdf_bytes)
                     .map(|()| {
                         format!(
@@ -1203,7 +1241,14 @@ mod tests {
             assert!(ok, "smoke check {name} failed: {detail}");
         }
         assert!(report.passed);
-        assert!(report.bench_p95_us < 16_000);
+        assert!(
+            report.bench_p95_us
+                < if cfg!(debug_assertions) {
+                    64_000
+                } else {
+                    16_000
+                }
+        );
         assert!(report.bench_segments_per_sec > 0);
     }
 
@@ -1239,11 +1284,12 @@ mod tests {
         // ExportPdf writes valid PDF bytes
         let pdf_msg = apply_remote_command(&eng, RemoteCommand::ExportPdf).unwrap();
         assert!(pdf_msg.contains("exported "));
-        if let Some(path_str) = pdf_msg.split(" to ").nth(1) {
-            let exported = std::fs::read(path_str).unwrap();
-            assert!(exported.starts_with(b"%PDF-1.4"));
-            let _ = std::fs::remove_file(path_str);
-        }
+        let Some(path_str) = pdf_msg.split(" to ").nth(1) else {
+            panic!("missing exported PDF path in message: {pdf_msg}");
+        };
+        let exported = std::fs::read(path_str).unwrap();
+        assert!(exported.starts_with(b"%PDF-1.4"));
+        let _ = std::fs::remove_file(path_str);
     }
 
     #[test]
@@ -1344,5 +1390,395 @@ mod tests {
         assert_eq!(engine.config.base_pen_width_dip, 7.5);
 
         let _ = std::fs::remove_dir_all(cfg_path.parent().unwrap());
+    }
+
+    #[test]
+    fn cli_parses_all_flags_and_rejects_unknown() {
+        let empty = Cli::try_parse_from(["capink"]).unwrap();
+        assert!(!empty.smoke);
+        assert!(!empty.bench);
+        assert!(!empty.json);
+        assert!(!empty.check_env);
+        assert!(empty.diag_zip.is_none());
+        assert!(empty.config.is_none());
+
+        let full = Cli::try_parse_from([
+            "capink",
+            "--smoke",
+            "--bench",
+            "--json",
+            "--check-env",
+            "--diag-zip",
+            "diag.zip",
+            "--config",
+            "capink.json",
+        ])
+        .unwrap();
+        assert!(full.smoke);
+        assert!(full.bench);
+        assert!(full.json);
+        assert!(full.check_env);
+        assert_eq!(full.diag_zip, Some(PathBuf::from("diag.zip")));
+        assert_eq!(full.config, Some(PathBuf::from("capink.json")));
+
+        assert!(Cli::try_parse_from(["capink", "--unknown-flag"]).is_err());
+        assert!(Cli::try_parse_from(["capink", "--diag-zip"]).is_err());
+    }
+
+    #[test]
+    fn apply_remote_command_covers_all_17_variants_and_boundaries() {
+        let eng = test_engine();
+
+        // Ping
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::Ping).unwrap(),
+            "pong"
+        );
+
+        // Undo / Redo empty boundaries
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::Undo).unwrap(),
+            "nothing to undo"
+        );
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::Redo).unwrap(),
+            "nothing to redo"
+        );
+
+        // Draw a stroke, then Undo -> Redo -> ClearBoard
+        {
+            let mut g = eng.lock();
+            g.handle_pointer(
+                PointerSource::Pen,
+                PenButton::Primary,
+                PointerPhase::Down,
+                PointSample::new(0.1, 0.1, 0.5, 1_000),
+            );
+            g.handle_pointer(
+                PointerSource::Pen,
+                PenButton::Primary,
+                PointerPhase::Up,
+                PointSample::new(0.4, 0.4, 0.5, 2_000),
+            );
+            assert_eq!(g.doc.strokes.len(), 1);
+        }
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::Undo).unwrap(),
+            "undone"
+        );
+        assert!(eng.lock().doc.strokes.is_empty());
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::Redo).unwrap(),
+            "redone"
+        );
+        assert_eq!(eng.lock().doc.strokes.len(), 1);
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::ClearBoard).unwrap(),
+            "cleared"
+        );
+        assert!(eng.lock().doc.strokes.is_empty());
+
+        // NextPage / PrevPage boundaries
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::PrevPage).unwrap(),
+            "already on first page"
+        );
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::NextPage).unwrap(),
+            "already on last page"
+        );
+        let _ = eng.lock().add_page();
+        eng.lock().switch_page(0);
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::NextPage).unwrap(),
+            "page 2"
+        );
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::PrevPage).unwrap(),
+            "page 1"
+        );
+
+        // Overlay, click-through, toolbar capture, boards, fading ink
+        let initial_vis = eng.lock().overlay_visible;
+        assert!(
+            apply_remote_command(&eng, RemoteCommand::ToggleOverlay)
+                .unwrap()
+                .contains(&format!("overlay_visible={}", !initial_vis))
+        );
+        assert_eq!(eng.lock().overlay_visible, !initial_vis);
+
+        let initial_ct = eng.lock().click_through;
+        assert!(
+            apply_remote_command(&eng, RemoteCommand::ToggleClickThrough)
+                .unwrap()
+                .contains(&format!("click_through={}", !initial_ct))
+        );
+        assert_eq!(eng.lock().click_through, !initial_ct);
+
+        let initial_cap = eng.lock().toolbar_excluded_from_capture;
+        assert!(
+            apply_remote_command(&eng, RemoteCommand::ToggleToolbarCapture)
+                .unwrap()
+                .contains(&format!("toolbar_excluded_from_capture={}", !initial_cap))
+        );
+        assert_eq!(eng.lock().toolbar_excluded_from_capture, !initial_cap);
+
+        assert!(
+            apply_remote_command(&eng, RemoteCommand::ToggleWhiteboard)
+                .unwrap()
+                .contains("Whiteboard")
+        );
+        assert!(
+            apply_remote_command(&eng, RemoteCommand::ToggleBlackboard)
+                .unwrap()
+                .contains("Blackboard")
+        );
+        assert!(
+            apply_remote_command(&eng, RemoteCommand::ToggleFadingInk)
+                .unwrap()
+                .contains("true")
+        );
+
+        // ToggleFreezeZoom toggles 1.0 -> 2.0 -> 1.0
+        assert!(
+            apply_remote_command(&eng, RemoteCommand::ToggleFreezeZoom)
+                .unwrap()
+                .contains("2.00")
+        );
+        assert!((eng.lock().zoom_scale - 2.0).abs() < 1e-4);
+        assert!(
+            apply_remote_command(&eng, RemoteCommand::ToggleFreezeZoom)
+                .unwrap()
+                .contains("1.00")
+        );
+        assert!((eng.lock().zoom_scale - 1.0).abs() < 1e-4);
+
+        // SetTool / SetColor
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::SetTool(ToolKind::Laser)).unwrap(),
+            "tool=Laser"
+        );
+        assert_eq!(eng.lock().active_tool, ToolKind::Laser);
+        assert!(
+            apply_remote_command(&eng, RemoteCommand::SetColor(ColorRgba::BLUE_ACCENT))
+                .unwrap()
+                .contains(&ColorRgba::BLUE_ACCENT.to_hex())
+        );
+        assert_eq!(eng.lock().active_color, ColorRgba::BLUE_ACCENT);
+
+        // ExportPdf creates distinct temp files on rapid back-to-back calls
+        let pdf1 = apply_remote_command(&eng, RemoteCommand::ExportPdf).unwrap();
+        let pdf2 = apply_remote_command(&eng, RemoteCommand::ExportPdf).unwrap();
+        let p1 = pdf1.split(" to ").nth(1).unwrap();
+        let p2 = pdf2.split(" to ").nth(1).unwrap();
+        assert_ne!(p1, p2);
+        assert!(std::fs::read(p1).unwrap().starts_with(b"%PDF-1.4"));
+        assert!(std::fs::read(p2).unwrap().starts_with(b"%PDF-1.4"));
+        let _ = std::fs::remove_file(p1);
+        let _ = std::fs::remove_file(p2);
+
+        // ScreenshotClipboard
+        match apply_remote_command(&eng, RemoteCommand::ScreenshotClipboard) {
+            Ok(msg) => {
+                assert!(msg.contains("screenshot"));
+                if let Some(png_path) = msg.split(" to ").nth(1)
+                    && cfg!(not(target_os = "windows"))
+                {
+                    let bytes = std::fs::read(png_path).unwrap();
+                    assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+                    let _ = std::fs::remove_file(png_path);
+                }
+            }
+            Err(err) => {
+                assert!(
+                    cfg!(target_os = "windows") && err.contains("clipboard copy failed"),
+                    "unexpected ScreenshotClipboard error: {err}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tcp_concurrency_limit_auth_edge_cases_and_exact_line_boundary() {
+        // 1. try_acquire_conn + ActiveConnGuard cap at 16 and drop restore
+        let counter = Arc::new(AtomicUsize::new(0));
+        let mut guards = Vec::new();
+        for _ in 0..MAX_CONCURRENT_TCP_CONNS {
+            assert!(try_acquire_conn(&counter));
+            guards.push(ActiveConnGuard(Arc::clone(&counter)));
+        }
+        assert!(!try_acquire_conn(&counter));
+        assert_eq!(counter.load(Ordering::Acquire), MAX_CONCURRENT_TCP_CONNS);
+        guards.pop();
+        assert_eq!(
+            counter.load(Ordering::Acquire),
+            MAX_CONCURRENT_TCP_CONNS - 1
+        );
+        assert!(try_acquire_conn(&counter));
+        guards.push(ActiveConnGuard(Arc::clone(&counter)));
+        drop(guards);
+        assert_eq!(counter.load(Ordering::Acquire), 0);
+
+        // 2. constant_time_auth_match edge cases
+        assert!(!constant_time_auth_match("", Some("")));
+        assert!(!constant_time_auth_match("", Some("abc")));
+        assert!(!constant_time_auth_match("", None));
+        assert!(!constant_time_auth_match("secret", None));
+        assert!(!constant_time_auth_match("secret", Some("secre")));
+        assert!(!constant_time_auth_match("secret", Some("secreu"))); // same-length 1-bit mismatch
+        assert!(constant_time_auth_match("secret", Some("secret")));
+
+        // 3. handle_tcp_connection EOF, invalid UTF-8, exact 8192-byte line, and require_auth=false
+        let eng = test_engine();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let no_auth_cfg = NetworkControlConfig {
+            tcp_enabled: true,
+            require_auth: false,
+            auth_token: String::new(),
+            ..Default::default()
+        };
+
+        // 3a. EOF without sending bytes
+        {
+            let eng_c = Arc::clone(&eng);
+            let cfg_c = no_auth_cfg.clone();
+            let h = std::thread::spawn(move || {
+                let cli = TcpStream::connect(addr).unwrap();
+                drop(cli);
+            });
+            let (srv, _) = listener.accept().unwrap();
+            handle_tcp_connection(srv, &eng_c, &cfg_c);
+            h.join().unwrap();
+        }
+
+        let send_raw = |payload: Vec<u8>, cfg: &NetworkControlConfig| -> ControlResponse {
+            let eng_c = Arc::clone(&eng);
+            let cfg_c = cfg.clone();
+            let h = std::thread::spawn(move || {
+                let mut cli = TcpStream::connect(addr).unwrap();
+                cli.write_all(&payload).unwrap();
+                cli.flush().unwrap();
+                let mut reader = StdBufReader::new(cli);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                serde_json::from_str::<ControlResponse>(&line).unwrap()
+            });
+            let (srv, _) = listener.accept().unwrap();
+            handle_tcp_connection(srv, &eng_c, &cfg_c);
+            h.join().unwrap()
+        };
+
+        // 3b. Invalid UTF-8
+        let resp_utf8 = send_raw(vec![0xFF, 0xFE, 0xFD, b'\n'], &no_auth_cfg);
+        assert!(!resp_utf8.ok);
+        assert!(resp_utf8.message.contains("invalid UTF-8"));
+
+        // 3c. Exact 8192-byte JSON + '\n' with require_auth = false succeeds
+        let prefix = br#"{"id":42,"command":"Ping"}"#;
+        let mut exact_8192 = Vec::with_capacity(MAX_TCP_LINE_BYTES as usize);
+        exact_8192.extend_from_slice(prefix);
+        exact_8192.resize(MAX_TCP_LINE_BYTES as usize - 1, b' ');
+        exact_8192.push(b'\n');
+        assert_eq!(exact_8192.len(), 8192);
+        let resp_exact = send_raw(exact_8192, &no_auth_cfg);
+        assert!(resp_exact.ok);
+        assert_eq!(resp_exact.id, 42);
+        assert_eq!(resp_exact.message, "pong");
+    }
+
+    #[test]
+    fn osc_udp_listener_processes_valid_and_survives_malformed_packets() {
+        let eng = test_engine();
+
+        // Direct unit coverage for handle_osc_datagram
+        assert!(!handle_osc_datagram(b"not-valid-osc", &eng));
+        let nan_pkt = OscMessage {
+            address: "/capink/zoom".into(),
+            args: vec![OscArg::Float(f32::NAN)],
+        }
+        .encode();
+        assert!(!handle_osc_datagram(&nan_pkt, &eng));
+
+        // Live UDP loopback listener survival across malformed + valid packets
+        let srv = UdpSocket::bind("127.0.0.1:0").unwrap();
+        srv.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let addr = srv.local_addr().unwrap();
+        let eng_srv = Arc::clone(&eng);
+        let handle = std::thread::spawn(move || {
+            let mut buf = [0u8; 2048];
+            let mut handled = 0usize;
+            while handled < 4 {
+                match srv.recv_from(&mut buf) {
+                    Ok((len, _)) => {
+                        let _ = handle_osc_datagram(&buf[..len], &eng_srv);
+                        handled += 1;
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let cli = UdpSocket::bind("127.0.0.1:0").unwrap();
+        cli.send_to(b"malformed-udp-junk", addr).unwrap();
+        cli.send_to(&nan_pkt, addr).unwrap();
+        let white_pkt = OscMessage {
+            address: "/capink/board/white".into(),
+            args: vec![],
+        }
+        .encode();
+        let laser_pkt = OscMessage {
+            address: "/capink/tool".into(),
+            args: vec![OscArg::String("laser".into())],
+        }
+        .encode();
+        cli.send_to(&white_pkt, addr).unwrap();
+        cli.send_to(&laser_pkt, addr).unwrap();
+
+        handle.join().unwrap();
+        let g = eng.lock();
+        assert_eq!(g.doc.mode, BoardMode::Whiteboard);
+        assert_eq!(g.active_tool, ToolKind::Laser);
+    }
+
+    #[test]
+    fn smoke_only_bench_only_and_inflate_zip_error_paths() {
+        let smoke_only = run_smoke_and_bench(true, false).unwrap();
+        assert!(smoke_only.passed);
+        assert!(!smoke_only.checks.is_empty());
+        assert!(
+            smoke_only
+                .checks
+                .iter()
+                .all(|(name, ok, _)| *ok && *name != "P03_10k_segments_full_frame_bench")
+        );
+        assert_eq!(smoke_only.bench_p50_us, 0);
+        assert_eq!(smoke_only.bench_p95_us, 0);
+        assert_eq!(smoke_only.bench_p99_us, 0);
+        assert_eq!(smoke_only.bench_segments_per_sec, 0);
+
+        let bench_only = run_smoke_and_bench(false, true).unwrap();
+        assert!(bench_only.passed);
+        assert_eq!(bench_only.checks.len(), 1);
+        assert_eq!(bench_only.checks[0].0, "P03_10k_segments_full_frame_bench");
+        assert!(bench_only.checks[0].1);
+        assert!(bench_only.bench_segments_per_sec > 0);
+
+        // Non-deflate compression method (0 = stored) rejected
+        let mut bad_method_zip = [0u8; 32];
+        bad_method_zip[0..4].copy_from_slice(b"PK\x03\x04");
+        bad_method_zip[8..10].copy_from_slice(&0u16.to_le_bytes());
+        let err_method = inflate_zip_entries(&bad_method_zip).unwrap_err();
+        assert!(err_method.to_string().contains("expected deflate method 8"));
+
+        // Truncated local entry payload rejected
+        let mut truncated_zip = [0u8; 32];
+        truncated_zip[0..4].copy_from_slice(b"PK\x03\x04");
+        truncated_zip[8..10].copy_from_slice(&8u16.to_le_bytes());
+        truncated_zip[18..22].copy_from_slice(&64u32.to_le_bytes());
+        truncated_zip[26..28].copy_from_slice(&4u16.to_le_bytes());
+        let err_trunc = inflate_zip_entries(&truncated_zip).unwrap_err();
+        assert!(err_trunc.to_string().contains("truncated zip local entry"));
     }
 }

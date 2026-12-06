@@ -445,16 +445,10 @@ fn normalize_wintab_xy(
 ) -> (f32, f32) {
     let w = ext_x.unsigned_abs().max(1) as f32;
     let h = ext_y.unsigned_abs().max(1) as f32;
-    let nx = if ext_x >= 0 {
-        (pk_x - org_x) as f32 / w
-    } else {
-        1.0 - (pk_x - org_x) as f32 / w
-    };
-    let ny = if ext_y < 0 {
-        (pk_y - org_y) as f32 / h
-    } else {
-        1.0 - (pk_y - org_y) as f32 / h
-    };
+    let dx = (pk_x as i64 - org_x as i64) as f32;
+    let dy = (pk_y as i64 - org_y as i64) as f32;
+    let nx = if ext_x >= 0 { dx / w } else { 1.0 - dx / w };
+    let ny = if ext_y < 0 { dy / h } else { 1.0 - dy / h };
     (nx.clamp(0.0, 1.0), ny.clamp(0.0, 1.0))
 }
 
@@ -761,5 +755,185 @@ mod tests {
         assert!((dec.sample.pressure - 0.5).abs() < 0.01);
         assert!((dec.sample.tilt_x - 30.0).abs() < 0.1);
         assert!(dec.sample.tilt_y.abs() < 0.1);
+    }
+
+    #[test]
+    fn wintab_c_abi_struct_sizes_match_specification() {
+        assert_eq!(std::mem::size_of::<LogContextW>(), 212);
+        assert_eq!(std::mem::size_of::<WintabAxis>(), 16);
+        assert_eq!(std::mem::size_of::<WintabOrientation>(), 12);
+        assert_eq!(std::mem::size_of::<WintabPacket>(), 36);
+    }
+
+    #[test]
+    fn normalize_wintab_xy_handles_all_extent_signs_zero_and_extreme_i32_values() {
+        // 1. (+ext_x, +ext_y): Wintab default bottom-up Y
+        let (x1, y1) = normalize_wintab_xy(250, 250, 0, 0, 1000, 1000);
+        assert!((x1 - 0.25).abs() < 1e-6);
+        assert!((y1 - 0.75).abs() < 1e-6);
+
+        // 2. (+ext_x, -ext_y): top-down Y
+        let (x2, y2) = normalize_wintab_xy(250, 250, 0, 0, 1000, -1000);
+        assert!((x2 - 0.25).abs() < 1e-6);
+        assert!((y2 - 0.25).abs() < 1e-6);
+
+        // 3. (-ext_x, +ext_y)
+        let (x3, y3) = normalize_wintab_xy(250, 250, 0, 0, -1000, 1000);
+        assert!((x3 - 0.75).abs() < 1e-6);
+        assert!((y3 - 0.75).abs() < 1e-6);
+
+        // 4. (-ext_x, -ext_y)
+        let (x4, y4) = normalize_wintab_xy(250, 250, 0, 0, -1000, -1000);
+        assert!((x4 - 0.75).abs() < 1e-6);
+        assert!((y4 - 0.25).abs() < 1e-6);
+
+        // Zero extent does not divide by zero
+        let (xz, yz) = normalize_wintab_xy(5, 5, 0, 0, 0, 0);
+        assert_eq!((xz, yz), (1.0, 0.0));
+
+        // Clamping outside [0, 1]
+        let (xc, yc) = normalize_wintab_xy(-500, 1500, 0, 0, 1000, -1000);
+        assert_eq!((xc, yc), (0.0, 1.0));
+
+        // Extreme i32::MIN / i32::MAX values never panic in debug subtraction
+        let (xmin, ymin) =
+            normalize_wintab_xy(i32::MIN, i32::MAX, i32::MAX, i32::MIN, i32::MIN, i32::MAX);
+        assert!(xmin.is_finite() && (0.0..=1.0).contains(&xmin));
+        assert!(ymin.is_finite() && (0.0..=1.0).contains(&ymin));
+
+        let (xmax, ymax) = normalize_wintab_xy(i32::MAX, i32::MIN, -10, 10, i32::MAX, i32::MIN);
+        assert!(xmax.is_finite() && (0.0..=1.0).contains(&xmax));
+        assert!(ymax.is_finite() && (0.0..=1.0).contains(&ymax));
+    }
+
+    #[test]
+    fn wintab_orientation_to_tilt_covers_zero_negative_altitude_and_quadrants() {
+        assert_eq!(
+            wintab_orientation_to_tilt(WintabOrientation {
+                or_azimuth: 0,
+                or_altitude: 0,
+                or_twist: 0,
+            }),
+            (0.0, 0.0)
+        );
+
+        // Negative altitude uses abs(or_altitude)
+        let (tx_neg, ty_neg) = wintab_orientation_to_tilt(WintabOrientation {
+            or_azimuth: 900,
+            or_altitude: -600,
+            or_twist: 0,
+        });
+        assert!((tx_neg - 30.0).abs() < 0.1);
+        assert!(ty_neg.abs() < 0.1);
+
+        // 4 quadrants at 60 deg altitude -> 30 deg tilt magnitude
+        let q1 = wintab_orientation_to_tilt(WintabOrientation {
+            or_azimuth: 450,
+            or_altitude: 600,
+            or_twist: 0,
+        });
+        assert!(q1.0 > 0.0 && q1.1 < 0.0);
+
+        let q2 = wintab_orientation_to_tilt(WintabOrientation {
+            or_azimuth: 1350,
+            or_altitude: 600,
+            or_twist: 0,
+        });
+        assert!(q2.0 > 0.0 && q2.1 > 0.0);
+
+        let q3 = wintab_orientation_to_tilt(WintabOrientation {
+            or_azimuth: 2250,
+            or_altitude: 600,
+            or_twist: 0,
+        });
+        assert!(q3.0 < 0.0 && q3.1 > 0.0);
+
+        let q4 = wintab_orientation_to_tilt(WintabOrientation {
+            or_azimuth: 3150,
+            or_altitude: 600,
+            or_twist: 0,
+        });
+        assert!(q4.0 < 0.0 && q4.1 < 0.0);
+    }
+
+    #[test]
+    fn decode_wintab_packet_fields_covers_transitions_buttons_and_degenerate_pressure() {
+        let down_pkt = WintabPacket {
+            pk_buttons: 0x01,
+            pk_normal_pressure: 256,
+            ..Default::default()
+        };
+        let move_pkt = WintabPacket {
+            pk_buttons: 0x02, // Barrel button while pressure > pressure_min keeps tip down
+            pk_normal_pressure: 512,
+            ..Default::default()
+        };
+        let up_pkt = WintabPacket {
+            pk_buttons: 0,
+            pk_normal_pressure: 0,
+            ..Default::default()
+        };
+
+        // (false, true) -> Down + Primary
+        let d_down = decode_wintab_packet_fields(down_pkt, 0.1, 0.2, 0, 1024, false, 10);
+        assert_eq!(d_down.phase, PointerPhase::Down);
+        assert!(!d_down.is_hover);
+        assert_eq!(d_down.button, PenButton::Primary);
+
+        // (true, true) -> Move + Barrel
+        let d_move = decode_wintab_packet_fields(move_pkt, 0.2, 0.3, 0, 1024, true, 20);
+        assert_eq!(d_move.phase, PointerPhase::Move);
+        assert!(!d_move.is_hover);
+        assert_eq!(d_move.button, PenButton::Barrel);
+
+        // (true, false) -> Up
+        let d_up = decode_wintab_packet_fields(up_pkt, 0.2, 0.3, 0, 1024, true, 30);
+        assert_eq!(d_up.phase, PointerPhase::Up);
+        assert!(!d_up.is_hover);
+
+        // (false, false) -> Hover Move
+        let d_hover = decode_wintab_packet_fields(up_pkt, 0.2, 0.3, 0, 1024, false, 40);
+        assert_eq!(d_hover.phase, PointerPhase::Move);
+        assert!(d_hover.is_hover);
+
+        // Degenerate pressure_max <= pressure_min never divides by zero or produces NaN
+        let d_eq = decode_wintab_packet_fields(down_pkt, 0.5, 0.5, 100, 100, false, 50);
+        assert!(d_eq.sample.pressure.is_finite() && (0.05..=1.0).contains(&d_eq.sample.pressure));
+        let d_inv = decode_wintab_packet_fields(down_pkt, 0.5, 0.5, 500, 100, false, 60);
+        assert!(d_inv.sample.pressure.is_finite() && (0.05..=1.0).contains(&d_inv.sample.pressure));
+    }
+
+    #[test]
+    fn resolve_phase_and_hover_handles_down_and_coalesced_history_entries() {
+        // Explicit POINTER_FLAG_DOWN -> Down, never hover
+        let (ph_down, hov_down) =
+            resolve_phase_and_hover(POINTER_FLAG_DOWN.0, PointerPhase::Move, true);
+        assert_eq!(ph_down, PointerPhase::Down);
+        assert!(!hov_down);
+
+        // Coalesced history entry (is_newest = false) with fallback = Up must emit Move, not Up
+        let (ph_hist, hov_hist) =
+            resolve_phase_and_hover(POINTER_FLAG_INCONTACT.0, PointerPhase::Up, false);
+        assert_eq!(ph_hist, PointerPhase::Move);
+        assert!(!hov_hist);
+
+        // Newest entry (is_newest = true) with fallback = Up uses fallback
+        let (ph_last, hov_last) =
+            resolve_phase_and_hover(POINTER_FLAG_INCONTACT.0, PointerPhase::Up, true);
+        assert_eq!(ph_last, PointerPhase::Up);
+        assert!(!hov_last);
+    }
+
+    #[test]
+    fn pointer_timestamp_us_and_qpc_now_us_are_monotonic_and_respect_fallback() {
+        assert_eq!(pointer_timestamp_us(0, 123_456), 123_456);
+        let from_qpc = pointer_timestamp_us(10_000_000, 123_456);
+        assert_eq!(from_qpc, qpc_to_us(10_000_000));
+        assert!(from_qpc > 0);
+
+        let t1 = qpc_now_us();
+        let t2 = qpc_now_us();
+        assert!(t1 > 0);
+        assert!(t2 >= t1);
     }
 }

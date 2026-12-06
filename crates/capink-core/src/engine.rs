@@ -96,6 +96,7 @@ pub struct CapInkEngine {
     tiles: TileGrid,
     quality: QualityController,
     history: HistoryStack,
+    max_undo_depth: usize,
     pages: Vec<BoardPageState>,
     active_page_index: usize,
     active_stroke: Option<Stroke>,
@@ -147,6 +148,7 @@ impl CapInkEngine {
             tiles,
             quality,
             history: HistoryStack::new(256),
+            max_undo_depth: 256,
             pages: vec![placeholder],
             active_page_index: 0,
             active_stroke: None,
@@ -252,9 +254,10 @@ impl CapInkEngine {
         self.quality = QualityController::new(clean.performance.quality_policy);
         self.quality.set_on_battery(self.on_battery);
 
-        self.history.set_max_depth(clean.performance.max_undo_depth);
+        self.max_undo_depth = clean.performance.max_undo_depth;
+        self.history.set_max_depth(self.max_undo_depth);
         for page in &mut self.pages {
-            page.history.set_max_depth(clean.performance.max_undo_depth);
+            page.history.set_max_depth(self.max_undo_depth);
         }
 
         self.smoothing_enabled = clean.input.smoothing_enabled;
@@ -312,7 +315,7 @@ impl CapInkEngine {
         let new_idx = self.pages.len();
         self.pages.push(BoardPageState {
             doc: new_doc,
-            history: HistoryStack::new(256),
+            history: HistoryStack::new(self.max_undo_depth),
             next_step_number: 1,
         });
         let _ = self.switch_page(new_idx);
@@ -1471,7 +1474,7 @@ mod tests {
 
     #[test]
     fn interactive_text_session_and_shift_constrained_shapes() {
-        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1000, 1000, 1.0).unwrap();
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
         let mut engine = CapInkEngine::new(mon, EngineConfig::default());
 
         engine.begin_text_edit((0.2, 0.3));
@@ -1490,7 +1493,7 @@ mod tests {
         assert_eq!(engine.doc.texts.len(), 1);
         assert!(engine.doc.texts[0].bounds.is_valid());
 
-        // Shift-constrained Rect becomes a square
+        // Shift-constrained Rect becomes a square in DIP space (NOT equal normalized deltas on 1920x1080)
         engine.active_tool = ToolKind::Rect;
         engine.shape_filled = true;
         engine.handle_pointer_with_mods(
@@ -1511,8 +1514,17 @@ mod tests {
         );
         let rect = &engine.doc.shapes[0];
         assert!(rect.filled);
+        let dx_norm = (rect.end.0 - rect.start.0).abs();
+        let dy_norm = (rect.end.1 - rect.start.1).abs();
+        let dx_dip = dx_norm * 1920.0;
+        let dy_dip = dy_norm * 1080.0;
         assert!(
-            ((rect.end.0 - rect.start.0).abs() - (rect.end.1 - rect.start.1).abs()).abs() < 1e-4
+            (dx_dip - dy_dip).abs() < 1e-2,
+            "expected square DIP aspect ratio, got {dx_dip}x{dy_dip}"
+        );
+        assert!(
+            (dx_norm - dy_norm).abs() > 0.1,
+            "normalized deltas must differ on 16:9 monitor, got dx={dx_norm}, dy={dy_norm}"
         );
 
         // Eraser removes shape, text, and step badges with undo/redo
@@ -1583,6 +1595,7 @@ mod tests {
         cfg.canvas.fading_ink.enabled = true;
         cfg.input.palm_rejection.strict_stylus_only = false;
         cfg.input.palm_rejection.post_lift_guard_ms = 200;
+        cfg.performance.max_undo_depth = 20;
         engine.apply_app_config(&cfg);
 
         assert!(engine.shape_filled);
@@ -1643,7 +1656,774 @@ mod tests {
         assert!(engine.redo());
         assert!(engine.doc.texts.is_empty());
 
+        let _ = engine.take_dirty_tiles();
+        assert!(!engine.has_dirty());
         engine.mark_all_dirty();
         assert!(engine.has_dirty());
+
+        // New page must inherit configured max_undo_depth = 20
+        let page_idx = engine.add_page();
+        assert_eq!(page_idx, 1);
+        engine.active_tool = ToolKind::StepBadge;
+        for i in 0..22u64 {
+            engine.handle_pointer(
+                PointerSource::Mouse,
+                PenButton::Primary,
+                PointerPhase::Down,
+                PointSample::new(0.1 + (i as f32) * 0.02, 0.5, 0.5, 400_000 + i * 1_000),
+            );
+        }
+        assert_eq!(engine.doc.steps.len(), 22);
+        let mut undo_count = 0usize;
+        while engine.undo() {
+            undo_count += 1;
+        }
+        assert_eq!(undo_count, 20);
+        assert_eq!(engine.doc.steps.len(), 2);
+    }
+
+    #[test]
+    fn tools_highlighter_arrow_line_ellipse_and_shift_constraints_nonsquare() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+
+        // Highlighter with opaque active_color -> a == 0x88 and highlighter width
+        engine.active_tool = ToolKind::Highlighter;
+        engine.active_color = ColorRgba::BLUE_ACCENT;
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.1, 0.1, 0.5, 1_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.2, 0.1, 0.5, 5_000),
+        );
+        assert_eq!(engine.doc.strokes[0].color.a, 0x88);
+        assert_eq!(
+            engine.doc.strokes[0].base_width_dip,
+            engine.config.highlighter_width_dip
+        );
+
+        // Highlighter with non-255 active_color -> preserves existing alpha
+        engine.active_color = ColorRgba::new(10, 200, 30, 0x44);
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.3, 0.1, 0.5, 10_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.4, 0.1, 0.5, 15_000),
+        );
+        assert_eq!(engine.doc.strokes[1].color.a, 0x44);
+
+        // Line Move preview + dirty tiles + Shift 15-deg snapping (near horizontal -> 0 deg)
+        engine.active_tool = ToolKind::Line;
+        engine.active_color = ColorRgba::CORAL_RED;
+        engine.handle_pointer_with_mods(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.5, 200_000),
+            true,
+            false,
+        );
+        let _ = engine.take_dirty_tiles();
+        engine.handle_pointer_with_mods(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Move,
+            PointSample::new(0.5, 0.21, 0.5, 205_000),
+            true,
+            false,
+        );
+        assert!(engine.active_shape_preview().is_some());
+        assert!(!engine.take_dirty_tiles().is_empty());
+        engine.handle_pointer_with_mods(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.5, 0.21, 0.5, 210_000),
+            true,
+            false,
+        );
+        assert!(engine.active_shape_preview().is_none());
+        let line = &engine.doc.shapes[0];
+        assert_eq!(line.kind, ShapeKind::Line);
+        assert!((line.end.1 - line.start.1).abs() < 1e-4);
+
+        // Arrow Move preview + dirty tiles + Shift 15-deg snapping (near 30 deg in DIP space)
+        engine.active_tool = ToolKind::Arrow;
+        engine.handle_pointer_with_mods(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.5, 0.5, 0.5, 220_000),
+            true,
+            false,
+        );
+        let _ = engine.take_dirty_tiles();
+        // dx_dip = 192, dy_dip = 118 -> ~31.6 deg -> snaps to 30.0 deg
+        engine.handle_pointer_with_mods(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Move,
+            PointSample::new(0.6, 0.5 + 118.0 / 1080.0, 0.5, 225_000),
+            true,
+            false,
+        );
+        assert!(engine.active_shape_preview().is_some());
+        assert!(!engine.take_dirty_tiles().is_empty());
+        engine.handle_pointer_with_mods(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.6, 0.5 + 118.0 / 1080.0, 0.5, 230_000),
+            true,
+            false,
+        );
+        let arrow = &engine.doc.shapes[1];
+        assert_eq!(arrow.kind, ShapeKind::Arrow);
+        let dx_dip = (arrow.end.0 - arrow.start.0) * 1920.0;
+        let dy_dip = (arrow.end.1 - arrow.start.1) * 1080.0;
+        let angle_deg = dy_dip.atan2(dx_dip).to_degrees();
+        assert!(
+            (angle_deg - 30.0).abs() < 0.1,
+            "expected 30 deg snap, got {angle_deg}"
+        );
+
+        // Rect & Ellipse Shift drag up-left (dx < 0, dy < 0) preserves square DIP aspect ratio
+        for tool in [ToolKind::Rect, ToolKind::Ellipse] {
+            engine.active_tool = tool;
+            engine.handle_pointer_with_mods(
+                PointerSource::Mouse,
+                PenButton::Primary,
+                PointerPhase::Down,
+                PointSample::new(0.7, 0.7, 0.5, 240_000),
+                true,
+                false,
+            );
+            engine.handle_pointer_with_mods(
+                PointerSource::Mouse,
+                PenButton::Primary,
+                PointerPhase::Up,
+                PointSample::new(0.55, 0.65, 0.5, 250_000),
+                true,
+                false,
+            );
+            let s = engine.doc.shapes.last().unwrap();
+            let sdx = (s.end.0 - s.start.0) * 1920.0;
+            let sdy = (s.end.1 - s.start.1) * 1080.0;
+            assert!(sdx < 0.0 && sdy < 0.0);
+            assert!((sdx.abs() - sdy.abs()).abs() < 1e-2);
+            assert!(((s.end.0 - s.start.0).abs() - (s.end.1 - s.start.1).abs()).abs() > 0.05);
+        }
+    }
+
+    #[test]
+    fn spotlight_click_through_eraser_tip_and_raw_mode() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        let total_tiles = crate::tiles::TileGrid::new(1920, 1080).total_tiles() as usize;
+
+        // click_through = true ignores input and leaves stats unchanged
+        engine.click_through = true;
+        assert_eq!(
+            engine.handle_pointer(
+                PointerSource::Pen,
+                PenButton::Primary,
+                PointerPhase::Down,
+                PointSample::new(0.5, 0.5, 0.5, 1_000),
+            ),
+            PointerResolution::IgnoredClickThrough
+        );
+        assert_eq!(engine.stats.accepted_events, 0);
+        assert_eq!(engine.stats.rejected_palm_events, 0);
+        engine.click_through = false;
+
+        // Spotlight Down -> all dirty; Move -> localized < total; Up -> all dirty; 2nd Up -> clean
+        engine.active_tool = ToolKind::Spotlight;
+        let _ = engine.take_dirty_tiles();
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.5, 0.5, 0.5, 2_000),
+        );
+        assert!(engine.spotlight_pos.is_some());
+        assert_eq!(engine.take_dirty_tiles().len(), total_tiles);
+
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Move,
+            PointSample::new(0.52, 0.52, 0.5, 3_000),
+        );
+        let move_tiles = engine.take_dirty_tiles().len();
+        assert!(move_tiles > 0 && move_tiles < total_tiles);
+
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.52, 0.52, 0.5, 4_000),
+        );
+        assert!(engine.spotlight_pos.is_none());
+        assert_eq!(engine.take_dirty_tiles().len(), total_tiles);
+
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.52, 0.52, 0.5, 5_000),
+        );
+        assert!(!engine.has_dirty());
+
+        // Raw mode (smoothing_enabled = false) keeps exact unfiltered coordinates
+        let mut cfg = AppConfig::default();
+        cfg.input.smoothing_enabled = false;
+        engine.apply_app_config(&cfg);
+        engine.active_tool = ToolKind::Pen;
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.10, 0.20, 0.5, 10_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Move,
+            PointSample::new(0.30, 0.40, 0.5, 18_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.50, 0.60, 0.5, 26_000),
+        );
+        assert_eq!(engine.doc.strokes.len(), 1);
+        let pts = &engine.doc.strokes[0].points;
+        assert_eq!((pts[0].x, pts[0].y), (0.10, 0.20));
+        assert_eq!((pts[1].x, pts[1].y), (0.30, 0.40));
+        assert_eq!((pts[2].x, pts[2].y), (0.50, 0.60));
+
+        // PenButton::EraserTip erases while active_tool == Pen
+        assert_eq!(engine.active_tool, ToolKind::Pen);
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::EraserTip,
+            PointerPhase::Down,
+            PointSample::new(0.30, 0.40, 0.5, 30_000),
+        );
+        assert!(engine.doc.strokes.is_empty());
+    }
+
+    #[test]
+    fn eraser_geometry_hit_testing_and_fading_stroke_erasure() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+
+        // Unfilled Rect: center miss, edge hit
+        engine.active_tool = ToolKind::Rect;
+        engine.shape_filled = false;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.5, 1_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.6, 0.6, 0.5, 2_000),
+        );
+        engine.active_tool = ToolKind::EraserStroke;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.4, 0.4, 0.5, 3_000),
+        );
+        assert_eq!(engine.doc.shapes.len(), 1);
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.4, 0.5, 4_000),
+        );
+        assert!(engine.doc.shapes.is_empty());
+
+        // Unfilled Ellipse: center miss, perimeter hit
+        engine.active_tool = ToolKind::Ellipse;
+        engine.shape_filled = false;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.5, 5_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.6, 0.6, 0.5, 6_000),
+        );
+        engine.active_tool = ToolKind::EraserStroke;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.4, 0.4, 0.5, 7_000),
+        );
+        assert_eq!(engine.doc.shapes.len(), 1);
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.6, 0.4, 0.5, 8_000),
+        );
+        assert!(engine.doc.shapes.is_empty());
+
+        // Filled Ellipse: center hit
+        engine.active_tool = ToolKind::Ellipse;
+        engine.shape_filled = true;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.5, 9_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.6, 0.6, 0.5, 10_000),
+        );
+        engine.active_tool = ToolKind::EraserStroke;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.4, 0.4, 0.5, 11_000),
+        );
+        assert!(engine.doc.shapes.is_empty());
+
+        // Line & Arrow: off-segment miss, midpoint hit
+        for tool in [ToolKind::Line, ToolKind::Arrow] {
+            engine.active_tool = tool;
+            engine.handle_pointer(
+                PointerSource::Mouse,
+                PenButton::Primary,
+                PointerPhase::Down,
+                PointSample::new(0.1, 0.1, 0.5, 12_000),
+            );
+            engine.handle_pointer(
+                PointerSource::Mouse,
+                PenButton::Primary,
+                PointerPhase::Up,
+                PointSample::new(0.5, 0.1, 0.5, 13_000),
+            );
+            engine.active_tool = ToolKind::EraserStroke;
+            engine.handle_pointer(
+                PointerSource::Mouse,
+                PenButton::Primary,
+                PointerPhase::Down,
+                PointSample::new(0.3, 0.2, 0.5, 14_000),
+            );
+            assert_eq!(engine.doc.shapes.len(), 1);
+            engine.handle_pointer(
+                PointerSource::Mouse,
+                PenButton::Primary,
+                PointerPhase::Down,
+                PointSample::new(0.3, 0.1, 0.5, 15_000),
+            );
+            assert!(engine.doc.shapes.is_empty());
+        }
+
+        // EraserArea hits 0.03 dist where EraserStroke (0.02) misses
+        engine.active_tool = ToolKind::Pen;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.5, 0.5, 0.5, 16_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.5, 0.5, 0.5, 17_000),
+        );
+        engine.active_tool = ToolKind::EraserStroke;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.53, 0.5, 0.5, 18_000),
+        );
+        assert_eq!(engine.doc.strokes.len(), 1);
+        engine.active_tool = ToolKind::EraserArea;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.53, 0.5, 0.5, 19_000),
+        );
+        assert!(engine.doc.strokes.is_empty());
+
+        // Switch to fresh page so undo stack is empty, then draw & erase a fading stroke
+        let _ = engine.add_page();
+        engine.active_tool = ToolKind::Laser;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.5, 0.5, 0.5, 20_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.6, 0.5, 0.5, 21_000),
+        );
+        assert!(engine.has_active_animations());
+
+        engine.active_tool = ToolKind::EraserStroke;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.5, 0.5, 0.5, 22_000),
+        );
+        assert!(engine.doc.strokes.is_empty());
+        assert!(!engine.has_active_animations());
+        assert!(
+            !engine.undo(),
+            "erasing fading stroke must not push RemoveStroke"
+        );
+    }
+
+    #[test]
+    fn text_session_utf8_controls_cancel_autocommit_and_noop_guards() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+
+        // No-session no-op safety
+        engine.text_insert_char('a');
+        engine.text_backspace();
+        engine.text_newline();
+        assert!(!engine.commit_text_edit());
+        engine.cancel_text_edit();
+        assert!(engine.active_text_session().is_none());
+        assert!(engine.doc.texts.is_empty());
+
+        // TextBlock Down opens session
+        engine.active_tool = ToolKind::TextBlock;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.3, 0.5, 1_000),
+        );
+        assert!(engine.active_text_session().is_some());
+
+        // Control chars (\t, \x07) ignored; UTF-8 'ñ' + '😀' + backspace removes '😀'
+        engine.text_insert_char('\t');
+        engine.text_insert_char('\x07');
+        engine.text_insert_char('ñ');
+        engine.text_insert_char('😀');
+        {
+            let s = engine.active_text_session().unwrap();
+            assert_eq!(s.buffer, "ñ😀");
+            assert_eq!(s.cursor_char_idx, 2);
+        }
+        engine.text_backspace();
+        {
+            let s = engine.active_text_session().unwrap();
+            assert_eq!(s.buffer, "ñ");
+            assert_eq!(s.cursor_char_idx, 1);
+        }
+
+        // Backspace to 0 and extra backspace at 0 are safe
+        engine.text_backspace();
+        engine.text_backspace();
+        {
+            let s = engine.active_text_session().unwrap();
+            assert_eq!(s.buffer, "");
+            assert_eq!(s.cursor_char_idx, 0);
+        }
+
+        // Whitespace-only commit returns false and adds no TextItem
+        engine.text_insert_char(' ');
+        engine.text_newline();
+        assert!(!engine.commit_text_edit());
+        assert!(engine.active_text_session().is_none());
+        assert!(engine.doc.texts.is_empty());
+
+        // cancel_text_edit discards non-empty buffer
+        engine.begin_text_edit((0.1, 0.1));
+        engine.text_insert_char('x');
+        engine.cancel_text_edit();
+        assert!(engine.active_text_session().is_none());
+        assert!(engine.doc.texts.is_empty());
+
+        // begin_text_edit auto-commits existing non-empty session
+        engine.begin_text_edit((0.1, 0.1));
+        engine.text_insert_char('A');
+        engine.begin_text_edit((0.5, 0.5));
+        assert_eq!(engine.doc.texts.len(), 1);
+        assert_eq!(engine.doc.texts[0].markdown, "A");
+        let next = engine.active_text_session().unwrap();
+        assert_eq!(next.pos, (0.5, 0.5));
+        assert!(next.buffer.is_empty());
+    }
+
+    #[test]
+    fn undo_redo_all_ops_deck_switching_monitor_zoom_and_json_roundtrip() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+
+        // Empty undo / redo / clear guards
+        assert!(!engine.undo());
+        assert!(!engine.redo());
+        let rev0 = engine.committed_revision();
+        engine.clear();
+        assert_eq!(engine.committed_revision(), rev0);
+        assert!(!engine.undo());
+
+        // 1 & 2: AddStroke + RemoveStroke undo/redo
+        engine.active_tool = ToolKind::Pen;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.1, 0.1, 0.5, 1_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.1, 0.1, 0.5, 2_000),
+        );
+        assert!(engine.undo());
+        assert!(engine.doc.strokes.is_empty());
+        assert!(engine.redo());
+        assert_eq!(engine.doc.strokes.len(), 1);
+
+        engine.active_tool = ToolKind::EraserStroke;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.1, 0.1, 0.5, 3_000),
+        );
+        assert!(engine.doc.strokes.is_empty());
+        assert!(engine.undo()); // restores stroke
+        assert_eq!(engine.doc.strokes.len(), 1);
+        assert!(engine.redo()); // removes stroke again
+        assert!(engine.doc.strokes.is_empty());
+        assert!(engine.undo()); // keep stroke for ClearBoard
+
+        // 3 & 4: AddShape + RemoveShape undo/redo
+        engine.active_tool = ToolKind::Rect;
+        engine.shape_filled = true;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.3, 0.3, 0.5, 4_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.4, 0.4, 0.5, 5_000),
+        );
+        assert!(engine.undo());
+        assert!(engine.doc.shapes.is_empty());
+        assert!(engine.redo());
+        assert_eq!(engine.doc.shapes.len(), 1);
+
+        engine.active_tool = ToolKind::EraserStroke;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.35, 0.35, 0.5, 6_000),
+        );
+        assert!(engine.doc.shapes.is_empty());
+        assert!(engine.undo());
+        assert_eq!(engine.doc.shapes.len(), 1);
+        assert!(engine.redo());
+        assert!(engine.doc.shapes.is_empty());
+        assert!(engine.undo()); // keep shape for ClearBoard
+
+        // 5 & 6: AddText + RemoveText undo/redo
+        engine.add_text_block((0.6, 0.2), 16.0, "Note".into());
+        assert!(engine.undo());
+        assert!(engine.doc.texts.is_empty());
+        assert!(engine.redo());
+        assert_eq!(engine.doc.texts.len(), 1);
+
+        engine.active_tool = ToolKind::EraserArea;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.61, 0.21, 0.5, 7_000),
+        );
+        assert!(engine.doc.texts.is_empty());
+        assert!(engine.undo());
+        assert_eq!(engine.doc.texts.len(), 1);
+        assert!(engine.redo());
+        assert!(engine.doc.texts.is_empty());
+        assert!(engine.undo()); // keep text for ClearBoard
+
+        // 7 & 8: AddStep + RemoveStep undo/redo
+        engine.active_tool = ToolKind::StepBadge;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.8, 0.8, 0.5, 8_000),
+        );
+        assert!(engine.undo());
+        assert!(engine.doc.steps.is_empty());
+        assert!(engine.redo());
+        assert_eq!(engine.doc.steps.len(), 1);
+
+        engine.active_tool = ToolKind::EraserStroke;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.8, 0.8, 0.5, 9_000),
+        );
+        assert!(engine.doc.steps.is_empty());
+        assert!(engine.undo());
+        assert_eq!(engine.doc.steps.len(), 1);
+        assert!(engine.redo());
+        assert!(engine.doc.steps.is_empty());
+        assert!(engine.undo()); // keep step for ClearBoard
+
+        // 9: ClearBoard undo/redo
+        engine.clear();
+        assert!(
+            engine.doc.strokes.is_empty()
+                && engine.doc.shapes.is_empty()
+                && engine.doc.texts.is_empty()
+                && engine.doc.steps.is_empty()
+        );
+        assert!(engine.undo());
+        assert_eq!(engine.doc.strokes.len(), 1);
+        assert_eq!(engine.doc.shapes.len(), 1);
+        assert_eq!(engine.doc.texts.len(), 1);
+        assert_eq!(engine.doc.steps.len(), 1);
+        assert!(engine.redo());
+        assert!(
+            engine.doc.strokes.is_empty()
+                && engine.doc.shapes.is_empty()
+                && engine.doc.texts.is_empty()
+                && engine.doc.steps.is_empty()
+        );
+        assert!(engine.undo());
+
+        // Zoom clamping
+        engine.set_zoom(0.2, (-0.5, 1.5));
+        assert_eq!(engine.zoom_scale, 1.0);
+        assert_eq!(engine.zoom_center, (0.0, 1.0));
+        engine.set_zoom(12.0, (0.4, 0.6));
+        assert_eq!(engine.zoom_scale, 8.0);
+        assert_eq!(engine.zoom_center, (0.4, 0.6));
+
+        // set_board_mode & set_grid_style idempotency
+        let _ = engine.take_dirty_tiles();
+        let rev_before = engine.committed_revision();
+        engine.set_board_mode(BoardMode::Transparent);
+        engine.set_grid_style(GridStyle::Blank);
+        assert_eq!(engine.committed_revision(), rev_before);
+        assert!(!engine.has_dirty());
+
+        engine.set_board_mode(BoardMode::Blackboard);
+        assert_eq!(engine.committed_revision(), rev_before + 1);
+        assert!(engine.has_dirty());
+        let _ = engine.take_dirty_tiles();
+        engine.set_grid_style(GridStyle::Grid);
+        assert_eq!(engine.committed_revision(), rev_before + 2);
+        assert!(engine.has_dirty());
+
+        // Multi-page switching, OOB, boundaries, active cancellation, per-page animations, set_monitor
+        assert!(!engine.prev_page());
+        assert!(!engine.next_page());
+        assert!(!engine.switch_page(99));
+
+        let p1 = engine.add_page();
+        assert_eq!(p1, 1);
+        assert!(!engine.next_page());
+        assert!(!engine.has_active_animations());
+
+        // Add Laser stroke on page 1
+        engine.active_tool = ToolKind::Laser;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.5, 10_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.3, 0.3, 0.5, 11_000),
+        );
+        assert!(engine.has_active_animations());
+
+        // Start active text session & verify switch_page(same) preserves, switch_page(0) cancels
+        engine.begin_text_edit((0.4, 0.4));
+        assert!(engine.switch_page(1));
+        assert!(engine.active_text_session().is_some());
+
+        assert!(engine.switch_page(0));
+        assert!(engine.active_text_session().is_none());
+        assert!(!engine.has_active_animations());
+        assert!(engine.switch_page(1));
+        assert!(engine.has_active_animations());
+
+        // set_monitor updates all pages
+        let mon2 = MonitorRect::new(MonitorId(2), 1920, 0, 2560, 1440, 1.5).unwrap();
+        engine.set_monitor(mon2);
+        for page in engine.export_deck_pages() {
+            assert_eq!(page.monitor, mon2);
+        }
+
+        // export_deck
+        let deck = engine.export_deck("Demo Deck");
+        assert_eq!(deck.title, "Demo Deck");
+        assert_eq!(deck.active_page_index, 1);
+        assert_eq!(deck.pages.len(), 2);
+
+        // save_json -> load_json roundtrip & malformed JSON preserves existing doc
+        assert!(engine.switch_page(0));
+        let saved = engine.save_json().unwrap();
+        let doc_before = engine.doc.clone();
+        assert!(engine.load_json("{ malformed json").is_err());
+        assert_eq!(engine.doc, doc_before);
+
+        engine.clear();
+        assert!(engine.doc.strokes.is_empty());
+        engine.load_json(&saved).unwrap();
+        assert_eq!(engine.doc.strokes.len(), 1);
+        assert_eq!(engine.doc.shapes.len(), 1);
+        assert_eq!(engine.doc.texts.len(), 1);
+        assert_eq!(engine.doc.steps.len(), 1);
     }
 }

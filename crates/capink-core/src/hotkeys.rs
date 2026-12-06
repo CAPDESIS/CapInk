@@ -410,4 +410,81 @@ mod tests {
         let json_err = HotkeyProfile::from_json("{ not valid json").unwrap_err();
         assert!(matches!(json_err, HotkeyError::InvalidJson(_)));
     }
+
+    #[test]
+    fn alt_gr_combinations_us_allow_and_invalid_json_profile() {
+        // AltGr collision matrix
+        assert!(
+            Modifiers {
+                ctrl: true,
+                alt: true,
+                ..Modifiers::default()
+            }
+            .collides_with_alt_gr()
+        );
+        assert!(!Modifiers::CTRL_ALT_SAFE.collides_with_alt_gr()); // ctrl+alt+shift is safe
+        assert!(
+            !Modifiers {
+                ctrl: true,
+                alt: true,
+                meta: true,
+                ..Modifiers::default()
+            }
+            .collides_with_alt_gr()
+        );
+        assert!(
+            Modifiers {
+                right_alt_gr: true,
+                shift: true,
+                ..Modifiers::default()
+            }
+            .collides_with_alt_gr()
+        );
+
+        // UsAnsi allows Ctrl+Alt without AltGrCollision
+        let mut us = HotkeyProfile::default_for(KeyboardLayout::UsAnsi);
+        us.bindings.insert(
+            Action::ClearBoard,
+            HotkeyBinding::new(
+                Modifiers {
+                    ctrl: true,
+                    alt: true,
+                    ..Modifiers::default()
+                },
+                KeyCode::X,
+            ),
+        );
+        assert!(us.validate().is_ok());
+
+        // Valid JSON structure for LatamEs with AltGr binding is rejected by from_json via validate()
+        let mut latam = HotkeyProfile::default_for(KeyboardLayout::LatamEs);
+        latam.bindings.insert(
+            Action::ClearBoard,
+            HotkeyBinding::new(
+                Modifiers {
+                    ctrl: true,
+                    alt: true,
+                    ..Modifiers::default()
+                },
+                KeyCode::X,
+            ),
+        );
+        let invalid_latam_json = latam.to_json().unwrap();
+        assert_eq!(
+            HotkeyProfile::from_json(&invalid_latam_json),
+            Err(HotkeyError::AltGrCollision {
+                action: Action::ClearBoard
+            })
+        );
+
+        // Valid JSON structure with duplicate binding is rejected by from_json
+        let mut dup = HotkeyProfile::default_for(KeyboardLayout::UsAnsi);
+        let undo_binding = dup.bindings[&Action::Undo];
+        dup.bindings.insert(Action::Redo, undo_binding);
+        let dup_json = dup.to_json().unwrap();
+        assert!(matches!(
+            HotkeyProfile::from_json(&dup_json),
+            Err(HotkeyError::DuplicateBinding { .. })
+        ));
+    }
 }

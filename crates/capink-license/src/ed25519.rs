@@ -618,4 +618,91 @@ mod tests {
         assert!(!is_valid_public_key(&order4));
         assert!(!verify(&order4, msg, &sig));
     }
+
+    #[test]
+    fn rejects_order8_torsion_and_non_curve_points_and_verifies_borrow() {
+        let seed = [31u8; 32];
+        let msg = b"torsion-order8";
+        let sig = sign(&seed, msg);
+
+        // Order-8 torsion point and its sign-flipped variant
+        let order8: [u8; 32] =
+            decode_hex("c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a")
+                .try_into()
+                .unwrap();
+        let mut order8_flipped = order8;
+        order8_flipped[31] |= 0x80;
+        for pt in [order8, order8_flipped] {
+            assert!(pt_unpack_neg(&pt).is_some());
+            assert!(!is_valid_public_key(&pt));
+            assert!(!verify(&pt, msg, &sig));
+        }
+
+        // Second order-4 point: y = 0, sign bit = 1
+        let mut order4_neg = [0u8; 32];
+        order4_neg[31] = 0x80;
+        assert!(pt_unpack_neg(&order4_neg).is_some());
+        assert!(!is_valid_public_key(&order4_neg));
+        assert!(!verify(&order4_neg, msg, &sig));
+
+        // Non-curve canonical y ([2, 0, ..])
+        let mut non_curve = [0u8; 32];
+        non_curve[0] = 2;
+        assert!(fe_unpack(&non_curve).is_some());
+        assert!(pt_unpack_neg(&non_curve).is_none());
+        assert!(!is_valid_public_key(&non_curve));
+        assert!(!verify(&non_curve, msg, &sig));
+
+        // Canonical scalar borrow subtraction edge cases
+        assert!(is_canonical_scalar(&[0u8; 32]));
+        let mut s_below_top_limb = [0xffu8; 32];
+        s_below_top_limb[31] = 0x0f;
+        assert!(is_canonical_scalar(&s_below_top_limb));
+
+        let mut s_above_mid = [0u8; 32];
+        s_above_mid[31] = 0x10;
+        s_above_mid[16] = 1;
+        assert!(!is_canonical_scalar(&s_above_mid));
+
+        // RFC 8032 §7.1 Vector 4 (TEST 1024) key derivation & 1023-byte message sign/verify
+        let v4_seed: [u8; 32] =
+            decode_hex("f5e5767cf153319517630f226876b86c8160cc583bc013744c6bf255f5cc0ee5")
+                .try_into()
+                .unwrap();
+        let v4_expected_pk: [u8; 32] =
+            decode_hex("278117fc144c72340f67d0f2316e8386ceffbf2b2428c9c51fef7c597f1d426e")
+                .try_into()
+                .unwrap();
+        let v4_pk = public_key_from_seed(&v4_seed);
+        assert_eq!(v4_pk, v4_expected_pk);
+        assert!(is_valid_public_key(&v4_pk));
+        let msg_1023: Vec<u8> = (0..1023usize).map(|i| (i & 0xff) as u8).collect();
+        let sig_1023 = sign(&v4_seed, &msg_1023);
+        assert!(verify(&v4_pk, &msg_1023, &sig_1023));
+        let mut flipped_1023 = msg_1023;
+        flipped_1023[1022] ^= 1;
+        assert!(!verify(&v4_pk, &flipped_1023, &sig_1023));
+
+        // RFC 8032 §7.1 Vector 5 (TEST SHA(abc)) exact KAT
+        let v5_seed: [u8; 32] =
+            decode_hex("833fe62409237b9d62ec77587520911e9a759cec1d19755b7da901b96dca3d42")
+                .try_into()
+                .unwrap();
+        let v5_expected_pk: [u8; 32] =
+            decode_hex("ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf")
+                .try_into()
+                .unwrap();
+        let v5_msg = decode_hex(
+            "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f",
+        );
+        let v5_expected_sig: [u8; 64] = decode_hex(
+            "dc2a4459e7369633a52b1bf277839a00201009a3efbf3ecb69bea2186c26b58909351fc9ac90b3ecfdfbc7c66431e0303dca179c138ac17ad9bef1177331a704",
+        )
+        .try_into()
+        .unwrap();
+        let v5_pk = public_key_from_seed(&v5_seed);
+        assert_eq!(v5_pk, v5_expected_pk);
+        assert_eq!(sign(&v5_seed, &v5_msg), v5_expected_sig);
+        assert!(verify(&v5_pk, &v5_msg, &v5_expected_sig));
+    }
 }

@@ -161,11 +161,21 @@ pub(crate) fn validate_clipboard_image(
             "clipboard image has zero dimensions".into(),
         ));
     }
+    if width > i32::MAX as u32 || height > i32::MAX as u32 {
+        return Err(PlatformError::Os(
+            "clipboard image dimensions exceed i32::MAX".into(),
+        ));
+    }
     let header_len = size_of::<BITMAPINFOHEADER>();
     let pixel_bytes = (width as usize)
         .checked_mul(height as usize)
         .and_then(|n| n.checked_mul(4))
         .ok_or_else(|| PlatformError::Os("clipboard image dimensions overflow".into()))?;
+    if pixel_bytes > u32::MAX as usize {
+        return Err(PlatformError::Os(
+            "clipboard image byte size exceeds u32::MAX".into(),
+        ));
+    }
     let total_bytes = header_len
         .checked_add(pixel_bytes)
         .ok_or_else(|| PlatformError::Os("clipboard DIB size overflow".into()))?;
@@ -266,13 +276,367 @@ mod tests {
     }
 
     #[test]
+    fn bottom_up_bgra_conversion_handles_1x1_and_odd_3x3_height() {
+        let mut bgra_1x1 = [0u8; 4];
+        write_rgba_as_bottom_up_bgra(1, 1, &[10, 20, 30, 255], &mut bgra_1x1);
+        assert_eq!(bgra_1x1, [30, 20, 10, 255]);
+
+        // 3x3 odd-height top-down RGBA:
+        // Row 0 (top):    [1,2,3,255],   [4,5,6,255],   [7,8,9,255]
+        // Row 1 (middle): [11,12,13,255],[14,15,16,255],[17,18,19,255]
+        // Row 2 (bottom): [21,22,23,255],[24,25,26,255],[27,28,29,255]
+        let rgba_3x3: [u8; 36] = [
+            1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, // row 0
+            11, 12, 13, 255, 14, 15, 16, 255, 17, 18, 19, 255, // row 1
+            21, 22, 23, 255, 24, 25, 26, 255, 27, 28, 29, 255, // row 2
+        ];
+        let mut bgra_3x3 = [0u8; 36];
+        write_rgba_as_bottom_up_bgra(3, 3, &rgba_3x3, &mut bgra_3x3);
+        assert_eq!(
+            bgra_3x3,
+            [
+                23, 22, 21, 255, 26, 25, 24, 255, 29, 28, 27, 255, // row 2 -> dst 0
+                13, 12, 11, 255, 16, 15, 14, 255, 19, 18, 17, 255, // row 1 -> dst 1
+                3, 2, 1, 255, 6, 5, 4, 255, 9, 8, 7, 255, // row 0 -> dst 2
+            ]
+        );
+    }
+
+    #[test]
     fn validate_clipboard_image_rejects_zero_overflow_and_undersized_buffer() {
-        assert!(validate_clipboard_image(0, 10, &[0u8; 40]).is_err());
-        assert!(validate_clipboard_image(10, 0, &[0u8; 40]).is_err());
-        assert!(validate_clipboard_image(10, 10, &[0u8; 16]).is_err());
-        assert!(validate_clipboard_image(u32::MAX, 2, &[0u8; 16]).is_err());
+        let err_w0 = validate_clipboard_image(0, 10, &[0u8; 40]).unwrap_err();
+        assert!(err_w0.to_string().contains("zero dimensions"));
+
+        let err_h0 = validate_clipboard_image(10, 0, &[0u8; 40]).unwrap_err();
+        assert!(err_h0.to_string().contains("zero dimensions"));
+
+        let err_w_i32 = validate_clipboard_image(i32::MAX as u32 + 1, 1, &[0u8; 16]).unwrap_err();
+        assert!(err_w_i32.to_string().contains("i32::MAX"));
+
+        let err_h_i32 = validate_clipboard_image(1, i32::MAX as u32 + 1, &[0u8; 16]).unwrap_err();
+        assert!(err_h_i32.to_string().contains("i32::MAX"));
+
+        let err_u32max_dim = validate_clipboard_image(u32::MAX, 2, &[0u8; 16]).unwrap_err();
+        assert!(err_u32max_dim.to_string().contains("i32::MAX"));
+
+        // Valid i32 dimensions whose byte size (32768 * 32768 * 4 = 4 GiB) exceeds u32::MAX
+        let err_bytes_u32 = validate_clipboard_image(32_768, 32_768, &[0u8; 16]).unwrap_err();
+        assert!(err_bytes_u32.to_string().contains("u32::MAX"));
+
+        // Valid dimensions under u32::MAX bytes but undersized buffer
+        let err_small = validate_clipboard_image(10, 10, &[0u8; 16]).unwrap_err();
+        assert!(err_small.to_string().contains("smaller than dimensions"));
+
+        let err_large_small_buf = validate_clipboard_image(32_768, 32_767, &[0u8; 16]).unwrap_err();
+        assert!(
+            err_large_small_buf
+                .to_string()
+                .contains("smaller than dimensions")
+        );
+
         let (px, total) = validate_clipboard_image(2, 2, &[0u8; 16]).unwrap();
         assert_eq!(px, 16);
         assert_eq!(total, size_of::<BITMAPINFOHEADER>() + 16);
+    }
+
+    struct BitReader<'a> {
+        data: &'a [u8],
+        byte_pos: usize,
+        bit_pos: u8,
+    }
+
+    impl<'a> BitReader<'a> {
+        fn new(data: &'a [u8]) -> Self {
+            Self {
+                data,
+                byte_pos: 0,
+                bit_pos: 0,
+            }
+        }
+
+        fn read_bit(&mut self) -> u32 {
+            let b = (self.data[self.byte_pos] >> self.bit_pos) & 1;
+            self.bit_pos += 1;
+            if self.bit_pos == 8 {
+                self.bit_pos = 0;
+                self.byte_pos += 1;
+            }
+            u32::from(b)
+        }
+
+        fn read_bits(&mut self, count: u8) -> u32 {
+            let mut val = 0u32;
+            for i in 0..count {
+                val |= self.read_bit() << i;
+            }
+            val
+        }
+
+        fn align_to_byte(&mut self) {
+            if self.bit_pos != 0 {
+                self.bit_pos = 0;
+                self.byte_pos += 1;
+            }
+        }
+
+        fn read_u16_le(&mut self) -> u16 {
+            self.align_to_byte();
+            let v = u16::from_le_bytes([self.data[self.byte_pos], self.data[self.byte_pos + 1]]);
+            self.byte_pos += 2;
+            v
+        }
+    }
+
+    fn build_huffman(lengths: &[u8]) -> Vec<(u8, u16, u16)> {
+        let mut bl_count = [0u16; 16];
+        for &len in lengths {
+            if len > 0 {
+                bl_count[usize::from(len)] += 1;
+            }
+        }
+        let mut next_code = [0u16; 16];
+        let mut code = 0u16;
+        for bits in 1..=15 {
+            code = (code + bl_count[bits - 1]) << 1;
+            next_code[bits] = code;
+        }
+        let mut table = Vec::new();
+        for (sym, &len) in lengths.iter().enumerate() {
+            if len > 0 {
+                let c = next_code[usize::from(len)];
+                next_code[usize::from(len)] += 1;
+                table.push((len, c, sym as u16));
+            }
+        }
+        table
+    }
+
+    fn decode_symbol(reader: &mut BitReader<'_>, table: &[(u8, u16, u16)]) -> u16 {
+        let mut code = 0u16;
+        for len in 1..=15u8 {
+            code = (code << 1) | (reader.read_bit() as u16);
+            if let Some(&(_, _, sym)) = table.iter().find(|&&(l, c, _)| l == len && c == code) {
+                return sym;
+            }
+        }
+        panic!("invalid huffman code in PNG IDAT stream");
+    }
+
+    fn inflate_zlib_stream(zlib: &[u8]) -> Vec<u8> {
+        assert!(zlib.len() >= 6);
+        let mut reader = BitReader::new(&zlib[2..]);
+        let mut out = Vec::new();
+        const LEN_BASE: [usize; 29] = [
+            3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99,
+            115, 131, 163, 195, 227, 258,
+        ];
+        const LEN_EXTRA: [u8; 29] = [
+            0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+        ];
+        const DIST_BASE: [usize; 30] = [
+            1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025,
+            1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+        ];
+        const DIST_EXTRA: [u8; 30] = [
+            0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12,
+            12, 13, 13,
+        ];
+
+        loop {
+            let bfinal = reader.read_bit();
+            let btype = reader.read_bits(2);
+            if btype == 0 {
+                let len = reader.read_u16_le() as usize;
+                let nlen = reader.read_u16_le();
+                assert_eq!(len as u16 ^ 0xFFFF, nlen);
+                out.extend_from_slice(&reader.data[reader.byte_pos..reader.byte_pos + len]);
+                reader.byte_pos += len;
+            } else {
+                let (lit_table, dist_table) = if btype == 1 {
+                    let mut lit_lens = vec![0u8; 288];
+                    lit_lens[..=143].fill(8);
+                    lit_lens[144..=255].fill(9);
+                    lit_lens[256..=279].fill(7);
+                    lit_lens[280..=287].fill(8);
+                    let dist_lens = vec![5u8; 32];
+                    (build_huffman(&lit_lens), build_huffman(&dist_lens))
+                } else {
+                    assert_eq!(btype, 2);
+                    let hlit = reader.read_bits(5) as usize + 257;
+                    let hdist = reader.read_bits(5) as usize + 1;
+                    let hclen = reader.read_bits(4) as usize + 4;
+                    const ORDER: [usize; 19] = [
+                        16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+                    ];
+                    let mut cl_lens = [0u8; 19];
+                    for i in 0..hclen {
+                        cl_lens[ORDER[i]] = reader.read_bits(3) as u8;
+                    }
+                    let cl_table = build_huffman(&cl_lens);
+                    let mut all_lens = Vec::with_capacity(hlit + hdist);
+                    while all_lens.len() < hlit + hdist {
+                        let sym = decode_symbol(&mut reader, &cl_table);
+                        match sym {
+                            0..=15 => all_lens.push(sym as u8),
+                            16 => {
+                                let rep = reader.read_bits(2) as usize + 3;
+                                let prev = *all_lens.last().unwrap();
+                                all_lens.resize(all_lens.len() + rep, prev);
+                            }
+                            17 => {
+                                let rep = reader.read_bits(3) as usize + 3;
+                                all_lens.resize(all_lens.len() + rep, 0);
+                            }
+                            18 => {
+                                let rep = reader.read_bits(7) as usize + 11;
+                                all_lens.resize(all_lens.len() + rep, 0);
+                            }
+                            _ => unreachable!(),
+                        }
+                    }
+                    (
+                        build_huffman(&all_lens[..hlit]),
+                        build_huffman(&all_lens[hlit..]),
+                    )
+                };
+
+                loop {
+                    let sym = decode_symbol(&mut reader, &lit_table);
+                    if sym < 256 {
+                        out.push(sym as u8);
+                    } else if sym == 256 {
+                        break;
+                    } else {
+                        let idx = usize::from(sym - 257);
+                        let length = LEN_BASE[idx] + reader.read_bits(LEN_EXTRA[idx]) as usize;
+                        let dist_sym = decode_symbol(&mut reader, &dist_table) as usize;
+                        let dist =
+                            DIST_BASE[dist_sym] + reader.read_bits(DIST_EXTRA[dist_sym]) as usize;
+                        for _ in 0..length {
+                            let b = out[out.len() - dist];
+                            out.push(b);
+                        }
+                    }
+                }
+            }
+            if bfinal == 1 {
+                break;
+            }
+        }
+        out
+    }
+
+    fn decode_rgba_png_for_test(png: &[u8]) -> (u32, u32, Vec<u8>) {
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        let mut pos = 8usize;
+        let mut width = 0u32;
+        let mut height = 0u32;
+        let mut idat = Vec::new();
+        while pos + 12 <= png.len() {
+            let len = u32::from_be_bytes(png[pos..pos + 4].try_into().unwrap()) as usize;
+            let ctype = &png[pos + 4..pos + 8];
+            let data = &png[pos + 8..pos + 8 + len];
+            match ctype {
+                b"IHDR" => {
+                    width = u32::from_be_bytes(data[0..4].try_into().unwrap());
+                    height = u32::from_be_bytes(data[4..8].try_into().unwrap());
+                    assert_eq!(data[8], 8); // 8-bit
+                    assert_eq!(data[9], 6); // RGBA
+                }
+                b"IDAT" => idat.extend_from_slice(data),
+                b"IEND" => break,
+                _ => {}
+            }
+            pos += 12 + len;
+        }
+        let raw = inflate_zlib_stream(&idat);
+        let stride = width as usize * 4;
+        assert_eq!(raw.len(), height as usize * (1 + stride));
+        let mut rgba = vec![0u8; height as usize * stride];
+        for y in 0..height as usize {
+            let filter = raw[y * (1 + stride)];
+            let src = &raw[y * (1 + stride) + 1..(y + 1) * (1 + stride)];
+            for x in 0..stride {
+                let a = if x >= 4 { rgba[y * stride + x - 4] } else { 0 };
+                let b = if y > 0 { rgba[(y - 1) * stride + x] } else { 0 };
+                let c = if x >= 4 && y > 0 {
+                    rgba[(y - 1) * stride + x - 4]
+                } else {
+                    0
+                };
+                let recon = match filter {
+                    0 => 0u8,
+                    1 => a,
+                    2 => b,
+                    3 => ((u16::from(a) + u16::from(b)) / 2) as u8,
+                    4 => {
+                        let p = i32::from(a) + i32::from(b) - i32::from(c);
+                        let pa = (p - i32::from(a)).abs();
+                        let pb = (p - i32::from(b)).abs();
+                        let pc = (p - i32::from(c)).abs();
+                        if pa <= pb && pa <= pc {
+                            a
+                        } else if pb <= pc {
+                            b
+                        } else {
+                            c
+                        }
+                    }
+                    other => panic!("unexpected PNG filter {other}"),
+                };
+                rgba[y * stride + x] = src[x].wrapping_add(recon);
+            }
+        }
+        (width, height, rgba)
+    }
+
+    #[test]
+    fn save_snapshot_png_roundtrip_and_bad_buffer_error() {
+        let pixels = vec![
+            255, 0, 0, 255, // red
+            0, 255, 0, 255, // green
+            0, 0, 255, 255, // blue
+            12, 34, 56, 255, // custom opaque
+        ];
+        let snap = ScreenSnapshot {
+            width: 2,
+            height: 2,
+            rgba: pixels.clone(),
+        };
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let out_path = std::env::temp_dir().join(format!(
+            "capink_snap_test_{}_{unique}.png",
+            std::process::id()
+        ));
+        save_snapshot_png(&snap, &out_path).unwrap();
+        let encoded = std::fs::read(&out_path).unwrap();
+        let _ = std::fs::remove_file(&out_path);
+
+        let (dw, dh, decoded_rgba) = decode_rgba_png_for_test(&encoded);
+        assert_eq!((dw, dh), (2, 2));
+        assert_eq!(decoded_rgba, pixels);
+
+        // Bad buffer size and zero dimensions must return Err without writing file
+        let bad_path = std::env::temp_dir().join(format!(
+            "capink_snap_bad_{}_{unique}.png",
+            std::process::id()
+        ));
+        let bad_buf_snap = ScreenSnapshot {
+            width: 4,
+            height: 4,
+            rgba: vec![0u8; 4],
+        };
+        assert!(save_snapshot_png(&bad_buf_snap, &bad_path).is_err());
+        assert!(!bad_path.exists());
+
+        let zero_snap = ScreenSnapshot {
+            width: 0,
+            height: 2,
+            rgba: Vec::new(),
+        };
+        assert!(save_snapshot_png(&zero_snap, &bad_path).is_err());
     }
 }

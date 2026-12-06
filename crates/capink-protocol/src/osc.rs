@@ -313,4 +313,204 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn osc_wire_format_alignment_truncation_and_all_commands() {
+        // Exact big-endian wire bytes for Int(-1), Int(0x01020304), Float(-1.5)
+        let wire_msg = OscMessage {
+            address: "/a".to_owned(),
+            args: vec![
+                OscArg::Int(-1),
+                OscArg::Int(0x0102_0304),
+                OscArg::Float(-1.5),
+            ],
+        };
+        let encoded = wire_msg.encode();
+        // "/a\0\0" (4) + ",iif\0\0\0\0" (8) + 4 + 4 + 4 = 24 bytes
+        assert_eq!(encoded.len(), 24);
+        assert_eq!(&encoded[0..4], b"/a\0\0");
+        assert_eq!(&encoded[4..12], b",iif\0\0\0\0");
+        assert_eq!(&encoded[12..16], &[0xFF, 0xFF, 0xFF, 0xFF]);
+        assert_eq!(&encoded[16..20], &[0x01, 0x02, 0x03, 0x04]);
+        assert_eq!(&encoded[20..24], &[0xBF, 0xC0, 0x00, 0x00]);
+        assert_eq!(OscMessage::parse(&encoded).unwrap(), wire_msg);
+
+        // String padding for lengths 0..=8
+        for len in 0usize..=8 {
+            let s = "x".repeat(len);
+            let mut str_bytes = Vec::new();
+            push_osc_str(&mut str_bytes, &s);
+            let expected_len = match len {
+                0..=3 => 4,
+                4..=7 => 8,
+                8 => 12,
+                _ => unreachable!(),
+            };
+            assert_eq!(str_bytes.len(), expected_len, "len={len}");
+            assert_eq!(str_bytes[len], 0);
+            assert!(str_bytes[len..].iter().all(|&b| b == 0));
+
+            let msg = OscMessage {
+                address: "/s".to_owned(),
+                args: vec![OscArg::String(s.clone())],
+            };
+            assert_eq!(OscMessage::parse(&msg.encode()).unwrap(), msg);
+        }
+
+        // Truncation errors
+        assert_eq!(OscMessage::parse(b"/a\0"), Err(OscError::Truncated));
+        assert_eq!(
+            OscMessage::parse(b"/a\0\0,i\0\0\x01\x02\x03"),
+            Err(OscError::Truncated)
+        );
+        assert_eq!(
+            OscMessage::parse(b"/a\0\0,f\0\0\xbf\xc0"),
+            Err(OscError::Truncated)
+        );
+        assert_eq!(
+            OscMessage::parse(b"/a\0\0,s\0\0hi\0"),
+            Err(OscError::Truncated)
+        );
+        assert_eq!(
+            OscMessage::parse(b"/a\0\0,s\0\0hi"),
+            Err(OscError::Truncated)
+        );
+
+        // Invalid UTF-8 in tags & 's'
+        assert_eq!(
+            OscMessage::parse(b"/a\0\0,\xff\0\0"),
+            Err(OscError::InvalidUtf8)
+        );
+        assert_eq!(
+            OscMessage::parse(b"/a\0\0,s\0\0\xff\xfe\0\0"),
+            Err(OscError::InvalidUtf8)
+        );
+
+        // #bundle\0 rejected as InvalidAddress
+        assert_eq!(
+            OscMessage::parse(b"#bundle\0\0\0\0\0\0\0\0\0"),
+            Err(OscError::InvalidAddress)
+        );
+
+        // Exhaustive all 16 OSC addresses
+        let all_cmds = [
+            ("/capink/clear", vec![], RemoteCommand::ClearBoard),
+            ("/capink/undo", vec![], RemoteCommand::Undo),
+            ("/capink/redo", vec![], RemoteCommand::Redo),
+            ("/capink/page/next", vec![], RemoteCommand::NextPage),
+            ("/capink/page/prev", vec![], RemoteCommand::PrevPage),
+            (
+                "/capink/overlay/toggle",
+                vec![],
+                RemoteCommand::ToggleOverlay,
+            ),
+            (
+                "/capink/clickthrough/toggle",
+                vec![],
+                RemoteCommand::ToggleClickThrough,
+            ),
+            (
+                "/capink/toolbar/capture_visibility",
+                vec![],
+                RemoteCommand::ToggleToolbarCapture,
+            ),
+            (
+                "/capink/board/white",
+                vec![],
+                RemoteCommand::ToggleWhiteboard,
+            ),
+            (
+                "/capink/board/black",
+                vec![],
+                RemoteCommand::ToggleBlackboard,
+            ),
+            (
+                "/capink/freeze/toggle",
+                vec![],
+                RemoteCommand::ToggleFreezeZoom,
+            ),
+            (
+                "/capink/fading/toggle",
+                vec![],
+                RemoteCommand::ToggleFadingInk,
+            ),
+            (
+                "/capink/screenshot",
+                vec![],
+                RemoteCommand::ScreenshotClipboard,
+            ),
+            ("/capink/export/pdf", vec![], RemoteCommand::ExportPdf),
+            (
+                "/capink/pen/color",
+                vec![OscArg::String("#4F7CFF".to_owned())],
+                RemoteCommand::SetColor(ColorRgba::BLUE_ACCENT),
+            ),
+            (
+                "/capink/tool",
+                vec![OscArg::String("pen".to_owned())],
+                RemoteCommand::SetTool(ToolKind::Pen),
+            ),
+        ];
+        assert_eq!(all_cmds.len(), 16);
+        for (addr, args, expected) in all_cmds {
+            let msg = OscMessage {
+                address: addr.to_owned(),
+                args,
+            };
+            assert_eq!(msg.to_remote_command(), Some(expected), "addr={addr}");
+        }
+
+        // All 12 ToolKind variants and all aliases
+        for (alias, expected) in [
+            ("pen", ToolKind::Pen),
+            ("highlighter", ToolKind::Highlighter),
+            ("eraser", ToolKind::EraserStroke),
+            ("eraser_stroke", ToolKind::EraserStroke),
+            ("eraserstroke", ToolKind::EraserStroke),
+            ("eraser_area", ToolKind::EraserArea),
+            ("eraserarea", ToolKind::EraserArea),
+            ("arrow", ToolKind::Arrow),
+            ("rect", ToolKind::Rect),
+            ("ellipse", ToolKind::Ellipse),
+            ("line", ToolKind::Line),
+            ("text", ToolKind::TextBlock),
+            ("text_block", ToolKind::TextBlock),
+            ("textblock", ToolKind::TextBlock),
+            ("step", ToolKind::StepBadge),
+            ("step_badge", ToolKind::StepBadge),
+            ("stepbadge", ToolKind::StepBadge),
+            ("laser", ToolKind::Laser),
+            ("spotlight", ToolKind::Spotlight),
+        ] {
+            let msg = OscMessage {
+                address: "/capink/tool".to_owned(),
+                args: vec![OscArg::String(alias.to_owned())],
+            };
+            assert_eq!(
+                msg.to_remote_command(),
+                Some(RemoteCommand::SetTool(expected)),
+                "alias={alias}"
+            );
+        }
+
+        // Invalid/missing args & unknown address -> None
+        for (addr, args) in [
+            ("/capink/unknown", vec![]),
+            ("/capink/pen/color", vec![]),
+            ("/capink/pen/color", vec![OscArg::Int(1)]),
+            (
+                "/capink/pen/color",
+                vec![OscArg::String("badhex".to_owned())],
+            ),
+            ("/capink/tool", vec![]),
+            ("/capink/tool", vec![OscArg::Int(1)]),
+            ("/capink/tool", vec![OscArg::String("unknown".to_owned())]),
+        ] {
+            let msg = OscMessage {
+                address: addr.to_owned(),
+                args,
+            };
+            assert_eq!(msg.to_remote_command(), None, "addr={addr}");
+        }
+    }
 }

@@ -1259,35 +1259,168 @@ unsafe extern "system" fn overlay_wnd_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use capink_core::MonitorId;
+    use capink_core::{KeyboardLayout, Modifiers, MonitorId};
+    use std::collections::HashSet;
 
     #[test]
-    fn keycode_to_vk_maps_letters_digits_and_special_keys() {
-        assert_eq!(keycode_to_vk(KeyCode::A), u32::from(b'A'));
-        assert_eq!(keycode_to_vk(KeyCode::Z), u32::from(b'Z'));
-        assert_eq!(keycode_to_vk(KeyCode::Digit1), u32::from(b'1'));
-        assert_eq!(keycode_to_vk(KeyCode::Digit8), u32::from(b'8'));
-        assert_eq!(keycode_to_vk(KeyCode::Space), u32::from(VK_SPACE.0));
-        assert_eq!(keycode_to_vk(KeyCode::Escape), u32::from(VK_ESCAPE.0));
-        assert_eq!(keycode_to_vk(KeyCode::PageUp), u32::from(VK_PRIOR.0));
-        assert_eq!(keycode_to_vk(KeyCode::PageDown), u32::from(VK_NEXT.0));
+    fn keycode_to_vk_maps_all_42_variants_to_distinct_win32_vks() {
+        let all_keys: [(KeyCode, u32); 42] = [
+            (KeyCode::A, u32::from(b'A')),
+            (KeyCode::B, u32::from(b'B')),
+            (KeyCode::C, u32::from(b'C')),
+            (KeyCode::D, u32::from(b'D')),
+            (KeyCode::E, u32::from(b'E')),
+            (KeyCode::F, u32::from(b'F')),
+            (KeyCode::G, u32::from(b'G')),
+            (KeyCode::H, u32::from(b'H')),
+            (KeyCode::I, u32::from(b'I')),
+            (KeyCode::K, u32::from(b'K')),
+            (KeyCode::L, u32::from(b'L')),
+            (KeyCode::M, u32::from(b'M')),
+            (KeyCode::N, u32::from(b'N')),
+            (KeyCode::O, u32::from(b'O')),
+            (KeyCode::P, u32::from(b'P')),
+            (KeyCode::R, u32::from(b'R')),
+            (KeyCode::S, u32::from(b'S')),
+            (KeyCode::T, u32::from(b'T')),
+            (KeyCode::U, u32::from(b'U')),
+            (KeyCode::W, u32::from(b'W')),
+            (KeyCode::X, u32::from(b'X')),
+            (KeyCode::Y, u32::from(b'Y')),
+            (KeyCode::Z, u32::from(b'Z')),
+            (KeyCode::Digit1, u32::from(b'1')),
+            (KeyCode::Digit2, u32::from(b'2')),
+            (KeyCode::Digit3, u32::from(b'3')),
+            (KeyCode::Digit4, u32::from(b'4')),
+            (KeyCode::Digit5, u32::from(b'5')),
+            (KeyCode::Digit6, u32::from(b'6')),
+            (KeyCode::Digit7, u32::from(b'7')),
+            (KeyCode::Digit8, u32::from(b'8')),
+            (KeyCode::BracketLeft, u32::from(VK_OEM_4.0)),
+            (KeyCode::BracketRight, u32::from(VK_OEM_6.0)),
+            (KeyCode::PageUp, u32::from(VK_PRIOR.0)),
+            (KeyCode::PageDown, u32::from(VK_NEXT.0)),
+            (KeyCode::F8, u32::from(VK_F8.0)),
+            (KeyCode::F9, u32::from(VK_F9.0)),
+            (KeyCode::F10, u32::from(VK_F10.0)),
+            (KeyCode::F11, u32::from(VK_F11.0)),
+            (KeyCode::F12, u32::from(VK_F12.0)),
+            (KeyCode::Space, u32::from(VK_SPACE.0)),
+            (KeyCode::Escape, u32::from(VK_ESCAPE.0)),
+        ];
+
+        let mut seen_vks = HashSet::new();
+        for (key, expected_vk) in all_keys {
+            let vk = keycode_to_vk(key);
+            assert_eq!(vk, expected_vk, "unexpected VK for {key:?}");
+            assert_ne!(vk, 0);
+            assert!(seen_vks.insert(vk), "duplicate VK {vk:#x} for {key:?}");
+        }
+        assert_eq!(seen_vks.len(), 42);
     }
 
     #[test]
-    fn toolbar_origin_respects_physical_monitor_offset() {
-        let m = MonitorRect::with_physical_origin(MonitorId(2), 1280, 0, 1920, 0, 1920, 1080, 1.0)
-            .unwrap();
-        let (x, y) = compute_toolbar_origin(m, ToolbarPosition::TopLeft);
-        assert_eq!(x, 1920 + 24);
-        assert_eq!(y, 24);
+    fn binding_to_win32_mods_produces_unique_combos_across_us_and_latam_profiles() {
+        let m_all = binding_to_win32_mods(HotkeyBinding::new(
+            Modifiers {
+                ctrl: true,
+                shift: true,
+                alt: false,
+                meta: true,
+                right_alt_gr: true,
+            },
+            KeyCode::A,
+        ));
+        assert_eq!(
+            m_all,
+            MOD_NOREPEAT | MOD_CONTROL | MOD_SHIFT | MOD_ALT | MOD_WIN
+        );
 
-        let (bx, by) = compute_toolbar_origin(m, ToolbarPosition::BottomCenter);
-        assert!(bx > 1920 && bx < 1920 + 1920);
-        assert!(by > 900 && by < 1080);
+        for layout in [KeyboardLayout::UsAnsi, KeyboardLayout::LatamEs] {
+            let profile = HotkeyProfile::default_for(layout);
+            assert!(!profile.bindings.is_empty());
+            let mut pairs = HashSet::new();
+            for (action, binding) in &profile.bindings {
+                let mods = binding_to_win32_mods(*binding);
+                assert!((mods.0 & MOD_NOREPEAT.0) != 0);
+                let vk = keycode_to_vk(binding.key);
+                assert!(
+                    pairs.insert((mods.0, vk)),
+                    "duplicate Win32 hotkey ({:?}, {vk:#x}) in {layout:?} for {action:?}",
+                    mods
+                );
+            }
+        }
     }
 
     #[test]
-    fn overlay_hwnd_global_starts_zero_when_inactive() {
+    fn toolbar_origin_covers_all_positions_narrow_monitor_negative_origin_and_dpi() {
+        // Negative origin + 150% DPI (1920x1080 DIP -> 2880x1620 phys)
+        let m150 = MonitorRect::with_physical_origin(
+            MonitorId(2),
+            -1280,
+            -720,
+            -1920,
+            -1080,
+            1920,
+            1080,
+            1.5,
+        )
+        .unwrap();
+        let pw = m150.physical_width() as i32;
+        let ph = m150.physical_height() as i32;
+        for pos in [
+            ToolbarPosition::TopLeft,
+            ToolbarPosition::TopCenter,
+            ToolbarPosition::TopRight,
+            ToolbarPosition::BottomLeft,
+            ToolbarPosition::BottomCenter,
+            ToolbarPosition::BottomRight,
+            ToolbarPosition::Custom {
+                x_norm: 0.75,
+                y_norm: 0.25,
+            },
+        ] {
+            let (x, y) = compute_toolbar_origin(m150, pos);
+            assert!(
+                x >= m150.phys_x && x < m150.phys_x + pw,
+                "x={x} out of monitor bounds for {pos:?}"
+            );
+            assert!(
+                y >= m150.phys_y && y < m150.phys_y + ph,
+                "y={y} out of monitor bounds for {pos:?}"
+            );
+        }
+
+        // 200% DPI top-left margin scales to 48px
+        let m200 =
+            MonitorRect::with_physical_origin(MonitorId(1), 0, 0, 0, 0, 1920, 1080, 2.0).unwrap();
+        assert_eq!(
+            compute_toolbar_origin(m200, ToolbarPosition::TopLeft),
+            (48, 48)
+        );
+
+        // Narrow monitor (400px wide at 100% DPI): TopRight / BottomRight / Custom stay non-negative
+        let narrow =
+            MonitorRect::with_physical_origin(MonitorId(3), 0, 0, 0, 0, 400, 300, 1.0).unwrap();
+        for pos in [
+            ToolbarPosition::TopRight,
+            ToolbarPosition::BottomRight,
+            ToolbarPosition::Custom {
+                x_norm: 2.0,
+                y_norm: 2.0,
+            },
+        ] {
+            let (nx, ny) = compute_toolbar_origin(narrow, pos);
+            assert!((0..400).contains(&nx));
+            assert!((0..300).contains(&ny));
+        }
+    }
+
+    #[test]
+    fn overlay_hwnd_global_starts_zero_and_notify_wakeup_is_safe_noop_when_inactive() {
+        assert_eq!(OVERLAY_HWND.load(Ordering::Acquire), 0);
+        notify_overlay_wakeup();
         assert_eq!(OVERLAY_HWND.load(Ordering::Acquire), 0);
     }
 }

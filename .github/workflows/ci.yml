@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -30,22 +30,126 @@ jobs:
         run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
-  rust-matrix:
-    name: Build, Test & Smoke (${{ matrix.os }})
+  coverage:
+    name: Code Coverage (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace
-      - run: cargo build --release --bin capink
-      - name: Run P01–P08 smoke & benchmark suite
+      - name: Generate LCOV and summary report
         shell: bash
-        run: ./target/release/capink --smoke --bench --json
+        run: |
+          cargo llvm-cov --workspace --all-targets --lcov --output-path lcov.info
+          echo "## Code Coverage (${{ matrix.os }})" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cargo llvm-cov report --summary-only | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lcov-${{ matrix.os }}
+          path: lcov.info
+          if-no-files-found: error
+
+  rust-matrix:
+    name: Build, Test & Smoke (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            ext: .exe
+            asset: capink-windows-x86_64.exe
+            rosetta: false
+          - label: windows-arm64
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            ext: .exe
+            asset: capink-windows-arm64.exe
+            rosetta: false
+          - label: linux-x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            ext: ""
+            asset: capink-linux-x86_64
+            rosetta: false
+          - label: linux-arm64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            ext: ""
+            asset: capink-linux-arm64
+            rosetta: false
+          - label: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            ext: ""
+            asset: capink-macos-arm64
+            rosetta: false
+          - label: macos-x86_64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            ext: ""
+            asset: capink-macos-x86_64
+            rosetta: true
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Run workspace unit tests (${{ matrix.target }})
+        shell: bash
+        run: |
+          if [ "${{ matrix.rosetta }}" = "true" ]; then
+            export CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER="arch -x86_64"
+          fi
+          cargo test --workspace --target ${{ matrix.target }}
+      - name: Build release capink & capink-ffi (${{ matrix.target }})
+        shell: bash
+        run: |
+          cargo build --release --target ${{ matrix.target }} --bin capink
+          cargo build --release --target ${{ matrix.target }} -p capink-ffi
+          if [ "${{ matrix.os }}" = "macos-latest" ]; then
+            lipo -info "target/${{ matrix.target }}/release/capink"
+          fi
+      - name: Run P01–P08 smoke & benchmark suite and stage binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="target/${{ matrix.target }}/release/capink${{ matrix.ext }}"
+          mkdir -p out
+          if [ "${{ matrix.rosetta }}" = "true" ]; then
+            arch -x86_64 "$BIN" --smoke --bench --json | tee out/bench.json
+          else
+            "$BIN" --smoke --bench --json | tee out/bench.json
+          fi
+          cp "$BIN" "out/${{ matrix.asset }}"
+          sha256sum "out/${{ matrix.asset }}" > "out/${{ matrix.asset }}.sha256"
+          SIZE_BYTES="$(wc -c < "out/${{ matrix.asset }}")"
+          echo "## Target: ${{ matrix.label }} (\`${{ matrix.target }}\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Binary size: ${SIZE_BYTES} bytes" >> "$GITHUB_STEP_SUMMARY"
+          echo "- SHA-256: \`$(cut -d' ' -f1 "out/${{ matrix.asset }}.sha256")\`" >> "$GITHUB_STEP_SUMMARY"
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"
+          cat out/bench.json >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.label }}
+          path: |
+            out/${{ matrix.asset }}
+            out/${{ matrix.asset }}.sha256
+            out/bench.json
+          if-no-files-found: error
 
   web-site:
     name: Build Landing (capink.pro)

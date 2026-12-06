@@ -1867,17 +1867,26 @@ mod tests {
         engine.set_board_mode(BoardMode::FrozenScreen);
         engine.set_grid_style(GridStyle::Grid);
 
-        // 4x4 red frozen frame
+        // 4x4 4-quadrant frozen frame: TL Red, TR Green, BL Blue, BR White
         let mut frozen_rgba = Vec::with_capacity(4 * 4 * 4);
-        for _ in 0..16 {
-            frozen_rgba.extend_from_slice(&[200, 40, 60, 255]);
+        for y in 0..4 {
+            for x in 0..4 {
+                let px = match (x < 2, y < 2) {
+                    (true, true) => [240, 20, 20, 255],     // TL Red
+                    (false, true) => [20, 240, 20, 255],    // TR Green
+                    (true, false) => [20, 20, 240, 255],    // BL Blue
+                    (false, false) => [240, 240, 240, 255], // BR White
+                };
+                frozen_rgba.extend_from_slice(&px);
+            }
         }
         engine.set_frozen_frame(Some(FrozenFrame {
             width: 4,
             height: 4,
             rgba: frozen_rgba,
         }));
-        engine.set_zoom(2.0, (0.5, 0.5));
+        // Zoom 2.0x around (0.25, 0.25): screen center (0.5, 0.5) maps to doc (0.375, 0.375) -> TL Red
+        engine.set_zoom(2.0, (0.25, 0.25));
 
         // Active text session with cursor
         engine.begin_text_edit((0.25, 0.25));
@@ -1918,10 +1927,37 @@ mod tests {
         assert!(stats.repainted_tiles > 0);
 
         let (_, _, pixels) = decode_png_rgba(&renderer.export_png_bytes().unwrap());
-        // Center pixel must come from red frozen frame
+        // Screen center (320, 180) must sample TL Red quadrant (NOT Green/Blue/White)
         let center_idx = ((180 * 640 + 320) as usize) * 4;
-        assert!(pixels[center_idx] >= 180);
+        assert!(
+            pixels[center_idx] >= 230,
+            "expected red R >= 230, got {}",
+            pixels[center_idx]
+        );
+        assert!(
+            pixels[center_idx + 1] <= 30,
+            "expected red G <= 30, got {}",
+            pixels[center_idx + 1]
+        );
+        assert!(
+            pixels[center_idx + 2] <= 30,
+            "expected red B <= 30, got {}",
+            pixels[center_idx + 2]
+        );
         assert_eq!(pixels[center_idx + 3], 255);
+
+        // Near right edge (638, 20) maps to doc (0.624, 0.153) -> TR Green quadrant
+        let tr_idx = ((20 * 640 + 638) as usize) * 4;
+        assert!(
+            pixels[tr_idx + 1] >= 230,
+            "expected green G >= 230, got {}",
+            pixels[tr_idx + 1]
+        );
+        assert!(
+            pixels[tr_idx] <= 30,
+            "expected green R <= 30, got {}",
+            pixels[tr_idx]
+        );
     }
 
     #[test]
@@ -1942,5 +1978,312 @@ mod tests {
         ] {
             assert_ne!(glyph_5x7(ch), fallback, "missing Spanish glyph '{ch}'");
         }
+    }
+
+    #[test]
+    fn render_board_modes_and_grids_verify_exact_rgb() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 256, 256, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        let mut renderer = SoftwareTiledRenderer::new(256, 256);
+
+        let pixel_at = |buf: &[u8], x: u32, y: u32| -> [u8; 4] {
+            let i = ((y * 256 + x) as usize) * 4;
+            [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+        };
+
+        // Transparent + Blank -> [0, 0, 0, 0]
+        engine.mark_all_dirty();
+        renderer.render_incremental(&mut engine);
+        assert_eq!(pixel_at(&renderer.rgba_buf, 16, 16), [0, 0, 0, 0]);
+
+        // Whiteboard + Blank -> [250, 251, 254, 255]
+        engine.set_board_mode(BoardMode::Whiteboard);
+        renderer.render_incremental(&mut engine);
+        assert_eq!(pixel_at(&renderer.rgba_buf, 16, 16), [250, 251, 254, 255]);
+
+        // Whiteboard + Ruled -> horizontal line at y=32, vertical x=32 remains background
+        engine.set_grid_style(GridStyle::Ruled);
+        renderer.render_incremental(&mut engine);
+        assert_ne!(pixel_at(&renderer.rgba_buf, 16, 32), [250, 251, 254, 255]);
+        assert_eq!(pixel_at(&renderer.rgba_buf, 32, 16), [250, 251, 254, 255]);
+
+        // Whiteboard + Grid -> both horizontal (16, 32) and vertical (32, 16) drawn
+        engine.set_grid_style(GridStyle::Grid);
+        renderer.render_incremental(&mut engine);
+        assert_ne!(pixel_at(&renderer.rgba_buf, 16, 32), [250, 251, 254, 255]);
+        assert_ne!(pixel_at(&renderer.rgba_buf, 32, 16), [250, 251, 254, 255]);
+
+        // Blackboard + Dots -> bg [18, 22, 29, 255], dot at (32, 32), empty at (16, 32)
+        engine.set_board_mode(BoardMode::Blackboard);
+        engine.set_grid_style(GridStyle::Dots);
+        renderer.render_incremental(&mut engine);
+        assert_eq!(pixel_at(&renderer.rgba_buf, 16, 16), [18, 22, 29, 255]);
+        assert_eq!(pixel_at(&renderer.rgba_buf, 16, 32), [18, 22, 29, 255]);
+        assert_ne!(pixel_at(&renderer.rgba_buf, 32, 32), [18, 22, 29, 255]);
+    }
+
+    #[test]
+    fn render_shapes_dashed_dotted_arrow_unfilled_rect_and_ellipse() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 360, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        let mut renderer = SoftwareTiledRenderer::new(640, 360);
+
+        // Dashed Line at y=0.15 (py=54)
+        engine.doc.shapes.push(ShapeItem {
+            id: 1,
+            kind: ShapeKind::Line,
+            color: ColorRgba::CORAL_RED,
+            width_dip: 8.0,
+            start: (0.1, 0.15),
+            end: (0.8, 0.15),
+            filled: false,
+            style: StrokeStyleKind::Dashed,
+            bounds: Aabb2D::from_points(0.1, 0.15, 0.8, 0.15),
+        });
+        // Dotted Line at y=0.30 (py=108)
+        engine.doc.shapes.push(ShapeItem {
+            id: 2,
+            kind: ShapeKind::Line,
+            color: ColorRgba::BLUE_ACCENT,
+            width_dip: 8.0,
+            start: (0.1, 0.30),
+            end: (0.8, 0.30),
+            filled: false,
+            style: StrokeStyleKind::Dotted,
+            bounds: Aabb2D::from_points(0.1, 0.30, 0.8, 0.30),
+        });
+        // Arrow from (0.1, 0.5) to (0.4, 0.5) -> (64, 180) to (256, 180)
+        engine.doc.shapes.push(ShapeItem {
+            id: 3,
+            kind: ShapeKind::Arrow,
+            color: ColorRgba::EMERALD,
+            width_dip: 4.0,
+            start: (0.1, 0.5),
+            end: (0.4, 0.5),
+            filled: false,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::from_points(0.1, 0.5, 0.4, 0.5),
+        });
+        // Unfilled Rect (0.55, 0.45) to (0.75, 0.70)
+        engine.doc.shapes.push(ShapeItem {
+            id: 4,
+            kind: ShapeKind::Rect,
+            color: ColorRgba::AMBER,
+            width_dip: 4.0,
+            start: (0.55, 0.45),
+            end: (0.75, 0.70),
+            filled: false,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::from_points(0.55, 0.45, 0.75, 0.70),
+        });
+        // Unfilled Ellipse (0.78, 0.45) to (0.95, 0.70)
+        engine.doc.shapes.push(ShapeItem {
+            id: 5,
+            kind: ShapeKind::Ellipse,
+            color: ColorRgba::CHALK_WHITE,
+            width_dip: 4.0,
+            start: (0.78, 0.45),
+            end: (0.95, 0.70),
+            filled: false,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::from_points(0.78, 0.45, 0.95, 0.70),
+        });
+
+        engine.mark_all_dirty();
+        renderer.render_incremental(&mut engine);
+        let (_, _, pixels) = decode_png_rgba(&renderer.export_png_bytes().unwrap());
+        let alpha_at = |x: u32, y: u32| -> u8 { pixels[((y * 640 + x) as usize) * 4 + 3] };
+
+        // Dashed line has both ink and alpha == 0 gaps
+        let dashed_ink = (70..500).filter(|&x| alpha_at(x, 54) > 0).count();
+        let dashed_gaps = (70..500).filter(|&x| alpha_at(x, 54) == 0).count();
+        assert!(dashed_ink > 50 && dashed_gaps > 50);
+
+        // Dotted line has both dots and alpha == 0 gaps
+        let dotted_ink = (70..500).filter(|&x| alpha_at(x, 108) > 0).count();
+        let dotted_gaps = (70..500).filter(|&x| alpha_at(x, 108) == 0).count();
+        assert!(dotted_ink > 20 && dotted_gaps > 100);
+
+        // Arrow shaft + arrowhead wings
+        assert!(alpha_at(160, 180) > 200);
+        let wing_ink = count_nonzero_pixels_in_rect(&pixels, 640, 240, 170, 258, 190);
+        assert!(wing_ink > 20);
+
+        // Unfilled Rect: edge inked, center transparent (alpha == 0)
+        assert!(alpha_at((0.55 * 640.0) as u32, (0.575 * 360.0) as u32) > 200);
+        assert_eq!(alpha_at((0.65 * 640.0) as u32, (0.575 * 360.0) as u32), 0);
+
+        // Unfilled Ellipse: perimeter inked, center transparent (alpha == 0)
+        assert!(alpha_at((0.95 * 640.0) as u32, (0.575 * 360.0) as u32) > 200);
+        assert_eq!(alpha_at((0.865 * 640.0) as u32, (0.575 * 360.0) as u32), 0);
+    }
+
+    #[test]
+    fn render_laser_halo_quality_tiers_highlighter_and_spotlight() {
+        assert!(matches!(
+            encode_rgba_png(0, 10, &[]),
+            Err(RenderError::Png(_))
+        ));
+
+        // Laser halo wider at Q3Ultra than Q0LowLatency
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 256, 256, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        engine.active_tool = ToolKind::Laser;
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.5, 0.8, 1_000),
+        );
+        for i in 1..20 {
+            let x = 0.2 + (i as f32) * 0.03;
+            engine.handle_pointer(
+                PointerSource::Pen,
+                PenButton::Primary,
+                PointerPhase::Move,
+                PointSample::new(x, 0.5, 0.8, 1_000 + (i as u64) * 10_000),
+            );
+        }
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.8, 0.5, 0.8, 220_000),
+        );
+
+        let mut r_q3 = SoftwareTiledRenderer::new(256, 256);
+        engine.mark_all_dirty();
+        r_q3.render_incremental(&mut engine);
+        let q3_col = count_nonzero_pixels_in_rect(&r_q3.rgba_buf, 256, 128, 0, 129, 256);
+
+        engine.set_on_battery(true); // forces Q0LowLatency
+        assert_eq!(engine.quality_tier(), QualityTier::Q0LowLatency);
+        let mut r_q0 = SoftwareTiledRenderer::new(256, 256);
+        r_q0.render_incremental(&mut engine);
+        let q0_col = count_nonzero_pixels_in_rect(&r_q0.rgba_buf, 256, 128, 0, 129, 256);
+        assert!(q0_col > 0, "expected core laser stroke pixels at x=128");
+        assert!(
+            q3_col > q0_col,
+            "expected Q3Ultra laser halo ({q3_col}) wider than Q0LowLatency ({q0_col})"
+        );
+
+        // Highlighter PNG unpremultiplied RGB + alpha check
+        let mut hl_engine = CapInkEngine::new(mon, EngineConfig::default());
+        hl_engine.doc.strokes.push(Stroke {
+            id: 1,
+            tool: ToolKind::Highlighter,
+            color: ColorRgba::HIGHLIGHT_YELLOW, // 0xFA, 0xCC, 0x15, 0x88
+            base_width_dip: 20.0,
+            points: vec![
+                PointSample::new(0.2, 0.5, 1.0, 0),
+                PointSample::new(0.8, 0.5, 1.0, 1_000),
+            ],
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::from_points(0.2, 0.5, 0.8, 0.5),
+            chunks: Vec::new(),
+        });
+        let mut hl_renderer = SoftwareTiledRenderer::new(256, 256);
+        hl_engine.mark_all_dirty();
+        hl_renderer.render_incremental(&mut hl_engine);
+        let (_, _, hl_px) = decode_png_rgba(&hl_renderer.export_png_bytes().unwrap());
+        let c = ((128 * 256 + 128) as usize) * 4;
+        assert!((i16::from(hl_px[c]) - 0xFA).abs() <= 3);
+        assert!((i16::from(hl_px[c + 1]) - 0xCC).abs() <= 3);
+        assert!((i16::from(hl_px[c + 2]) - 0x15).abs() <= 3);
+        assert!((i16::from(hl_px[c + 3]) - 0x88).abs() <= 2);
+
+        // Spotlight center un-darkened vs corner darkened by vignette
+        let mut sp_engine = CapInkEngine::new(mon, EngineConfig::default());
+        sp_engine.set_board_mode(BoardMode::Whiteboard);
+        sp_engine.spotlight_pos = Some((0.5, 0.5));
+        let mut sp_renderer = SoftwareTiledRenderer::new(256, 256);
+        sp_renderer.render_incremental(&mut sp_engine);
+        let center = ((128 * 256 + 128) as usize) * 4;
+        let corner = ((5 * 256 + 5) as usize) * 4;
+        assert_eq!(
+            &sp_renderer.rgba_buf[center..center + 4],
+            &[250, 251, 254, 255]
+        );
+        assert!(sp_renderer.rgba_buf[corner] < 130);
+    }
+
+    #[test]
+    fn render_markdown_code_card_headings_bullets_and_zoomed_quadrant_frozen_frame() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 480, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        engine.active_color = ColorRgba::CHALK_WHITE;
+        engine.add_text_block(
+            (0.1, 0.1),
+            14.0,
+            "# H1\n## H2\n### H3\n- Item\n```\nlet x = 1;\n```".to_owned(),
+        );
+        let mut renderer = SoftwareTiledRenderer::new(640, 480);
+        renderer.render_incremental(&mut engine);
+
+        // Headings + bullets produce ink pixels near (64..200, 48..140)
+        let head_ink = count_nonzero_pixels_in_rect(&renderer.rgba_buf, 640, 60, 45, 200, 145);
+        assert!(
+            head_ink > 50,
+            "expected heading/bullet pixels, got {head_ink}"
+        );
+
+        // Fenced code block renders dark card background (RGB 22, 27, 34)
+        let mut dark_card_pixels = 0usize;
+        for py in 120..220 {
+            for px in 60..240 {
+                let i = ((py * 640 + px) as usize) * 4;
+                let a = renderer.rgba_buf[i + 3];
+                if a >= 180
+                    && renderer.rgba_buf[i] <= 30
+                    && renderer.rgba_buf[i + 1] <= 35
+                    && renderer.rgba_buf[i + 2] <= 45
+                {
+                    dark_card_pixels += 1;
+                }
+            }
+        }
+        assert!(
+            dark_card_pixels > 200,
+            "expected markdown code card background pixels, got {dark_card_pixels}"
+        );
+
+        // Zoomed 4-quadrant frozen frame centered at (0.75, 0.75) -> center samples BR White
+        let mut z_engine = CapInkEngine::new(mon, EngineConfig::default());
+        z_engine.set_board_mode(BoardMode::FrozenScreen);
+        let mut frozen_rgba = Vec::with_capacity(4 * 4 * 4);
+        for y in 0..4 {
+            for x in 0..4 {
+                let px = match (x < 2, y < 2) {
+                    (true, true) => [240, 20, 20, 255],
+                    (false, true) => [20, 240, 20, 255],
+                    (true, false) => [20, 20, 240, 255],
+                    (false, false) => [240, 240, 240, 255],
+                };
+                frozen_rgba.extend_from_slice(&px);
+            }
+        }
+        z_engine.set_frozen_frame(Some(FrozenFrame {
+            width: 4,
+            height: 4,
+            rgba: frozen_rgba,
+        }));
+        z_engine.set_zoom(2.0, (0.75, 0.75));
+        let mut z_renderer = SoftwareTiledRenderer::new(640, 480);
+        z_renderer.render_incremental(&mut z_engine);
+
+        // Center (320, 240) maps to doc (0.625, 0.625) -> BR White
+        let c = ((240 * 640 + 320) as usize) * 4;
+        assert!(z_renderer.rgba_buf[c] >= 230);
+        assert!(z_renderer.rgba_buf[c + 1] >= 230);
+        assert!(z_renderer.rgba_buf[c + 2] >= 230);
+
+        // Top-left (2, 2) maps to doc (0.376, 0.377) -> TL Red
+        let tl = ((2 * 640 + 2) as usize) * 4;
+        assert!(z_renderer.rgba_buf[tl] >= 230);
+        assert!(z_renderer.rgba_buf[tl + 1] <= 30);
+        assert!(z_renderer.rgba_buf[tl + 2] <= 30);
     }
 }

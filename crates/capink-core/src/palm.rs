@@ -175,4 +175,42 @@ mod tests {
             PalmDecision::AllowDraw
         );
     }
+
+    #[test]
+    fn mouse_proximity_guard_and_barrel_button() {
+        let mut palm = PalmRejectionState::default();
+
+        // Pen Barrel button maps to AllowDraw
+        assert_eq!(
+            palm.evaluate(PointerSource::Pen, PenButton::Barrel, true, 10_000),
+            PalmDecision::AllowDraw
+        );
+
+        // Lift pen (pen_down = false, pen_in_proximity = true)
+        assert_eq!(
+            palm.evaluate(PointerSource::Pen, PenButton::Primary, false, 20_000),
+            PalmDecision::AllowDraw
+        );
+        // Mouse within 100ms while pen_in_proximity == true -> RejectPalm
+        assert_eq!(
+            palm.evaluate(PointerSource::Mouse, PenButton::Primary, true, 80_000),
+            PalmDecision::RejectPalm
+        );
+        // Mouse at >= 100ms while pen_in_proximity == true -> AllowDraw
+        assert_eq!(
+            palm.evaluate(PointerSource::Mouse, PenButton::Primary, true, 120_000),
+            PalmDecision::AllowDraw
+        );
+
+        // When pen leaves proximity, Mouse is immediately allowed even < 100ms
+        assert_eq!(
+            palm.evaluate(PointerSource::Pen, PenButton::Primary, false, 200_000),
+            PalmDecision::AllowDraw
+        );
+        palm.set_pen_proximity(false, 200_000);
+        assert_eq!(
+            palm.evaluate(PointerSource::Mouse, PenButton::Primary, true, 210_000),
+            PalmDecision::AllowDraw
+        );
+    }
 }

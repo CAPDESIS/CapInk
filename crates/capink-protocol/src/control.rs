@@ -138,4 +138,81 @@ mod tests {
             serde_json::from_str(r#"{"id":8,"command":"NextPage","auth_token":"secret"}"#).unwrap();
         assert_eq!(req_with_tok.auth_token.as_deref(), Some("secret"));
     }
+
+    #[test]
+    fn all_remote_commands_and_control_response_serde_roundtrip() {
+        let mut commands = vec![
+            RemoteCommand::ClearBoard,
+            RemoteCommand::Undo,
+            RemoteCommand::Redo,
+            RemoteCommand::NextPage,
+            RemoteCommand::PrevPage,
+            RemoteCommand::ToggleOverlay,
+            RemoteCommand::ToggleClickThrough,
+            RemoteCommand::ToggleToolbarCapture,
+            RemoteCommand::ToggleWhiteboard,
+            RemoteCommand::ToggleBlackboard,
+            RemoteCommand::ToggleFreezeZoom,
+            RemoteCommand::ToggleFadingInk,
+            RemoteCommand::ScreenshotClipboard,
+            RemoteCommand::ExportPdf,
+            RemoteCommand::SetColor(ColorRgba::from_hex("#4F7CFF").unwrap()),
+            RemoteCommand::Ping,
+        ];
+        let tools = [
+            ToolKind::Pen,
+            ToolKind::Highlighter,
+            ToolKind::EraserStroke,
+            ToolKind::EraserArea,
+            ToolKind::Line,
+            ToolKind::Arrow,
+            ToolKind::Rect,
+            ToolKind::Ellipse,
+            ToolKind::TextBlock,
+            ToolKind::StepBadge,
+            ToolKind::Laser,
+            ToolKind::Spotlight,
+        ];
+        for tool in tools {
+            commands.push(RemoteCommand::SetTool(tool));
+        }
+        assert_eq!(commands.len(), 16 + 12);
+
+        for (idx, cmd) in commands.into_iter().enumerate() {
+            let req = ControlRequest {
+                id: idx as u64 + 1,
+                command: cmd,
+                auth_token: if idx % 2 == 0 {
+                    Some("tok-123".to_owned())
+                } else {
+                    None
+                },
+            };
+            let json = serde_json::to_string(&req).unwrap();
+            let decoded: ControlRequest = serde_json::from_str(&json).unwrap();
+            assert_eq!(decoded, req);
+        }
+
+        for ok in [true, false] {
+            let resp = ControlResponse {
+                id: 99,
+                ok,
+                message: if ok { "ok" } else { "denied" }.to_owned(),
+            };
+            let json = serde_json::to_string(&resp).unwrap();
+            let decoded: ControlResponse = serde_json::from_str(&json).unwrap();
+            assert_eq!(decoded, resp);
+        }
+
+        let challenge = PairingChallenge {
+            device_name: "Classroom iPad".to_owned(),
+            pin_6: "ééé".to_owned(),
+            protocol_version: 2,
+        };
+        assert_eq!(challenge.pin_6.len(), 6);
+        assert!(!challenge.is_valid_pin());
+        let challenge_json = serde_json::to_string(&challenge).unwrap();
+        let decoded_challenge: PairingChallenge = serde_json::from_str(&challenge_json).unwrap();
+        assert_eq!(decoded_challenge, challenge);
+    }
 }

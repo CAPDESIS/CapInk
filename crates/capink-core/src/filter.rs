@@ -323,4 +323,110 @@ mod tests {
         let r_high = pressure_radius_dip(8.0, &pts[1]);
         assert!(r_high > r_low * 2.0);
     }
+
+    #[test]
+    fn one_euro_reset_and_non_monotonic_timestamps() {
+        let mut filter = OneEuroFilter2D::default();
+        assert_eq!(filter.filter_point(0.1, 0.2, 10_000), (0.1, 0.2));
+        let moved = filter.filter_point(0.8, 0.7, 20_000);
+        assert!(moved.0 > 0.1 && moved.0 < 0.8);
+
+        // Non-monotonic timestamp (< prev_ts) safely clamps dt_us and stays finite
+        let non_mono = filter.filter_point(0.9, 0.9, 5_000);
+        assert!(non_mono.0.is_finite() && non_mono.1.is_finite());
+
+        // Reset restores uninitialized behavior so next sample returns exact coords
+        filter.reset();
+        assert_eq!(filter.filter_point(0.42, 0.73, 1_000), (0.42, 0.73));
+    }
+
+    #[test]
+    fn pressure_radius_non_finite_and_independent_params() {
+        let s_half = PointSample::new(0.5, 0.5, 0.5, 0);
+        let s_low = PointSample::new(0.5, 0.5, 0.05, 0);
+        let s_tilt = PointSample::new(0.5, 0.5, 0.5, 0).with_tilt(60.0, 0.0);
+
+        // Independent gamma: higher gamma reduces radius for pressure=0.5
+        let r_g1 = pressure_radius_dip_with(10.0, &s_half, 1.0, 0.25, 0.0);
+        let r_g3 = pressure_radius_dip_with(10.0, &s_half, 3.0, 0.25, 0.0);
+        assert!(r_g3 < r_g1);
+
+        // Independent min_width_ratio: higher floor increases radius at low pressure
+        let r_min_low = pressure_radius_dip_with(10.0, &s_low, 1.0, 0.1, 0.0);
+        let r_min_high = pressure_radius_dip_with(10.0, &s_low, 1.0, 0.8, 0.0);
+        assert!(r_min_high > r_min_low);
+
+        // Independent tilt_strength: higher tilt_strength boosts radius when tilted
+        let r_tilt0 = pressure_radius_dip_with(10.0, &s_tilt, 1.0, 0.25, 0.0);
+        let r_tilt2 = pressure_radius_dip_with(10.0, &s_tilt, 1.0, 0.25, 2.0);
+        assert!((r_tilt2 - r_tilt0 * 3.0).abs() < 1e-4);
+
+        // Non-finite and negative inputs fallback/clamp cleanly
+        let r_nan_base = pressure_radius_dip_with(f32::NAN, &s_half, 1.0, 0.25, 0.25);
+        assert_eq!(
+            r_nan_base,
+            pressure_radius_dip_with(4.0, &s_half, 1.0, 0.25, 0.25)
+        );
+        assert_eq!(
+            pressure_radius_dip_with(-5.0, &s_half, 1.0, 0.25, 0.25),
+            0.0
+        );
+        assert_eq!(
+            pressure_radius_dip_with(10.0, &s_half, f32::INFINITY, f32::NAN, f32::NEG_INFINITY),
+            pressure_radius_dip_with(10.0, &s_half, 1.0, 0.25, 0.25)
+        );
+        assert_eq!(
+            pressure_radius_dip_with(10.0, &s_half, -2.0, 0.0, -1.0),
+            pressure_radius_dip_with(10.0, &s_half, 0.2, 0.05, 0.0)
+        );
+    }
+
+    #[test]
+    fn tessellate_empty_single_point_coincident_and_vertex_width() {
+        let empty = tessellate_stroke(&[], 8.0, 1920.0, 1080.0);
+        assert!(empty.vertices.is_empty());
+        assert!(empty.indices.is_empty());
+
+        let single_pt = PointSample::new(0.5, 0.5, 0.8, 0);
+        let single = tessellate_stroke(&[single_pt], 10.0, 1000.0, 1000.0);
+        assert_eq!(single.vertices.len(), 4);
+        assert_eq!(single.indices.len(), 6);
+        let r_single = pressure_radius_dip(10.0, &single_pt);
+        assert!(((single.vertices[1].x - single.vertices[0].x) - 2.0 * r_single).abs() < 1e-4);
+
+        // Coincident points use fallback normal without NaN
+        let coin = vec![
+            PointSample::new(0.4, 0.4, 0.5, 0),
+            PointSample::new(0.4, 0.4, 0.5, 1_000),
+        ];
+        let coin_ribbon = tessellate_stroke(&coin, 8.0, 1920.0, 1080.0);
+        assert_eq!(coin_ribbon.vertices.len(), 4);
+        for v in &coin_ribbon.vertices {
+            assert!(v.x.is_finite() && v.y.is_finite());
+        }
+        let r_coin = pressure_radius_dip(8.0, &coin[0]);
+        let dx_c = coin_ribbon.vertices[0].x - coin_ribbon.vertices[1].x;
+        let dy_c = coin_ribbon.vertices[0].y - coin_ribbon.vertices[1].y;
+        assert!(((dx_c * dx_c + dy_c * dy_c).sqrt() - 2.0 * r_coin).abs() < 1e-3);
+
+        // Multi-point ribbon pair width matches 2 * pressure_radius_dip at each vertex
+        let pts = vec![
+            PointSample::new(0.1, 0.2, 0.2, 0),
+            PointSample::new(0.4, 0.6, 0.8, 1_000).with_tilt(30.0, 0.0),
+            PointSample::new(0.8, 0.3, 1.0, 2_000),
+        ];
+        let ribbon = tessellate_stroke(&pts, 12.0, 1920.0, 1080.0);
+        assert_eq!(ribbon.vertices.len(), 6);
+        for (i, pt) in pts.iter().enumerate() {
+            let v0 = ribbon.vertices[i * 2];
+            let v1 = ribbon.vertices[i * 2 + 1];
+            assert!(v0.x.is_finite() && v0.y.is_finite() && v1.x.is_finite() && v1.y.is_finite());
+            let width = ((v0.x - v1.x).powi(2) + (v0.y - v1.y).powi(2)).sqrt();
+            let expected = 2.0 * pressure_radius_dip(12.0, pt);
+            assert!(
+                (width - expected).abs() < 1e-3,
+                "vertex {i} width mismatch: {width} vs {expected}"
+            );
+        }
+    }
 }

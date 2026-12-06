@@ -1312,14 +1312,47 @@ mod tests {
             matrix_for_zoom(1.0, (0.5, 0.5), 1920.0, 1080.0),
             Matrix3x2::identity()
         );
+        assert_eq!(
+            matrix_for_zoom(f32::NAN, (0.5, 0.5), 1920.0, 1080.0),
+            Matrix3x2::identity()
+        );
+        assert_eq!(
+            matrix_for_zoom(0.2, (0.5, 0.5), 1920.0, 1080.0),
+            Matrix3x2::identity()
+        );
+        assert_eq!(
+            matrix_for_zoom(f32::INFINITY, (0.5, 0.5), 1920.0, 1080.0),
+            Matrix3x2::identity()
+        );
 
         let m = matrix_for_zoom(2.5, (0.25, 0.75), 1600.0, 800.0);
+        assert!((m.M11 - 2.5).abs() < 1e-4);
+        assert!((m.M22 - 2.5).abs() < 1e-4);
+        assert_eq!(m.M12, 0.0);
+        assert_eq!(m.M21, 0.0);
+
         let px = 0.25 * 1600.0;
         let py = 0.75 * 800.0;
         let mapped_x = px * m.M11 + py * m.M21 + m.M31;
         let mapped_y = px * m.M12 + py * m.M22 + m.M32;
         assert!((mapped_x - px).abs() < 1e-3);
         assert!((mapped_y - py).abs() < 1e-3);
+
+        // Non-pivot point scales away from pivot by 2.5x
+        let ox = 0.0f32 * m.M11 + 0.0f32 * m.M21 + m.M31;
+        let oy = 0.0f32 * m.M12 + 0.0f32 * m.M22 + m.M32;
+        assert!(((ox - px) - (0.0 - px) * 2.5).abs() < 1e-3);
+        assert!(((oy - py) - (0.0 - py) * 2.5).abs() < 1e-3);
+
+        // Clamping scale > 8.0 and out-of-range center_norm
+        let clamped = matrix_for_zoom(12.0, (-1.0, 2.0), 1000.0, 500.0);
+        assert!((clamped.M11 - 8.0).abs() < 1e-4);
+        assert!((clamped.M22 - 8.0).abs() < 1e-4);
+        // Pivot clamped to (0.0, 500.0)
+        let cx = 0.0f32 * clamped.M11 + clamped.M31;
+        let cy = 500.0f32 * clamped.M22 + clamped.M32;
+        assert!(cx.abs() < 1e-3);
+        assert!((cy - 500.0).abs() < 1e-3);
     }
 
     #[test]
@@ -1334,13 +1367,39 @@ mod tests {
 
     #[test]
     fn rgba_to_premul_bgra_swaps_channels_and_premultiplies() {
-        let src = [200, 100, 50, 255, 255, 0, 128, 128, 10, 20, 30, 0];
+        let src = [200, 100, 50, 255, 255, 100, 50, 128, 10, 20, 30, 0];
         let mut dst = Vec::new();
         rgba_to_premul_bgra(&src, &mut dst);
         assert_eq!(&dst[0..4], &[50, 100, 200, 255]);
-        assert_eq!(dst[7], 128);
-        assert_eq!(dst[6], 128); // 255 * 128 / 255 = 128
+        // Semi-transparent: B=(50*128+127)/255=25, G=(100*128+127)/255=50, R=(255*128+127)/255=128, A=128
+        assert_eq!(&dst[4..8], &[25, 50, 128, 128]);
         assert_eq!(&dst[8..12], &[0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn pure_helpers_d2d_color_utf16_and_premul_bgra_full_channels() {
+        let c1 = d2d_color(ColorRgba::new(255, 0, 128, 0));
+        assert_eq!(c1.r, 1.0);
+        assert_eq!(c1.g, 0.0);
+        assert!((c1.b - 128.0 / 255.0).abs() < 1e-5);
+        assert_eq!(c1.a, 0.0);
+
+        let c2 = d2d_color(ColorRgba::HIGHLIGHT_YELLOW);
+        assert!((c2.r - 0xFA as f32 / 255.0).abs() < 1e-5);
+        assert!((c2.g - 0xCC as f32 / 255.0).abs() < 1e-5);
+        assert!((c2.b - 0x15 as f32 / 255.0).abs() < 1e-5);
+        assert!((c2.a - 0x88 as f32 / 255.0).abs() < 1e-5);
+
+        let mut utf16 = vec![123, 456];
+        encode_utf16_into("ñ😀", &mut utf16);
+        assert_eq!(utf16, "ñ😀".encode_utf16().collect::<Vec<u16>>());
+        encode_utf16_into("", &mut utf16);
+        assert!(utf16.is_empty());
+
+        let mut scratch = vec![99u8; 64];
+        rgba_to_premul_bgra(&[20, 40, 200, 64], &mut scratch);
+        // B=(200*64+127)/255=50, G=(40*64+127)/255=10, R=(20*64+127)/255=5, A=64
+        assert_eq!(scratch, vec![50, 10, 5, 64]);
     }
 
     #[test]

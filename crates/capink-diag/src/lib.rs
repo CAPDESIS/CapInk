@@ -659,17 +659,29 @@ mod tests {
         assert!(matches!(err, DiagError::ArchiveTooLarge));
     }
 
-    #[test]
-    fn rolling_logger_sanitizes_newlines_and_prunes_only_capink_logs() {
+    struct TempDirGuard(PathBuf);
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn make_temp_dir(prefix: &str) -> TempDirGuard {
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target")
-            .join(format!("capink_diag_test_{}_{unique}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("{prefix}_{}_{unique}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
+        TempDirGuard(dir)
+    }
+
+    #[test]
+    fn rolling_logger_sanitizes_newlines_and_prunes_only_capink_logs() {
+        let dir_guard = make_temp_dir("capink_diag_test");
+        let dir = &dir_guard.0;
 
         // Create an unrelated log file and 8 old capink-*.log files
         let unrelated = dir.join("other.log");
@@ -691,7 +703,7 @@ mod tests {
         assert!(unrelated.exists());
 
         // Active log file must exist and contain exactly 1 sanitized line
-        let mut capink_logs: Vec<PathBuf> = fs::read_dir(&dir)
+        let mut capink_logs: Vec<PathBuf> = fs::read_dir(dir)
             .unwrap()
             .filter_map(|e| e.ok().map(|x| x.path()))
             .filter(|p| {
@@ -714,7 +726,257 @@ mod tests {
         assert!(lines[0].contains("[INFO FAKE]"));
         assert!(lines[0].contains("<USER>"));
         assert!(lines[0].contains("<EMAIL>"));
+    }
 
-        let _ = fs::remove_dir_all(&dir);
+    #[test]
+    fn telemetry_ring_empty_eviction_unsorted_drops_and_fps() {
+        let mut ring = TelemetryRing::new(4, 10_000);
+        let empty = ring.summary();
+        assert_eq!(empty.sample_count, 0);
+        assert_eq!(empty.estimated_fps, 0.0);
+        assert_eq!(empty.dropped_frames, 0);
+
+        let mut zero_ring = TelemetryRing::new(16, 10_000);
+        zero_ring.record_frame_us(0);
+        assert_eq!(zero_ring.summary().estimated_fps, 240.0);
+
+        // Exact drop budget boundary: 10_000 -> 0 drops, 10_001 -> 1 drop
+        ring.record_frame_us(10_000);
+        assert_eq!(ring.summary().dropped_frames, 0);
+        ring.record_frame_us(10_001);
+        assert_eq!(ring.summary().dropped_frames, 1);
+
+        // Push 14 more high values to fill capacity (clamped to 16), then 16 unsorted values to evict all oldest 16
+        for _ in 0..14 {
+            ring.record_frame_us(9_999);
+        }
+        let unsorted = [
+            1600, 100, 1500, 200, 1400, 300, 1300, 400, 1200, 500, 1100, 600, 1000, 700, 900, 800,
+        ];
+        for us in unsorted {
+            ring.record_frame_us(us);
+        }
+
+        let summary = ring.summary();
+        assert_eq!(summary.sample_count, 16);
+        assert_eq!(summary.dropped_frames, 1);
+        assert_eq!(summary.p50_us, 800);
+        assert_eq!(summary.p95_us, 1500);
+        assert_eq!(summary.p99_us, 1500);
+        assert_eq!(summary.max_us, 1600);
+    }
+
+    #[test]
+    fn export_diag_zip_writes_and_validates_full_cd_and_eocd() {
+        let dir_guard = make_temp_dir("capink_diag_zip");
+        let zip_path = dir_guard.0.join("nested").join("sub").join("diag.zip");
+
+        let ring = TelemetryRing::new(16, 16_000);
+        let sys = DiagSystemInfo {
+            app_version: "0.1.0".to_owned(),
+            os: "windows".to_owned(),
+            arch: "x86_64".to_owned(),
+            monitors_count: 1,
+            backend: "Software".to_owned(),
+        };
+        export_diag_zip(&zip_path, &sys, &ring.summary(), "{}", "log line").unwrap();
+        let zip = fs::read(&zip_path).unwrap();
+
+        // Parse local file headers
+        let mut cursor = 0usize;
+        let mut local_records: Vec<(String, u32, u32, u32, u32)> = Vec::new();
+        while cursor + 4 <= zip.len() && &zip[cursor..cursor + 4] == b"PK\x03\x04" {
+            let local_offset = u32::try_from(cursor).unwrap();
+            let crc = u32::from_le_bytes(zip[cursor + 14..cursor + 18].try_into().unwrap());
+            let comp_size = u32::from_le_bytes(zip[cursor + 18..cursor + 22].try_into().unwrap());
+            let uncomp_size = u32::from_le_bytes(zip[cursor + 22..cursor + 26].try_into().unwrap());
+            let name_len =
+                u16::from_le_bytes(zip[cursor + 26..cursor + 28].try_into().unwrap()) as usize;
+            let extra_len =
+                u16::from_le_bytes(zip[cursor + 28..cursor + 30].try_into().unwrap()) as usize;
+            let name = std::str::from_utf8(&zip[cursor + 30..cursor + 30 + name_len])
+                .unwrap()
+                .to_owned();
+            cursor = cursor + 30 + name_len + extra_len + (comp_size as usize);
+            local_records.push((name, crc, comp_size, uncomp_size, local_offset));
+        }
+        assert_eq!(local_records.len(), 4);
+
+        // Parse Central Directory headers
+        let cd_start = cursor;
+        let mut cd_count = 0usize;
+        while cursor + 4 <= zip.len() && &zip[cursor..cursor + 4] == b"PK\x01\x02" {
+            let flags = u16::from_le_bytes(zip[cursor + 8..cursor + 10].try_into().unwrap());
+            assert_eq!(flags, ZIP_UTF8_FLAG);
+            let method = u16::from_le_bytes(zip[cursor + 10..cursor + 12].try_into().unwrap());
+            assert_eq!(method, 8);
+            let crc = u32::from_le_bytes(zip[cursor + 16..cursor + 20].try_into().unwrap());
+            let comp_size = u32::from_le_bytes(zip[cursor + 20..cursor + 24].try_into().unwrap());
+            let uncomp_size = u32::from_le_bytes(zip[cursor + 24..cursor + 28].try_into().unwrap());
+            let name_len =
+                u16::from_le_bytes(zip[cursor + 28..cursor + 30].try_into().unwrap()) as usize;
+            let extra_len =
+                u16::from_le_bytes(zip[cursor + 30..cursor + 32].try_into().unwrap()) as usize;
+            let comment_len =
+                u16::from_le_bytes(zip[cursor + 32..cursor + 34].try_into().unwrap()) as usize;
+            let local_offset =
+                u32::from_le_bytes(zip[cursor + 42..cursor + 46].try_into().unwrap());
+            let name = std::str::from_utf8(&zip[cursor + 46..cursor + 46 + name_len])
+                .unwrap()
+                .to_owned();
+
+            assert_eq!(
+                (name, crc, comp_size, uncomp_size, local_offset),
+                local_records[cd_count]
+            );
+            cursor = cursor + 46 + name_len + extra_len + comment_len;
+            cd_count += 1;
+        }
+        assert_eq!(cd_count, 4);
+        let cd_end = cursor;
+
+        // Parse EOCD
+        assert_eq!(&zip[cursor..cursor + 4], b"PK\x05\x06");
+        let disk_entries = u16::from_le_bytes(zip[cursor + 8..cursor + 10].try_into().unwrap());
+        let total_entries = u16::from_le_bytes(zip[cursor + 10..cursor + 12].try_into().unwrap());
+        let cd_size = u32::from_le_bytes(zip[cursor + 12..cursor + 16].try_into().unwrap());
+        let cd_offset = u32::from_le_bytes(zip[cursor + 16..cursor + 20].try_into().unwrap());
+        let comment_len = u16::from_le_bytes(zip[cursor + 20..cursor + 22].try_into().unwrap());
+        assert_eq!(disk_entries, 4);
+        assert_eq!(total_entries, 4);
+        assert_eq!(cd_offset as usize, cd_start);
+        assert_eq!(cd_size as usize, cd_end - cd_start);
+        assert_eq!(comment_len, 0);
+        assert_eq!(cursor + 22, zip.len());
+
+        // Error when parent path is an existing regular file
+        let blocker = dir_guard.0.join("not_a_dir");
+        fs::write(&blocker, b"file").unwrap();
+        let err_io = export_diag_zip(
+            &blocker.join("diag.zip"),
+            &sys,
+            &ring.summary(),
+            "{}",
+            "log",
+        )
+        .unwrap_err();
+        assert!(matches!(err_io, DiagError::Io(_)));
+
+        // settings + logs == MAX_DIAG_INPUT_BYTES triggers ArchiveTooLarge inside write_zip_entries
+        let exact_logs = "a".repeat(MAX_DIAG_INPUT_BYTES - 2);
+        let err_limit = build_diag_zip_bytes(&sys, &ring.summary(), "{}", &exact_logs).unwrap_err();
+        assert!(matches!(err_limit, DiagError::ArchiveTooLarge));
+    }
+
+    #[test]
+    fn rolling_logger_enforces_byte_budget_ignores_dirs_and_is_threadsafe() {
+        let dir_guard = make_temp_dir("capink_diag_budget");
+        let dir = &dir_guard.0;
+
+        // Directory matching capink-*.log must be ignored, never removed
+        let dir_entry = dir.join("capink-2020-01-00.log");
+        fs::create_dir_all(&dir_entry).unwrap();
+
+        // Seed 4 files totaling 200 bytes (50 bytes each)
+        let payload_50 = "x".repeat(50);
+        for i in 1..=4 {
+            fs::write(dir.join(format!("capink-2020-01-{i:02}.log")), &payload_50).unwrap();
+        }
+
+        let logger = RollingLogger {
+            dir: dir.clone(),
+            max_files: 7,
+            max_total_bytes: 100,
+            lock: Mutex::new(()),
+        };
+        logger.append_line("INFO", "active").unwrap();
+
+        assert!(dir_entry.is_dir());
+        let mut total_file_bytes = 0u64;
+        let mut file_names = Vec::new();
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let meta = entry.metadata().unwrap();
+            if meta.is_file() {
+                total_file_bytes += meta.len();
+                file_names.push(entry.file_name().to_string_lossy().into_owned());
+            }
+        }
+        assert!(
+            total_file_bytes <= 100,
+            "total_file_bytes={total_file_bytes}"
+        );
+        // Oldest files pruned; active log kept
+        assert!(!dir.join("capink-2020-01-01.log").exists());
+        assert!(!dir.join("capink-2020-01-02.log").exists());
+        assert!(!file_names.is_empty());
+
+        // Concurrent append_line across 4 threads
+        let conc_guard = make_temp_dir("capink_diag_conc");
+        let conc_logger = std::sync::Arc::new(RollingLogger::new(conc_guard.0.clone()).unwrap());
+        let threads: Vec<_> = (0..4)
+            .map(|tid| {
+                let lg = std::sync::Arc::clone(&conc_logger);
+                std::thread::spawn(move || {
+                    for i in 0..10 {
+                        lg.append_line("WARN", &format!("t{tid}-{i}")).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+
+        let total_lines: usize = fs::read_dir(&conc_guard.0)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.metadata().is_ok_and(|m| m.is_file()))
+            .map(|e| fs::read_to_string(e.path()).unwrap().lines().count())
+            .sum();
+        assert_eq!(total_lines, 40);
+    }
+
+    #[test]
+    fn utc_calendar_and_scrubber_edge_cases() {
+        assert_eq!(unix_secs_to_utc_parts(0), (1970, 1, 1, 0, 0, 0));
+        // 2000-02-29T00:00:00Z
+        assert_eq!(unix_secs_to_utc_parts(951_782_400), (2000, 2, 29, 0, 0, 0));
+        // 2024-02-29T00:00:00Z
+        assert_eq!(
+            unix_secs_to_utc_parts(1_709_164_800),
+            (2024, 2, 29, 0, 0, 0)
+        );
+        // 2100-03-01T00:00:00Z (2100 is not a leap year)
+        assert_eq!(unix_secs_to_utc_parts(4_107_542_400), (2100, 3, 1, 0, 0, 0));
+        // 2025-12-31T23:59:59Z
+        assert_eq!(
+            unix_secs_to_utc_parts(1_767_225_599),
+            (2025, 12, 31, 23, 59, 59)
+        );
+
+        let sample = concat!(
+            r"win=C:\Users\josé\a ",
+            "home=/home/ ",
+            "bad1=a..b@example.com ",
+            "bad2=-@example.com ",
+            "bad3=user@host ",
+            "bad4=user@bad-.com ",
+            "bad5=user@example.12 ",
+            "tok1=CAPINK1.p1.s1 ",
+            "tok2=CAPINK1.p2.s2",
+        );
+        let once = scrub_sensitive(sample);
+        let twice = scrub_sensitive(&once);
+        assert_eq!(once, twice);
+        assert!(once.contains(r"win=C:\Users\<USER>\a "));
+        assert!(once.contains("home=/home/ "));
+        assert!(once.contains("bad1=a..b@example.com "));
+        assert!(once.contains("bad2=-@example.com "));
+        assert!(once.contains("bad3=user@host "));
+        assert!(once.contains("bad4=user@bad-.com "));
+        assert!(once.contains("bad5=user@example.12 "));
+        assert!(once.contains("tok1=CAPINK1.<REDACTED> "));
+        assert!(once.contains("tok2=CAPINK1.<REDACTED>\n"));
     }
 }

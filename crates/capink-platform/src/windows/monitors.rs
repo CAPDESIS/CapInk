@@ -127,4 +127,41 @@ mod tests {
         assert_eq!(m.physical_width(), 1920);
         assert_eq!(m.physical_height(), 1080);
     }
+
+    #[test]
+    fn sort_monitors_handles_empty_no_primary_and_negative_y() {
+        let mut empty: Vec<(bool, MonitorRect)> = Vec::new();
+        assert!(sort_monitors_primary_first(&mut empty).is_empty());
+
+        let m_top =
+            MonitorRect::with_physical_origin(MonitorId(9), 0, -1080, 0, -1080, 1920, 1080, 1.0)
+                .unwrap();
+        let m_bot =
+            MonitorRect::with_physical_origin(MonitorId(4), 0, 0, 0, 0, 2560, 1440, 1.5).unwrap();
+        let mut no_primary = vec![(false, m_top), (false, m_bot)];
+        let sorted_no_primary = sort_monitors_primary_first(&mut no_primary);
+        assert_eq!(sorted_no_primary.len(), 2);
+        assert_eq!(sorted_no_primary[0].id, MonitorId(1));
+        assert_eq!(sorted_no_primary[0].phys_y, -1080);
+        assert_eq!(sorted_no_primary[1].id, MonitorId(2));
+        assert_eq!(sorted_no_primary[1].phys_y, 0);
+
+        let mut with_neg_y_secondary = vec![(false, m_top), (true, m_bot)];
+        let sorted = sort_monitors_primary_first(&mut with_neg_y_secondary);
+        assert_eq!(sorted[0].phys_y, 0);
+        assert_eq!(sorted[0].id, MonitorId(1));
+        assert_eq!(sorted[1].phys_y, -1080);
+        assert_eq!(sorted[1].id, MonitorId(2));
+    }
+
+    #[test]
+    fn enumerate_monitors_returns_valid_non_empty_list() {
+        let mons = enumerate_monitors();
+        assert!(!mons.is_empty());
+        for (idx, m) in mons.iter().enumerate() {
+            assert_eq!(m.id, MonitorId((idx as u32) + 1));
+            assert!(m.width > 0 && m.height > 0);
+            assert!(m.dpi_scale.is_finite() && (0.25..=8.0).contains(&m.dpi_scale));
+        }
+    }
 }

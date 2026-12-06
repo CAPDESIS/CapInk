@@ -538,18 +538,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn color_to_colorref_packs_bgr_bytes() {
+        assert_eq!(
+            color_to_colorref(ColorRgba::new(0x12, 0x34, 0x56, 0xFF)),
+            COLORREF(0x0056_3412)
+        );
+        assert_eq!(
+            color_to_colorref(ColorRgba::new(0xFF, 0x00, 0x80, 0x40)),
+            COLORREF(0x0080_00FF)
+        );
+    }
+
+    #[test]
     fn toolbar_dpi_scaling_and_button_hit_testing_align() {
-        for dpi in [96u32, 144, 192] {
+        for dpi in [0u32, 72, 96, 120, 144, 192, 384] {
             let (grip_w, btn_w, btn_h, total_w) = toolbar_dimensions(dpi);
             assert!(grip_w > 0);
             assert!(btn_w > 0);
             assert!(btn_h > 0);
             assert_eq!(total_w, grip_w + ACTION_BUTTON_COUNT * btn_w);
 
-            assert_eq!(hit_test_button_index(0, dpi), 0);
-            assert_eq!(hit_test_button_index(grip_w - 1, dpi), 0);
-            assert_eq!(hit_test_button_index(grip_w, dpi), 1);
-            assert_eq!(hit_test_button_index(total_w - 1, dpi), ACTION_BUTTON_COUNT);
+            for x in -5..=(total_w + 50) {
+                let idx = hit_test_button_index(x, dpi);
+                let expected = if x < grip_w {
+                    0
+                } else {
+                    1 + ((x - grip_w) / btn_w).clamp(0, ACTION_BUTTON_COUNT - 1)
+                };
+                assert_eq!(idx, expected, "mismatch at x={x}, dpi={dpi}");
+            }
         }
     }
 }

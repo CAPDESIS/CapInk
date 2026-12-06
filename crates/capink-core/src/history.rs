@@ -30,11 +30,17 @@ pub enum HistoryOp {
     },
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct HistoryStack {
     undo_stack: Vec<HistoryOp>,
     redo_stack: Vec<HistoryOp>,
     max_depth: usize,
+}
+
+impl Default for HistoryStack {
+    fn default() -> Self {
+        Self::new(256)
+    }
 }
 
 impl HistoryStack {
@@ -84,5 +90,97 @@ impl HistoryStack {
 
     pub fn can_redo(&self) -> bool {
         !self.redo_stack.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Aabb2D, ColorRgba, PointSample, StrokeStyleKind, ToolKind};
+
+    fn dummy_stroke_op(id: u64) -> HistoryOp {
+        HistoryOp::AddStroke(Stroke {
+            id,
+            tool: ToolKind::Pen,
+            color: ColorRgba::BLUE_ACCENT,
+            base_width_dip: 4.0,
+            points: vec![PointSample::new(0.1, 0.2, 0.5, id * 1_000)],
+            fading: false,
+            opacity: 1.0,
+            created_at_us: id * 1_000,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::EMPTY,
+            chunks: Vec::new(),
+        })
+    }
+
+    fn stroke_id(op: HistoryOp) -> u64 {
+        match op {
+            HistoryOp::AddStroke(s) => s.id,
+            other => panic!("unexpected HistoryOp: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn history_stack_default_does_not_panic_on_push() {
+        let mut stack = HistoryStack::default();
+        assert!(!stack.can_undo());
+        assert!(!stack.can_redo());
+
+        stack.push(dummy_stroke_op(1));
+        assert!(stack.can_undo());
+        assert_eq!(stroke_id(stack.pop_undo().unwrap()), 1);
+        assert!(!stack.can_undo());
+    }
+
+    #[test]
+    fn history_stack_depth_floor_fifo_eviction_and_redo_truncation() {
+        let mut stack = HistoryStack::new(4); // clamped to 16
+        for id in 1..=17 {
+            stack.push(dummy_stroke_op(id));
+        }
+
+        // Verify oldest #1 was evicted and #2..=#17 remain in LIFO order
+        let mut cloned = stack.clone();
+        let mut popped = Vec::new();
+        while let Some(op) = cloned.pop_undo() {
+            popped.push(stroke_id(op));
+        }
+        let expected: Vec<u64> = (2..=17).rev().collect();
+        assert_eq!(popped, expected);
+
+        // Pop 2 ops onto redo stack, then push new op -> redo stack must be truncated
+        let op17 = stack.pop_undo().unwrap();
+        let op16 = stack.pop_undo().unwrap();
+        stack.push_redo(op17);
+        stack.push_redo(op16);
+        assert!(stack.can_redo());
+
+        stack.push(dummy_stroke_op(18));
+        assert!(!stack.can_redo());
+        assert!(stack.pop_redo().is_none());
+    }
+
+    #[test]
+    fn history_stack_set_max_depth_drains_oldest_and_respects_floor() {
+        let mut stack = HistoryStack::new(32);
+        for id in 1..=25 {
+            stack.push(dummy_stroke_op(id));
+        }
+
+        stack.set_max_depth(20);
+        let mut after_20 = stack.clone();
+        let mut ids_20 = Vec::new();
+        while let Some(op) = after_20.pop_undo() {
+            ids_20.push(stroke_id(op));
+        }
+        assert_eq!(ids_20, (6..=25).rev().collect::<Vec<u64>>());
+
+        stack.set_max_depth(5); // clamped to 16
+        let mut ids_16 = Vec::new();
+        while let Some(op) = stack.pop_undo() {
+            ids_16.push(stroke_id(op));
+        }
+        assert_eq!(ids_16, (10..=25).rev().collect::<Vec<u64>>());
     }
 }

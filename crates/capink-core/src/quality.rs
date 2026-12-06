@@ -139,4 +139,36 @@ mod tests {
         ctrl.set_on_battery(true);
         assert_eq!(ctrl.current_tier(), QualityTier::Q0LowLatency);
     }
+
+    #[test]
+    fn hysteresis_deadband_upgrade_count_and_battery_policy() {
+        let mut ctrl = QualityController::new(QualityPolicy {
+            target_frame_budget_us: 16_000,
+            force_q0_on_battery: false,
+        });
+
+        // force_q0_on_battery = false must not force Q0
+        ctrl.set_on_battery(true);
+        assert_eq!(ctrl.current_tier(), QualityTier::Q3Ultra);
+
+        // 2 over-budget frames + 1 deadband frame resets consecutive_over_budget (no degrade on 3rd)
+        assert_eq!(ctrl.record_frame_time_us(20_000), QualityTier::Q3Ultra);
+        assert_eq!(ctrl.record_frame_time_us(20_000), QualityTier::Q3Ultra);
+        assert_eq!(ctrl.record_frame_time_us(12_000), QualityTier::Q3Ultra);
+        assert_eq!(ctrl.record_frame_time_us(20_000), QualityTier::Q3Ultra);
+        assert_eq!(ctrl.record_frame_time_us(20_000), QualityTier::Q3Ultra);
+        assert_eq!(ctrl.record_frame_time_us(20_000), QualityTier::Q2High);
+
+        // Upgrade requires 12 consecutive frames strictly < 8_000; 11 is not enough
+        for _ in 0..11 {
+            assert_eq!(ctrl.record_frame_time_us(5_000), QualityTier::Q2High);
+        }
+        // Deadband frame (8_000..=16_000) resets upgrade counter
+        assert_eq!(ctrl.record_frame_time_us(8_000), QualityTier::Q2High);
+        for _ in 0..11 {
+            assert_eq!(ctrl.record_frame_time_us(5_000), QualityTier::Q2High);
+        }
+        // 12th consecutive under-budget frame upgrades back to Q3Ultra
+        assert_eq!(ctrl.record_frame_time_us(5_000), QualityTier::Q3Ultra);
+    }
 }

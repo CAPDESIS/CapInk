@@ -481,12 +481,37 @@ fn validate_and_decode_attr(lower_name: &str, raw_val: &str) -> Result<String, S
         }
     }
 
-    if let Some(url_idx) = compact_lower.find("url(") {
-        let rest_url = &compact_lower[url_idx + 4..];
-        let unquoted = rest_url.trim_start_matches(['"', '\'']);
-        if !unquoted.starts_with('#') {
+    let mut url_cursor = 0usize;
+    while let Some(rel_idx) = compact_lower[url_cursor..].find("url(") {
+        let after_open = url_cursor + rel_idx + 4;
+        let rest_url = &compact_lower[after_open..];
+        let Some(close_rel) = rest_url.find(')') else {
+            return Err(StickerPackError::UnsafeSvg("unclosed url() reference"));
+        };
+        let inner = &rest_url[..close_rel];
+        let unquoted = if inner.len() >= 2
+            && ((inner.starts_with('"') && inner.ends_with('"'))
+                || (inner.starts_with('\'') && inner.ends_with('\'')))
+        {
+            &inner[1..inner.len() - 1]
+        } else {
+            inner
+        };
+        if unquoted.starts_with("//") {
+            return Err(StickerPackError::UnsafeSvg(
+                "protocol-relative url() reference",
+            ));
+        }
+        if !unquoted.starts_with('#') || unquoted.len() < 2 {
             return Err(StickerPackError::UnsafeSvg("external url() reference"));
         }
+        if !unquoted[1..]
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        {
+            return Err(StickerPackError::UnsafeSvg("invalid url() fragment id"));
+        }
+        url_cursor = after_open + close_rel + 1;
     }
 
     Ok(decoded)
@@ -656,5 +681,216 @@ mod tests {
                 "expected manifest validator to reject path: {path:?}"
             );
         }
+    }
+
+    #[test]
+    fn manifest_validation_covers_all_errors_and_licenses() {
+        let base = StickerManifest {
+            manifest_version: 1,
+            id: "sys-arch".to_owned(),
+            name: "System Architecture".to_owned(),
+            version: "1.0.0".to_owned(),
+            author: "CAPDESIS".to_owned(),
+            license: "CC0-1.0".to_owned(),
+            tags: vec![],
+            items: vec![StickerItem {
+                id: "db".to_owned(),
+                title: "Database".to_owned(),
+                path: "icons/db.svg".to_owned(),
+                tags: vec![],
+            }],
+        };
+
+        let mut bad_ver = base.clone();
+        bad_ver.manifest_version = 2;
+        assert_eq!(
+            validate_manifest(&bad_ver),
+            Err(StickerPackError::UnsupportedVersion(2))
+        );
+
+        let mut missing_id = base.clone();
+        missing_id.id = "  ".to_owned();
+        assert_eq!(
+            validate_manifest(&missing_id),
+            Err(StickerPackError::MissingField("id"))
+        );
+
+        let mut missing_name = base.clone();
+        missing_name.name = "\t".to_owned();
+        assert_eq!(
+            validate_manifest(&missing_name),
+            Err(StickerPackError::MissingField("name"))
+        );
+
+        let mut missing_items = base.clone();
+        missing_items.items.clear();
+        assert_eq!(
+            validate_manifest(&missing_items),
+            Err(StickerPackError::MissingField("items"))
+        );
+
+        let mut bad_lic = base.clone();
+        bad_lic.license = "GPL-3.0".to_owned();
+        assert_eq!(
+            validate_manifest(&bad_lic),
+            Err(StickerPackError::DisallowedLicense("GPL-3.0".to_owned()))
+        );
+
+        for lic in ["cc-by-4.0", "MIT", "mit", "Apache-2.0", "apache-2.0"] {
+            let mut ok_lic = base.clone();
+            ok_lic.license = lic.to_owned();
+            assert_eq!(validate_manifest(&ok_lic), Ok(()), "license={lic}");
+        }
+
+        let mut cur_dir = base.clone();
+        cur_dir.items[0].path = "./icons/a.svg".to_owned();
+        assert!(matches!(
+            validate_manifest(&cur_dir),
+            Err(StickerPackError::UnsafeSvg(_))
+        ));
+
+        let mut upper_ext = base;
+        upper_ext.items[0].path = "icons/A.SVG".to_owned();
+        assert_eq!(validate_manifest(&upper_ext), Ok(()));
+    }
+
+    #[test]
+    fn svg_sanitizer_limits_entities_href_and_malformed_xml() {
+        // SvgTooLarge
+        let oversized = format!("<svg>{}</svg>", " ".repeat(MAX_SVG_BYTES));
+        assert_eq!(
+            sanitize_svg(&oversized),
+            Err(StickerPackError::SvgTooLarge(oversized.len()))
+        );
+
+        // NotSvg cases
+        for not_svg in [
+            "",
+            "   \n\t ",
+            "plain text",
+            "<g><path d='M0 0'/></g>",
+            "<svg><g></svg>",
+            "<svg",
+        ] {
+            assert_eq!(
+                sanitize_svg(not_svg),
+                Err(StickerPackError::NotSvg),
+                "payload={not_svg:?}"
+            );
+        }
+
+        // Depth limit: 64 allowed, 65 rejected
+        let ok_64 = format!("<svg>{}{}</svg>", "<g>".repeat(64), "</g>".repeat(64));
+        assert!(sanitize_svg(&ok_64).is_ok());
+        let bad_65 = format!("<svg>{}{}</svg>", "<g>".repeat(65), "</g>".repeat(65));
+        assert_eq!(
+            sanitize_svg(&bad_65),
+            Err(StickerPackError::UnsafeSvg("SVG nesting exceeds limit"))
+        );
+
+        // Element limit: 10_000 total (<svg> + 9_999 <path/>) ok, 10_001 rejected
+        let bad_elements = format!("<svg>{}</svg>", "<path/>".repeat(10_000));
+        assert_eq!(
+            sanitize_svg(&bad_elements),
+            Err(StickerPackError::UnsafeSvg(
+                "SVG element count exceeds limit"
+            ))
+        );
+
+        // Attribute limit: 65 attrs rejected
+        let attrs_65: String = (0..65).map(|i| format!(" a{i}=\"1\"")).collect();
+        let bad_attrs = format!("<svg{attrs_65}/>");
+        assert_eq!(
+            sanitize_svg(&bad_attrs),
+            Err(StickerPackError::UnsafeSvg(
+                "too many attributes on element"
+            ))
+        );
+
+        // Duplicate case-insensitive attribute
+        assert_eq!(
+            sanitize_svg(r##"<svg><rect fill="#000" FILL="#fff"/></svg>"##),
+            Err(StickerPackError::UnsafeSvg("duplicate attribute name"))
+        );
+
+        // Text inside <g>
+        assert_eq!(
+            sanitize_svg("<svg><g>hello</g></svg>"),
+            Err(StickerPackError::UnsafeSvg("disallowed text content"))
+        );
+
+        // Trailing content after </svg>
+        assert_eq!(
+            sanitize_svg("<svg></svg><svg></svg>"),
+            Err(StickerPackError::UnsafeSvg(
+                "trailing content after root </svg>"
+            ))
+        );
+
+        // Unknown / malformed / numeric entities
+        assert_eq!(
+            sanitize_svg("<svg><title>&nbsp;</title></svg>"),
+            Err(StickerPackError::UnsafeSvg(
+                "unknown named XML entity is disallowed"
+            ))
+        );
+        assert_eq!(
+            sanitize_svg("<svg><title>&amp</title></svg>"),
+            Err(StickerPackError::UnsafeSvg("malformed XML entity"))
+        );
+        assert_eq!(
+            sanitize_svg("<svg><title>&#65;</title></svg>"),
+            Err(StickerPackError::UnsafeSvg(
+                "numeric XML character entity is disallowed"
+            ))
+        );
+
+        // Forbidden schemes: vbscript:, data:, file:
+        for attr_val in [
+            "vbscript:msgbox(1)",
+            "data:text/html,hi",
+            "file:///etc/passwd",
+        ] {
+            let payload = format!(r#"<svg><rect fill="{attr_val}"/></svg>"#);
+            assert_eq!(
+                sanitize_svg(&payload),
+                Err(StickerPackError::UnsafeSvg(
+                    "forbidden URI scheme in attribute"
+                ))
+            );
+        }
+
+        // href validation
+        assert_eq!(
+            sanitize_svg(r##"<svg><path href="#"/></svg>"##),
+            Err(StickerPackError::UnsafeSvg(
+                "href must reference a local #id fragment"
+            ))
+        );
+        assert_eq!(
+            sanitize_svg(r##"<svg><path href="#a/b"/></svg>"##),
+            Err(StickerPackError::UnsafeSvg("invalid href fragment id"))
+        );
+
+        // Multi-url() bypass regression & unclosed/invalid url()
+        assert!(matches!(
+            sanitize_svg(r##"<svg><rect fill="url(#ok) url(//evil.test/x)"/></svg>"##),
+            Err(StickerPackError::UnsafeSvg(_))
+        ));
+        assert!(matches!(
+            sanitize_svg(r##"<svg><rect fill="url(#ok"/></svg>"##),
+            Err(StickerPackError::UnsafeSvg(_))
+        ));
+        assert!(matches!(
+            sanitize_svg(r##"<svg><rect fill="url(#a/b)"/></svg>"##),
+            Err(StickerPackError::UnsafeSvg(_))
+        ));
+
+        // Positive normalization: BOM stripping, <svg/> -> <svg></svg>, single -> double quotes, href="#grad-1", entities
+        assert_eq!(sanitize_svg("\u{FEFF}<svg/>").unwrap(), "<svg></svg>");
+        assert_eq!(
+            sanitize_svg(r##"<svg viewBox='0 0 10 10'><path href='#grad-1' fill='url(#grad-1)'/><title data-q='&lt;&gt;&quot;&apos;'>&lt;&gt;&quot;&apos;</title></svg>"##).unwrap(),
+            r##"<svg viewBox="0 0 10 10"><path href="#grad-1" fill="url(#grad-1)"/><title data-q="&lt;&gt;&quot;'">&lt;&gt;"'</title></svg>"##
+        );
     }
 }

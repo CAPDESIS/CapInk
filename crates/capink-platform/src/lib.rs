@@ -94,22 +94,640 @@ mod tests {
                 assert!(mon.dpi_scale.is_finite() && (0.25..=8.0).contains(&mon.dpi_scale));
             }
         }
-        assert_ne!(
-            CaptureVisibility::VisibleInCapture,
-            CaptureVisibility::ExcludedFromCapture
-        );
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[test]
     fn host_platform_probe_returns_non_empty_monitors_and_valid_dpi() {
         let caps = probe_platform_capabilities();
         assert!(!caps.os.is_empty());
+        assert!(!caps.session_type.is_empty());
+        assert!(!caps.gpu_backend.is_empty());
         assert!(!caps.monitors.is_empty());
         for mon in &caps.monitors {
             assert!(mon.width > 0);
             assert!(mon.height > 0);
             assert!(mon.dpi_scale.is_finite() && (0.25..=8.0).contains(&mon.dpi_scale));
         }
+    }
+
+    #[derive(Debug)]
+    struct JsonTestErr(String);
+
+    impl std::fmt::Display for JsonTestErr {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(&self.0)
+        }
+    }
+
+    impl std::error::Error for JsonTestErr {}
+
+    impl serde::ser::Error for JsonTestErr {
+        fn custom<T: std::fmt::Display>(msg: T) -> Self {
+            Self(msg.to_string())
+        }
+    }
+
+    impl serde::de::Error for JsonTestErr {
+        fn custom<T: std::fmt::Display>(msg: T) -> Self {
+            Self(msg.to_string())
+        }
+    }
+
+    struct MiniJsonSerializer {
+        out: String,
+    }
+
+    impl MiniJsonSerializer {
+        fn push_escaped_str(&mut self, s: &str) {
+            self.out.push('"');
+            for ch in s.chars() {
+                match ch {
+                    '"' => self.out.push_str("\\\""),
+                    '\\' => self.out.push_str("\\\\"),
+                    '\n' => self.out.push_str("\\n"),
+                    '\r' => self.out.push_str("\\r"),
+                    '\t' => self.out.push_str("\\t"),
+                    c => self.out.push(c),
+                }
+            }
+            self.out.push('"');
+        }
+    }
+
+    struct MiniJsonSeq<'a> {
+        ser: &'a mut MiniJsonSerializer,
+        first: bool,
+    }
+
+    impl serde::ser::SerializeSeq for MiniJsonSeq<'_> {
+        type Ok = ();
+        type Error = JsonTestErr;
+
+        fn serialize_element<T: ?Sized + Serialize>(
+            &mut self,
+            value: &T,
+        ) -> Result<(), JsonTestErr> {
+            if !self.first {
+                self.ser.out.push(',');
+            }
+            self.first = false;
+            value.serialize(&mut *self.ser)
+        }
+
+        fn end(self) -> Result<(), JsonTestErr> {
+            self.ser.out.push(']');
+            Ok(())
+        }
+    }
+
+    struct MiniJsonStruct<'a> {
+        ser: &'a mut MiniJsonSerializer,
+        first: bool,
+    }
+
+    impl serde::ser::SerializeStruct for MiniJsonStruct<'_> {
+        type Ok = ();
+        type Error = JsonTestErr;
+
+        fn serialize_field<T: ?Sized + Serialize>(
+            &mut self,
+            key: &'static str,
+            value: &T,
+        ) -> Result<(), JsonTestErr> {
+            if !self.first {
+                self.ser.out.push(',');
+            }
+            self.first = false;
+            self.ser.push_escaped_str(key);
+            self.ser.out.push(':');
+            value.serialize(&mut *self.ser)
+        }
+
+        fn end(self) -> Result<(), JsonTestErr> {
+            self.ser.out.push('}');
+            Ok(())
+        }
+    }
+
+    impl<'a> serde::Serializer for &'a mut MiniJsonSerializer {
+        type Ok = ();
+        type Error = JsonTestErr;
+        type SerializeSeq = MiniJsonSeq<'a>;
+        type SerializeTuple = serde::ser::Impossible<(), JsonTestErr>;
+        type SerializeTupleStruct = serde::ser::Impossible<(), JsonTestErr>;
+        type SerializeTupleVariant = serde::ser::Impossible<(), JsonTestErr>;
+        type SerializeMap = serde::ser::Impossible<(), JsonTestErr>;
+        type SerializeStruct = MiniJsonStruct<'a>;
+        type SerializeStructVariant = serde::ser::Impossible<(), JsonTestErr>;
+
+        fn serialize_bool(self, v: bool) -> Result<(), JsonTestErr> {
+            self.out.push_str(if v { "true" } else { "false" });
+            Ok(())
+        }
+        fn serialize_i8(self, v: i8) -> Result<(), JsonTestErr> {
+            self.serialize_i64(i64::from(v))
+        }
+        fn serialize_i16(self, v: i16) -> Result<(), JsonTestErr> {
+            self.serialize_i64(i64::from(v))
+        }
+        fn serialize_i32(self, v: i32) -> Result<(), JsonTestErr> {
+            self.serialize_i64(i64::from(v))
+        }
+        fn serialize_i64(self, v: i64) -> Result<(), JsonTestErr> {
+            self.out.push_str(&v.to_string());
+            Ok(())
+        }
+        fn serialize_u8(self, v: u8) -> Result<(), JsonTestErr> {
+            self.serialize_u64(u64::from(v))
+        }
+        fn serialize_u16(self, v: u16) -> Result<(), JsonTestErr> {
+            self.serialize_u64(u64::from(v))
+        }
+        fn serialize_u32(self, v: u32) -> Result<(), JsonTestErr> {
+            self.serialize_u64(u64::from(v))
+        }
+        fn serialize_u64(self, v: u64) -> Result<(), JsonTestErr> {
+            self.out.push_str(&v.to_string());
+            Ok(())
+        }
+        fn serialize_f32(self, v: f32) -> Result<(), JsonTestErr> {
+            self.out.push_str(&v.to_string());
+            Ok(())
+        }
+        fn serialize_f64(self, v: f64) -> Result<(), JsonTestErr> {
+            self.out.push_str(&v.to_string());
+            Ok(())
+        }
+        fn serialize_char(self, v: char) -> Result<(), JsonTestErr> {
+            self.push_escaped_str(&v.to_string());
+            Ok(())
+        }
+        fn serialize_str(self, v: &str) -> Result<(), JsonTestErr> {
+            self.push_escaped_str(v);
+            Ok(())
+        }
+        fn serialize_bytes(self, _v: &[u8]) -> Result<(), JsonTestErr> {
+            Err(JsonTestErr("unsupported bytes".into()))
+        }
+        fn serialize_none(self) -> Result<(), JsonTestErr> {
+            self.out.push_str("null");
+            Ok(())
+        }
+        fn serialize_some<T: ?Sized + Serialize>(self, v: &T) -> Result<(), JsonTestErr> {
+            v.serialize(self)
+        }
+        fn serialize_unit(self) -> Result<(), JsonTestErr> {
+            self.out.push_str("null");
+            Ok(())
+        }
+        fn serialize_unit_struct(self, _name: &'static str) -> Result<(), JsonTestErr> {
+            self.out.push_str("null");
+            Ok(())
+        }
+        fn serialize_unit_variant(
+            self,
+            _name: &'static str,
+            _idx: u32,
+            variant: &'static str,
+        ) -> Result<(), JsonTestErr> {
+            self.push_escaped_str(variant);
+            Ok(())
+        }
+        fn serialize_newtype_struct<T: ?Sized + Serialize>(
+            self,
+            _name: &'static str,
+            value: &T,
+        ) -> Result<(), JsonTestErr> {
+            value.serialize(self)
+        }
+        fn serialize_newtype_variant<T: ?Sized + Serialize>(
+            self,
+            _name: &'static str,
+            _idx: u32,
+            _variant: &'static str,
+            _value: &T,
+        ) -> Result<(), JsonTestErr> {
+            Err(JsonTestErr("unsupported newtype variant".into()))
+        }
+        fn serialize_seq(self, _len: Option<usize>) -> Result<Self::SerializeSeq, JsonTestErr> {
+            self.out.push('[');
+            Ok(MiniJsonSeq {
+                ser: self,
+                first: true,
+            })
+        }
+        fn serialize_tuple(self, _len: usize) -> Result<Self::SerializeTuple, JsonTestErr> {
+            Err(JsonTestErr("unsupported tuple".into()))
+        }
+        fn serialize_tuple_struct(
+            self,
+            _name: &'static str,
+            _len: usize,
+        ) -> Result<Self::SerializeTupleStruct, JsonTestErr> {
+            Err(JsonTestErr("unsupported tuple struct".into()))
+        }
+        fn serialize_tuple_variant(
+            self,
+            _name: &'static str,
+            _idx: u32,
+            _variant: &'static str,
+            _len: usize,
+        ) -> Result<Self::SerializeTupleVariant, JsonTestErr> {
+            Err(JsonTestErr("unsupported tuple variant".into()))
+        }
+        fn serialize_map(self, _len: Option<usize>) -> Result<Self::SerializeMap, JsonTestErr> {
+            Err(JsonTestErr("unsupported map".into()))
+        }
+        fn serialize_struct(
+            self,
+            _name: &'static str,
+            _len: usize,
+        ) -> Result<Self::SerializeStruct, JsonTestErr> {
+            self.out.push('{');
+            Ok(MiniJsonStruct {
+                ser: self,
+                first: true,
+            })
+        }
+        fn serialize_struct_variant(
+            self,
+            _name: &'static str,
+            _idx: u32,
+            _variant: &'static str,
+            _len: usize,
+        ) -> Result<Self::SerializeStructVariant, JsonTestErr> {
+            Err(JsonTestErr("unsupported struct variant".into()))
+        }
+    }
+
+    enum JsonVal {
+        Bool(bool),
+        Num(String),
+        Str(String),
+        Arr(Vec<JsonVal>),
+        Obj(Vec<(String, JsonVal)>),
+    }
+
+    struct JsonParser<'a> {
+        bytes: &'a [u8],
+        pos: usize,
+    }
+
+    impl<'a> JsonParser<'a> {
+        fn skip_ws(&mut self) {
+            while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
+                self.pos += 1;
+            }
+        }
+        fn parse_str(&mut self) -> Result<String, JsonTestErr> {
+            self.skip_ws();
+            if self.bytes.get(self.pos) != Some(&b'"') {
+                return Err(JsonTestErr("expected '\"'".into()));
+            }
+            self.pos += 1;
+            let mut s = String::new();
+            while self.pos < self.bytes.len() {
+                let b = self.bytes[self.pos];
+                self.pos += 1;
+                if b == b'"' {
+                    return Ok(s);
+                } else if b == b'\\' {
+                    let esc = *self
+                        .bytes
+                        .get(self.pos)
+                        .ok_or_else(|| JsonTestErr("eof in escape".into()))?;
+                    self.pos += 1;
+                    match esc {
+                        b'"' => s.push('"'),
+                        b'\\' => s.push('\\'),
+                        b'n' => s.push('\n'),
+                        b'r' => s.push('\r'),
+                        b't' => s.push('\t'),
+                        _ => s.push(esc as char),
+                    }
+                } else {
+                    let start = self.pos - 1;
+                    while self.pos < self.bytes.len()
+                        && self.bytes[self.pos] != b'"'
+                        && self.bytes[self.pos] != b'\\'
+                    {
+                        self.pos += 1;
+                    }
+                    let chunk = std::str::from_utf8(&self.bytes[start..self.pos])
+                        .map_err(|e| JsonTestErr(e.to_string()))?;
+                    s.push_str(chunk);
+                }
+            }
+            Err(JsonTestErr("unterminated string".into()))
+        }
+        fn parse_val(&mut self) -> Result<JsonVal, JsonTestErr> {
+            self.skip_ws();
+            match self.bytes.get(self.pos) {
+                Some(b'"') => Ok(JsonVal::Str(self.parse_str()?)),
+                Some(b't') => {
+                    self.pos += 4;
+                    Ok(JsonVal::Bool(true))
+                }
+                Some(b'f') => {
+                    self.pos += 5;
+                    Ok(JsonVal::Bool(false))
+                }
+                Some(b'[') => {
+                    self.pos += 1;
+                    let mut arr = Vec::new();
+                    self.skip_ws();
+                    if self.bytes.get(self.pos) == Some(&b']') {
+                        self.pos += 1;
+                        return Ok(JsonVal::Arr(arr));
+                    }
+                    loop {
+                        arr.push(self.parse_val()?);
+                        self.skip_ws();
+                        match self.bytes.get(self.pos) {
+                            Some(b',') => self.pos += 1,
+                            Some(b']') => {
+                                self.pos += 1;
+                                break;
+                            }
+                            _ => return Err(JsonTestErr("expected ',' or ']'".into())),
+                        }
+                    }
+                    Ok(JsonVal::Arr(arr))
+                }
+                Some(b'{') => {
+                    self.pos += 1;
+                    let mut obj = Vec::new();
+                    self.skip_ws();
+                    if self.bytes.get(self.pos) == Some(&b'}') {
+                        self.pos += 1;
+                        return Ok(JsonVal::Obj(obj));
+                    }
+                    loop {
+                        let k = self.parse_str()?;
+                        self.skip_ws();
+                        if self.bytes.get(self.pos) != Some(&b':') {
+                            return Err(JsonTestErr("expected ':'".into()));
+                        }
+                        self.pos += 1;
+                        let v = self.parse_val()?;
+                        obj.push((k, v));
+                        self.skip_ws();
+                        match self.bytes.get(self.pos) {
+                            Some(b',') => self.pos += 1,
+                            Some(b'}') => {
+                                self.pos += 1;
+                                break;
+                            }
+                            _ => return Err(JsonTestErr("expected ',' or '}'".into())),
+                        }
+                    }
+                    Ok(JsonVal::Obj(obj))
+                }
+                Some(_) => {
+                    let start = self.pos;
+                    while self.pos < self.bytes.len()
+                        && matches!(
+                            self.bytes[self.pos],
+                            b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E'
+                        )
+                    {
+                        self.pos += 1;
+                    }
+                    let num = std::str::from_utf8(&self.bytes[start..self.pos])
+                        .map_err(|e| JsonTestErr(e.to_string()))?
+                        .to_owned();
+                    Ok(JsonVal::Num(num))
+                }
+                None => Err(JsonTestErr("unexpected eof".into())),
+            }
+        }
+    }
+
+    struct MiniSeqAccess<'a>(std::slice::Iter<'a, JsonVal>);
+    impl<'de> serde::de::SeqAccess<'de> for MiniSeqAccess<'_> {
+        type Error = JsonTestErr;
+        fn next_element_seed<T: serde::de::DeserializeSeed<'de>>(
+            &mut self,
+            seed: T,
+        ) -> Result<Option<T::Value>, JsonTestErr> {
+            match self.0.next() {
+                Some(v) => seed.deserialize(v).map(Some),
+                None => Ok(None),
+            }
+        }
+    }
+
+    struct MiniMapAccess<'a> {
+        iter: std::slice::Iter<'a, (String, JsonVal)>,
+        val: Option<&'a JsonVal>,
+    }
+    impl<'de> serde::de::MapAccess<'de> for MiniMapAccess<'_> {
+        type Error = JsonTestErr;
+        fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(
+            &mut self,
+            seed: K,
+        ) -> Result<Option<K::Value>, JsonTestErr> {
+            match self.iter.next() {
+                Some((k, v)) => {
+                    self.val = Some(v);
+                    seed.deserialize(serde::de::value::StrDeserializer::<JsonTestErr>::new(k))
+                        .map(Some)
+                }
+                None => Ok(None),
+            }
+        }
+        fn next_value_seed<V: serde::de::DeserializeSeed<'de>>(
+            &mut self,
+            seed: V,
+        ) -> Result<V::Value, JsonTestErr> {
+            seed.deserialize(self.val.take().unwrap())
+        }
+    }
+
+    struct MiniEnumAccess<'a>(&'a str);
+    impl<'de> serde::de::EnumAccess<'de> for MiniEnumAccess<'_> {
+        type Error = JsonTestErr;
+        type Variant = Self;
+        fn variant_seed<V: serde::de::DeserializeSeed<'de>>(
+            self,
+            seed: V,
+        ) -> Result<(V::Value, Self::Variant), JsonTestErr> {
+            let v = seed.deserialize(serde::de::value::StrDeserializer::<JsonTestErr>::new(
+                self.0,
+            ))?;
+            Ok((v, self))
+        }
+    }
+    impl<'de> serde::de::VariantAccess<'de> for MiniEnumAccess<'_> {
+        type Error = JsonTestErr;
+        fn unit_variant(self) -> Result<(), JsonTestErr> {
+            Ok(())
+        }
+        fn newtype_variant_seed<T: serde::de::DeserializeSeed<'de>>(
+            self,
+            _seed: T,
+        ) -> Result<T::Value, JsonTestErr> {
+            Err(JsonTestErr("unsupported".into()))
+        }
+        fn tuple_variant<V: serde::de::Visitor<'de>>(
+            self,
+            _len: usize,
+            _visitor: V,
+        ) -> Result<V::Value, JsonTestErr> {
+            Err(JsonTestErr("unsupported".into()))
+        }
+        fn struct_variant<V: serde::de::Visitor<'de>>(
+            self,
+            _fields: &'static [&'static str],
+            _visitor: V,
+        ) -> Result<V::Value, JsonTestErr> {
+            Err(JsonTestErr("unsupported".into()))
+        }
+    }
+
+    impl<'de> serde::Deserializer<'de> for &JsonVal {
+        type Error = JsonTestErr;
+        fn deserialize_any<V: serde::de::Visitor<'de>>(
+            self,
+            visitor: V,
+        ) -> Result<V::Value, JsonTestErr> {
+            match self {
+                JsonVal::Bool(b) => visitor.visit_bool(*b),
+                JsonVal::Str(s) => visitor.visit_str(s),
+                JsonVal::Num(n) => {
+                    if n.contains('.') {
+                        visitor.visit_f64(n.parse().map_err(|_| JsonTestErr("bad float".into()))?)
+                    } else if n.starts_with('-') {
+                        visitor.visit_i64(n.parse().map_err(|_| JsonTestErr("bad int".into()))?)
+                    } else {
+                        visitor.visit_u64(n.parse().map_err(|_| JsonTestErr("bad uint".into()))?)
+                    }
+                }
+                JsonVal::Arr(a) => visitor.visit_seq(MiniSeqAccess(a.iter())),
+                JsonVal::Obj(o) => visitor.visit_map(MiniMapAccess {
+                    iter: o.iter(),
+                    val: None,
+                }),
+            }
+        }
+        fn deserialize_newtype_struct<V: serde::de::Visitor<'de>>(
+            self,
+            _name: &'static str,
+            visitor: V,
+        ) -> Result<V::Value, JsonTestErr> {
+            visitor.visit_newtype_struct(self)
+        }
+        fn deserialize_enum<V: serde::de::Visitor<'de>>(
+            self,
+            _name: &'static str,
+            _variants: &'static [&'static str],
+            visitor: V,
+        ) -> Result<V::Value, JsonTestErr> {
+            match self {
+                JsonVal::Str(s) => visitor.visit_enum(MiniEnumAccess(s)),
+                _ => Err(JsonTestErr("expected string enum".into())),
+            }
+        }
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+            bytes byte_buf option unit unit_struct seq tuple tuple_struct map struct
+            identifier ignored_any
+        }
+    }
+
+    fn test_to_json<T: Serialize>(v: &T) -> String {
+        let mut ser = MiniJsonSerializer { out: String::new() };
+        v.serialize(&mut ser).unwrap();
+        ser.out
+    }
+
+    fn test_from_json<T: for<'de> Deserialize<'de>>(s: &str) -> T {
+        let mut parser = JsonParser {
+            bytes: s.as_bytes(),
+            pos: 0,
+        };
+        let val = parser.parse_val().unwrap();
+        T::deserialize(&val).unwrap()
+    }
+
+    #[test]
+    fn platform_capabilities_serde_json_roundtrip() {
+        let original = probe_platform_capabilities();
+        let json = test_to_json(&original);
+        let decoded: PlatformCapabilities = test_from_json(&json);
+        assert_eq!(decoded.os, original.os);
+        assert_eq!(decoded.session_type, original.session_type);
+        assert_eq!(decoded.monitors, original.monitors);
+        assert_eq!(decoded.gpu_backend, original.gpu_backend);
+        assert_eq!(decoded.gpu_available, original.gpu_available);
+        assert_eq!(decoded.wintab_dll_present, original.wintab_dll_present);
+        assert_eq!(
+            decoded.capture_exclusion_supported,
+            original.capture_exclusion_supported
+        );
+        assert_eq!(decoded.notes, original.notes);
+
+        let vis_json = test_to_json(&CaptureVisibility::ExcludedFromCapture);
+        let vis_decoded: CaptureVisibility = test_from_json(&vis_json);
+        assert_eq!(vis_decoded, CaptureVisibility::ExcludedFromCapture);
+    }
+
+    #[test]
+    fn linux_probe_capabilities_from_env_covers_all_compositor_and_wsl_branches() {
+        // 1. KDE Wayland
+        let kde = linux::probe_capabilities_from_env(Some("wayland-0"), None, Some("KDE"), None);
+        assert_eq!(kde.os, "linux");
+        assert_eq!(kde.session_type, "wayland (KDE)");
+        assert!(kde.notes.iter().any(|n| n.contains("zwlr_layer_shell_v1")));
+        assert!(!kde.notes.iter().any(|n| n.contains("WSL2")));
+
+        // 2. Hyprland Wayland
+        let hypr =
+            linux::probe_capabilities_from_env(Some("wayland-1"), None, Some("Hyprland"), None);
+        assert_eq!(hypr.session_type, "wayland (Hyprland)");
+        assert!(hypr.notes.iter().any(|n| n.contains("zwlr_layer_shell_v1")));
+        assert!(!hypr.notes.iter().any(|n| n.contains("WSL2")));
+
+        // 3. GNOME Wayland
+        let gnome =
+            linux::probe_capabilities_from_env(Some("wayland-0"), None, Some("ubuntu:GNOME"), None);
+        assert_eq!(gnome.session_type, "wayland (ubuntu:GNOME)");
+        assert!(gnome.notes.iter().any(|n| n.contains("GNOME Mutter")));
+
+        // 4. X11
+        let x11 = linux::probe_capabilities_from_env(None, Some(":0"), Some("XFCE"), None);
+        assert_eq!(x11.session_type, "x11 (XFCE)");
+        assert!(x11.notes.iter().any(|n| n.contains("XShape")));
+
+        // 5. WSL (both Wayland and headless/X11)
+        let wsl_wayland = linux::probe_capabilities_from_env(
+            Some("wayland-0"),
+            Some(":0"),
+            Some("Weston"),
+            Some("Ubuntu-24.04"),
+        );
+        assert_eq!(wsl_wayland.session_type, "wayland (Weston)");
+        assert!(
+            wsl_wayland
+                .notes
+                .iter()
+                .any(|n| n.contains("wlr-layer-shell"))
+        );
+        assert!(
+            wsl_wayland
+                .notes
+                .iter()
+                .any(|n| n.contains("WSL2 detected"))
+        );
+
+        let wsl_headless =
+            linux::probe_capabilities_from_env(None, None, None, Some("Ubuntu-24.04"));
+        assert_eq!(wsl_headless.session_type, "headless ()");
+        assert!(
+            wsl_headless
+                .notes
+                .iter()
+                .any(|n| n.contains("WSL2 detected"))
+        );
     }
 }

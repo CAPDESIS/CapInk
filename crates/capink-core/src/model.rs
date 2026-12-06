@@ -847,4 +847,145 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn aabb_color_monitor_chunks_and_markdown_edge_cases() {
+        // Aabb2D NaN / contains_point edge cases
+        assert!(!Aabb2D::from_points(f32::NAN, 0.0, 1.0, 1.0).is_valid());
+        let aabb = Aabb2D::from_points(0.8, 0.7, 0.2, 0.3);
+        assert_eq!(aabb, Aabb2D::new(0.2, 0.3, 0.8, 0.7));
+        assert!(!aabb.contains_point(f32::NAN, 0.5, 0.1));
+        assert!(!aabb.contains_point(0.5, 0.5, f32::INFINITY));
+        assert!(aabb.contains_point(0.5, 0.5, -0.5)); // negative pad clamped to 0.0
+        assert!(!aabb.contains_point(0.15, 0.5, 0.01));
+
+        // ColorRgba::from_hex whitespace trim & invalid hex
+        assert_eq!(
+            ColorRgba::from_hex("  #22c55e  ").unwrap(),
+            ColorRgba::EMERALD
+        );
+        assert!(ColorRgba::from_hex("#ZZZZZZ").is_err());
+        assert!(ColorRgba::from_hex("#1234567G").is_err());
+
+        // Negative monitor coords
+        let neg_mon = MonitorRect::new(MonitorId(3), -1920, -1080, 1920, 1080, 1.0).unwrap();
+        assert!(neg_mon.contains_virtual_dip(-1920.0, -1080.0));
+        assert!(neg_mon.contains_virtual_dip(-1.0, -1.0));
+        assert!(!neg_mon.contains_virtual_dip(0.0, 0.0));
+        assert_eq!(
+            neg_mon.virtual_dip_to_normalized(-960.0, -540.0),
+            (0.5, 0.5)
+        );
+
+        // Stroke chunking for 0, 1, 64, 65, 130 points
+        let make_stroke = |n: usize| -> Stroke {
+            let pts = (0..n)
+                .map(|i| PointSample::new((i as f32) / (n.max(1) as f32), 0.5, 0.5, i as u64))
+                .collect();
+            let mut s = Stroke {
+                id: 1,
+                tool: ToolKind::Pen,
+                color: ColorRgba::BLUE_ACCENT,
+                base_width_dip: 4.0,
+                points: pts,
+                fading: false,
+                opacity: 1.0,
+                created_at_us: 0,
+                style: StrokeStyleKind::Solid,
+                bounds: Aabb2D::EMPTY,
+                chunks: Vec::new(),
+            };
+            s.recompute_bounds();
+            s
+        };
+        let s0 = make_stroke(0);
+        assert!(!s0.bounds.is_valid());
+        assert!(s0.chunks.is_empty());
+
+        let s1 = make_stroke(1);
+        assert!(s1.bounds.is_valid());
+        assert_eq!(s1.chunks.len(), 1);
+        assert_eq!((s1.chunks[0].start_idx, s1.chunks[0].end_idx), (0, 1));
+
+        let s64 = make_stroke(64);
+        assert_eq!(s64.chunks.len(), 1);
+        assert_eq!((s64.chunks[0].start_idx, s64.chunks[0].end_idx), (0, 64));
+
+        let s65 = make_stroke(65);
+        assert_eq!(s65.chunks.len(), 2);
+        assert_eq!((s65.chunks[0].start_idx, s65.chunks[0].end_idx), (0, 64));
+        assert_eq!((s65.chunks[1].start_idx, s65.chunks[1].end_idx), (63, 65));
+
+        let s130 = make_stroke(130);
+        assert_eq!(s130.chunks.len(), 3);
+        assert_eq!((s130.chunks[0].start_idx, s130.chunks[0].end_idx), (0, 64));
+        assert_eq!(
+            (s130.chunks[1].start_idx, s130.chunks[1].end_idx),
+            (63, 127)
+        );
+        assert_eq!(
+            (s130.chunks[2].start_idx, s130.chunks[2].end_idx),
+            (126, 130)
+        );
+
+        // Markdown H2, H3, * bullet, inline backtick stripping, fenced code block
+        let md = "## Sub\n### Sub3\n* Star item\nUse `foo()` now\n```\n## literal\n* literal\n```";
+        let parsed = parse_markdown_lines(md);
+        assert_eq!(
+            parsed.lines,
+            vec![
+                MarkdownLine::Heading {
+                    level: 2,
+                    text: "Sub".into()
+                },
+                MarkdownLine::Heading {
+                    level: 3,
+                    text: "Sub3".into()
+                },
+                MarkdownLine::Bullet {
+                    text: "Star item".into()
+                },
+                MarkdownLine::Paragraph {
+                    text: "Use foo() now".into()
+                },
+                MarkdownLine::CodeLine {
+                    text: "## literal".into()
+                },
+                MarkdownLine::CodeLine {
+                    text: "* literal".into()
+                },
+            ]
+        );
+
+        // BoardDocument::recompute_all_bounds
+        let mut doc = BoardDocument::new(neg_mon);
+        doc.strokes.push(Stroke {
+            bounds: Aabb2D::EMPTY,
+            chunks: Vec::new(),
+            ..s1
+        });
+        doc.shapes.push(ShapeItem {
+            id: 1,
+            kind: ShapeKind::Rect,
+            color: ColorRgba::BLUE_ACCENT,
+            width_dip: 2.0,
+            start: (0.1, 0.2),
+            end: (0.4, 0.5),
+            filled: false,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::EMPTY,
+        });
+        doc.texts.push(TextItem {
+            id: 2,
+            color: ColorRgba::CHALK_WHITE,
+            pos: (0.2, 0.2),
+            font_size_dip: 16.0,
+            markdown: "Hi".into(),
+            bounds: Aabb2D::EMPTY,
+        });
+        doc.recompute_all_bounds();
+        assert!(doc.strokes[0].bounds.is_valid());
+        assert!(doc.shapes[0].bounds.is_valid());
+        assert!(doc.texts[0].bounds.is_valid());
+    }
 }

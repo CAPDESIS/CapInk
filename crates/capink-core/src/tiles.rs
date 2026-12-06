@@ -217,4 +217,65 @@ mod tests {
         grid.mark_rect_f32(f32::NAN, 0.0, 10.0, 10.0, 2.0);
         assert!(!grid.has_dirty());
     }
+
+    #[test]
+    fn dirty_tile_pixel_rect_clamping_multiword_bitset_and_resize() {
+        // 1920x1080 tile rect clamping
+        assert_eq!(
+            DirtyTile { tx: 1, ty: 1 }.to_pixel_rect(1920, 1080),
+            DirtyRect {
+                x: 256,
+                y: 256,
+                width: 256,
+                height: 256,
+            }
+        );
+        assert_eq!(
+            DirtyTile { tx: 7, ty: 4 }.to_pixel_rect(1920, 1080),
+            DirtyRect {
+                x: 1792,
+                y: 1024,
+                width: 128,
+                height: 56,
+            }
+        );
+        assert_eq!(
+            DirtyTile { tx: 20, ty: 20 }.to_pixel_rect(1920, 1080),
+            DirtyRect {
+                x: 1920,
+                y: 1080,
+                width: 0,
+                height: 0,
+            }
+        );
+
+        // Exact 64-tile boundary (2048x2048 = 8x8 = 64 tiles, 1 u64 word)
+        let mut grid64 = TileGrid::new(2048, 2048);
+        assert_eq!(grid64.total_tiles(), 64);
+        grid64.mark_all_dirty();
+        let tiles64 = grid64.take_dirty_tiles();
+        assert_eq!(tiles64.len(), 64);
+        assert!(!grid64.has_dirty());
+
+        // >64 tiles 4K (3840x2160 = 15x9 = 135 tiles, 3 u64 words)
+        let mut grid4k = TileGrid::new(3840, 2160);
+        assert_eq!(grid4k.total_tiles(), 135);
+        grid4k.mark_all_dirty();
+        let tiles4k = grid4k.take_dirty_tiles();
+        assert_eq!(tiles4k.len(), 135);
+        assert!(tiles4k.contains(&DirtyTile { tx: 0, ty: 0 }));
+        assert!(tiles4k.contains(&DirtyTile { tx: 14, ty: 8 }));
+        assert!(!grid4k.has_dirty());
+
+        // Resize down and up marks all new tiles dirty
+        grid4k.resize(640, 480);
+        assert_eq!(grid4k.surface_size(), (640, 480));
+        assert_eq!(grid4k.total_tiles(), 6);
+        assert_eq!(grid4k.take_dirty_tiles().len(), 6);
+
+        grid4k.resize(2560, 1440);
+        assert_eq!(grid4k.surface_size(), (2560, 1440));
+        assert_eq!(grid4k.total_tiles(), 60);
+        assert_eq!(grid4k.take_dirty_tiles().len(), 60);
+    }
 }
