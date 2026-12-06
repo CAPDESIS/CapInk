@@ -5,6 +5,10 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    ignore:
+      # windows 0.62 depends on windows-numerics 0.3; 0.101 renames Matrix3x2 fields.
+      - dependency-name: "windows-numerics"
+        versions: [">= 0.4.0"]
 
   - package-ecosystem: "npm"
     directory: "/web/site"

@@ -39,7 +39,7 @@ This guide defines the non-negotiable architecture, safety, localization, themin
 |---|---|---|
 | **P01** | `0` idle repaints (`dirty_tiles == 0`, `engine.tick(10_000) == false`) | `capink --smoke` |
 | **P02** | Strict palm rejection (`Touch` dropped during `Pen` + `350 ms` guard), `60 Hz` stroke, `EraserTip` erasure, PNG pixel decode | `capink --smoke` |
-| **P03** | 10,000-segment incremental CPU benchmark (`p95 < 16 ms` & `p99 < 16 ms` release; `210 µs p50`, `583 µs p95`, `40,861 seg/s` observed Zenbook Intel Arc 140V) | `capink --smoke --bench` |
+| **P03** | 10,000-segment incremental CPU benchmark (`p95 < 16 ms` & `p99 < 16 ms` release; `207 µs p50`, `595 µs p95`, `42,046 seg/s` observed Zenbook Intel Arc 140V) | `capink --smoke --bench` |
 | **P04 + P08** | Multi-monitor non-zero origins + mixed DPI (`150%`, `100%`, `175%`) + live `150% → 200%` switch (`< 0.5 dip` roundtrip error) | `capink --smoke` |
 | **P05** | Cold init (`CapInkEngine` + `SoftwareTiledRenderer`) + `AppConfig` JSON roundtrip/sanitize `< 50 ms` release | `capink --smoke` |
 | **P06** | Battery forces `Q0LowLatency`; load hysteresis degrades `Q3 → Q0` (3 frames `> 16 ms`) & recovers `Q0 → Q3` (12 frames `< 8 ms`) | `capink --smoke` |

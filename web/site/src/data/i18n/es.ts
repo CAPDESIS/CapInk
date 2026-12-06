@@ -277,12 +277,12 @@ export const es: TranslationDict = {
   eng_subtitle:
     "Escrito en Rust puro sin Chromium ni Electron, validado en cada commit sobre 6 combinaciones de sistema operativo y arquitectura.",
   eng_tablist_label: "Especificaciones técnicas",
-  eng_stat1_val: "1.92 MiB (2,009,600 B)",
+  eng_stat1_val: "1.92 MiB (2,008,576 B)",
   eng_stat1_lbl: "Binario release Windows (< 2.5 MiB límite)",
-  eng_stat2_val: "16 µs P07 · 583 µs P03",
-  eng_stat2_lbl: "Refresco 60-480Hz+ y bench 10k seg (40,861 seg/s)",
+  eng_stat2_val: "14 µs P07 · 595 µs P03",
+  eng_stat2_lbl: "Refresco 60-480Hz+ y bench 10k seg (42,046 seg/s)",
   eng_stat3_val: "92.80% Linux · 90.82% Win",
-  eng_stat3_lbl: "Cobertura CI de líneas (cargo-llvm-cov, 326 tests)",
+  eng_stat3_lbl: "Cobertura CI de líneas (cargo-llvm-cov, 327 tests)",
   eng_stat4_val: "0 Hooks Keylogger",
   eng_stat4_lbl: "Limpio MITRE T1056.001 + NIST SSDF / OWASP",
 
@@ -303,13 +303,13 @@ export const es: TranslationDict = {
 
   eng_bench_1_t: "Benchmark Reproducible CLI (capink --smoke --bench --json)",
   eng_bench_1_d:
-    "Detecta los Hz reales del monitor (60 a 480Hz+) o aplica tu límite elegido en bandeja/--max-fps (Auto, 60, 120, 144, 240, 360, Sin límite). Línea base Zenbook Intel Arc 140V: bench CPU P03 210 µs p50 / 583 µs p95 / 821 µs p99 (40,861 seg/s); cuadro incremental P07 16 µs p50 / 94 µs p95.",
+    "Detecta los Hz reales del monitor (60 a 480Hz+) o aplica tu límite elegido en bandeja/--max-fps (Auto, 60, 120, 144, 240, 360, Sin límite). Línea base Zenbook Intel Arc 140V: bench CPU P03 207 µs p50 / 595 µs p95 / 800 µs p99 (42,046 seg/s); cuadro incremental P07 14 µs p50 / 25 µs p95.",
   eng_bench_2_t: "Uso de Memoria y Techo de Binario (P09)",
   eng_bench_2_d:
-    "Memoria residente al arranque medida: 9,172 KiB (9,740 KiB post-motor, delta +568 KiB frente a techo <= 24 MiB). Binario release capink.exe de 2,009,600 B (1.92 MiB, límite estricto < 2.5 MiB).",
+    "Memoria residente al arranque medida: 9,176 KiB (9,728 KiB post-motor, delta +552 KiB frente a techo <= 24 MiB). Binario release capink.exe de 2,008,576 B (1.92 MiB, límite estricto < 2.5 MiB).",
   eng_bench_3_t: "Matriz CI de 13 Jobs y Cobertura de Código",
   eng_bench_3_d:
-    "Cada push ejecuta fmt, clippy (-D warnings), Gitleaks, cargo-audit, guardas MITRE T1056.001, 326 tests Windows + 200+ Unix y cargo-llvm-cov (umbral >= 85%: 92.80% Linux, 90.82% Windows).",
+    "Cada push ejecuta fmt, clippy (-D warnings), Gitleaks, cargo-audit, guardas MITRE T1056.001, 327 tests Windows + 200+ Unix y cargo-llvm-cov (umbral >= 85%: 92.80% Linux, 90.82% Windows).",
 
   eng_sec_1_t: "Cero Hooks de Teclado Globales (MITRE T1056.001 Limpio)",
   eng_sec_1_d:

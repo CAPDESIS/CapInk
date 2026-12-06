@@ -74,7 +74,7 @@ jobs:
             rosetta: true
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -126,7 +126,7 @@ jobs:
               shasum -a 256 "${{ matrix.ffi_asset }}" > "${{ matrix.ffi_asset }}.sha256"
             fi
           )
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.label }}
           path: dist/*
@@ -139,11 +139,11 @@ jobs:
     needs: build-release
     runs-on: macos-latest
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: release-macos-arm64
           path: in-arm64
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: release-macos-x86_64
           path: in-x86_64
@@ -176,7 +176,7 @@ jobs:
             shasum -a 256 capink-macos-universal > capink-macos-universal.sha256
             shasum -a 256 libcapink_ffi-macos-universal.dylib > libcapink_ffi-macos-universal.dylib.sha256
           )
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: release-macos-universal
           path: dist/*
@@ -189,8 +189,8 @@ jobs:
     needs: [build-release, macos-universal]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v7
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: all-assets
           merge-multiple: true
@@ -256,7 +256,7 @@ jobs:
             sha256sum -c SHA256SUMS.txt
             cat SHA256SUMS.txt
           )
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: release-bundle
           path: all-assets/*
@@ -272,11 +272,11 @@ jobs:
       contents: write
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: release-bundle
           path: all-assets
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: all-assets/*
           generate_release_notes: true

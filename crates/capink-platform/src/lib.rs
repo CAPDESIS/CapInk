@@ -1060,4 +1060,65 @@ mod tests {
         let lin_mons = linux::LinuxDisplayProbe.enumerate_monitors();
         assert!(!lin_mons.is_empty());
     }
+
+    #[test]
+    fn linux_drm_mode_parser_and_connector_probe_handle_valid_and_invalid_inputs() {
+        assert_eq!(
+            linux::parse_drm_mode_resolution("3840x2160\n1920x1080\n"),
+            Some((3840, 2160))
+        );
+        assert_eq!(
+            linux::parse_drm_mode_resolution("\n  2560x1440p \n"),
+            Some((2560, 1440))
+        );
+        assert_eq!(
+            linux::parse_drm_mode_resolution("1920x1080i"),
+            Some((1920, 1080))
+        );
+        assert_eq!(linux::parse_drm_mode_resolution(""), None);
+        assert_eq!(linux::parse_drm_mode_resolution("0x1080"), None);
+        assert_eq!(linux::parse_drm_mode_resolution("1920x0"), None);
+        assert_eq!(linux::parse_drm_mode_resolution("badmode"), None);
+        assert_eq!(linux::parse_drm_mode_resolution("1920x1080@60"), None);
+
+        let uniq = format!(
+            "capink-drm-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        let root = std::env::temp_dir().join(uniq);
+        let _ = std::fs::remove_dir_all(&root);
+
+        // Missing DRM dir falls back safely to 1920x1080
+        let fallback = linux::probe_linux_drm_monitors_from_dir(&root);
+        assert_eq!(fallback.len(), 1);
+        assert_eq!((fallback[0].width, fallback[0].height), (1920, 1080));
+
+        // Sorted connected outputs concatenate horizontally; disconnected outputs are skipped
+        let c0_dp1 = root.join("card0-DP-1");
+        let c0_hdmi = root.join("card0-HDMI-A-1");
+        let c1_edp = root.join("card1-eDP-1");
+        std::fs::create_dir_all(&c0_dp1).unwrap();
+        std::fs::create_dir_all(&c0_hdmi).unwrap();
+        std::fs::create_dir_all(&c1_edp).unwrap();
+        std::fs::write(c0_dp1.join("status"), "connected\n").unwrap();
+        std::fs::write(c0_dp1.join("modes"), "3440x1440\n2560x1440\n").unwrap();
+        std::fs::write(c0_hdmi.join("status"), "disconnected\n").unwrap();
+        std::fs::write(c0_hdmi.join("modes"), "1920x1080\n").unwrap();
+        std::fs::write(c1_edp.join("status"), "connected\n").unwrap();
+        std::fs::write(c1_edp.join("modes"), "2560x1600p\n").unwrap();
+
+        let mons = linux::probe_linux_drm_monitors_from_dir(&root);
+        assert_eq!(mons.len(), 2);
+        assert_eq!((mons[0].x, mons[0].width, mons[0].height), (0, 3440, 1440));
+        assert_eq!(
+            (mons[1].x, mons[1].width, mons[1].height),
+            (3440, 2560, 1600)
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

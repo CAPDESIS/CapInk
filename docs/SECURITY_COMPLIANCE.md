@@ -44,19 +44,26 @@ This document maps CapInk's implemented technical controls across desktop, proto
 
 ---
 
-## 4. Hostinger `.htaccess` HTTP Response Header Hardening (`capink.pro`)
+## 4. Hostinger `.htaccess` & Cloudflare Pages `_headers` HTTP Hardening (`capink.pro`)
 
-Because `.htaccess` is excluded from FTPS `--delete` mirroring in `.github/workflows/deploy-site.yml` (`--exclude-glob .htaccess`), preserve Hostinger's existing HTTPS rewrite rules and append the following `<IfModule mod_headers.c>` block in `public_html/.htaccess`:
+`web/site/public/.htaccess` is bundled into `web/site/dist/.htaccess` during `npm run build` and deployed directly to Hostinger via FTPS in `.github/workflows/deploy-site.yml` (while `web/site/public/_headers` provides parity for Cloudflare Pages). Live headers on `https://capink.pro/` enforce:
 
 ```apache
-# Preserve existing Hostinger HTTPS rewrite rules above this block.
-
 <IfModule mod_headers.c>
   Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests"
   Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
   Header always set X-Content-Type-Options "nosniff"
   Header always set X-Frame-Options "DENY"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
   Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+
+  <FilesMatch "^index\.html$">
+    Header set Cache-Control "no-cache, must-revalidate"
+  </FilesMatch>
+
+  <FilesMatch "\.[A-Za-z0-9_-]{6,}\.(css|js)$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
 </IfModule>
 ```
 
