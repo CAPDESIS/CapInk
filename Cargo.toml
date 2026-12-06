@@ -69,5 +69,11 @@ windows = { version = "0.62", features = [
 [profile.release]
 lto = true
 codegen-units = 1
-opt-level = 3
+opt-level = "s"
 strip = "symbols"
+
+[profile.release.package.capink-core]
+opt-level = 3
+
+[profile.release.package.capink-render]
+opt-level = 3

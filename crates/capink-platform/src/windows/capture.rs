@@ -148,6 +148,13 @@ pub fn capture_screen_region(
 }
 
 pub fn save_snapshot_png(snapshot: &ScreenSnapshot, path: &Path) -> Result<(), PlatformError> {
+    if let Ok(meta) = std::fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(PlatformError::Os(
+            "refusing to write PNG snapshot through symlink".into(),
+        ));
+    }
     let png_bytes = encode_rgba_png(snapshot.width, snapshot.height, &snapshot.rgba)
         .map_err(|e| PlatformError::Os(e.to_string()))?;
     std::fs::write(path, png_bytes).map_err(|e| PlatformError::Os(e.to_string()))

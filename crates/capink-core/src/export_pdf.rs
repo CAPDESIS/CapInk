@@ -1,7 +1,7 @@
 use crate::filter::pressure_radius_dip;
 use crate::model::{
     BoardDocument, BoardMode, ColorRgba, GridStyle, MarkdownLine, ShapeKind, StrokeStyleKind,
-    parse_markdown_lines,
+    ToolKind, parse_markdown_lines,
 };
 use std::fmt::Write as _;
 
@@ -96,6 +96,29 @@ fn push_rgb_stroke(stream: &mut String, color: ColorRgba) {
 fn push_rgb_fill(stream: &mut String, color: ColorRgba) {
     let [r, g, b, _] = color.to_f32_rgba();
     let _ = writeln!(stream, "{r:.3} {g:.3} {b:.3} rg");
+}
+
+fn push_alpha_state(
+    stream: &mut String,
+    color: ColorRgba,
+    opacity: f32,
+    alpha_levels: &mut Vec<u8>,
+    last_alpha: &mut u8,
+) -> Option<u8> {
+    let base_a = f32::from(color.a) / 255.0;
+    let eff = (base_a * opacity.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+    let q = (eff * 255.0).round() as u8;
+    if q == 0 {
+        return None;
+    }
+    if !alpha_levels.contains(&q) {
+        alpha_levels.push(q);
+    }
+    if *last_alpha != q {
+        let _ = writeln!(stream, "/GA{q:02X} gs");
+        *last_alpha = q;
+    }
+    Some(q)
 }
 
 fn push_dash_style(stream: &mut String, style: StrokeStyleKind, width_pt: f32) {
@@ -198,7 +221,7 @@ fn render_grid(stream: &mut String, mode: BoardMode, grid: GridStyle, w: f32, h:
     }
 }
 
-fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> String {
+fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>) {
     let mut stream = String::with_capacity(4096);
 
     // Optional solid background for Whiteboard / Blackboard exports
@@ -217,10 +240,16 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> String {
     render_grid(&mut stream, doc.mode, doc.grid, w, h);
     stream.push_str("1 J 1 j [] 0 d\n");
 
+    let mut alpha_levels: Vec<u8> = vec![255];
+    let mut last_alpha: u8 = 255;
+
     // Vector strokes
     for stroke in &doc.strokes {
         if stroke.points.is_empty()
             || !stroke.base_width_dip.is_finite()
+            || !stroke.opacity.is_finite()
+            || stroke.opacity <= 0.0
+            || stroke.color.a == 0
             || stroke.points.iter().any(|p| {
                 !p.x.is_finite()
                     || !p.y.is_finite()
@@ -230,14 +259,30 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> String {
         {
             continue;
         }
+        if push_alpha_state(
+            &mut stream,
+            stroke.color,
+            stroke.opacity,
+            &mut alpha_levels,
+            &mut last_alpha,
+        )
+        .is_none()
+        {
+            continue;
+        }
         let base_width = stroke.base_width_dip.clamp(0.5, 1024.0);
+        let is_highlighter = matches!(stroke.tool, ToolKind::Highlighter);
         push_rgb_stroke(&mut stream, stroke.color);
         push_dash_style(&mut stream, stroke.style, base_width);
         if stroke.points.len() == 1 {
             let p = &stroke.points[0];
             let x = p.x * w;
             let y = h - (p.y * h);
-            let width = (pressure_radius_dip(base_width, p) * 2.0).max(0.5);
+            let width = if is_highlighter {
+                base_width
+            } else {
+                (pressure_radius_dip(base_width, p) * 2.0).max(0.5)
+            };
             let _ = writeln!(stream, "{width:.2} w {x:.2} {y:.2} m {x:.2} {y:.2} l S");
             continue;
         }
@@ -264,7 +309,11 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> String {
                     let y0 = h - (p0.y * h);
                     let x1 = p1.x * w;
                     let y1 = h - (p1.y * h);
-                    let width = (pressure_radius_dip(base_width, p1) * 2.0).max(0.5);
+                    let width = if is_highlighter {
+                        base_width
+                    } else {
+                        (pressure_radius_dip(base_width, p1) * 2.0).max(0.5)
+                    };
                     let start_new_batch = match (cur_w, prev_end) {
                         (Some(cw), Some((px, py))) => {
                             (width - cw).abs() > 0.15
@@ -301,6 +350,18 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> String {
         {
             continue;
         }
+        if shape.kind != ShapeKind::Redact
+            && push_alpha_state(
+                &mut stream,
+                shape.color,
+                1.0,
+                &mut alpha_levels,
+                &mut last_alpha,
+            )
+            .is_none()
+        {
+            continue;
+        }
         let x0 = shape.start.0 * w;
         let y0 = h - (shape.start.1 * h);
         let x1 = shape.end.0 * w;
@@ -323,6 +384,9 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> String {
             }
             ShapeKind::Arrow => {
                 let _ = writeln!(stream, "{x0:.2} {y0:.2} m {x1:.2} {y1:.2} l S");
+                if last_alpha != 255 {
+                    stream.push_str("/GAFF gs\n");
+                }
                 stream.push_str("[] 0 d\n");
                 let dx = x1 - x0;
                 let dy = y1 - y0;
@@ -369,6 +433,9 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> String {
         }
     }
 
+    if last_alpha != 255 {
+        stream.push_str("/GAFF gs\n");
+    }
     stream.push_str("[] 0 d\n");
 
     // Step badges (numbered filled circles)
@@ -411,12 +478,23 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> String {
         if !text.pos.0.is_finite() || !text.pos.1.is_finite() || !text.font_size_dip.is_finite() {
             continue;
         }
+        let size = text.font_size_dip.clamp(8.0, 1024.0);
         let base_x = text.pos.0 * w;
-        let mut base_y = h - (text.pos.1 * h);
+        let mut base_y = (h - (text.pos.1 * h) - size * 0.8).max(size * 0.5);
         if !base_x.is_finite() || !base_y.is_finite() {
             continue;
         }
-        let size = text.font_size_dip.clamp(8.0, 1024.0);
+        if push_alpha_state(
+            &mut stream,
+            text.color,
+            1.0,
+            &mut alpha_levels,
+            &mut last_alpha,
+        )
+        .is_none()
+        {
+            continue;
+        }
         let parsed = parse_markdown_lines(&text.markdown);
         for md_line in parsed.lines {
             match md_line {
@@ -482,7 +560,10 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> String {
         }
     }
 
-    stream
+    if last_alpha != 255 {
+        stream.push_str("/GAFF gs\n");
+    }
+    (stream, alpha_levels)
 }
 
 /// Exports a single `BoardDocument` to a valid, self-contained vector PDF 1.4 byte buffer.
@@ -510,15 +591,15 @@ pub fn export_deck_to_pdf(
     } else {
         540.0
     };
-    let rendered_pages: Vec<String> = if pages.is_empty() {
-        vec![String::new()]
+    let rendered_pages: Vec<(String, Vec<u8>)> = if pages.is_empty() {
+        vec![(String::new(), vec![255])]
     } else {
         pages.iter().map(|d| render_page_content(d, w, h)).collect()
     };
 
     let page_count = rendered_pages.len();
     let total_objs = 3 + page_count * 2;
-    let estimated_bytes: usize = rendered_pages.iter().map(|s| s.len() + 256).sum();
+    let estimated_bytes: usize = rendered_pages.iter().map(|(s, _)| s.len() + 256).sum();
     let mut pdf = Vec::with_capacity(estimated_bytes + 512);
     pdf.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
 
@@ -550,13 +631,23 @@ pub fn export_deck_to_pdf(
     );
 
     // 4.. : Page + Content pairs
-    for (i, stream) in rendered_pages.iter().enumerate() {
+    for (i, (stream, alpha_levels)) in rendered_pages.iter().enumerate() {
         let page_obj_id = 4 + i * 2;
         let content_obj_id = 5 + i * 2;
 
+        let mut ext_gs = String::from("/ExtGState <<");
+        for &a in alpha_levels {
+            let alpha_f = f32::from(a) / 255.0;
+            let _ = write!(
+                &mut ext_gs,
+                " /GA{a:02X} << /Type /ExtGState /ca {alpha_f:.3} /CA {alpha_f:.3} >>"
+            );
+        }
+        ext_gs.push_str(" >>");
+
         offsets.push(pdf.len());
         let page_obj = format!(
-            "{page_obj_id} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << /Font << /F1 3 0 R /F2 << /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >> >> >> /Contents {content_obj_id} 0 R >>\nendobj\n"
+            "{page_obj_id} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << {ext_gs} /Font << /F1 3 0 R /F2 << /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >> >> >> /Contents {content_obj_id} 0 R >>\nendobj\n"
         );
         pdf.extend_from_slice(page_obj.as_bytes());
 
@@ -923,13 +1014,13 @@ mod tests {
         // Escaping: \ ( ) € ™ — 🚀 -> \\ \( \) \200 \231 \227 ?
         assert!(text.contains("(\\\\ \\( \\) \\200 \\231 \\227 ?) Tj"));
 
-        // Multiline Y decrement: 540 - 0.2*540 = 432.00, next = 432.00 - 20.0*1.35 = 405.00
+        // Multiline Y decrement from ascent-aligned top: 540 - 0.2*540 - 20*0.8 = 416.00, next = 416.00 - 20.0*1.35 = 389.00
         assert!(
             text.contains(
-                "BT /F1 20.0 Tf 96.00 432.00 Td (\\\\ \\( \\) \\200 \\231 \\227 ?) Tj ET"
+                "BT /F1 20.0 Tf 96.00 416.00 Td (\\\\ \\( \\) \\200 \\231 \\227 ?) Tj ET"
             )
         );
-        assert!(text.contains("BT /F1 20.0 Tf 96.00 405.00 Td (Second) Tj ET"));
+        assert!(text.contains("BT /F1 20.0 Tf 96.00 389.00 Td (Second) Tj ET"));
     }
 
     #[test]
@@ -1091,5 +1182,46 @@ mod tests {
         assert!(!clean_text.contains("SkippedText"));
         assert!(clean_text.contains("4.00 w 100.00 250.00 m 300.00 250.00 l 500.00 250.00 l S"));
         assert!(clean_text.contains("3.00 w 200.00 400.00 m 400.00 400.00 l 600.00 400.00 l S"));
+
+        // Translucent highlighter emits /ExtGState + flat width, and faded opacity=0 stroke is omitted
+        let mut alpha_doc = BoardDocument::new(mon);
+        alpha_doc.strokes.push(Stroke {
+            id: 10,
+            tool: ToolKind::Highlighter,
+            color: ColorRgba::new(0xFF, 0xD7, 0x00, 0x80),
+            base_width_dip: 18.0,
+            points: vec![
+                PointSample::new(0.1, 0.2, 0.1, 0),
+                PointSample::new(0.8, 0.2, 0.1, 1000),
+            ],
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::EMPTY,
+            chunks: Vec::new(),
+        });
+        alpha_doc.strokes.push(Stroke {
+            id: 11,
+            tool: ToolKind::Pen,
+            color: ColorRgba::INK_BLACK,
+            base_width_dip: 5.0,
+            points: vec![
+                PointSample::new(0.1, 0.9, 0.9, 0),
+                PointSample::new(0.9, 0.9, 0.9, 1000),
+            ],
+            fading: true,
+            opacity: 0.0,
+            created_at_us: 0,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::EMPTY,
+            chunks: Vec::new(),
+        });
+        let alpha_pdf = export_board_to_pdf(&alpha_doc, 1000.0, 500.0);
+        let alpha_text = String::from_utf8_lossy(&alpha_pdf);
+        assert!(alpha_text.contains("/GA80 << /Type /ExtGState"));
+        assert!(alpha_text.contains("/GA80 gs"));
+        assert!(alpha_text.contains("18.00 w 100.00 400.00 m 800.00 400.00 l S"));
+        assert!(!alpha_text.contains("100.00 50.00 m 900.00 50.00 l"));
     }
 }

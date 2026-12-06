@@ -390,7 +390,7 @@ mod tests {
         let mons = enumerate_monitors();
         let (wx, wy, ww, wh) = work_rect_for_monitor(&mons[0]);
         assert!(ww > 0 && wh > 0);
-        assert!(ww <= mons[0].physical_width() || mons[0].physical_width() > 0);
+        assert!(ww <= mons[0].physical_width() && wh <= mons[0].physical_height());
         let _ = (wx, wy);
     }
 

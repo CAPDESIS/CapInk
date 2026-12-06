@@ -121,7 +121,7 @@ pub struct StickerManifest {
 }
 
 fn is_windows_reserved_stem(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or(name);
+    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
     matches!(
         stem.to_ascii_uppercase().as_str(),
         "CON"
@@ -481,6 +481,11 @@ impl<'a> XmlParser<'a> {
                         if !allow_text {
                             return Err(StickerPackError::UnsafeSvg("disallowed text content"));
                         }
+                        if has_illegal_xml_control(raw_text) {
+                            return Err(StickerPackError::UnsafeSvg(
+                                "illegal XML control character in text",
+                            ));
+                        }
                         let decoded = decode_safe_xml_entities(raw_text)?;
                         children.push(SvgChild::Text(decoded));
                     }
@@ -517,6 +522,13 @@ impl<'a> XmlParser<'a> {
             children,
         })
     }
+}
+
+/// Returns `true` when `s` contains NUL or illegal XML 1.0 C0 control characters.
+#[inline]
+fn has_illegal_xml_control(s: &str) -> bool {
+    s.bytes()
+        .any(|b| b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r'))
 }
 
 fn decode_safe_xml_entities(raw: &str) -> Result<String, StickerPackError> {
@@ -618,6 +630,11 @@ fn validate_and_decode_attr(
     }
 
     // Zero-alloc fast path for plain safe attribute values (numbers, hex colors, IDs, paths)
+    if has_illegal_xml_control(raw_val) {
+        return Err(StickerPackError::UnsafeSvg(
+            "illegal XML control character in attribute",
+        ));
+    }
     if !raw_val
         .as_bytes()
         .iter()
@@ -807,6 +824,9 @@ mod tests {
             // Non-svg root
             r#"<g><path d="M0 0"/></g>"#,
             r#"<div><svg><path d="M0 0"/></svg></div>"#,
+            // NUL / C0 control chars
+            "<svg><path d=\"M0\x00 0\"/></svg>",
+            "<svg><title>Bad\x07Title</title></svg>",
         ];
 
         for payload in bypasses {
@@ -815,6 +835,8 @@ mod tests {
                 "expected sanitizer to reject payload: {payload}"
             );
         }
+        assert!(is_windows_reserved_stem("CON .svg"));
+        assert!(is_windows_reserved_stem("nul .svg"));
     }
 
     #[test]

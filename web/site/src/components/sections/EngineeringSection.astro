@@ -53,10 +53,11 @@ const en = translations.en;
         <div
           id={`eng-panel-${tab.id}`}
           role="tabpanel"
+          tabindex="0"
           aria-labelledby={`eng-tab-${tab.id}`}
           data-eng-panel={tab.id}
           hidden={!isFirst}
-          class="divide-y divide-[var(--border-subtle)]"
+          class="divide-y divide-[var(--border-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
           {tab.rows.map((row) => (
             <div class="grid gap-2 py-5 sm:grid-cols-12 sm:gap-8">

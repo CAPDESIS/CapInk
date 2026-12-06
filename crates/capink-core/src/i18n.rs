@@ -404,8 +404,8 @@ pub const fn tr(locale: Locale, key: UiKey) -> &'static str {
         (Locale::Es, UiKey::WindowToolbarTitle) => "Barra de CapInk",
         (Locale::En, UiKey::WindowTooltipTitle) => "CapInk Tooltip",
         (Locale::Es, UiKey::WindowTooltipTitle) => "Sugerencia CapInk",
-        (Locale::En, UiKey::TrayAppTooltip) => "CapInk — Screen Annotation",
-        (Locale::Es, UiKey::TrayAppTooltip) => "CapInk — Anotación en Pantalla",
+        (Locale::En, UiKey::TrayAppTooltip) => "CapInk - Screen Annotation",
+        (Locale::Es, UiKey::TrayAppTooltip) => "CapInk - Anotación en Pantalla",
 
         // Toolbar tooltips
         (Locale::En, UiKey::ToolbarGripTooltip) => "Move Toolbar (Drag)",
@@ -414,8 +414,8 @@ pub const fn tr(locale: Locale, key: UiKey) -> &'static str {
         (Locale::Es, UiKey::ToolbarExpandTooltip) => "Expandir Barra",
         (Locale::En, UiKey::ToolbarCollapseTooltip) => "Collapse Toolbar",
         (Locale::Es, UiKey::ToolbarCollapseTooltip) => "Contraer Barra",
-        (Locale::En, UiKey::ToolPen) => "Pen — Draw",
-        (Locale::Es, UiKey::ToolPen) => "Pluma — Dibujar",
+        (Locale::En, UiKey::ToolPen) => "Pen - Draw",
+        (Locale::Es, UiKey::ToolPen) => "Pluma - Dibujar",
         (Locale::En, UiKey::ToolHighlighter) => "Highlighter",
         (Locale::Es, UiKey::ToolHighlighter) => "Resaltador",
         (Locale::En, UiKey::ToolEraser) => "Eraser",

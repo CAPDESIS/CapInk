@@ -11,8 +11,9 @@ use super::pen_input::{
     decode_wm_pointer_into, is_wintab_proximity_entering, qpc_now_us,
 };
 pub use super::toolbar::{
-    EXEC_ACTION_EXPORT_PDF, EXEC_ACTION_QUIT, EXEC_ACTION_SAVE_PNG, EXEC_ACTION_SCREENSHOT,
-    EXEC_ACTION_TOGGLE_FREEZE_ZOOM, EXEC_ACTION_TOGGLE_OVERLAY,
+    EXEC_ACTION_CAPTURE_LOUPE, EXEC_ACTION_EXPORT_PDF, EXEC_ACTION_QUIT, EXEC_ACTION_SAVE_PNG,
+    EXEC_ACTION_SCREENSHOT, EXEC_ACTION_TOGGLE_FREEZE_ZOOM, EXEC_ACTION_TOGGLE_LOUPE,
+    EXEC_ACTION_TOGGLE_OVERLAY,
 };
 use super::toolbar::{ToolbarWindow, resolve_locale_from_setting, resolve_reduced_motion};
 use super::toolbar::{WM_APP_EXEC_ACTION, WM_APP_SYNC_AND_RENDER, toolbar_dimensions_for};
@@ -20,7 +21,7 @@ use super::tray::{TrayAction, TrayIcon, TrayMenuState, WM_APP_TRAY, create_embed
 use crate::{CaptureVisibility, PlatformError, probe_hardware_spec};
 use capink_core::session::{HostEffect, apply_action};
 use capink_core::{
-    Action, ActionDebouncer, AppConfig, BoardMode, CapInkEngine, ColorRgba, DebounceKey,
+    Aabb2D, Action, ActionDebouncer, AppConfig, BoardMode, CapInkEngine, ColorRgba, DebounceKey,
     FrozenFrame, HotkeyBinding, HotkeyProfile, HotkeyScope, KeyCode, LanguageSetting, Locale,
     MonitorRect, MonitorTargetMode, MotionPreference, PenButton, PerformanceProfile, PointSample,
     PointerPhase, PointerSource, RendererBackend, TARGET_FPS_UNCAPPED, TabletBackend, ToolKind,
@@ -63,14 +64,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     KillTimer, LoadCursorW, MSG, PM_NOREMOVE, PT_PEN, PeekMessageW, PostMessageW, PostQuitMessage,
     RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WM_CAPTURECHANGED, WM_CHAR,
-    WM_CONTEXTMENU, WM_CREATE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN,
-    WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN,
-    WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_RBUTTONUP, WM_SETCURSOR, WM_SETICON,
-    WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP,
+    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, TranslateMessage,
+    WM_CAPTURECHANGED, WM_CHAR, WM_CONTEXTMENU, WM_CREATE, WM_DESTROY, WM_DISPLAYCHANGE,
+    WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
+    WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERLEAVE, WM_POINTERUP,
+    WM_POINTERUPDATE, WM_RBUTTONUP, WM_SETCURSOR, WM_SETICON, WM_SETTINGCHANGE, WM_SIZE,
+    WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -87,6 +88,7 @@ const MI_WP_SIGNATURE: usize = 0xFF51_5700;
 
 const ANIMATION_TIMER_ID: usize = 1;
 const CONFIG_PERSIST_TIMER_ID: usize = 2;
+const PACING_FLUSH_TIMER_ID: usize = 3;
 const CONFIG_PERSIST_DEBOUNCE_MS: u32 = 600;
 
 /// Global active overlay HWND so background OSC/TCP threads can wake up the Win32 UI immediately.
@@ -157,6 +159,8 @@ struct OverlayState {
     timer_active: bool,
     timer_interval_ms: u32,
     last_present_qpc_us: u64,
+    pacing_flush_pending: bool,
+    last_cursor_ring_norm: Option<(f32, f32, f32)>,
     text_focus_active: bool,
     last_effective_click_through: bool,
     last_overlay_visible: bool,
@@ -357,10 +361,12 @@ fn should_pace_intermediate_present(target_fps: u16, effective_fps: u16, elapsed
 
 #[allow(clippy::too_many_arguments)]
 fn render_surface_paced(
+    hwnd: HWND,
     surface: &mut WindowsD2dSurface,
     eng: &mut CapInkEngine,
     telemetry: &mut TelemetryRing,
     last_present_qpc_us: &mut u64,
+    pacing_flush_pending: &mut bool,
     target_fps: u16,
     monitor_hz: u16,
     effective_profile: PerformanceProfile,
@@ -371,7 +377,30 @@ fn render_surface_paced(
         let effective_fps = resolve_effective_target_fps(monitor_hz, target_fps, effective_profile);
         let elapsed = now_us.saturating_sub(*last_present_qpc_us);
         if should_pace_intermediate_present(target_fps, effective_fps, elapsed) {
+            let budget_us = frame_budget_us_for_fps(effective_fps);
+            let rem_ms = budget_us
+                .saturating_sub(elapsed)
+                .div_ceil(1_000)
+                .clamp(1, 100) as u32;
+            if !*pacing_flush_pending {
+                *pacing_flush_pending = true;
+                if is_overlay_alive(hwnd) {
+                    // SAFETY: Scheduling one-shot pacing tail flush so skipped intermediate strokes present on cadence.
+                    unsafe {
+                        let _ = SetTimer(Some(hwnd), PACING_FLUSH_TIMER_ID, rem_ms, None);
+                    }
+                }
+            }
             return;
+        }
+    }
+    if *pacing_flush_pending {
+        *pacing_flush_pending = false;
+        if is_overlay_alive(hwnd) {
+            // SAFETY: Clearing pending pacing tail flush timer because a present is running now.
+            unsafe {
+                let _ = KillTimer(Some(hwnd), PACING_FLUSH_TIMER_ID);
+            }
         }
     }
     let t0 = Instant::now();
@@ -457,10 +486,12 @@ fn sync_overlay_and_toolbar(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
         tb_visible_cfg,
         vis_hotkeys_reg,
         canvas_hotkeys_reg,
+        new_title_locale,
     ) = {
         let Ok(mut st) = rc.try_borrow_mut() else {
             return;
         };
+        let mut new_title_locale: Option<Locale> = None;
         if let Some(tb) = st.toolbar.as_ref() {
             let (tb_theme, tb_lang, tb_motion, tb_hc) = tb.appearance_snapshot();
             let tb_auto_hide = tb.auto_hide_while_drawing();
@@ -475,8 +506,11 @@ fn sync_overlay_and_toolbar(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
             if let Some(surf) = st.surface.as_mut() {
                 surf.set_locale(new_loc.bcp47_tag());
             }
-            if locale_changed && let Some(tray) = st.tray.as_mut() {
-                tray.update_tooltip(new_loc);
+            if locale_changed {
+                new_title_locale = Some(new_loc);
+                if let Some(tray) = st.tray.as_mut() {
+                    tray.update_tooltip(new_loc);
+                }
             }
         }
         let cursor_ring_enabled = st.cursor_ring_enabled;
@@ -485,6 +519,7 @@ fn sync_overlay_and_toolbar(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
             surface,
             telemetry,
             text_focus_active,
+            last_cursor_ring_norm,
             ..
         } = &mut *st;
         let (ct, ov, ex, anim, exit_text) = {
@@ -498,9 +533,15 @@ fn sync_overlay_and_toolbar(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
                 || (*text_focus_active && eng.active_text_session().is_none());
             if let Some(surf) = surface.as_mut() {
                 if eng.click_through || !cursor_ring_enabled || !eng.overlay_visible {
-                    surf.set_cursor_ring(None, 0.0, eng.active_color);
+                    update_cursor_ring_overlay(surf, &mut eng, last_cursor_ring_norm, false, None);
                 } else if let Some(pos) = surf.cursor_ring_pos() {
-                    update_cursor_ring_overlay(surf, &mut eng, true, Some(pos));
+                    update_cursor_ring_overlay(
+                        surf,
+                        &mut eng,
+                        last_cursor_ring_norm,
+                        true,
+                        Some(pos),
+                    );
                 }
                 render_surface_and_record(surf, &mut eng, telemetry);
             }
@@ -525,8 +566,16 @@ fn sync_overlay_and_toolbar(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
             st.toolbar_visible,
             st.visible_hotkeys_registered,
             st.canvas_hotkeys_registered,
+            new_title_locale,
         )
     };
+    if let Some(loc) = new_title_locale {
+        let title_w = to_wide_z(tr(loc, UiKey::WindowOverlayTitle));
+        // SAFETY: Updating overlay window title after releasing all RefCell borrows.
+        unsafe {
+            let _ = SetWindowTextW(hwnd, PCWSTR(title_w.as_ptr()));
+        }
+    }
 
     if need_exit_text {
         exit_text_focus_mode_rc(hwnd, rc);
@@ -843,8 +892,32 @@ fn default_export_pdf_path() -> PathBuf {
     default_export_dir().join(format_export_pdf_filename(unix_secs))
 }
 
+fn unique_export_candidate(base: PathBuf) -> PathBuf {
+    if std::fs::symlink_metadata(&base).is_err() {
+        return base;
+    }
+    let stem = base
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("capink-export")
+        .to_owned();
+    let ext = base.extension().and_then(|e| e.to_str()).unwrap_or("");
+    for idx in 2..=99u32 {
+        let name = if ext.is_empty() {
+            format!("{stem}-{idx}")
+        } else {
+            format!("{stem}-{idx}.{ext}")
+        };
+        let candidate = base.with_file_name(name);
+        if std::fs::symlink_metadata(&candidate).is_err() {
+            return candidate;
+        }
+    }
+    base
+}
+
 fn resolve_export_pdf_path(dir_override: Option<&std::path::Path>) -> PathBuf {
-    match dir_override {
+    let base = match dir_override {
         Some(dir) => {
             let unix_secs = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -853,7 +926,8 @@ fn resolve_export_pdf_path(dir_override: Option<&std::path::Path>) -> PathBuf {
             dir.join(format_export_pdf_filename(unix_secs))
         }
         None => default_export_pdf_path(),
-    }
+    };
+    unique_export_candidate(base)
 }
 
 pub(crate) fn format_export_diag_zip_filename(unix_secs: u64) -> String {
@@ -871,7 +945,7 @@ fn default_export_diag_zip_path() -> PathBuf {
 }
 
 fn resolve_export_diag_zip_path(dir_override: Option<&std::path::Path>) -> PathBuf {
-    match dir_override {
+    let base = match dir_override {
         Some(dir) => {
             let unix_secs = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -880,7 +954,8 @@ fn resolve_export_diag_zip_path(dir_override: Option<&std::path::Path>) -> PathB
             dir.join(format_export_diag_zip_filename(unix_secs))
         }
         None => default_export_diag_zip_path(),
-    }
+    };
+    unique_export_candidate(base)
 }
 
 fn format_export_snapshot_png_filename(unix_secs: u64) -> String {
@@ -895,7 +970,7 @@ fn resolve_export_snapshot_png_path(dir_override: Option<&std::path::Path>) -> P
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let file = format_export_snapshot_png_filename(unix_secs);
-    match dir_override {
+    let base = match dir_override {
         Some(dir) => dir.join(file),
         None => {
             let pictures = std::env::var_os("USERPROFILE")
@@ -905,7 +980,8 @@ fn resolve_export_snapshot_png_path(dir_override: Option<&std::path::Path>) -> P
                 .filter(|p| p.is_dir() || std::fs::create_dir_all(p).is_ok());
             pictures.unwrap_or_else(default_export_dir).join(file)
         }
-    }
+    };
+    unique_export_candidate(base)
 }
 
 #[inline]
@@ -984,12 +1060,34 @@ fn sync_windows_autostart(enabled: bool) {
 }
 
 #[inline]
+fn mark_cursor_ring_aabb(eng: &mut CapInkEngine, nx: f32, ny: f32, radius_dip: f32) {
+    let mon_w = (eng.doc.monitor.width as f32).max(1.0);
+    let mon_h = (eng.doc.monitor.height as f32).max(1.0);
+    let pad_dip = radius_dip + 6.0;
+    let rx = (pad_dip / mon_w).clamp(0.0, 1.0);
+    let ry = (pad_dip / mon_h).clamp(0.0, 1.0);
+    eng.mark_norm_aabb_dirty(
+        Aabb2D::new(
+            (nx - rx).clamp(0.0, 1.0),
+            (ny - ry).clamp(0.0, 1.0),
+            (nx + rx).clamp(0.0, 1.0),
+            (ny + ry).clamp(0.0, 1.0),
+        ),
+        0.0,
+    );
+}
+
+#[inline]
 fn update_cursor_ring_overlay(
     surf: &mut WindowsD2dSurface,
     eng: &mut CapInkEngine,
+    last_ring: &mut Option<(f32, f32, f32)>,
     enabled: bool,
     pos_norm: Option<(f32, f32)>,
 ) {
+    if let Some((ox, oy, or)) = last_ring.take() {
+        mark_cursor_ring_aabb(eng, ox, oy, or);
+    }
     if !enabled || eng.click_through || !eng.overlay_visible {
         surf.set_cursor_ring(None, 0.0, eng.active_color);
         return;
@@ -1022,8 +1120,12 @@ fn update_cursor_ring_overlay(
             _ => eng.config.base_pen_width_dip * 0.5,
         }
     };
-    surf.set_cursor_ring(pos_norm, radius_dip.max(2.5), eng.active_color);
-    eng.mark_all_dirty();
+    let clamped_r = radius_dip.max(2.5);
+    surf.set_cursor_ring(pos_norm, clamped_r, eng.active_color);
+    if let Some((nx, ny)) = pos_norm {
+        mark_cursor_ring_aabb(eng, nx, ny, clamped_r);
+        *last_ring = Some((nx, ny, clamped_r));
+    }
 }
 
 fn set_toolbar_hidden_for_draw(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, hide: bool) {
@@ -1168,7 +1270,9 @@ pub(crate) fn redact_json_auth_token_multiline(raw: &str) -> String {
             continue;
         }
         let inner = &raw[str_start + 1..str_end - 1];
-        if !inner.eq_ignore_ascii_case("auth_token") && !inner.eq_ignore_ascii_case("license_token")
+        if !inner.eq_ignore_ascii_case("auth_token")
+            && !inner.eq_ignore_ascii_case("license_token")
+            && !inner.eq_ignore_ascii_case("email")
         {
             continue;
         }
@@ -1251,7 +1355,10 @@ fn collect_rolling_logs_for_diag(config_path: Option<&PathBuf>) -> String {
             .filter_map(|e| {
                 let p = e.path();
                 let name = p.file_name()?.to_str()?;
-                if name.starts_with("capink-") && name.ends_with(".log") && p.is_file() {
+                if name.starts_with("capink-")
+                    && name.ends_with(".log")
+                    && std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_file())
+                {
                     Some(p)
                 } else {
                     None
@@ -1467,6 +1574,7 @@ fn apply_resolved_monitor(
             telemetry,
             ..
         } = &mut *st;
+        telemetry.set_drop_budget_us(budget_us);
         {
             let mut eng = engine.lock();
             eng.set_monitor(updated);
@@ -1712,6 +1820,29 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
                 }
                 HostEffect::SyncOverlay
             } else {
+                let active_switch = if let Ok(st) = rc.try_borrow()
+                    && st.monitor_target == MonitorTargetMode::ActiveMonitor
+                {
+                    let mons = enumerate_monitors();
+                    let list = if mons.is_empty() { &st.monitors } else { &mons };
+                    let (idx, target) =
+                        resolve_target_monitor(list, MonitorTargetMode::ActiveMonitor);
+                    if target != st.monitor {
+                        Some((mons, idx, target))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some((mons, idx, target)) = active_switch {
+                    if !mons.is_empty()
+                        && let Ok(mut st) = rc.try_borrow_mut()
+                    {
+                        st.monitors = mons;
+                    }
+                    apply_resolved_monitor(hwnd, rc, idx, target);
+                }
                 HostEffect::CaptureFreezeZoom
             }
         }
@@ -1758,49 +1889,7 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
 
     match effect {
         HostEffect::CaptureFreezeZoom => {
-            let monitor = match rc.try_borrow() {
-                Ok(st) => st.monitor,
-                Err(_) => return,
-            };
-            if let Some(bgra_snap) =
-                capture_desktop_with_stealth_toolbar(hwnd, rc, monitor, !is_loupe_capture)
-                && let Ok(mut st) = rc.try_borrow_mut()
-            {
-                let mut rgba = bgra_snap.bgra.clone();
-                for px in rgba.as_chunks_mut::<4>().0 {
-                    px.swap(0, 2);
-                }
-                let OverlayState {
-                    engine,
-                    surface,
-                    telemetry,
-                    ..
-                } = &mut *st;
-                let mut eng = engine.lock();
-                eng.set_frozen_frame(Some(FrozenFrame {
-                    width: bgra_snap.width,
-                    height: bgra_snap.height,
-                    rgba,
-                }));
-                let frozen_gen = eng.frozen_frame_generation();
-                if let Some(surf) = surface.as_mut() {
-                    let _ = surf.sync_frozen_premul_bgra(
-                        bgra_snap.width,
-                        bgra_snap.height,
-                        &bgra_snap.bgra,
-                        frozen_gen,
-                    );
-                }
-                if !is_loupe_capture {
-                    eng.set_board_mode(BoardMode::FrozenScreen);
-                    eng.set_zoom(2.0, (0.5, 0.5));
-                }
-                eng.overlay_visible = true;
-                eng.click_through = false;
-                if let Some(surf) = surface.as_mut() {
-                    render_surface_and_record(surf, &mut eng, telemetry);
-                }
-            }
+            capture_freeze_frame_for_overlay(hwnd, rc, is_loupe_capture);
         }
         HostEffect::ScreenshotClipboard => {
             #[cfg(test)]
@@ -1887,6 +1976,9 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
             dispatch_export_task(&inflight, move || {
                 let pdf = export_deck_to_pdf(&pdf_data.0, pdf_data.1, pdf_data.2);
                 let out_path = resolve_export_pdf_path(dir_override.as_deref());
+                if std::fs::symlink_metadata(&out_path).is_ok_and(|m| m.file_type().is_symlink()) {
+                    return;
+                }
                 let _ = std::fs::write(out_path, pdf);
             });
         }
@@ -1953,10 +2045,17 @@ pub fn run_overlay_event_loop_with_config_path(
     let resolved_locale = resolve_locale_from_setting(lang_setting);
     let hw_spec = probe_hardware_spec();
     let hw_rec = recommend_profile(&hw_spec, clean_cfg.performance.profile);
+    let init_eff_fps = resolve_effective_target_fps(
+        primary.refresh_rate_hz,
+        clean_cfg.performance.target_fps,
+        hw_rec.effective,
+    );
+    let init_budget_us = frame_budget_us_for_fps(init_eff_fps);
     {
         let mut eng = engine.lock();
         eng.set_monitor(primary);
         eng.apply_app_config_with_hardware(&clean_cfg, &hw_rec);
+        eng.set_target_frame_budget_us(init_budget_us);
         eng.set_on_battery(query_on_battery());
     }
 
@@ -2034,6 +2133,8 @@ pub fn run_overlay_event_loop_with_config_path(
             timer_active: false,
             timer_interval_ms: 0,
             last_present_qpc_us: 0,
+            pacing_flush_pending: false,
+            last_cursor_ring_norm: None,
             text_focus_active: false,
             last_effective_click_through: init_effective_ct,
             last_overlay_visible: init_visible,
@@ -2042,7 +2143,7 @@ pub fn run_overlay_event_loop_with_config_path(
             config_path: config_path.clone(),
             #[cfg(test)]
             export_dir_override: None,
-            telemetry: TelemetryRing::new(240, 16_000),
+            telemetry: TelemetryRing::new(240, init_budget_us),
             monitor_target: clean_cfg.display.monitor_target,
             theme: clean_cfg.toolbar.theme,
             language: lang_setting,
@@ -2237,6 +2338,56 @@ fn handle_pen_leave(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
     }
 }
 
+fn capture_freeze_frame_for_overlay(
+    hwnd: HWND,
+    rc: &Rc<RefCell<OverlayState>>,
+    is_loupe_capture: bool,
+) {
+    let monitor = match rc.try_borrow() {
+        Ok(st) => st.monitor,
+        Err(_) => return,
+    };
+    if let Some(bgra_snap) =
+        capture_desktop_with_stealth_toolbar(hwnd, rc, monitor, !is_loupe_capture)
+        && let Ok(mut st) = rc.try_borrow_mut()
+    {
+        let mut rgba = bgra_snap.bgra.clone();
+        for px in rgba.as_chunks_mut::<4>().0 {
+            px.swap(0, 2);
+        }
+        let OverlayState {
+            engine,
+            surface,
+            telemetry,
+            ..
+        } = &mut *st;
+        let mut eng = engine.lock();
+        eng.set_frozen_frame(Some(FrozenFrame {
+            width: bgra_snap.width,
+            height: bgra_snap.height,
+            rgba,
+        }));
+        let frozen_gen = eng.frozen_frame_generation();
+        if let Some(surf) = surface.as_mut() {
+            let _ = surf.sync_frozen_premul_bgra(
+                bgra_snap.width,
+                bgra_snap.height,
+                &bgra_snap.bgra,
+                frozen_gen,
+            );
+        }
+        if !is_loupe_capture {
+            eng.set_board_mode(BoardMode::FrozenScreen);
+            eng.set_zoom(2.0, (0.5, 0.5));
+        }
+        eng.overlay_visible = true;
+        eng.click_through = false;
+        if let Some(surf) = surface.as_mut() {
+            render_surface_and_record(surf, &mut eng, telemetry);
+        }
+    }
+}
+
 fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: TrayAction) {
     match action {
         TrayAction::ToggleOverlay => {
@@ -2359,6 +2510,13 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
                 })
             };
             persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                let title_w = to_wide_z(tr(new_locale, UiKey::WindowOverlayTitle));
+                // SAFETY: Updating overlay window title after releasing all RefCell borrows.
+                unsafe {
+                    let _ = SetWindowTextW(hwnd, PCWSTR(title_w.as_ptr()));
+                }
+            }
             if let Some((tb, t, l, m, hc, db)) = refresh_args {
                 tb.refresh_appearance(t, l, m, hc, db);
             }
@@ -2375,9 +2533,11 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
                     st.target_fps,
                     rec.effective,
                 );
+                let budget_us = frame_budget_us_for_fps(eff_fps);
+                st.telemetry.set_drop_budget_us(budget_us);
                 let mut eng = st.engine.lock();
                 eng.apply_hardware_recommendation(&rec);
-                eng.set_target_frame_budget_us(frame_budget_us_for_fps(eff_fps));
+                eng.set_target_frame_budget_us(budget_us);
             }
             persist_overlay_settings(rc);
             if is_overlay_alive(hwnd) {
@@ -2397,9 +2557,9 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
                     st.target_fps,
                     eff_profile,
                 );
-                st.engine
-                    .lock()
-                    .set_target_frame_budget_us(frame_budget_us_for_fps(eff_fps));
+                let budget_us = frame_budget_us_for_fps(eff_fps);
+                st.telemetry.set_drop_budget_us(budget_us);
+                st.engine.lock().set_target_frame_budget_us(budget_us);
             }
             persist_overlay_settings(rc);
             if is_overlay_alive(hwnd) {
@@ -2561,6 +2721,7 @@ fn process_decoded_pointers(
             telemetry,
             active_pen_contact,
             last_present_qpc_us,
+            pacing_flush_pending,
             ..
         } = &mut *st;
         let mut eng = engine.lock();
@@ -2606,10 +2767,12 @@ fn process_decoded_pointers(
         }
         if let Some(surf) = surface.as_mut() {
             render_surface_paced(
+                hwnd,
                 surf,
                 &mut eng,
                 telemetry,
                 last_present_qpc_us,
+                pacing_flush_pending,
                 tgt_fps,
                 mon_hz,
                 eff_profile,
@@ -2746,8 +2909,22 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
         WM_POWERBROADCAST => {
             if wparam.0 == PBT_APMPOWERSTATUSCHANGE {
                 let on_battery = query_on_battery();
-                if let Ok(st) = rc.try_borrow() {
-                    st.engine.lock().set_on_battery(on_battery);
+                let hw = probe_hardware_spec();
+                if let Ok(mut st) = rc.try_borrow_mut() {
+                    let rec = recommend_profile(&hw, st.perf_profile);
+                    st.recommended_profile = rec.recommended;
+                    st.prefer_high_perf_gpu = rec.prefer_high_perf_gpu;
+                    let eff_fps = resolve_effective_target_fps(
+                        st.monitor.refresh_rate_hz,
+                        st.target_fps,
+                        rec.effective,
+                    );
+                    let budget_us = frame_budget_us_for_fps(eff_fps);
+                    st.telemetry.set_drop_budget_us(budget_us);
+                    let mut eng = st.engine.lock();
+                    eng.set_on_battery(on_battery);
+                    eng.apply_hardware_recommendation(&rec);
+                    eng.set_target_frame_budget_us(budget_us);
                 }
                 if is_overlay_alive(hwnd) {
                     sync_overlay_and_toolbar(hwnd, &rc);
@@ -2757,10 +2934,11 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
         }
         WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
             let sys_theme = crate::windows::detect_system_theme();
-            let refresh_args = {
+            let (new_locale_opt, refresh_args) = {
                 let Ok(mut st) = rc.try_borrow_mut() else {
                     return LRESULT(0);
                 };
+                let prev_loc = st.locale;
                 st.locale = resolve_locale_from_setting(st.language);
                 let loc = st.locale;
                 if st.theme == ToolbarTheme::System {
@@ -2770,20 +2948,32 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 if let Some(surf) = st.surface.as_mut() {
                     surf.set_locale(loc.bcp47_tag());
                 }
-                if let Some(tray) = st.tray.as_mut() {
+                if loc != prev_loc
+                    && let Some(tray) = st.tray.as_mut()
+                {
                     tray.update_tooltip(loc);
                 }
-                st.toolbar.as_ref().map(|tb| {
-                    (
-                        tb.clone(),
-                        st.theme,
-                        st.language,
-                        st.motion_pref,
-                        st.high_contrast,
-                        st.action_debounce_ms,
-                    )
-                })
+                (
+                    (loc != prev_loc).then_some(loc),
+                    st.toolbar.as_ref().map(|tb| {
+                        (
+                            tb.clone(),
+                            st.theme,
+                            st.language,
+                            st.motion_pref,
+                            st.high_contrast,
+                            st.action_debounce_ms,
+                        )
+                    }),
+                )
             };
+            if let Some(loc) = new_locale_opt {
+                let title_w = to_wide_z(tr(loc, UiKey::WindowOverlayTitle));
+                // SAFETY: Updating overlay window title after releasing all RefCell borrows.
+                unsafe {
+                    let _ = SetWindowTextW(hwnd, PCWSTR(title_w.as_ptr()));
+                }
+            }
             if let Some((tb, t, l, m, hc, db)) = refresh_args {
                 tb.refresh_appearance(t, l, m, hc, db);
             }
@@ -2850,6 +3040,15 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 }
                 EXEC_ACTION_EXPORT_PDF => {
                     dispatch_action(hwnd, &rc, Action::ExportPdf);
+                }
+                EXEC_ACTION_CAPTURE_LOUPE => {
+                    capture_freeze_frame_for_overlay(hwnd, &rc, true);
+                    if is_overlay_alive(hwnd) {
+                        sync_overlay_and_toolbar(hwnd, &rc);
+                    }
+                }
+                EXEC_ACTION_TOGGLE_LOUPE => {
+                    dispatch_action(hwnd, &rc, Action::ToggleLoupe);
                 }
                 EXEC_ACTION_QUIT => {
                     // SAFETY: Destroying overlay window to exit message loop cleanly.
@@ -2967,6 +3166,26 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 if flush {
                     persist_overlay_settings(&rc);
                 }
+            } else if wparam.0 == PACING_FLUSH_TIMER_ID {
+                // SAFETY: One-shot pacing flush timer expired; killing timer before rendering tail stroke.
+                unsafe {
+                    let _ = KillTimer(Some(hwnd), PACING_FLUSH_TIMER_ID);
+                }
+                if let Ok(mut st) = rc.try_borrow_mut() {
+                    st.pacing_flush_pending = false;
+                    let OverlayState {
+                        engine,
+                        surface,
+                        telemetry,
+                        last_present_qpc_us,
+                        ..
+                    } = &mut *st;
+                    if let Some(surf) = surface.as_mut() {
+                        let mut eng = engine.lock();
+                        *last_present_qpc_us = qpc_now_us();
+                        render_surface_and_record(surf, &mut eng, telemetry);
+                    }
+                }
             }
             LRESULT(0)
         }
@@ -3003,11 +3222,21 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         return LRESULT(0);
                     };
                     st.last_wintab_packet_us = decoded.sample.timestamp_us;
+                    let eff_profile = match st.perf_profile {
+                        PerformanceProfile::Auto => st.recommended_profile,
+                        explicit => explicit,
+                    };
+                    let mon_hz = st.monitor.refresh_rate_hz;
+                    let tgt_fps = st.target_fps;
+                    let can_throttle =
+                        !decoded.is_hover && matches!(decoded.phase, PointerPhase::Move);
                     let OverlayState {
                         engine,
                         surface,
                         telemetry,
                         active_pen_contact,
+                        last_present_qpc_us,
+                        pacing_flush_pending,
                         ..
                     } = &mut *st;
                     let mut enter_text = false;
@@ -3032,7 +3261,18 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         enter_text = eng.active_text_session().is_some();
                     }
                     if let Some(surf) = surface.as_mut() {
-                        render_surface_and_record(surf, &mut eng, telemetry);
+                        render_surface_paced(
+                            hwnd,
+                            surf,
+                            &mut eng,
+                            telemetry,
+                            last_present_qpc_us,
+                            pacing_flush_pending,
+                            tgt_fps,
+                            mon_hz,
+                            eff_profile,
+                            can_throttle,
+                        );
                     }
                     (enter_text, eng.has_active_animations())
                 };
@@ -3041,21 +3281,6 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 }
                 if is_overlay_alive(hwnd) {
                     sync_animation_timer(hwnd, &rc, has_animations);
-                }
-            } else if wparam.0 == CONFIG_PERSIST_TIMER_ID {
-                // SAFETY: One-shot debounce timer expired; stopping timer before disk flush.
-                unsafe {
-                    let _ = KillTimer(Some(hwnd), CONFIG_PERSIST_TIMER_ID);
-                }
-                let flush = if let Ok(mut st) = rc.try_borrow_mut() {
-                    let p = st.config_persist_pending;
-                    st.config_persist_pending = false;
-                    p
-                } else {
-                    false
-                };
-                if flush {
-                    persist_overlay_settings(&rc);
                 }
             }
             LRESULT(0)
@@ -3237,11 +3462,12 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     surface,
                     telemetry,
                     cursor_ring_enabled,
+                    last_cursor_ring_norm,
                     ..
                 } = &mut *st;
                 if *cursor_ring_enabled && let Some(surf) = surface.as_mut() {
                     let mut eng = engine.lock();
-                    update_cursor_ring_overlay(surf, &mut eng, false, None);
+                    update_cursor_ring_overlay(surf, &mut eng, last_cursor_ring_norm, false, None);
                     render_surface_and_record(surf, &mut eng, telemetry);
                 }
             }
@@ -3331,6 +3557,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                                     surface,
                                     telemetry,
                                     cursor_ring_enabled,
+                                    last_cursor_ring_norm,
                                     ..
                                 } = &mut *st;
                                 if let Some(surf) = surface.as_mut() {
@@ -3342,6 +3569,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                                         update_cursor_ring_overlay(
                                             surf,
                                             &mut eng,
+                                            last_cursor_ring_norm,
                                             true,
                                             Some((nx, ny)),
                                         );
@@ -3452,6 +3680,8 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     surface,
                     telemetry,
                     last_present_qpc_us,
+                    pacing_flush_pending,
+                    last_cursor_ring_norm,
                     ..
                 } = &mut *st;
                 let mut eng = engine.lock();
@@ -3465,14 +3695,22 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 );
                 if let Some(surf) = surface.as_mut() {
                     if ring_enabled {
-                        update_cursor_ring_overlay(surf, &mut eng, true, Some((nx, ny)));
+                        update_cursor_ring_overlay(
+                            surf,
+                            &mut eng,
+                            last_cursor_ring_norm,
+                            true,
+                            Some((nx, ny)),
+                        );
                     }
                     if !coalesce_move {
                         render_surface_paced(
+                            hwnd,
                             surf,
                             &mut eng,
                             telemetry,
                             last_present_qpc_us,
+                            pacing_flush_pending,
                             tgt_fps,
                             mon_hz,
                             eff_profile,
@@ -3517,6 +3755,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     engine,
                     surface,
                     telemetry,
+                    last_cursor_ring_norm,
                     ..
                 } = &mut *st;
                 let mut eng = engine.lock();
@@ -3545,7 +3784,13 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         }
                         if let Some(surf) = surface.as_mut() {
                             if cursor_ring_enabled {
-                                update_cursor_ring_overlay(surf, &mut eng, true, Some((nx, ny)));
+                                update_cursor_ring_overlay(
+                                    surf,
+                                    &mut eng,
+                                    last_cursor_ring_norm,
+                                    true,
+                                    Some((nx, ny)),
+                                );
                             }
                             render_surface_and_record(surf, &mut eng, telemetry);
                         }
@@ -3725,7 +3970,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 phys_h,
                 new_dpi,
             ) {
-                let wt_opt = if let Ok(mut st) = rc.try_borrow_mut() {
+                let (tb_opt, wt_opt) = if let Ok(mut st) = rc.try_borrow_mut() {
                     st.monitor = updated;
                     let OverlayState {
                         engine,
@@ -3733,20 +3978,22 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         surface_dims,
                         telemetry,
                         wintab,
+                        toolbar,
                         ..
                     } = &mut *st;
                     {
                         let mut eng = engine.lock();
                         eng.set_monitor(updated);
+                        eng.mark_all_dirty();
                         if let Some(surf) = surface.as_mut() {
                             let _ = surf.resize(phys_w, phys_h, new_dpi);
                             *surface_dims = (phys_w, phys_h);
                             render_surface_and_record(surf, &mut eng, telemetry);
                         }
                     }
-                    wintab.take()
+                    (toolbar.clone(), wintab.take())
                 } else {
-                    None
+                    (None, None)
                 };
                 if let Some(mut wt) = wt_opt {
                     wt.update_output_rect(updated);
@@ -3756,6 +4003,11 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     {
                         st.wintab = Some(wt);
                     }
+                }
+                if is_overlay_alive(hwnd)
+                    && let Some(tb) = tb_opt.as_ref()
+                {
+                    tb.reposition_to_monitor(updated);
                 }
             }
             if is_overlay_alive(hwnd) {
@@ -3789,6 +4041,16 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 st.monitor = updated;
                 let phys_w = updated.physical_width();
                 let phys_h = updated.physical_height();
+                let eff_profile = match st.perf_profile {
+                    PerformanceProfile::Auto => st.recommended_profile,
+                    explicit => explicit,
+                };
+                let eff_fps = resolve_effective_target_fps(
+                    updated.refresh_rate_hz,
+                    st.target_fps,
+                    eff_profile,
+                );
+                let budget_us = frame_budget_us_for_fps(eff_fps);
                 let OverlayState {
                     engine,
                     surface,
@@ -3796,9 +4058,12 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     telemetry,
                     ..
                 } = &mut *st;
+                telemetry.set_drop_budget_us(budget_us);
                 {
                     let mut eng = engine.lock();
                     eng.set_monitor(updated);
+                    eng.set_target_frame_budget_us(budget_us);
+                    eng.mark_all_dirty();
                     if let Some(surf) = surface.as_mut() {
                         let _ = surf.resize(phys_w, phys_h, updated.dpi_scale);
                         *surface_dims = (phys_w, phys_h);
@@ -3840,7 +4105,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
         }
         WM_DESTROY => {
             OVERLAY_HWND.store(0, Ordering::Release);
-            let (was_timer, flush_cfg) = if let Ok(mut st) = rc.try_borrow_mut() {
+            let (was_timer, flush_cfg, was_pacing) = if let Ok(mut st) = rc.try_borrow_mut() {
                 unregister_all_hotkeys(hwnd, &mut st.hotkey_actions);
                 st.visible_hotkeys_registered = false;
                 st.canvas_hotkeys_registered = false;
@@ -3848,13 +4113,18 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 st.timer_active = false;
                 let pending = st.config_persist_pending;
                 st.config_persist_pending = false;
-                (timer, pending)
+                let pacing = st.pacing_flush_pending;
+                st.pacing_flush_pending = false;
+                (timer, pending, pacing)
             } else {
-                (false, false)
+                (false, false, false)
             };
-            // SAFETY: Stopping config debounce timer on window teardown.
+            // SAFETY: Stopping config debounce and pacing timers on window teardown.
             unsafe {
                 let _ = KillTimer(Some(hwnd), CONFIG_PERSIST_TIMER_ID);
+                if was_pacing {
+                    let _ = KillTimer(Some(hwnd), PACING_FLUSH_TIMER_ID);
+                }
             }
             if flush_cfg {
                 persist_overlay_settings(&rc);
@@ -3993,6 +4263,8 @@ mod tests {
             timer_active: false,
             timer_interval_ms: 0,
             last_present_qpc_us: 0,
+            pacing_flush_pending: false,
+            last_cursor_ring_norm: None,
             text_focus_active: false,
             last_effective_click_through: false,
             last_overlay_visible: true,
@@ -5061,6 +5333,15 @@ mod tests {
                 Some(LPARAM(((180usize << 16) | 320usize) as isize)),
             );
             assert!(rc.borrow().monitor.physical_width() > 0);
+
+            // WM_POWERBROADCAST recomputes profile, GPU pref, and frame budget without panic
+            SendMessageW(
+                hwnd,
+                WM_POWERBROADCAST,
+                Some(WPARAM(PBT_APMPOWERSTATUSCHANGE)),
+                Some(LPARAM(0)),
+            );
+            assert!(engine.lock().config.quality_policy.target_frame_budget_us > 0);
         }
 
         // Isolated obscure-chord hotkeys (Ctrl+Alt+Shift+F9 / F8)
@@ -5463,6 +5744,48 @@ mod tests {
             engine.lock().config.quality_policy.target_frame_budget_us,
             4_166
         );
+
+        // 8. Export collision avoidance + cursor ring selective dirtying + loupe toggle cleanup
+        let collision_base = temp_dir.join("capink-20261206-120000.pdf");
+        std::fs::write(&collision_base, b"%PDF-1.4\n").unwrap();
+        let next_candidate = unique_export_candidate(collision_base.clone());
+        assert_ne!(next_candidate, collision_base);
+        assert!(
+            next_candidate
+                .file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|n| n == "capink-20261206-120000-2.pdf")
+        );
+
+        // Loupe toggle off clears auto-captured frozen frame when not in FrozenScreen mode
+        {
+            let mut eng = engine.lock();
+            eng.set_zoom(1.0, (0.5, 0.5));
+            eng.set_board_mode(BoardMode::Transparent);
+            eng.toggle_loupe();
+            eng.set_frozen_frame(Some(FrozenFrame {
+                width: 2,
+                height: 2,
+                rgba: vec![255; 16],
+            }));
+            assert!(eng.loupe_enabled() && eng.frozen_frame.is_some());
+            eng.toggle_loupe();
+            assert!(!eng.loupe_enabled());
+            assert!(eng.frozen_frame.is_none());
+        }
+
+        // PACING_FLUSH_TIMER_ID clears pending tail flush cleanly
+        rc.borrow_mut().pacing_flush_pending = true;
+        // SAFETY: Sending WM_TIMER to hidden test overlay on owning UI thread.
+        unsafe {
+            let _ = SendMessageW(
+                hwnd,
+                WM_TIMER,
+                Some(WPARAM(PACING_FLUSH_TIMER_ID)),
+                Some(LPARAM(0)),
+            );
+        }
+        assert!(!rc.borrow().pacing_flush_pending);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

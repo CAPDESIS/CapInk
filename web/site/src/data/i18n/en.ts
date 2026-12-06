@@ -36,10 +36,21 @@ export const en = {
   hero_proof_1_lbl: "Wakes only while drawing",
   hero_proof_2_val: "OBS-Invisible",
   hero_proof_2_lbl: "Audience sees ink, not UI",
-  hero_proof_3_val: "2.48 MiB App",
+  hero_proof_3_val: "1.92 MiB App",
   hero_proof_3_lbl: "No Chromium or WebView",
   hero_proof_4_val: "13 Built-in Tools",
   hero_proof_4_lbl: "Pen, Redact, Timer & Loupe",
+  demo_code_title: "main.rs (live class demo over code)",
+  compare_table_region_aria: "9-tool feature comparison matrix (horizontally scrollable)",
+  hud_pts_unit: "pts",
+  demo_fs_dialog_aria: "Interactive CapInk canvas fullscreen workspace",
+  sr_tool_selected: "Selected tool",
+  sr_board_changed: "Board mode changed",
+  sr_canvas_cleared: "Canvas cleared",
+  sr_undo_done: "Last annotation undone",
+  sr_fs_entered: "Entered fullscreen canvas preview",
+  sr_fs_exited: "Exited fullscreen canvas preview",
+  sr_timer_done: "Break timer completed",
 
   toolbar_aria_label: "Annotation tools",
   palette_aria_label: "Ink palette",
@@ -264,12 +275,12 @@ export const en = {
   eng_subtitle:
     "Built in pure Rust without Chromium or Electron bloat, verified on every commit across 6 OS/architecture targets.",
   eng_tablist_label: "Technical specifications",
-  eng_stat1_val: "2.48 MiB (2,597,888 B)",
+  eng_stat1_val: "1.92 MiB (2,009,600 B)",
   eng_stat1_lbl: "Release Windows binary (< 2.5 MiB cap)",
-  eng_stat2_val: "12 µs P07 · 548 µs P03",
-  eng_stat2_lbl: "Adaptive 60-480Hz+ & 10k-seg bench (45,677 seg/s)",
+  eng_stat2_val: "16 µs P07 · 583 µs P03",
+  eng_stat2_lbl: "Adaptive 60-480Hz+ & 10k-seg bench (40,861 seg/s)",
   eng_stat3_val: "92.72% Linux · 90.82% Win",
-  eng_stat3_lbl: "CI line coverage (cargo-llvm-cov, 305 Win tests)",
+  eng_stat3_lbl: "CI line coverage (cargo-llvm-cov, 326 Win tests)",
   eng_stat4_val: "0 Keylogger Hooks",
   eng_stat4_lbl: "MITRE T1056.001 clean + NIST SSDF / OWASP",
 
@@ -290,13 +301,13 @@ export const en = {
 
   eng_bench_1_t: "Reproducible CLI Benchmark (capink --smoke --bench --json)",
   eng_bench_1_d:
-    "Auto-detects monitor Hz (60 to 480Hz+) or uses any custom Tray/--max-fps limit (Auto, 60, 120, 144, 240, 360, Uncapped). Zenbook Intel Arc 140V release baseline: P03 10,000-seg 183 µs p50 / 548 µs p95 / 897 µs p99 (45,677 seg/s); P07 incremental frame 12 µs p50 / 29 µs p95.",
+    "Auto-detects monitor Hz (60 to 480Hz+) or uses any custom Tray/--max-fps limit (Auto, 60, 120, 144, 240, 360, Uncapped). Zenbook Intel Arc 140V release baseline: P03 10,000-seg 210 µs p50 / 583 µs p95 / 821 µs p99 (40,861 seg/s); P07 incremental frame 16 µs p50 / 94 µs p95.",
   eng_bench_2_t: "Memory Footprint & Binary Ceiling (P09)",
   eng_bench_2_d:
-    "Measured startup resident memory: 9,176 KiB (9,788 KiB post-engine, +612 KiB delta vs <= 24 MiB ceiling). Single-arch release capink.exe is 2,597,888 B (2.48 MiB, enforced < 2.5 MiB).",
+    "Measured startup resident memory: 9,172 KiB (9,740 KiB post-engine, +568 KiB delta vs <= 24 MiB ceiling). Single-arch release capink.exe is 2,009,600 B (1.92 MiB, enforced < 2.5 MiB).",
   eng_bench_3_t: "13-Job CI Matrix & Line Coverage",
   eng_bench_3_d:
-    "Every push runs fmt, clippy (-D warnings), Gitleaks, cargo-audit, MITRE T1056.001 checks, 305 Windows + 200+ Unix tests, and cargo-llvm-cov (>= 85% gate: 92.72% Linux, 90.82% Windows).",
+    "Every push runs fmt, clippy (-D warnings), Gitleaks, cargo-audit, MITRE T1056.001 checks, 326 Windows + 200+ Unix tests, and cargo-llvm-cov (>= 85% gate: 92.72% Linux, 90.82% Windows).",
 
   eng_sec_1_t: "Zero Keylogger Hooks (MITRE T1056.001 Clean)",
   eng_sec_1_d:

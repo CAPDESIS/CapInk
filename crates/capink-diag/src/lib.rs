@@ -65,6 +65,11 @@ impl TelemetryRing {
         }
     }
 
+    #[inline]
+    pub fn set_drop_budget_us(&mut self, budget_us: u64) {
+        self.drop_budget_us = budget_us.clamp(1_000, 100_000);
+    }
+
     pub fn record_frame_us(&mut self, duration_us: u64) {
         if duration_us > self.drop_budget_us {
             self.dropped_frames += 1;
@@ -184,12 +189,9 @@ fn redact_home_paths(s: &mut String) {
         let end = if let Some(sep_rel) = s[after..delim_end].find(['\\', '/']) {
             after + sep_rel
         } else {
-            s[after..delim_end]
-                .find(' ')
-                .map(|i| after + i)
-                .unwrap_or(delim_end)
+            delim_end
         };
-        if end == after {
+        if end == after || s.as_bytes()[after].is_ascii_whitespace() {
             cursor = after;
             continue;
         }
@@ -232,7 +234,9 @@ fn find_rust_debug_some_end(bytes: &[u8]) -> Option<usize> {
 
 fn redact_auth_tokens(s: &mut String) {
     redact_key_tokens(s, b"auth_token", "auth_token");
+    redact_key_tokens(s, b"authtoken", "authToken");
     redact_key_tokens(s, b"license_token", "license_token");
+    redact_key_tokens(s, b"licensetoken", "licenseToken");
 }
 
 fn redact_key_tokens(s: &mut String, key_bytes: &[u8], key_str: &str) {
@@ -251,9 +255,9 @@ fn redact_key_tokens(s: &mut String, key_bytes: &[u8], key_str: &str) {
         {
             (tok_pos - 2, after_tok + 2, true, true)
         } else if tok_pos >= 1
-            && bytes[tok_pos - 1] == b'"'
+            && matches!(bytes[tok_pos - 1], b'"' | b'\'')
             && (tok_pos < 2 || bytes[tok_pos - 2] != b'\\')
-            && bytes[after_tok..].starts_with(b"\"")
+            && bytes[after_tok..].starts_with(&[bytes[tok_pos - 1]])
         {
             (tok_pos - 1, after_tok + 1, true, false)
         } else {
@@ -543,18 +547,18 @@ fn redact_license_tokens(s: &mut String) {
 
 /// Scrubs user paths, `auth_token` secrets, `CAPINK*.*` license tokens, and email addresses.
 pub fn scrub_sensitive(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for line in input.lines() {
-        let mut s = line.to_owned();
-        // Redact Windows/Unix/UNC user home paths across arbitrary slash/backslash runs
-        redact_home_paths(&mut s);
-        // Redact JSON, JSON-escaped, Rust Debug, and env auth_token secrets
-        redact_auth_tokens(&mut s);
-        // Redact email addresses
-        redact_emails(&mut s);
-        // Redact CAPINK<digits>.* license tokens (case-insensitive)
-        redact_license_tokens(&mut s);
-        out.push_str(&s);
+    let mut s = input.to_owned();
+    // Redact Windows/Unix/UNC user home paths across arbitrary slash/backslash runs
+    redact_home_paths(&mut s);
+    // Redact JSON (including multiline), JSON-escaped, Rust Debug, camelCase, and env secrets
+    redact_auth_tokens(&mut s);
+    // Redact email addresses
+    redact_emails(&mut s);
+    // Redact CAPINK<digits>.* license tokens (case-insensitive)
+    redact_license_tokens(&mut s);
+    let mut out = String::with_capacity(s.len() + 1);
+    for line in s.lines() {
+        out.push_str(line);
         out.push('\n');
     }
     out
@@ -574,7 +578,8 @@ const UNIX_O_NOFOLLOW: i32 = {
         any(target_arch = "aarch64", target_arch = "arm")
     ))]
     {
-        0x0004_0000
+        // Linux ARM/AArch64 UAPI `asm/fcntl.h`: `O_NOFOLLOW == 0o100000` (`0x0000_8000`).
+        0x0000_8000
     }
     #[cfg(any(
         target_os = "macos",
@@ -745,7 +750,14 @@ impl RollingLogger {
     }
 
     fn cap_active_file(&self, file_path: &Path) -> Result<(), DiagError> {
-        let len = fs::metadata(file_path)?.len();
+        let meta = fs::symlink_metadata(file_path)?;
+        if meta.file_type().is_symlink() {
+            return Err(DiagError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "refusing symlinked active log file",
+            )));
+        }
+        let len = meta.len();
         if len <= self.max_total_bytes {
             return Ok(());
         }
@@ -794,8 +806,8 @@ impl RollingLogger {
             if !(name.starts_with("capink-") && name.ends_with(".log")) {
                 continue;
             }
-            let meta = entry.metadata()?;
-            if !meta.is_file() {
+            let meta = fs::symlink_metadata(&path)?;
+            if meta.file_type().is_symlink() || !meta.is_file() {
                 continue;
             }
             if name == active_file_name {
@@ -1884,5 +1896,40 @@ mod tests {
             scrubbed.contains("\"license_token\":\"<REDACTED>\"")
                 || scrubbed.contains("license_token=\"<REDACTED>\"")
         );
+    }
+
+    #[test]
+    fn scrub_sensitive_blocks_multiline_single_quote_camelcase_and_spaced_users() {
+        let tricky = concat!(
+            "path=C:\\Users\\John Doe\\file.txt\n",
+            "home=C:\\Users\\Jane Smith\n",
+            "{\n  \"auth_token\":\n    \"tok-multiline-123\",\n  \"authToken\": \"tok-camel-456\",\n",
+            "  'license_token': 'CAPINK1.secret.sig'\n}\n"
+        );
+        let cleaned = scrub_sensitive(tricky);
+        assert!(!cleaned.contains("John Doe"));
+        assert!(!cleaned.contains("Doe"));
+        assert!(!cleaned.contains("Jane Smith"));
+        assert!(!cleaned.contains("Smith"));
+        assert!(!cleaned.contains("tok-multiline-123"));
+        assert!(!cleaned.contains("tok-camel-456"));
+        assert!(!cleaned.contains("CAPINK1.secret.sig"));
+        assert!(cleaned.contains("C:\\Users\\<USER>\\file.txt"));
+        assert!(cleaned.contains("C:\\Users\\<USER>"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_o_nofollow_matches_target_abi() {
+        #[cfg(all(
+            any(target_os = "linux", target_os = "android"),
+            any(target_arch = "aarch64", target_arch = "arm")
+        ))]
+        assert_eq!(UNIX_O_NOFOLLOW, 0x0000_8000);
+        #[cfg(all(
+            any(target_os = "linux", target_os = "android"),
+            any(target_arch = "x86", target_arch = "x86_64", target_arch = "riscv64")
+        ))]
+        assert_eq!(UNIX_O_NOFOLLOW, 0x0002_0000);
     }
 }

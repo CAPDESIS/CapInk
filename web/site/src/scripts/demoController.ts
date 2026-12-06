@@ -38,21 +38,34 @@ export function initDemoController(deps: DemoControllerDeps) {
   const hudFpsEl = document.getElementById("hud-fps");
   const hudObjectsEl = document.getElementById("hud-objects");
   const hudWidthEl = document.getElementById("hud-width");
+  const srStatusEl = document.getElementById("demo-sr-status");
   const toolTrack = document.getElementById("tool-pill-track");
   const toolSliderPill = document.getElementById("tool-active-pill");
 
   let demoFullscreen = false;
   let nativeFsActive = false;
+  let fsSeq = 0;
+  let dialogModeActive = false;
+  let savedSiblingInert: { el: HTMLElement; prevInert: boolean }[] = [];
   let lastFrameStamp = 0;
   let idleResetTimerId: number | null = null;
   let timerIntervalId: number | null = null;
   let lastTextOpen = { time: 0, x: -999, y: -999 };
   let lastStepPlace = { time: 0, x: -999, y: -999 };
 
+  function announceStatus(message: string) {
+    if (!srStatusEl || !message) return;
+    srStatusEl.textContent = "";
+    requestAnimationFrame(() => {
+      if (srStatusEl) srStatusEl.textContent = message;
+    });
+  }
+
   function updateObjectsHud(engineRef: CanvasEngine) {
     if (!hudObjectsEl) return;
     const { objCount, pts } = engineRef.getObjectStats();
-    hudObjectsEl.textContent = `${objCount} · ${pts} pts`;
+    const unit = translations[deps.getLang()].hud_pts_unit;
+    hudObjectsEl.textContent = `${objCount} · ${pts} ${unit}`;
   }
 
   function localizePointerType(pointerType: string): string {
@@ -169,37 +182,81 @@ export function initDemoController(deps: DemoControllerDeps) {
     fsExitIconEl?.classList.toggle("hidden", !demoFullscreen);
   }
 
+  function setFallbackDialogState(active: boolean) {
+    if (!demoEl || active === dialogModeActive) return;
+    dialogModeActive = active;
+    const dict = translations[deps.getLang()];
+    if (active) {
+      demoEl.setAttribute("role", "dialog");
+      demoEl.setAttribute("aria-modal", "true");
+      demoEl.setAttribute("aria-label", dict.demo_fs_dialog_aria);
+      savedSiblingInert = [];
+      let cur: HTMLElement | null = demoEl;
+      while (cur && cur.parentElement && cur.parentElement !== document.documentElement) {
+        const parent = cur.parentElement;
+        for (const sib of Array.from(parent.children)) {
+          if (sib instanceof HTMLElement && sib !== cur && sib !== demoEl) {
+            savedSiblingInert.push({ el: sib, prevInert: sib.inert });
+            sib.inert = true;
+          }
+        }
+        cur = parent;
+      }
+    } else {
+      demoEl.removeAttribute("role");
+      demoEl.removeAttribute("aria-modal");
+      demoEl.removeAttribute("aria-label");
+      for (const { el, prevInert } of savedSiblingInert) {
+        el.inert = prevInert;
+      }
+      savedSiblingInert = [];
+    }
+  }
+
   function enterDemoFullscreen() {
     if (!demoEl || demoFullscreen) return;
+    const seq = ++fsSeq;
     demoEl.classList.add("demo-fs-fallback");
     document.body.classList.add("demo-fs-lock");
     demoFullscreen = true;
+    setFallbackDialogState(true);
     syncFullscreenButtonLabels();
+    announceStatus(translations[deps.getLang()].sr_fs_entered);
     requestAnimationFrame(() => {
+      if (seq !== fsSeq) return;
       engine.fitCanvas();
       updateToolSlider(true);
     });
     if (typeof demoEl.requestFullscreen === "function") {
       try {
         const p = demoEl.requestFullscreen();
-        if (p && typeof p.catch === "function") p.catch(() => {});
+        if (p && typeof p.catch === "function") {
+          p.catch(() => {
+            // Keep dialog fallback active cleanly if native requestFullscreen is rejected
+          });
+        }
       } catch {
-        // Fallback fullscreen already active above
+        // Fallback fullscreen + dialog mode already active above
       }
     }
   }
 
   function exitDemoFullscreen() {
     if (!demoEl || !demoFullscreen) return;
+    const seq = ++fsSeq;
     const wasNative = document.fullscreenElement === demoEl;
     demoFullscreen = false;
     nativeFsActive = false;
     demoEl.classList.remove("demo-fs-fallback");
     document.body.classList.remove("demo-fs-lock");
+    setFallbackDialogState(false);
     syncFullscreenButtonLabels();
+    announceStatus(translations[deps.getLang()].sr_fs_exited);
     requestAnimationFrame(() => {
+      if (seq !== fsSeq) return;
       engine.fitCanvas();
       updateToolSlider(true);
+      fullscreenBtn?.focus();
     });
     if (wasNative && typeof document.exitFullscreen === "function") {
       try {
@@ -289,6 +346,8 @@ export function initDemoController(deps: DemoControllerDeps) {
       b.classList.toggle("text-[var(--text-secondary)]", !active);
     });
     updateToolSlider(prefersReducedMotion());
+    const labelText = btn.querySelector("span[data-i18n]")?.textContent?.trim() || engine.activeTool;
+    announceStatus(`${translations[deps.getLang()].sr_tool_selected}: ${labelText}`);
     btn.scrollIntoView({
       inline: "nearest",
       block: "nearest",
@@ -337,6 +396,7 @@ export function initDemoController(deps: DemoControllerDeps) {
     engine.boardMode = BOARD_MODES[(idx + 1) % BOARD_MODES.length];
     applyBoardMode();
     engine.renderAll();
+    announceStatus(`${translations[deps.getLang()].sr_board_changed}: ${boardBtnLabelEl?.textContent || engine.boardMode}`);
   });
 
   tilesBtn?.addEventListener("click", () => {
@@ -365,8 +425,18 @@ export function initDemoController(deps: DemoControllerDeps) {
       engine.timerRemainingSecs = 900;
       if (timerIntervalId === null) {
         timerIntervalId = window.setInterval(() => {
-          if (engine.timerRemainingSecs > 0) engine.timerRemainingSecs -= 1;
-          engine.renderAll();
+          if (engine.timerRemainingSecs > 1) {
+            engine.timerRemainingSecs -= 1;
+            engine.renderAll();
+          } else {
+            engine.timerRemainingSecs = 0;
+            if (timerIntervalId !== null) {
+              clearInterval(timerIntervalId);
+              timerIntervalId = null;
+            }
+            engine.renderAll();
+            announceStatus(translations[deps.getLang()].sr_timer_done);
+          }
         }, 1000);
       }
     } else if (timerIntervalId !== null) {
@@ -380,11 +450,13 @@ export function initDemoController(deps: DemoControllerDeps) {
   document.getElementById("demo-undo")?.addEventListener("click", () => {
     if (!canTriggerAction("demo-undo")) return;
     engine.undoLast();
+    announceStatus(translations[deps.getLang()].sr_undo_done);
   });
 
   document.getElementById("demo-clear")?.addEventListener("click", () => {
     if (!canTriggerAction("demo-clear")) return;
     engine.clearAll();
+    announceStatus(translations[deps.getLang()].sr_canvas_cleared);
   });
 
   fullscreenBtn?.addEventListener("click", () => {
@@ -393,20 +465,25 @@ export function initDemoController(deps: DemoControllerDeps) {
   });
 
   document.addEventListener("fullscreenchange", () => {
+    const seq = ++fsSeq;
     const fsNow = document.fullscreenElement === demoEl;
     if (fsNow) {
       nativeFsActive = true;
       demoFullscreen = true;
+      setFallbackDialogState(false);
       demoEl?.classList.remove("demo-fs-fallback");
       document.body.classList.remove("demo-fs-lock");
     } else if (nativeFsActive) {
       nativeFsActive = false;
       demoFullscreen = false;
+      setFallbackDialogState(false);
       demoEl?.classList.remove("demo-fs-fallback");
       document.body.classList.remove("demo-fs-lock");
+      fullscreenBtn?.focus();
     }
     syncFullscreenButtonLabels();
     requestAnimationFrame(() => {
+      if (seq !== fsSeq) return;
       engine.fitCanvas();
       updateToolSlider(true);
     });
@@ -442,13 +519,44 @@ export function initDemoController(deps: DemoControllerDeps) {
       exitDemoFullscreen();
       return;
     }
+    if (e.key === "Tab" && demoFullscreen && demoEl && dialogModeActive) {
+      const focusables = Array.from(
+        demoEl.querySelectorAll<HTMLElement>(
+          'button:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not(.hidden), [tabindex="0"]'
+        )
+      ).filter((el) => el.offsetParent !== null);
+      if (focusables.length > 0) {
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && (document.activeElement === first || !demoEl.contains(document.activeElement))) {
+          e.preventDefault();
+          last.focus();
+          return;
+        }
+        if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+          return;
+        }
+      }
+    }
+
+    // WCAG 2.1.4 Character Key Shortcuts: only activate demo shortcuts while focus is inside #demo or fullscreen
+    const focusInDemo = Boolean(demoFullscreen || (demoEl && demoEl.contains(document.activeElement)));
+    if (!focusInDemo) return;
+
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
       if (document.activeElement === textInput && textInput?.value) return;
       e.preventDefault();
       engine.undoLast();
+      announceStatus(translations[deps.getLang()].sr_undo_done);
       return;
     }
     if (document.activeElement === textInput) return;
+
+    const tag = (document.activeElement as HTMLElement | null)?.tagName;
+    if (tag === "INPUT" && document.activeElement !== widthRange) return;
+    if (tag === "TEXTAREA" || tag === "SELECT") return;
 
     const altGr = typeof e.getModifierState === "function" && e.getModifierState("AltGraph");
     const cleanMods = !(e.ctrlKey || e.metaKey || e.altKey) || altGr;
@@ -567,6 +675,10 @@ export function initDemoController(deps: DemoControllerDeps) {
       if (!engine.hasTransientEffects() && latencyEl) {
         latencyEl.textContent = translations[deps.getLang()].status_idle;
       }
+      if (dialogModeActive && demoEl) {
+        demoEl.setAttribute("aria-label", translations[deps.getLang()].demo_fs_dialog_aria);
+      }
+      updateObjectsHud(engine);
       applyBoardMode();
       syncFullscreenButtonLabels();
       engine.renderAll();

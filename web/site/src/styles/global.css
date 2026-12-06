@@ -1,6 +1,6 @@
 @import "tailwindcss";
 @import "./tokens.css";
-@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *), &:where(:not([data-theme="light"]) *, :not([data-theme="light"])));
 
 @layer base {
   html {
@@ -191,6 +191,44 @@
 
   .tabular-nums-clean {
     font-variant-numeric: tabular-nums;
+  }
+
+  @media (max-width: 639px), (pointer: coarse) {
+    .demo-tool,
+    .demo-mode-toggle,
+    #demo-board,
+    #demo-undo,
+    #demo-clear,
+    #demo-fullscreen,
+    .width-preset-btn {
+      min-height: 44px;
+    }
+
+    #demo-width-dec,
+    #demo-width-inc,
+    .color-swatch-btn {
+      width: 44px;
+      height: 44px;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .site-header,
+    .demo-frame,
+    .demo-tool[aria-pressed="true"],
+    .color-swatch-btn[aria-pressed="true"] .color-swatch {
+      border: 1px solid CanvasText;
+    }
+
+    .tool-slider-pill {
+      background: Highlight;
+      border: 1px solid HighlightText;
+    }
+
+    :focus-visible {
+      outline: 2px solid Highlight !important;
+      outline-offset: 2px;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {

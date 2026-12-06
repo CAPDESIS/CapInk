@@ -547,7 +547,14 @@ impl CapInkEngine {
 
     pub fn toggle_loupe(&mut self) {
         self.loupe_enabled = !self.loupe_enabled;
-        self.tiles.mark_all_dirty();
+        if !self.loupe_enabled
+            && self.doc.mode != BoardMode::FrozenScreen
+            && self.zoom_scale <= 1.05
+        {
+            self.set_frozen_frame(None);
+        } else {
+            self.tiles.mark_all_dirty();
+        }
     }
 
     pub fn set_loupe_pos(&mut self, nx: f32, ny: f32) {
@@ -595,7 +602,7 @@ impl CapInkEngine {
     }
 
     pub fn toggle_timer_now(&mut self) {
-        self.toggle_timer(self.last_seen_us);
+        self.toggle_timer(0);
     }
 
     pub fn toggle_timer(&mut self, now_us: u64) {
@@ -635,7 +642,7 @@ impl CapInkEngine {
         self.timer.remaining_ms = u64::from(self.timer.duration_secs.clamp(10, 5_999)) * 1_000;
         self.timer.running = true;
         self.timer.visible = true;
-        self.timer.last_tick_us = self.last_seen_us;
+        self.timer.last_tick_us = 0;
         self.mark_norm_aabb_dirty(self.timer_hud_aabb(), 12.0);
     }
 
@@ -706,7 +713,7 @@ impl CapInkEngine {
         }
     }
 
-    fn mark_norm_aabb_dirty(&mut self, box_norm: Aabb2D, pad_dip: f32) {
+    pub fn mark_norm_aabb_dirty(&mut self, box_norm: Aabb2D, pad_dip: f32) {
         let (x0, y0) = self
             .doc
             .monitor
@@ -4380,5 +4387,19 @@ mod tests {
         assert!(engine.loupe_enabled());
         engine.set_loupe_pos(0.75, 0.25);
         assert_eq!(engine.loupe_pos, (0.75, 0.25));
+
+        // Settle active click ripples from Rainbow Ink strokes above before testing stale last_seen_us
+        let _ = engine.tick(20_000_000);
+        // Stale last_seen_us must not drain timer when toggled via toggle_timer_now() or timer_reset()
+        engine.toggle_timer_now(); // hide expired 00:00 timer from step 3
+        engine.toggle_timer_now(); // re-show & start 10s timer
+        assert!(engine.timer.visible && engine.timer.running);
+        let full_ms = engine.timer.remaining_ms;
+        assert_eq!(full_ms, 10_000);
+        assert!(!engine.tick(600_000_000));
+        assert_eq!(engine.timer.remaining_ms, full_ms);
+        engine.timer_reset();
+        assert!(!engine.tick(900_000_000));
+        assert_eq!(engine.timer.remaining_ms, full_ms);
     }
 }

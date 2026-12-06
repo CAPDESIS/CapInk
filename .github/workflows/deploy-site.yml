@@ -49,6 +49,7 @@ jobs:
           test -f web/site/dist/og-preview.svg
           grep -Fq "https://capink.pro/" web/site/dist/index.html
           grep -Fq '<meta http-equiv="Content-Security-Policy"' web/site/dist/index.html
+          grep -Fq "upgrade-insecure-requests" web/site/dist/_headers
           grep -Fq 'application/ld+json' web/site/dist/index.html
           grep -Fq "https://capink.pro/sitemap-index.xml" web/site/dist/robots.txt
           grep -Fq "https://capink.pro/sitemap-0.xml" web/site/dist/sitemap-index.xml
@@ -111,13 +112,19 @@ jobs:
           export HOME="$TMP_HOME"
 
           ROOT_LISTING="$(
-            lftp -e "set ftp:ssl-allow true; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ftp:passive-mode true; set ssl:verify-certificate ${SSL_VERIFY}; set net:max-retries 3; set net:timeout 20; open -p ${PORT} ${FTP_SERVER}; cls -1; bye" 2>/dev/null || true
+            lftp -e "set cmd:fail-exit true; set ftp:ssl-allow true; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ftp:passive-mode true; set ssl:verify-certificate ${SSL_VERIFY}; set net:max-retries 3; set net:timeout 20; open -p ${PORT} ${FTP_SERVER}; cls -1; bye"
           )"
 
           if printf '%s\n' "$ROOT_LISTING" | grep -Eqx 'public_html/?'; then
             TARGET_DIR="public_html"
-          else
+          elif printf '%s\n' "$ROOT_LISTING" | grep -Eqx '(domains|Maildir|\.bashrc|\.profile)/?'; then
+            echo "ERROR: FTPS root looks like a home directory without public_html; refusing unsafe mirror --delete" >&2
+            exit 1
+          elif [ -z "$ROOT_LISTING" ] || printf '%s\n' "$ROOT_LISTING" | grep -Eqx '(index\.html|robots\.txt|_astro/?)'; then
             TARGET_DIR="."
+          else
+            echo "ERROR: Unrecognized FTPS root listing; refusing unsafe mirror --delete" >&2
+            exit 1
           fi
           echo "Resolved FTP target directory: ${TARGET_DIR}"
 
@@ -156,7 +163,7 @@ jobs:
               && grep -Fq "Flameshot" "$TMP_HTML" \
               && grep -Fq 'id="demo-fullscreen"' "$TMP_HTML" \
               && grep -Fq 'id="demo-width-range"' "$TMP_HTML" \
-              && grep -Fq "2,597,888 B" "$TMP_HTML"; then
+              && grep -Fq "2,009,600 B" "$TMP_HTML"; then
               break
             fi
             if [ "$attempt" -eq 5 ]; then

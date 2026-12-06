@@ -607,7 +607,7 @@ impl WindowsD2dSurface {
                 primary.clone(),
                 count,
                 format!(
-                    "Direct2D1 + DirectComposition ({} / {} — {} MB VRAM)",
+                    "Direct2D1 + DirectComposition ({} / {} - {} MB VRAM)",
                     hw.vendor.as_str(),
                     hw.name,
                     hw.dedicated_vram_mb
@@ -1088,6 +1088,12 @@ impl WindowsD2dSurface {
                 let dt = cur_counts.texts.checked_sub(pc.texts)?;
                 let dst = cur_counts.steps.checked_sub(pc.steps)?;
                 if ds + dsh + dt + dst == 1
+                    && dsh == 0
+                    && dt == 0
+                    && dst == 0
+                    && engine.doc.shapes.is_empty()
+                    && engine.doc.texts.is_empty()
+                    && engine.doc.steps.is_empty()
                     && !engine.doc.strokes[pc.strokes..].iter().any(|s| s.fading)
                 {
                     Some(pc)
@@ -2037,10 +2043,18 @@ unsafe fn draw_d2d_loupe(
         if let Some(bmp) = res.frozen_bitmap.as_ref() {
             let bmp_w = (res.frozen_dims.0.max(1)) as f32;
             let bmp_h = (res.frozen_dims.1.max(1)) as f32;
+            let (doc_cx, doc_cy) = if engine.zoom_scale > 1.001 {
+                let zs = engine.zoom_scale.clamp(1.0, 6.0);
+                let zpx = engine.zoom_center.0.clamp(0.0, 1.0) * mon_w;
+                let zpy = engine.zoom_center.1.clamp(0.0, 1.0) * mon_h;
+                (zpx + (cx - zpx) / zs, zpy + (cy - zpy) / zs)
+            } else {
+                (cx, cy)
+            };
             let sx = zoom * (mon_w / bmp_w);
             let sy = zoom * (mon_h / bmp_h);
-            let tx = cx * (1.0 - zoom);
-            let ty = cy * (1.0 - zoom);
+            let tx = cx - doc_cx * zoom;
+            let ty = cy - doc_cy * zoom;
             let mat = Matrix3x2 {
                 M11: sx,
                 M12: 0.0,

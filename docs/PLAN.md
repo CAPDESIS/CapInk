@@ -27,7 +27,7 @@ En la versión v1.0 del plan existía una contradicción crítica: se proponía 
 **Arquitectura v2.1 (máximo rendimiento sin concesiones + suite docente completa para `v0.1.0`):**
 1. **Eliminación total del WebView en la capa de overlay y UI en vivo.**
    - *Justificación:* En Windows, cada ventana transparente fullscreen de WebView2 (Chromium multi-proceso) consume 80–180 MB base más superficies DWM; en configuraciones de 2–3 monitores supera fácilmente 250–500 MB en reposo y añade 2–4 frames de composición (30–90 ms).
-   - Con **Rust nativo puro**, la app logra `< 10 ms` como objetivo de overlay GPU interactivo en vivo (`60–480Hz+` refresco adaptativo por monitor + límite configurable en bandeja/`--max-fps` · entrada de lápiz `240Hz+` · `0` repintados en reposo / `0%` CPU en reposo; `p95 = 548 µs` / `p50 = 183 µs` (`45,677 seg/s`) línea base en Zenbook Intel Arc 140V — `< 16 ms` gate CI, y `12 µs` p50 en frame incremental P07), `<= 24 MiB` RSS inicial en Windows (`9,176 KiB` medido) / `<= 16 MiB` en Unix con `~20–45 MB` de conjunto de trabajo GPU activo, y un binario single-arch de `2,597,888` bytes (`2.48 MiB`, techo duro CI `< 2.5 MiB` / `2,621,440` bytes; `~3.4 MB` para `macos-universal`).
+   - Con **Rust nativo puro**, la app logra `< 10 ms` como objetivo de overlay GPU interactivo en vivo (`60–480Hz+` refresco adaptativo por monitor + límite configurable en bandeja/`--max-fps` · entrada de lápiz `240Hz+` · `0` repintados en reposo / `0%` CPU en reposo; `p95 = 583 µs` / `p50 = 210 µs` (`40,861 seg/s`) línea base en Zenbook Intel Arc 140V — `< 16 ms` gate CI, y `16 µs` p50 en frame incremental P07), `<= 24 MiB` RSS inicial en Windows (`9,172 KiB` medido) / `<= 16 MiB` en Unix con `~20–45 MB` de conjunto de trabajo GPU activo, y un binario single-arch de `2,009,600` bytes (`1.92 MiB`, techo duro CI `< 2.5 MiB` / `2,621,440` bytes; `~3.4 MB` para `macos-universal`).
 2. **Motor único compartido entre 5 plataformas:**
    - `crates/capink-core` (`#![forbid(unsafe_code)]`): modelo vectorial normalizado, filtro One-Euro, teselación de presión/tilt, palm rejection estricto, dirty tiles `256×256`, controlador de calidad adaptativo con histéresis `Q3→Q0` (`target_frame_budget_us = 16_000`), **Privacy Redact/Mosaic**, **Break Timer (`MM:SS`)**, **Click Ripples**, **Zoom Loupe**, **Rainbow Ink**, **Action HUD sin keylogging**, figuras geométricas con restricción `Shift` y estilos **rellenos/punteados (filled/dashed)**, **Step callouts numerados (`1, 2, 3`)**, **fondos con cuadrícula (`Blank`, `Dots`, `Ruled`, `Grid`)**, multi-pizarra **`BoardDeck`**, **`ToolbarConfig` Compact Mode** (`compact: true` por defecto + `compact_items` / `full_items` personalizables hasta 32 ítems con ancho de trazo `XS..XL`), perfiles de hotkeys US/LATAM, Undo/Redo y **exportación PDF 1.4 multipágina WinAnsi**.
    - `crates/capink-ffi`: fachada C-ABI estable (`extern "C"`, 40 funciones exportadas) con encabezado `crates/capink-ffi/include/capink.h` lista para enlazarse con wrappers móviles downstream en Android (`.so` vía `cargo-ndk` + JNI) e iOS/iPadOS (`.xcframework` + Swift/PencilKit).
@@ -100,7 +100,7 @@ En la versión v1.0 del plan existía una contradicción crítica: se proponía 
 | Métrica | Presupuesto / Medición Verificada (`v0.1.0`) | Verificación |
 |---|---|---|
 | Responsividad overlay GPU en vivo (Windows D2D) | **`< 10 ms`** objetivo interactivo en vivo (`240Hz+` stylus input) | `TelemetryRing` + D2D `committed_cache` |
-| Benchmark sintético 10k segmentos (CPU incremental) | **`p95 = 548 µs`** (`p50 = 183 µs`, `45,677 seg/s` Win x64 / `< 16 ms` gate CI) | `capink --smoke --bench --json` (P03) |
+| Benchmark sintético 10k segmentos (CPU incremental) | **`p95 = 583 µs`** (`p50 = 210 µs`, `40,861 seg/s` Win x64 / `< 16 ms` gate CI) | `capink --smoke --bench --json` (P03) |
 | Repaints en reposo (idle) | **`0` repaints**, `0%` CPU en reposo | Test P01 (`dirty_tiles == 0`) |
 | Multi-monitor DPI mixto (150% + 100%) | Error geométrico `< 0.5 px` en conversión DIP/norm | Test P04 + P08 |
 | Cambio de calidad adaptativo (`Q3 → Q0`) | Histéresis (`3` frames `> 16 ms` bajan, `12` frames `< 8 ms` suben) + batería forzada | Test P06 |
@@ -108,8 +108,8 @@ En la versión v1.0 del plan existía una contradicción crítica: se proponía 
 | Teclado LATAM `AltGr` | 0 colisiones con `Ctrl+RAlt` en perfil por defecto | Tests `capink-core::hotkeys` |
 | Memoria RSS inicial (P09) y working set GPU | **`<= 24 MiB` Win / `<= 16 MiB` Unix RSS inicial**; `~20–45 MB` working set GPU | Test P09 (`--smoke`) |
 | Export PDF 1.4 multipágina / PNG / `diag.zip` | WinAnsi + `BoardDeck` multipágina + scrubbing paths/email/tokens | Tests `export_pdf`, `software`, `diag` |
-| Suite de pruebas y cobertura | **`305` tests Windows / `200+` Linux & macOS** · (`>= 85%` Win / `>= 85%` Linux CI gates vía `cargo-llvm-cov`) | `cargo test` + `cargo-llvm-cov` |
-| Tamaño binario release | **Techo `< 2.5 MiB` (`2,621,440` B)** (`2,597,888` B Win x64 medido, `~3.4 MB` universal) | Gate CI en `ci.yml` y `release.yml` |
+| Suite de pruebas y cobertura | **`326` tests Windows / `200+` Linux & macOS** · (`>= 85%` Win / `>= 85%` Linux CI gates vía `cargo-llvm-cov`) | `cargo test` + `cargo-llvm-cov` |
+| Tamaño binario release | **Techo `< 2.5 MiB` (`2,621,440` B)** (`2,009,600` B Win x64 medido, `~3.4 MB` universal) | Gate CI en `ci.yml` y `release.yml` |
 
 ---
 

@@ -14,7 +14,8 @@
       return;
     }
     const host = (hostInput.value || "127.0.0.1").trim() || "127.0.0.1";
-    const parsedPort = Number.parseInt(portInput.value, 10);
+    const portRaw = String(portInput.value || "").trim();
+    const parsedPort = /^\d+$/.test(portRaw) ? Number.parseInt(portRaw, 10) : NaN;
     const port = Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535 ? parsedPort : 9002;
     const authToken = tokenInput.value || "";
 
@@ -35,8 +36,13 @@
   }
 
   window.connectElgatoStreamDeckSocket = function (inPort, inUUID, inRegisterEvent) {
+    const portRaw = String(inPort || "").trim();
+    const parsedInPort = /^\d+$/.test(portRaw) ? Number.parseInt(portRaw, 10) : NaN;
+    if (!Number.isInteger(parsedInPort) || parsedInPort < 1 || parsedInPort > 65535 || !inUUID || !inRegisterEvent) {
+      return;
+    }
     pluginUuid = inUUID;
-    websocket = new WebSocket("ws://127.0.0.1:" + encodeURIComponent(String(inPort)));
+    websocket = new WebSocket("ws://127.0.0.1:" + parsedInPort);
     websocket.onopen = function () {
       websocket.send(JSON.stringify({ event: inRegisterEvent, uuid: inUUID }));
       websocket.send(JSON.stringify({ event: "getGlobalSettings", context: inUUID }));

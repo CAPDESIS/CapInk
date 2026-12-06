@@ -67,13 +67,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MA_NOACTIVATE, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, PostMessageW,
     RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SWP_NOZORDER, SetCursor, SetForegroundWindow, SetLayeredWindowAttributes, SetTimer,
-    SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow, TPM_NONOTIFY,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_APP,
-    WM_CAPTURECHANGED, WM_CREATE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
-    WM_NCHITTEST, WM_NCMOUSEMOVE, WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE,
-    WM_SHOWWINDOW, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+    WM_APP, WM_CAPTURECHANGED, WM_CREATE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
+    WM_EXITSIZEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCDESTROY, WM_NCHITTEST, WM_NCMOUSEMOVE, WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR,
+    WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 use windows_numerics::{Matrix3x2, Vector2};
@@ -98,9 +98,13 @@ pub const EXEC_ACTION_QUIT: usize = 3;
 pub const EXEC_ACTION_SCREENSHOT: usize = 4;
 pub const EXEC_ACTION_SAVE_PNG: usize = 5;
 pub const EXEC_ACTION_EXPORT_PDF: usize = 6;
+pub const EXEC_ACTION_CAPTURE_LOUPE: usize = 7;
+pub const EXEC_ACTION_TOGGLE_LOUPE: usize = 8;
 
 const TIMER_TOOLBAR_ANIM: usize = 1;
 const ANIM_TIMER_MS: u32 = 16;
+const TIMER_TOOLBAR_SAVE_CFG: usize = 2;
+const SAVE_CFG_DEBOUNCE_MS: u32 = 600;
 
 // Right-click menu command IDs
 const IDM_TB_COMPACT: usize = 5001;
@@ -1420,8 +1424,23 @@ fn apply_toolbar_layout_change(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
         }
     }
 
-    // SAFETY: Requesting repaint after layout update.
+    // SAFETY: Updating localized window titles and requesting repaint after layout update.
+    let (tb_title_wide, tip_upd) = if let Ok(st) = rc.try_borrow() {
+        (
+            to_wide_z(tr(st.locale, UiKey::WindowToolbarTitle)),
+            st.tooltip_hwnd
+                .map(|t| (t, to_wide_z(tr(st.locale, UiKey::WindowTooltipTitle)))),
+        )
+    } else {
+        (Vec::new(), None)
+    };
     unsafe {
+        if !tb_title_wide.is_empty() {
+            let _ = SetWindowTextW(hwnd, PCWSTR(tb_title_wide.as_ptr()));
+        }
+        if let Some((tip, tip_title)) = tip_upd {
+            let _ = SetWindowTextW(tip, PCWSTR(tip_title.as_ptr()));
+        }
         let _ = InvalidateRect(Some(hwnd), None, false);
     }
     sync_toolbar_timer(hwnd, rc);
@@ -1486,7 +1505,7 @@ fn execute_slot_action(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>, idx: usize) {
     // SAFETY: Querying instantaneous Shift state for Quit vs Hide toolbar action.
     let shift_held = unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 };
 
-    let (overlay_hwnd, effect, stealth_update) = {
+    let (overlay_hwnd, effect, stealth_update, is_loupe_item) = {
         let Ok(mut st) = rc.try_borrow_mut() else {
             return;
         };
@@ -1524,7 +1543,12 @@ fn execute_slot_action(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>, idx: usize) {
             st_ref.responsive,
             st_ref.config.orientation,
         );
-        (st_ref.overlay_hwnd, effect, stealth_update)
+        (
+            st_ref.overlay_hwnd,
+            effect,
+            stealth_update,
+            matches!(item, ToolbarItem::Loupe),
+        )
     };
 
     if let Some((vis, tip_hwnd, cfg_path, cfg_snap)) = stealth_update {
@@ -1541,10 +1565,15 @@ fn execute_slot_action(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>, idx: usize) {
     unsafe {
         match effect {
             HostEffect::CaptureFreezeZoom => {
+                let code = if is_loupe_item {
+                    EXEC_ACTION_CAPTURE_LOUPE
+                } else {
+                    EXEC_ACTION_TOGGLE_FREEZE_ZOOM
+                };
                 let _ = PostMessageW(
                     Some(overlay_hwnd),
                     WM_APP_EXEC_ACTION,
-                    WPARAM(EXEC_ACTION_TOGGLE_FREEZE_ZOOM),
+                    WPARAM(code),
                     LPARAM(0),
                 );
             }
@@ -1827,13 +1856,23 @@ fn build_toolbar_context_menu(
     }
 }
 
-fn save_toolbar_app_updates(path: Option<&PathBuf>, tb_cfg: &ToolbarConfig, lang: LanguageSetting) {
+fn save_toolbar_app_updates(
+    path: Option<&PathBuf>,
+    tb_cfg: &ToolbarConfig,
+    lang: LanguageSetting,
+    high_contrast: bool,
+    motion_pref: Option<MotionPreference>,
+) {
     let Some(path) = path else {
         return;
     };
     let mut cfg = AppConfig::load_or_default(path);
     cfg.toolbar = tb_cfg.clone();
     cfg.system.language = lang.canonical_tag().to_owned();
+    cfg.accessibility.high_contrast = high_contrast;
+    if let Some(motion) = motion_pref {
+        cfg.accessibility.reduced_motion = motion;
+    }
     cfg.sanitize();
     let _ = cfg.save_atomic(path);
 }
@@ -1975,18 +2014,21 @@ fn apply_toolbar_context_menu_selection(
             _ => false,
         };
         if changed {
+            let prev_debounce_ms = st.live_appearance.lock().debounce_ms;
             *st.live_appearance.lock() = PendingAppearance {
                 theme: st.config.theme,
                 language: st.language_setting,
                 motion_pref: st.motion_pref,
                 high_contrast: st.high_contrast,
-                debounce_ms: 220,
+                debounce_ms: prev_debounce_ms,
                 auto_hide_while_drawing: st.config.auto_hide_while_drawing,
             };
             Some((
                 st.config_path.clone(),
                 st.config.clone(),
                 st.language_setting,
+                st.high_contrast,
+                (selected == IDM_TB_RESET).then_some(st.motion_pref),
                 st.overlay_hwnd,
             ))
         } else {
@@ -1994,9 +2036,9 @@ fn apply_toolbar_context_menu_selection(
         }
     };
 
-    if let Some((cfg_path, cfg_snap, lang, ov_hwnd)) = save_data {
+    if let Some((cfg_path, cfg_snap, lang, hc, reset_motion, ov_hwnd)) = save_data {
         apply_toolbar_layout_change(hwnd, rc);
-        save_toolbar_app_updates(cfg_path.as_ref(), &cfg_snap, lang);
+        save_toolbar_app_updates(cfg_path.as_ref(), &cfg_snap, lang, hc, reset_motion);
         // SAFETY: Notifying overlay HWND to sync toolbar capture visibility/state.
         unsafe {
             let _ = PostMessageW(Some(ov_hwnd), WM_APP_SYNC_AND_RENDER, WPARAM(0), LPARAM(0));
@@ -2643,14 +2685,21 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                     let step = if delta > 0 { 1.0 } else { -1.0 };
                     let mut eng = st.engine.lock();
                     capink_core::adjust_active_tool_width(&mut eng, step);
-                    save_toolbar_engine_widths(st.config_path.as_ref(), &eng);
-                    Some(st.overlay_hwnd)
+                    Some((st.overlay_hwnd, st.config_path.is_some()))
                 } else {
                     None
                 };
-                if let Some(ov) = ov_hwnd {
-                    // SAFETY: Requesting overlay re-render after toolbar wheel stroke-width change.
+                if let Some((ov, has_cfg)) = ov_hwnd {
+                    // SAFETY: Debouncing disk config flush and requesting overlay re-render.
                     unsafe {
+                        if has_cfg {
+                            let _ = SetTimer(
+                                Some(hwnd),
+                                TIMER_TOOLBAR_SAVE_CFG,
+                                SAVE_CFG_DEBOUNCE_MS,
+                                None,
+                            );
+                        }
                         let _ =
                             PostMessageW(Some(ov), WM_APP_SYNC_AND_RENDER, WPARAM(0), LPARAM(0));
                     }
@@ -2659,7 +2708,16 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
             LRESULT(0)
         }
         WM_TIMER => {
-            if wparam.0 == TIMER_TOOLBAR_ANIM {
+            if wparam.0 == TIMER_TOOLBAR_SAVE_CFG {
+                // SAFETY: One-shot wheel width debounce timer expired; flushing to disk once.
+                unsafe {
+                    let _ = KillTimer(Some(hwnd), TIMER_TOOLBAR_SAVE_CFG);
+                }
+                if let Ok(st) = rc.try_borrow() {
+                    let eng = st.engine.lock();
+                    save_toolbar_engine_widths(st.config_path.as_ref(), &eng);
+                }
+            } else if wparam.0 == TIMER_TOOLBAR_ANIM {
                 let (changed, still_anim) = {
                     let Ok(mut st) = rc.try_borrow_mut() else {
                         return LRESULT(0);
@@ -2684,6 +2742,16 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
         }
         WM_DESTROY => {
             hide_tooltip(&rc);
+            // SAFETY: Stopping any pending config debounce timer before flushing/teardown.
+            unsafe {
+                let _ = KillTimer(Some(hwnd), TIMER_TOOLBAR_SAVE_CFG);
+            }
+            if let Ok(st) = rc.try_borrow()
+                && st.config_path.is_some()
+            {
+                let eng = st.engine.lock();
+                save_toolbar_engine_widths(st.config_path.as_ref(), &eng);
+            }
             let (tip_hwnd, was_timer) = if let Ok(mut st) = rc.try_borrow_mut() {
                 let tip = st.tooltip_hwnd.take();
                 let timer = st.timer_active;

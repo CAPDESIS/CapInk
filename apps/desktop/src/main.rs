@@ -7,14 +7,15 @@ use capink_core::{
     Locale, MonitorId, MonitorRect, MonitorTargetMode, NetworkControlConfig, PenButton,
     PerformanceProfile, PointSample, PointerPhase, PointerResolution, PointerSource, QualityTier,
     ToolKind, ToolbarTheme, UpdateChannel, adjust_active_tool_width, export_deck_to_pdf,
-    parse_target_fps_override, recommend_profile,
+    frame_budget_us_for_fps, parse_target_fps_override, recommend_profile,
+    resolve_effective_target_fps,
 };
 use capink_diag::{
     DiagSystemInfo, RollingLogger, TelemetryRing, build_diag_zip_bytes, export_diag_zip,
 };
 use capink_license::{
     LicenseChannel, LicenseError, LicensePayload, LicenseTier, SignedUpdateManifest, parse_hex_32,
-    public_key_from_seed, sign_token, verify_artifact_bytes, verify_manifest, verify_token,
+    public_key_from_seed, sign_token, verify_manifest, verify_token,
 };
 use capink_platform::{
     PlatformCapabilities, current_process_rss_kb, probe_hardware_spec, probe_platform_capabilities,
@@ -48,7 +49,7 @@ const MAX_DIAG_LOG_TAIL_BYTES: usize = 1024 * 1024;
 #[command(
     name = "capink",
     version,
-    about = "CapInk — Ultra-low-latency native Rust screen annotation overlay"
+    about = "CapInk - Ultra-low-latency native Rust screen annotation overlay"
 )]
 struct Cli {
     /// Run deterministic anti-false-positive verification suite (P01–P09 + protocols + exports).
@@ -173,46 +174,60 @@ fn parse_monitor_override(raw: &str) -> Option<MonitorTargetMode> {
 }
 
 fn apply_cli_overrides(cfg: &mut AppConfig, cli: &Cli) {
-    if let Some(ref prof_raw) = cli.profile
-        && let Some(prof) = PerformanceProfile::from_str_lossy(prof_raw)
-    {
-        cfg.performance.profile = prof;
+    if let Some(ref prof_raw) = cli.profile {
+        if let Some(prof) = PerformanceProfile::from_str_lossy(prof_raw) {
+            cfg.performance.profile = prof;
+        } else {
+            eprintln!(
+                "[capink] Warning: unknown --profile '{prof_raw}'; keeping configured profile."
+            );
+        }
     }
-    if let Some(ref fps_raw) = cli.max_fps
-        && let Some(fps) = parse_target_fps_override(fps_raw)
-    {
-        cfg.performance.target_fps = fps;
+    if let Some(ref fps_raw) = cli.max_fps {
+        if let Some(fps) = parse_target_fps_override(fps_raw) {
+            cfg.performance.target_fps = fps;
+        } else {
+            eprintln!(
+                "[capink] Warning: invalid --max-fps '{fps_raw}'; keeping configured FPS limit."
+            );
+        }
     }
     if let Some(ref lang_raw) = cli.lang {
         cfg.system.language = LanguageSetting::from_str_lossy(lang_raw)
             .canonical_tag()
             .to_owned();
     }
-    if let Some(ref theme_raw) = cli.theme
-        && let Some(theme) = parse_theme_override(theme_raw)
-    {
-        cfg.toolbar.theme = theme;
-        match theme {
-            ToolbarTheme::HighContrast => cfg.accessibility.high_contrast = true,
-            ToolbarTheme::Dark | ToolbarTheme::Light => cfg.accessibility.high_contrast = false,
-            ToolbarTheme::System => {
-                #[cfg(target_os = "windows")]
-                {
-                    cfg.accessibility.high_contrast =
-                        capink_platform::windows::detect_system_theme()
-                            == capink_core::toolbar::ResolvedTheme::HighContrast;
-                }
-                #[cfg(not(target_os = "windows"))]
-                {
-                    cfg.accessibility.high_contrast = false;
+    if let Some(ref theme_raw) = cli.theme {
+        if let Some(theme) = parse_theme_override(theme_raw) {
+            cfg.toolbar.theme = theme;
+            match theme {
+                ToolbarTheme::HighContrast => cfg.accessibility.high_contrast = true,
+                ToolbarTheme::Dark | ToolbarTheme::Light => cfg.accessibility.high_contrast = false,
+                ToolbarTheme::System => {
+                    #[cfg(target_os = "windows")]
+                    {
+                        cfg.accessibility.high_contrast =
+                            capink_platform::windows::detect_system_theme()
+                                == capink_core::toolbar::ResolvedTheme::HighContrast;
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    {
+                        cfg.accessibility.high_contrast = false;
+                    }
                 }
             }
+        } else {
+            eprintln!("[capink] Warning: unknown --theme '{theme_raw}'; keeping configured theme.");
         }
     }
-    if let Some(ref mon_raw) = cli.monitor
-        && let Some(mode) = parse_monitor_override(mon_raw)
-    {
-        cfg.display.monitor_target = mode;
+    if let Some(ref mon_raw) = cli.monitor {
+        if let Some(mode) = parse_monitor_override(mon_raw) {
+            cfg.display.monitor_target = mode;
+        } else {
+            eprintln!(
+                "[capink] Warning: invalid --monitor '{mon_raw}'; keeping configured monitor target."
+            );
+        }
     }
     cfg.sanitize();
 }
@@ -221,9 +236,19 @@ fn build_check_env_report(
     capabilities: PlatformCapabilities,
     hardware: HardwareProfileSpec,
     requested: PerformanceProfile,
+    requested_fps: u16,
     locale: Locale,
 ) -> CheckEnvReport {
-    let recommendation = recommend_profile(&hardware, requested);
+    let mut recommendation = recommend_profile(&hardware, requested);
+    if requested_fps > 0 {
+        let eff_fps = resolve_effective_target_fps(
+            hardware.max_display_refresh_hz,
+            requested_fps,
+            recommendation.effective,
+        );
+        recommendation.target_fps = eff_fps;
+        recommendation.target_frame_budget_us = frame_budget_us_for_fps(eff_fps);
+    }
     let advisory_message = recommendation
         .advisory
         .map(|adv| adv.code.localized_message(locale).to_owned());
@@ -263,8 +288,13 @@ fn main() -> Result<()> {
         let hw_spec = probe_hardware_spec();
         let active_locale =
             resolve_host_locale(LanguageSetting::from_str_lossy(&app_config.system.language));
-        let report =
-            build_check_env_report(caps, hw_spec, app_config.performance.profile, active_locale);
+        let report = build_check_env_report(
+            caps,
+            hw_spec,
+            app_config.performance.profile,
+            app_config.performance.target_fps,
+            active_locale,
+        );
         if cli.json {
             println!("{}", serde_json::to_string_pretty(&report)?);
         } else {
@@ -280,7 +310,7 @@ fn main() -> Result<()> {
                 hw.total_ram_mb
             );
             println!(
-                "  GPU Backend: {} (available={}), Adapter: {} ({:?}, {} MiB VRAM)",
+                "  GPU Backend: {} (available={}), Adapter: {} ({}, {} MiB VRAM)",
                 caps.gpu_backend,
                 caps.gpu_available,
                 caps.gpu_name,
@@ -344,7 +374,7 @@ fn main() -> Result<()> {
             diag_cfg.account.license_token = "<REDACTED>".to_owned();
         }
         if !diag_cfg.account.email.is_empty() {
-            diag_cfg.account.email = mask_email(&diag_cfg.account.email);
+            diag_cfg.account.email = "<EMAIL>".to_owned();
         }
         let settings_json = capink_diag::scrub_sensitive(&serde_json::to_string(&diag_cfg)?);
         let log_dir = capink_log_dir(&config_path);
@@ -577,9 +607,15 @@ fn verify_update_manifest_files(
     artifact_path: Option<&Path>,
     pubkey_hex: &str,
 ) -> Result<SignedUpdateManifest> {
-    let raw = std::fs::read_to_string(manifest_path)?;
+    const MAX_MANIFEST_BYTES: usize = 256 * 1024;
+    const MAX_ARTIFACT_BYTES: u64 = 256 * 1024 * 1024;
+    let mfile = std::fs::File::open(manifest_path)?;
+    let mut raw = String::new();
+    mfile
+        .take((MAX_MANIFEST_BYTES + 1) as u64)
+        .read_to_string(&mut raw)?;
     anyhow::ensure!(
-        raw.len() <= 256 * 1024,
+        raw.len() <= MAX_MANIFEST_BYTES,
         "update manifest exceeds 256 KiB limit"
     );
     let manifest: SignedUpdateManifest = serde_json::from_str(&raw)?;
@@ -587,9 +623,29 @@ fn verify_update_manifest_files(
     verify_manifest(&manifest, &pk)
         .map_err(|e| anyhow::anyhow!("manifest verification failed: {e}"))?;
     if let Some(art_path) = artifact_path {
-        let bytes = std::fs::read(art_path)?;
-        verify_artifact_bytes(&bytes, &manifest.sha256_hex)
-            .map_err(|e| anyhow::anyhow!("artifact SHA-256 verification failed: {e}"))?;
+        let mut afile = std::fs::File::open(art_path)?;
+        let expected = parse_hex_32(&manifest.sha256_hex)
+            .map_err(|e| anyhow::anyhow!("manifest sha256_hex invalid: {e}"))?;
+        let mut hasher = sha2::Sha256::new();
+        let mut buf = [0u8; 64 * 1024];
+        let mut total_read = 0u64;
+        loop {
+            let n = afile.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            total_read = total_read.saturating_add(n as u64);
+            anyhow::ensure!(
+                total_read <= MAX_ARTIFACT_BYTES,
+                "artifact exceeds 256 MiB verification cap"
+            );
+            hasher.update(&buf[..n]);
+        }
+        let actual: [u8; 32] = hasher.finalize().into();
+        anyhow::ensure!(
+            actual.ct_eq(&expected).unwrap_u8() == 1,
+            "artifact SHA-256 verification failed"
+        );
     }
     Ok(manifest)
 }
@@ -616,7 +672,12 @@ fn read_latest_rolling_log(log_dir: &Path) -> String {
         .filter_map(|entry| {
             let path = entry.path();
             let name = path.file_name()?.to_str()?;
-            if name.starts_with("capink-") && name.ends_with(".log") && path.is_file() {
+            let meta = std::fs::symlink_metadata(&path).ok()?;
+            if name.starts_with("capink-")
+                && name.ends_with(".log")
+                && !meta.file_type().is_symlink()
+                && meta.is_file()
+            {
                 Some(path)
             } else {
                 None
@@ -1743,6 +1804,35 @@ fn handle_tcp_connection_with_limiters(
         return;
     };
 
+    let now = Instant::now();
+    {
+        let mut lim = limiters.lock();
+        if !lim.global_tcp.allow(now) {
+            write_control_response(
+                &mut stream,
+                &ControlResponse {
+                    id: 0,
+                    ok: false,
+                    message: "rate limited".to_owned(),
+                },
+            );
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+            return;
+        }
+        if net_cfg.require_auth && lim.auth_failures.is_exhausted(now) {
+            write_control_response(
+                &mut stream,
+                &ControlResponse {
+                    id: 0,
+                    ok: false,
+                    message: "too many authentication failures".to_owned(),
+                },
+            );
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+            return;
+        }
+    }
+
     let req: ControlRequest = match serde_json::from_str(line_str.trim_end()) {
         Ok(r) => r,
         Err(err) => {
@@ -1757,35 +1847,6 @@ fn handle_tcp_connection_with_limiters(
             return;
         }
     };
-
-    let now = Instant::now();
-    {
-        let mut lim = limiters.lock();
-        if !lim.global_tcp.allow(now) {
-            write_control_response(
-                &mut stream,
-                &ControlResponse {
-                    id: req.id,
-                    ok: false,
-                    message: "rate limited".to_owned(),
-                },
-            );
-            let _ = stream.shutdown(std::net::Shutdown::Both);
-            return;
-        }
-        if net_cfg.require_auth && lim.auth_failures.is_exhausted(now) {
-            write_control_response(
-                &mut stream,
-                &ControlResponse {
-                    id: req.id,
-                    ok: false,
-                    message: "too many authentication failures".to_owned(),
-                },
-            );
-            let _ = stream.shutdown(std::net::Shutdown::Both);
-            return;
-        }
-    }
 
     if net_cfg.require_auth
         && !constant_time_auth_match(&net_cfg.auth_token, req.auth_token.as_deref())
@@ -1862,10 +1923,11 @@ fn is_transient_udp_err(err: &std::io::Error) -> bool {
     ) || matches!(err.raw_os_error(), Some(10040 | 10054))
 }
 
-fn handle_osc_datagram(
+fn handle_osc_datagram_with_cooldown(
     buf: &[u8],
     engine: &Arc<Mutex<CapInkEngine>>,
     net_cfg: &NetworkControlConfig,
+    side_effect_limiter: Option<&mut FixedWindowLimiter>,
 ) -> bool {
     let Ok(msg) = OscMessage::parse(buf) else {
         return false;
@@ -1885,6 +1947,18 @@ fn handle_osc_datagram(
     {
         return false;
     }
+    if let Some(lim) = side_effect_limiter
+        && matches!(
+            cmd,
+            RemoteCommand::ExportPdf
+                | RemoteCommand::ScreenshotClipboard
+                | RemoteCommand::SaveSnapshotPng
+                | RemoteCommand::ToggleFreezeZoom
+        )
+        && !lim.allow(Instant::now())
+    {
+        return false;
+    }
     match apply_remote_command(engine, cmd) {
         Ok(_) => true,
         Err(err) => {
@@ -1892,6 +1966,15 @@ fn handle_osc_datagram(
             false
         }
     }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn handle_osc_datagram(
+    buf: &[u8],
+    engine: &Arc<Mutex<CapInkEngine>>,
+    net_cfg: &NetworkControlConfig,
+) -> bool {
+    handle_osc_datagram_with_cooldown(buf, engine, net_cfg, None)
 }
 
 fn log_line(logger: Option<&Arc<RollingLogger>>, level: &str, message: &str) {
@@ -1947,6 +2030,8 @@ fn spawn_control_listeners(
                         std::thread::spawn(move || {
                             let mut osc_limiter =
                                 FixedWindowLimiter::new(60, Duration::from_secs(1));
+                            let mut osc_side_effect_limiter =
+                                FixedWindowLimiter::new(2, Duration::from_millis(700));
                             let mut buf = [0u8; MAX_OSC_PACKET_BYTES + 1];
                             loop {
                                 match sock.recv_from(&mut buf) {
@@ -1957,8 +2042,12 @@ fn spawn_control_listeners(
                                         if !osc_limiter.allow(Instant::now()) {
                                             continue;
                                         }
-                                        let _ =
-                                            handle_osc_datagram(&buf[..len], &eng_osc, &osc_cfg);
+                                        let _ = handle_osc_datagram_with_cooldown(
+                                            &buf[..len],
+                                            &eng_osc,
+                                            &osc_cfg,
+                                            Some(&mut osc_side_effect_limiter),
+                                        );
                                     }
                                     Err(ref e) if is_transient_udp_err(e) => continue,
                                     Err(err) => {
@@ -2031,19 +2120,9 @@ fn spawn_control_listeners(
                         std::thread::spawn(move || {
                             let active_conns = Arc::new(AtomicUsize::new(0));
                             let limiters = Arc::new(Mutex::new(ControlLimiters::new()));
-                            for mut stream in listener.incoming().flatten() {
+                            for stream in listener.incoming().flatten() {
                                 if !try_acquire_conn(&active_conns) {
-                                    let _ =
-                                        stream.set_write_timeout(Some(Duration::from_millis(50)));
-                                    write_control_response(
-                                        &mut stream,
-                                        &ControlResponse {
-                                            id: 0,
-                                            ok: false,
-                                            message: "server busy: too many concurrent connections"
-                                                .to_owned(),
-                                        },
-                                    );
+                                    // Drop immediately without blocking the accept loop on slow clients.
                                     let _ = stream.shutdown(std::net::Shutdown::Both);
                                     continue;
                                 }
@@ -2364,6 +2443,12 @@ fn apply_remote_command(
                 Ok(format!("timer_secs={}", eng.timer.duration_secs))
             }
             RemoteCommand::ToggleLoupe => {
+                #[cfg(target_os = "windows")]
+                if capink_platform::windows::notify_overlay_exec_action(
+                    capink_platform::windows::EXEC_ACTION_TOGGLE_LOUPE,
+                ) {
+                    return Ok("loupe toggled".to_owned());
+                }
                 eng.toggle_loupe();
                 Ok(format!("loupe_enabled={}", eng.loupe_enabled()))
             }
@@ -3896,10 +3981,13 @@ mod tests {
             caps.clone(),
             low_hw.clone(),
             PerformanceProfile::Ultra,
+            240,
             Locale::En,
         );
-        let rep_es = build_check_env_report(caps, low_hw, PerformanceProfile::Ultra, Locale::Es);
+        let rep_es = build_check_env_report(caps, low_hw, PerformanceProfile::Ultra, 0, Locale::Es);
         assert_eq!(rep_en.recommendation.effective, PerformanceProfile::Ultra);
+        assert_eq!(rep_en.recommendation.target_fps, 240);
+        assert_eq!(rep_en.recommendation.target_frame_budget_us, 4_166);
         assert!(
             rep_en
                 .advisory_message

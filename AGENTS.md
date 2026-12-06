@@ -39,7 +39,7 @@ This guide defines the non-negotiable architecture, safety, localization, themin
 |---|---|---|
 | **P01** | `0` idle repaints (`dirty_tiles == 0`, `engine.tick(10_000) == false`) | `capink --smoke` |
 | **P02** | Strict palm rejection (`Touch` dropped during `Pen` + `350 ms` guard), `60 Hz` stroke, `EraserTip` erasure, PNG pixel decode | `capink --smoke` |
-| **P03** | 10,000-segment incremental CPU benchmark (`p95 < 16 ms` & `p99 < 16 ms` release; `183 µs p50`, `548 µs p95`, `45,677 seg/s` observed Zenbook Intel Arc 140V) | `capink --smoke --bench` |
+| **P03** | 10,000-segment incremental CPU benchmark (`p95 < 16 ms` & `p99 < 16 ms` release; `210 µs p50`, `583 µs p95`, `40,861 seg/s` observed Zenbook Intel Arc 140V) | `capink --smoke --bench` |
 | **P04 + P08** | Multi-monitor non-zero origins + mixed DPI (`150%`, `100%`, `175%`) + live `150% → 200%` switch (`< 0.5 dip` roundtrip error) | `capink --smoke` |
 | **P05** | Cold init (`CapInkEngine` + `SoftwareTiledRenderer`) + `AppConfig` JSON roundtrip/sanitize `< 50 ms` release | `capink --smoke` |
 | **P06** | Battery forces `Q0LowLatency`; load hysteresis degrades `Q3 → Q0` (3 frames `> 16 ms`) & recovers `Q0 → Q3` (12 frames `< 8 ms`) | `capink --smoke` |
@@ -77,7 +77,7 @@ This guide defines the non-negotiable architecture, safety, localization, themin
 ## 5. Security, MITRE `T1056.001`, Stream Deck Bridge & Diagnostics
 
 1. **Banned Keylogger / Hook APIs (`MITRE T1056.001`):**
-   - **Never** use `SetWindowsHookEx`, `SetWindowsHookExA`, `SetWindowsHookExW`, `GetAsyncKeyState`, or `GetKeyboardState` anywhere in `crates/` or `apps/`. Use scoped `RegisterHotKey` only.
+   - **Never** use `SetWindowsHookEx`, `SetWindowsHookExA`, `SetWindowsHookExW`, `GetAsyncKeyState`, `GetKeyboardState`, `RegisterRawInputDevices`, or `GetRawInputData` anywhere in `crates/` or `apps/`. Use scoped `RegisterHotKey` only.
 2. **Windows DLL Search-Order Hardening (`MITRE T1574.001`):**
    - Keep `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)` at startup and `LOAD_LIBRARY_SEARCH_SYSTEM32` for dynamic loads (`Wintab32.dll`).
 3. **Stream Deck Bridge Rules (`plugins/streamdeck/com.capdesis.capink.sdPlugin/`):**
@@ -95,7 +95,7 @@ This guide defines the non-negotiable architecture, safety, localization, themin
 1. **Canonical Domain:** Always use **`https://capink.pro/`**. **Zero deprecated `.com` domain** references (`capink[.]com`) anywhere in the repository (enforced by CI).
 2. **Stack:** `web/site` uses **Astro + Tailwind v4** (`@tailwindcss/vite` + `@import "tailwindcss";`, `@astrojs/sitemap`).
 3. **Strict CSP (`script-src 'self'`):**
-   - `web/site/src/pages/index.astro` enforces `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; ...">`.
+   - `web/site/src/layouts/BaseLayout.astro` (and `web/site/public/_headers`) enforces `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; ... upgrade-insecure-requests">`.
    - **No inline executable scripts:** Never add executable inline `<script>` blocks (`<script is:inline>` without `src=` or `<script set:html>` without `type="application/ld+json"`), inline `onclick=`/`onload=`/`onerror=` attributes, `eval()`, or `innerHTML` sinks. External `<script is:inline src="/...">` assets from `public/`, JSON-LD `<script type="application/ld+json">`, and bundled Astro `<script>` modules (`/ _astro/*.js`) comply with `script-src 'self'`. Use `.textContent` for dynamic DOM text and enforce `prefers-reduced-motion`.
 
 ---

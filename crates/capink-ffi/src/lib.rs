@@ -285,6 +285,8 @@ pub unsafe extern "C" fn capink_engine_set_pen_width(
         let mut engine = unsafe { &(*handle).engine }.lock();
         engine.config.base_pen_width_dip = base_dip;
         engine.config.highlighter_width_dip = highlighter_dip;
+        engine.set_tool_width_dip(ToolKind::Pen, base_dip);
+        engine.set_tool_width_dip(ToolKind::Highlighter, highlighter_dip);
         0
     }))
     .unwrap_or(-1)

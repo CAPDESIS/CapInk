@@ -38,10 +38,21 @@ export const es: TranslationDict = {
   hero_proof_1_lbl: "Actúa solo mientras dibujas",
   hero_proof_2_val: "Invisible en OBS",
   hero_proof_2_lbl: "Solo se ve tu tinta, no la barra",
-  hero_proof_3_val: "App de 2.48 MiB",
+  hero_proof_3_val: "App de 1.92 MiB",
   hero_proof_3_lbl: "Sin Chromium ni WebView",
   hero_proof_4_val: "13 Herramientas",
   hero_proof_4_lbl: "Lápiz, Redact, Timer y Lupa",
+  demo_code_title: "main.rs (demo de clase en vivo sobre código)",
+  compare_table_region_aria: "Matriz comparativa de 9 herramientas (desplazable horizontalmente)",
+  hud_pts_unit: "pts",
+  demo_fs_dialog_aria: "Espacio interactivo en pantalla completa de CapInk",
+  sr_tool_selected: "Herramienta seleccionada",
+  sr_board_changed: "Modo de fondo cambiado",
+  sr_canvas_cleared: "Lienzo limpiado",
+  sr_undo_done: "Última anotación deshecha",
+  sr_fs_entered: "Vista previa en pantalla completa activada",
+  sr_fs_exited: "Salió de pantalla completa",
+  sr_timer_done: "Temporizador de pausa finalizado",
 
   toolbar_aria_label: "Herramientas de anotación",
   palette_aria_label: "Paleta de tinta",
@@ -266,12 +277,12 @@ export const es: TranslationDict = {
   eng_subtitle:
     "Escrito en Rust puro sin Chromium ni Electron, validado en cada commit sobre 6 combinaciones de sistema operativo y arquitectura.",
   eng_tablist_label: "Especificaciones técnicas",
-  eng_stat1_val: "2.48 MiB (2,597,888 B)",
+  eng_stat1_val: "1.92 MiB (2,009,600 B)",
   eng_stat1_lbl: "Binario release Windows (< 2.5 MiB límite)",
-  eng_stat2_val: "12 µs P07 · 548 µs P03",
-  eng_stat2_lbl: "Refresco 60-480Hz+ y bench 10k seg (45,677 seg/s)",
+  eng_stat2_val: "16 µs P07 · 583 µs P03",
+  eng_stat2_lbl: "Refresco 60-480Hz+ y bench 10k seg (40,861 seg/s)",
   eng_stat3_val: "92.72% Linux · 90.82% Win",
-  eng_stat3_lbl: "Cobertura CI de líneas (cargo-llvm-cov, 305 tests)",
+  eng_stat3_lbl: "Cobertura CI de líneas (cargo-llvm-cov, 326 tests)",
   eng_stat4_val: "0 Hooks Keylogger",
   eng_stat4_lbl: "Limpio MITRE T1056.001 + NIST SSDF / OWASP",
 
@@ -292,13 +303,13 @@ export const es: TranslationDict = {
 
   eng_bench_1_t: "Benchmark Reproducible CLI (capink --smoke --bench --json)",
   eng_bench_1_d:
-    "Detecta los Hz reales del monitor (60 a 480Hz+) o aplica tu límite elegido en bandeja/--max-fps (Auto, 60, 120, 144, 240, 360, Sin límite). Línea base Zenbook Intel Arc 140V: bench CPU P03 183 µs p50 / 548 µs p95 / 897 µs p99 (45,677 seg/s); cuadro incremental P07 12 µs p50 / 29 µs p95.",
+    "Detecta los Hz reales del monitor (60 a 480Hz+) o aplica tu límite elegido en bandeja/--max-fps (Auto, 60, 120, 144, 240, 360, Sin límite). Línea base Zenbook Intel Arc 140V: bench CPU P03 210 µs p50 / 583 µs p95 / 821 µs p99 (40,861 seg/s); cuadro incremental P07 16 µs p50 / 94 µs p95.",
   eng_bench_2_t: "Uso de Memoria y Techo de Binario (P09)",
   eng_bench_2_d:
-    "Memoria residente al arranque medida: 9,176 KiB (9,788 KiB post-motor, delta +612 KiB frente a techo <= 24 MiB). Binario release capink.exe de 2,597,888 B (2.48 MiB, límite estricto < 2.5 MiB).",
+    "Memoria residente al arranque medida: 9,172 KiB (9,740 KiB post-motor, delta +568 KiB frente a techo <= 24 MiB). Binario release capink.exe de 2,009,600 B (1.92 MiB, límite estricto < 2.5 MiB).",
   eng_bench_3_t: "Matriz CI de 13 Jobs y Cobertura de Código",
   eng_bench_3_d:
-    "Cada push ejecuta fmt, clippy (-D warnings), Gitleaks, cargo-audit, guardas MITRE T1056.001, 305 tests Windows + 200+ Unix y cargo-llvm-cov (umbral >= 85%: 92.72% Linux, 90.82% Windows).",
+    "Cada push ejecuta fmt, clippy (-D warnings), Gitleaks, cargo-audit, guardas MITRE T1056.001, 326 tests Windows + 200+ Unix y cargo-llvm-cov (umbral >= 85%: 92.72% Linux, 90.82% Windows).",
 
   eng_sec_1_t: "Cero Hooks de Teclado Globales (MITRE T1056.001 Limpio)",
   eng_sec_1_d:

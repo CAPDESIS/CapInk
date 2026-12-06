@@ -43,12 +43,21 @@ fn has_control_or_newline(s: &str) -> bool {
 }
 
 fn validate_manifest_fields(manifest: &SignedUpdateManifest) -> Result<(), UpdateError> {
-    let ver = manifest.version.trim();
-    let ch = manifest.channel.trim();
-    let plat = manifest.platform.trim();
-    let art = manifest.artifact_name.trim();
-    let hash = manifest.sha256_hex.trim();
-    let url = manifest.download_url.trim();
+    if manifest.version != manifest.version.trim()
+        || manifest.channel != manifest.channel.trim()
+        || manifest.platform != manifest.platform.trim()
+        || manifest.artifact_name != manifest.artifact_name.trim()
+        || manifest.sha256_hex != manifest.sha256_hex.trim()
+        || manifest.download_url != manifest.download_url.trim()
+    {
+        return Err(UpdateError::InvalidManifest("whitespace"));
+    }
+    let ver = manifest.version.as_str();
+    let ch = manifest.channel.as_str();
+    let plat = manifest.platform.as_str();
+    let art = manifest.artifact_name.as_str();
+    let hash = manifest.sha256_hex.as_str();
+    let url = manifest.download_url.as_str();
 
     if ver.is_empty() || ver.len() > 64 || has_control_or_newline(ver) {
         return Err(UpdateError::InvalidManifest("version"));
@@ -261,6 +270,20 @@ mod tests {
         assert_eq!(
             verify_manifest(&manifest, &[0u8; 32]),
             Err(UpdateError::InvalidKey)
+        );
+
+        // Leading/trailing whitespace/CRLF smuggling rejected cleanly
+        let mut ws_ver = manifest.clone();
+        ws_ver.version = "\r\n0.1.1".to_owned();
+        assert_eq!(
+            verify_manifest(&ws_ver, &pk),
+            Err(UpdateError::InvalidManifest("whitespace"))
+        );
+        let mut nl_url = manifest.clone();
+        nl_url.download_url = format!("{}\n", nl_url.download_url);
+        assert_eq!(
+            verify_manifest(&nl_url, &pk),
+            Err(UpdateError::InvalidManifest("whitespace"))
         );
     }
 }

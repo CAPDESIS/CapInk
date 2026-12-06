@@ -45,6 +45,7 @@ mod cg {
         pub fn CGDisplayCopyDisplayMode(display: u32) -> *mut c_void;
         pub fn CGDisplayModeGetPixelWidth(mode: *const c_void) -> usize;
         pub fn CGDisplayModeGetWidth(mode: *const c_void) -> usize;
+        pub fn CGDisplayModeGetRefreshRate(mode: *const c_void) -> f64;
         pub fn CGDisplayModeRelease(mode: *mut c_void);
     }
 }
@@ -129,16 +130,22 @@ fn enumerate_macos_monitors() -> Vec<MonitorRect> {
         let bounds = unsafe { cg::CGDisplayBounds(disp_id) };
         // SAFETY: `CGDisplayCopyDisplayMode` returns an owned `CGDisplayModeRef` (or null) that we release below.
         let mode = unsafe { cg::CGDisplayCopyDisplayMode(disp_id) };
-        let (pixel_w, mode_w) = if !mode.is_null() {
+        let (pixel_w, mode_w, refresh_hz) = if !mode.is_null() {
             // SAFETY: Non-null `CGDisplayModeRef` queried and immediately released via `CGDisplayModeRelease`.
             unsafe {
                 let pw = cg::CGDisplayModeGetPixelWidth(mode);
                 let mw = cg::CGDisplayModeGetWidth(mode);
+                let hz = cg::CGDisplayModeGetRefreshRate(mode);
                 cg::CGDisplayModeRelease(mode);
-                (pw, mw)
+                let clamped_hz = if hz.is_finite() && hz >= 30.0 {
+                    (hz.round() as u32).clamp(30, 1_000) as u16
+                } else {
+                    60
+                };
+                (pw, mw, clamped_hz)
             }
         } else {
-            (0, 0)
+            (0, 0, 60)
         };
 
         if let Some(mon) = build_macos_monitor(
@@ -150,7 +157,7 @@ fn enumerate_macos_monitors() -> Vec<MonitorRect> {
             pixel_w,
             mode_w,
         ) {
-            entries.push((disp_id, mon));
+            entries.push((disp_id, mon.with_refresh_rate_hz(refresh_hz)));
         }
     }
 
@@ -222,6 +229,21 @@ pub fn probe_hardware_spec() -> HardwareProfileSpec {
         None
     };
 
+    #[cfg(all(target_os = "macos", target_pointer_width = "64"))]
+    let (total_display_megapixels, max_display_refresh_hz) = {
+        let mons = enumerate_macos_monitors();
+        if mons.is_empty() {
+            (8.3, 60)
+        } else {
+            (
+                sum_display_megapixels(&mons),
+                crate::max_display_refresh_hz(&mons),
+            )
+        }
+    };
+    #[cfg(not(all(target_os = "macos", target_pointer_width = "64")))]
+    let (total_display_megapixels, max_display_refresh_hz) = (8.3, 60);
+
     HardwareProfileSpec {
         logical_cores: logical_cores(),
         total_ram_mb,
@@ -230,8 +252,8 @@ pub fn probe_hardware_spec() -> HardwareProfileSpec {
         primary_gpu: gpu,
         power_source: PowerSource::Unknown,
         battery_saver: false,
-        total_display_megapixels: 8.3,
-        max_display_refresh_hz: 60,
+        total_display_megapixels,
+        max_display_refresh_hz,
     }
 }
 

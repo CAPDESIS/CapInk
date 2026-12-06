@@ -94,7 +94,7 @@ impl ToolbarPalette {
                 active_accent: ColorRgba::new(0x00, 0xFF, 0xFF, 0xFF),
                 stealth_emerald: ColorRgba::new(0x00, 0xFF, 0x7F, 0xFF),
                 freeze_amber: ColorRgba::new(0xFF, 0xD7, 0x00, 0xFF),
-                close_rose: ColorRgba::new(0xFF, 0x4D, 0x6D, 0xFF),
+                close_rose: ColorRgba::new(0xFF, 0x7A, 0x90, 0xFF),
                 click_sky: ColorRgba::new(0x38, 0xBD, 0xF8, 0xFF),
                 fg_muted: ColorRgba::new(0xD4, 0xD4, 0xD8, 0xFF),
                 fg_icon: COL_WHITE,
@@ -108,17 +108,17 @@ impl ToolbarPalette {
     }
 }
 
-// Obsidian Stealth Pill Palette
+// Obsidian Stealth Pill Palette (all Dark active pill fills >= 4.5:1 WCAG AA vs white)
 pub const OBS_BG_RGBA: [u8; 4] = [0x0B, 0x11, 0x20, 0xFF];
 pub const COL_OBSIDIAN_BG: ColorRgba = ColorRgba::new(0x0B, 0x11, 0x20, 0xFF);
 pub const COL_BORDER_SLATE: ColorRgba = ColorRgba::new(0x33, 0x41, 0x55, 0xFF);
 pub const COL_DIVIDER: ColorRgba = ColorRgba::new(0x1E, 0x29, 0x3B, 0xFF);
 pub const COL_HOVER_GLASS: ColorRgba = ColorRgba::new(0x1A, 0x24, 0x38, 0xFF);
-pub const COL_ACTIVE_COBALT: ColorRgba = ColorRgba::new(0x4F, 0x7C, 0xFF, 0xFF);
-pub const COL_STEALTH_EMERALD: ColorRgba = ColorRgba::new(0x10, 0xB9, 0x81, 0xFF);
-pub const COL_FREEZE_AMBER: ColorRgba = ColorRgba::new(0xF5, 0x9E, 0x0B, 0xFF);
-pub const COL_CLOSE_ROSE: ColorRgba = ColorRgba::new(0xF4, 0x3F, 0x5E, 0xFF);
-pub const COL_CLICK_SKY: ColorRgba = ColorRgba::new(0x38, 0xBD, 0xF8, 0xFF);
+pub const COL_ACTIVE_COBALT: ColorRgba = ColorRgba::new(0x25, 0x63, 0xEB, 0xFF);
+pub const COL_STEALTH_EMERALD: ColorRgba = ColorRgba::new(0x04, 0x78, 0x57, 0xFF);
+pub const COL_FREEZE_AMBER: ColorRgba = ColorRgba::new(0xB4, 0x53, 0x09, 0xFF);
+pub const COL_CLOSE_ROSE: ColorRgba = ColorRgba::new(0xBE, 0x12, 0x3C, 0xFF);
+pub const COL_CLICK_SKY: ColorRgba = ColorRgba::new(0x03, 0x69, 0xA1, 0xFF);
 pub const COL_WHITEBOARD_BG: ColorRgba = ColorRgba::new(0xF1, 0xF5, 0xF9, 0xFF);
 pub const COL_BLACKBOARD_BG: ColorRgba = ColorRgba::new(0x1E, 0x29, 0x3B, 0xFF);
 pub const COL_FG_MUTED: ColorRgba = ColorRgba::new(0x64, 0x74, 0x8B, 0xFF);
@@ -1576,7 +1576,7 @@ mod tests {
         );
         assert!(es_tip.contains("Borrador"));
 
-        // Light-theme active pill contrast against white glyphs meets >= 4.5:1 AA
+        // Dark & Light active pill contrast meets >= 4.5:1 AA; HighContrast meets >= 7.0:1 AAA
         let srgb_lum = |c: ColorRgba| -> f32 {
             let lin = |ch: u8| {
                 let s = f32::from(ch) / 255.0;
@@ -1588,20 +1588,27 @@ mod tests {
             };
             0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
         };
-        let white_lum = srgb_lum(light.fg_on_active);
-        for pill in [
-            light.active_accent,
-            light.stealth_emerald,
-            light.freeze_amber,
-            light.close_rose,
-            light.click_sky,
+        for (name, pal, min_ratio) in [
+            ("dark", dark, 4.5f32),
+            ("light", light, 4.5f32),
+            ("high_contrast", hc, 7.0f32),
         ] {
-            let pl = srgb_lum(pill);
-            let ratio = (white_lum.max(pl) + 0.05) / (white_lum.min(pl) + 0.05);
-            assert!(
-                ratio >= 4.5,
-                "light pill {pill:?} contrast vs white was {ratio:.2}"
-            );
+            let fg_lum = srgb_lum(pal.fg_on_active);
+            for pill in [
+                pal.active_accent,
+                pal.stealth_emerald,
+                pal.freeze_amber,
+                pal.close_rose,
+                pal.click_sky,
+            ] {
+                let pl = srgb_lum(pill);
+                let ratio = (fg_lum.max(pl) + 0.05) / (fg_lum.min(pl) + 0.05);
+                assert!(
+                    ratio >= min_ratio,
+                    "{name} pill {pill:?} contrast vs {:?} was {ratio:.2} (< {min_ratio})",
+                    pal.fg_on_active
+                );
+            }
         }
 
         // Vertical toolbar layout stacks vertically & hit-tests Y axis

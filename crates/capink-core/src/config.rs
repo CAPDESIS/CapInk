@@ -937,9 +937,10 @@ impl AppConfig {
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
+            let _parent_existed = parent.exists();
             fs::create_dir_all(parent)?;
             #[cfg(unix)]
-            {
+            if !_parent_existed {
                 use std::os::unix::fs::PermissionsExt;
                 fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
             }

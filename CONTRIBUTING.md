@@ -13,7 +13,7 @@ Thank you for contributing to **CapInk**! Please read this guide along with our 
 
 ### Windows vs. Linux / macOS Test Coverage
 
-- **Windows (`280+` workspace tests):** Runs all cross-platform crates **plus** Windows-only `Direct2D` / `DirectWrite` / `DirectComposition` / `DXGI` GPU tests in `capink-render` and Win32 pointer/hotkey/tray/theme/monitor/window tests in `capink-platform`.
+- **Windows (`326` workspace tests):** Runs all cross-platform crates **plus** Windows-only `Direct2D` / `DirectWrite` / `DirectComposition` / `DXGI` GPU tests in `capink-render` and Win32 pointer/hotkey/tray/theme/monitor/window tests in `capink-platform`.
 - **Linux & macOS (cross-platform workspace tests):** Runs `capink-core`, `capink-license`, `capink-protocol`, `capink-diag`, `capink-ffi`, work-stealing `SoftwareTiledRenderer`, platform/hardware probe adapters, and `apps/desktop` CLI/protocol/config tests cleanly without needing Win32 APIs.
 
 ### Verification Commands
@@ -42,7 +42,7 @@ For AI coding assistants & automated review guardrails, see [`AGENTS.md`](AGENTS
 
 1. **Maintain `#![forbid(unsafe_code)]`** on `capink-core`, `capink-license`, `capink-protocol`, `capink-diag`, and `apps/desktop/src/main.rs`.
 2. **Document every `unsafe` block** in `capink-render`, `capink-platform`, and `capink-ffi` with an explicit `// SAFETY:` comment explaining the invariants.
-3. **Never add heavy runtime/WebView dependencies** (`tracing-subscriber`, `tokio`, `winit`, `egui`, Chromium/WebView2) to `capink`. CI enforces `cargo tree -p capink --depth 2` checks and a `< 2.5 MiB` (`2,621,440` bytes) single-arch release binary ceiling.
+3. **Never add heavy runtime/WebView dependencies** (`tracing-subscriber`, `tokio`, `winit`, `egui`, Chromium/WebView2) to `capink`. CI enforces `cargo tree --locked -p capink --edges normal --prefix none` checks and a `< 2.5 MiB` (`2,621,440` bytes) single-arch release binary ceiling.
 4. **Performance, i18n, Theme & Input Rules:** Keep all UI copy localized via `capink_core::i18n` (EN/ES, zero hardcoded user strings), support `System` / `Dark` / `Light` / `HighContrast` themes, `prefers-reduced-motion`, click debouncing (`ActionDebouncer`), multi-monitor/ultrawide scaling, `0` idle repaints, LATAM `AltGr` safety, and `--smoke --bench` (`P01–P09`).
 5. **No Secrets or Deprecated Domains:** Never commit credentials, private keys, or deprecated `.com` domain references (always use `https://capink.pro/`).
 

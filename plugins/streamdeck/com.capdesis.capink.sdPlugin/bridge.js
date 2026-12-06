@@ -23,11 +23,15 @@
  */
 
 const net = require("net");
+const http = require("http");
+const crypto = require("crypto");
 
 const DEFAULT_HOST = "127.0.0.1";
 const DEFAULT_PORT = 9002;
 const DEFAULT_TIMEOUT_MS = 2000;
 const MAX_RESPONSE_BYTES = 8192;
+const MAX_WS_FRAME_BYTES = 65536;
+const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
 
 const ACTION_COMMANDS = Object.freeze({
@@ -119,7 +123,11 @@ function resolveActionCommand(actionOrCommand) {
 
 function sendCommand(command, options = {}) {
   const opts = options && typeof options === "object" ? options : {};
-  const host = opts.host || process.env.CAPINK_TCP_HOST || DEFAULT_HOST;
+  const rawHost =
+    typeof opts.host === "string" && opts.host.trim().length > 0
+      ? opts.host
+      : process.env.CAPINK_TCP_HOST || DEFAULT_HOST;
+  const host = String(rawHost).trim();
   const allowRemote =
     opts.allowRemote === true || process.env.CAPINK_ALLOW_REMOTE === "1";
   const authToken =
@@ -150,14 +158,20 @@ function sendCommand(command, options = {}) {
 
   let port = DEFAULT_PORT;
   if (opts.port !== undefined) {
-    if (!isValidPort(opts.port)) {
+    const parsedOptPort =
+      typeof opts.port === "string"
+        ? parsePortString(opts.port)
+        : isValidPort(opts.port)
+          ? opts.port
+          : null;
+    if (parsedOptPort === null) {
       return Promise.resolve({
         id: request.id,
         ok: false,
         message: `invalid TCP port: ${String(opts.port)}`,
       });
     }
-    port = opts.port;
+    port = parsedOptPort;
   } else if (
     typeof process.env.CAPINK_TCP_PORT === "string" &&
     process.env.CAPINK_TCP_PORT.trim().length > 0
@@ -313,6 +327,218 @@ function parseStreamDeckArgs(argv) {
   return args;
 }
 
+function createLocalhostWebSocket(wsPort) {
+  if (!isValidPort(wsPort)) {
+    throw new Error(`Invalid WebSocket port: ${String(wsPort)}`);
+  }
+  const client = {
+    readyState: 0,
+    onopen: null,
+    onmessage: null,
+    onerror: null,
+    onclose: null,
+    _socket: null,
+    send(data) {
+      if (client.readyState !== 1 || !client._socket || client._socket.destroyed) {
+        throw new Error("WebSocket is not open");
+      }
+      const payload = Buffer.from(String(data), "utf8");
+      const maskKey = crypto.randomBytes(4);
+      let header;
+      if (payload.length < 126) {
+        header = Buffer.alloc(6);
+        header[0] = 0x81;
+        header[1] = 0x80 | payload.length;
+        maskKey.copy(header, 2);
+      } else if (payload.length <= 0xffff) {
+        header = Buffer.alloc(8);
+        header[0] = 0x81;
+        header[1] = 0x80 | 126;
+        header.writeUInt16BE(payload.length, 2);
+        maskKey.copy(header, 4);
+      } else {
+        throw new Error("WebSocket outgoing frame exceeds 64 KiB limit");
+      }
+      const masked = Buffer.allocUnsafe(payload.length);
+      for (let i = 0; i < payload.length; i += 1) {
+        masked[i] = payload[i] ^ maskKey[i & 3];
+      }
+      client._socket.write(Buffer.concat([header, masked]));
+    },
+    close() {
+      if (client.readyState >= 2) {
+        return;
+      }
+      client.readyState = 2;
+      if (client._socket && !client._socket.destroyed) {
+        const maskKey = crypto.randomBytes(4);
+        const closeFrame = Buffer.alloc(6);
+        closeFrame[0] = 0x88;
+        closeFrame[1] = 0x80;
+        maskKey.copy(closeFrame, 2);
+        try {
+          client._socket.end(closeFrame);
+        } catch (_err) {
+          client._socket.destroy();
+        }
+      }
+    },
+  };
+
+  const secKey = crypto.randomBytes(16).toString("base64");
+  const expectedAccept = crypto
+    .createHash("sha1")
+    .update(secKey + WS_GUID)
+    .digest("base64");
+
+  const req = http.request({
+    hostname: "127.0.0.1",
+    port: wsPort,
+    path: "/",
+    method: "GET",
+    headers: {
+      Connection: "Upgrade",
+      Upgrade: "websocket",
+      "Sec-WebSocket-Version": "13",
+      "Sec-WebSocket-Key": secKey,
+    },
+  });
+
+  const emitError = (err) => {
+    client.readyState = 3;
+    if (typeof client.onerror === "function") {
+      client.onerror(err);
+    }
+  };
+
+  req.on("upgrade", (res, socket, head) => {
+    const accept = String(res.headers["sec-websocket-accept"] || "").trim();
+    if (accept !== expectedAccept) {
+      socket.destroy();
+      emitError(new Error("Invalid Sec-WebSocket-Accept handshake header"));
+      return;
+    }
+
+    client._socket = socket;
+    client.readyState = 1;
+    let rx = head && head.length > 0 ? Buffer.from(head) : Buffer.alloc(0);
+    let fragChunks = [];
+
+    const drainFrames = () => {
+      while (rx.length >= 2) {
+        const b0 = rx[0];
+        const b1 = rx[1];
+        const fin = (b0 & 0x80) !== 0;
+        const opcode = b0 & 0x0f;
+        const masked = (b1 & 0x80) !== 0;
+        let len = b1 & 0x7f;
+        let off = 2;
+        if (len === 126) {
+          if (rx.length < 4) return;
+          len = rx.readUInt16BE(2);
+          off = 4;
+        } else if (len === 127) {
+          if (rx.length < 10) return;
+          const hi = rx.readUInt32BE(2);
+          const lo = rx.readUInt32BE(6);
+          if (hi !== 0 || lo > MAX_WS_FRAME_BYTES) {
+            socket.destroy();
+            emitError(new Error("Incoming WebSocket frame exceeds size limit"));
+            return;
+          }
+          len = lo;
+          off = 10;
+        }
+        if (len > MAX_WS_FRAME_BYTES) {
+          socket.destroy();
+          emitError(new Error("Incoming WebSocket frame exceeds size limit"));
+          return;
+        }
+        const maskLen = masked ? 4 : 0;
+        if (rx.length < off + maskLen + len) {
+          return;
+        }
+        let payload = rx.subarray(off + maskLen, off + maskLen + len);
+        if (masked) {
+          const mk = rx.subarray(off, off + 4);
+          const unmasked = Buffer.allocUnsafe(len);
+          for (let i = 0; i < len; i += 1) {
+            unmasked[i] = payload[i] ^ mk[i & 3];
+          }
+          payload = unmasked;
+        } else {
+          payload = Buffer.from(payload);
+        }
+        rx = rx.subarray(off + maskLen + len);
+
+        if (opcode === 0x8) {
+          client.readyState = 3;
+          socket.end();
+          if (typeof client.onclose === "function") client.onclose();
+          return;
+        }
+        if (opcode === 0x9) {
+          // Pong frame reply for Stream Deck keepalive pings
+          if (payload.length < 126 && !socket.destroyed) {
+            const mk = crypto.randomBytes(4);
+            const pongHdr = Buffer.alloc(6);
+            pongHdr[0] = 0x8a;
+            pongHdr[1] = 0x80 | payload.length;
+            mk.copy(pongHdr, 2);
+            const maskedPong = Buffer.allocUnsafe(payload.length);
+            for (let i = 0; i < payload.length; i += 1) {
+              maskedPong[i] = payload[i] ^ mk[i & 3];
+            }
+            socket.write(Buffer.concat([pongHdr, maskedPong]));
+          }
+          continue;
+        }
+        if (opcode === 0x1 || opcode === 0x2 || opcode === 0x0) {
+          fragChunks.push(payload);
+          const totalFrag = fragChunks.reduce((acc, c) => acc + c.length, 0);
+          if (totalFrag > MAX_WS_FRAME_BYTES) {
+            fragChunks = [];
+            socket.destroy();
+            emitError(new Error("Fragmented WebSocket message exceeds size limit"));
+            return;
+          }
+          if (fin) {
+            const msgText = Buffer.concat(fragChunks).toString("utf8");
+            fragChunks = [];
+            if (typeof client.onmessage === "function") {
+              client.onmessage({ data: msgText });
+            }
+          }
+        }
+      }
+    };
+
+    socket.on("data", (chunk) => {
+      rx = Buffer.concat([rx, chunk]);
+      drainFrames();
+    });
+    socket.on("error", (err) => emitError(err));
+    socket.on("close", () => {
+      client.readyState = 3;
+      if (typeof client.onclose === "function") client.onclose();
+    });
+
+    if (typeof client.onopen === "function") {
+      client.onopen();
+    }
+    if (rx.length > 0) {
+      drainFrames();
+    }
+  });
+
+  req.on("response", (res) => {
+    emitError(new Error(`Unexpected HTTP status ${res.statusCode} during WebSocket upgrade`));
+  });
+  req.on("error", (err) => emitError(err));
+  req.end();
+  return client;
+}
+
 function startStreamDeckPlugin(argv = process.argv.slice(2)) {
   const args = parseStreamDeckArgs(argv);
   const wsPort = parsePortString(args.port);
@@ -332,17 +558,16 @@ function startStreamDeckPlugin(argv = process.argv.slice(2)) {
     try {
       WebSocketImpl = require("ws");
     } catch (_err) {
-      console.error(
-        "Stream Deck WebSocket bridge requires Node 20+ built-in globalThis.WebSocket or the 'ws' package."
-      );
-      process.exitCode = 1;
-      return null;
+      WebSocketImpl = null;
     }
   }
 
   let ws;
   try {
-    ws = new WebSocketImpl(`ws://127.0.0.1:${wsPort}`);
+    ws =
+      typeof WebSocketImpl === "function"
+        ? new WebSocketImpl(`ws://127.0.0.1:${wsPort}`)
+        : createLocalhostWebSocket(wsPort);
   } catch (err) {
     console.error(
       `Failed to open Stream Deck WebSocket: ${err && err.message ? err.message : String(err)}`
@@ -414,14 +639,26 @@ function startStreamDeckPlugin(argv = process.argv.slice(2)) {
           ? msg.payload.settings
           : {};
       const opts = {};
-      const host = perKeySettings.host || globalSettings.host;
-      const port = perKeySettings.port !== undefined ? perKeySettings.port : globalSettings.port;
+      const host =
+        typeof perKeySettings.host === "string" && perKeySettings.host.trim().length > 0
+          ? perKeySettings.host
+          : globalSettings.host;
+      const rawPort =
+        perKeySettings.port !== undefined && String(perKeySettings.port).trim().length > 0
+          ? perKeySettings.port
+          : globalSettings.port;
+      const resolvedPort =
+        typeof rawPort === "string"
+          ? parsePortString(rawPort)
+          : Number.isInteger(rawPort) && isValidPort(rawPort)
+            ? rawPort
+            : null;
       const authToken =
         typeof perKeySettings.authToken === "string" && perKeySettings.authToken.length > 0
           ? perKeySettings.authToken
           : globalSettings.authToken;
       if (typeof host === "string" && host.trim().length > 0) opts.host = host.trim();
-      if (Number.isInteger(port) && isValidPort(port)) opts.port = port;
+      if (resolvedPort !== null) opts.port = resolvedPort;
       if (typeof authToken === "string" && authToken.length > 0) opts.authToken = authToken;
 
       const result = await sendAction(msg.action, opts);
@@ -429,6 +666,13 @@ function startStreamDeckPlugin(argv = process.argv.slice(2)) {
         console.error(
           `CapInk action '${msg.action}' failed: ${result.message || "unknown error"}`
         );
+        if (typeof msg.context === "string" && msg.context.length > 0) {
+          try {
+            ws.send(JSON.stringify({ event: "showAlert", context: msg.context }));
+          } catch (_sendErr) {
+            /* ignore alert error if socket closed */
+          }
+        }
       }
     }
   };
@@ -451,6 +695,7 @@ module.exports = {
   MAX_RESPONSE_BYTES,
   LOOPBACK_HOSTS,
   ACTION_COMMANDS,
+  createLocalhostWebSocket,
   isLoopbackHost,
   isValidPort,
   parsePortString,

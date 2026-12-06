@@ -76,7 +76,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if git grep -nE '\b(SetWindowsHookEx[AW]?|GetAsyncKeyState|GetKeyboardState)\b' -- crates apps; then
+          if git grep -nE '\b(SetWindowsHookEx[AW]?|GetAsyncKeyState|GetKeyboardState|RegisterRawInputDevices|GetRawInputData)\b' -- crates apps; then
             echo "ERROR: blocked global keyboard hook API detected" >&2
             exit 1
           fi
@@ -219,7 +219,11 @@ jobs:
           fi
           (
             cd out
-            sha256sum "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
+            else
+              shasum -a 256 "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
+            fi
           )
           echo "## Target: ${{ matrix.label }} (\`${{ matrix.target }}\`)" >> "$GITHUB_STEP_SUMMARY"
           echo "- Binary size: ${SIZE_BYTES} bytes (< 2,621,440 bytes limit)" >> "$GITHUB_STEP_SUMMARY"
@@ -258,8 +262,14 @@ jobs:
             const base = "plugins/streamdeck/com.capdesis.capink.sdPlugin";
             const m = JSON.parse(fs.readFileSync(path.join(base, "manifest.json"), "utf8"));
             const bridgeSrc = fs.readFileSync(path.join(base, "bridge.js"), "utf8");
-            if (!m.CategoryIcon || !Array.isArray(m.Actions) || m.Actions.length !== 23) {
-              throw new Error("Expected 23 Stream Deck actions, got " + (m.Actions ? m.Actions.length : 0));
+            if (!m.Icon || !m.CategoryIcon || !Array.isArray(m.Actions) || m.Actions.length !== 23) {
+              throw new Error("Expected Icon, CategoryIcon, and 23 Stream Deck actions");
+            }
+            for (const pluginRel of [m.Icon, m.CategoryIcon]) {
+              for (const suffix of [".png", "@2x.png"]) {
+                const filePath = path.join(base, pluginRel + suffix);
+                if (!fs.existsSync(filePath)) throw new Error("Missing plugin icon " + filePath);
+              }
             }
             for (const a of m.Actions) {
               if (!Array.isArray(a.States) || a.States.length === 0 || !a.States[0].Image) {
@@ -275,7 +285,33 @@ jobs:
                 }
               }
             }
-            console.log("Validated 23 Stream Deck actions, all @1x/@2x icons, and bridge.js UUID mappings.");
+            console.log("Validated Stream Deck Icon/CategoryIcon + 23 actions, all @1x/@2x icons, and bridge.js UUID mappings.");
+          '
+          node -e '
+            const http = require("http");
+            const crypto = require("crypto");
+            const assert = require("assert");
+            const bridge = require("./plugins/streamdeck/com.capdesis.capink.sdPlugin/bridge.js");
+            assert.strictEqual(bridge.parsePortString("9002"), 9002);
+            assert.strictEqual(bridge.parsePortString("9002abc"), null);
+            assert.strictEqual(bridge.isLoopbackHost(" 127.0.0.1 "), true);
+            const server = http.createServer();
+            server.on("upgrade", (req, socket) => {
+              const key = req.headers["sec-websocket-key"];
+              const accept = crypto.createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+              socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n");
+              const msg = Buffer.from(JSON.stringify({ event: "keyDown", action: "com.capdesis.capink.pen", context: "ctx1", payload: { settings: { port: 1 } } }), "utf8");
+              const hdr = Buffer.from([0x81, msg.length]);
+              socket.write(Buffer.concat([hdr, msg]));
+            });
+            server.listen(0, "127.0.0.1", () => {
+              const { port } = server.address();
+              const prevWs = globalThis.WebSocket;
+              globalThis.WebSocket = undefined;
+              const ws = bridge.startStreamDeckPlugin(["-port", String(port), "-pluginUUID", "u1", "-registerEvent", "reg"]);
+              assert(ws, "Expected fallback localhost WebSocket client when globalThis.WebSocket is undefined");
+              setTimeout(() => { ws.close(); if (server.closeAllConnections) server.closeAllConnections(); server.close(); globalThis.WebSocket = prevWs; console.log("Verified Stream Deck Node 20 RFC 6455 fallback."); process.exit(0); }, 350);
+            });
           '
       - working-directory: web/site
         run: |

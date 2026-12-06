@@ -16,7 +16,10 @@ export const SOFTWARE_SCHEMA = JSON.stringify({
   applicationCategory: "UtilitiesApplication",
   operatingSystem: "Windows 10, Windows 11, Linux, macOS",
   softwareVersion: SITE.version,
-  license: "https://opensource.org/licenses/MIT",
+  license: [
+    "https://github.com/CAPDESIS/CapInk/blob/main/LICENSE-MIT",
+    "https://github.com/CAPDESIS/CapInk/blob/main/LICENSE-APACHE",
+  ],
   isAccessibleForFree: true,
   url: SITE.url,
   downloadUrl: SITE.releasesUrl,

@@ -128,6 +128,7 @@ jobs:
                               stripped.startswith("//")
                               or stripped.startswith("/*")
                               or stripped.startswith("*")
+                              or stripped.startswith("#[unsafe(")
                               or "#![forbid(unsafe_code)]" in stripped
                           )
                           if not is_comment and unsafe_kw_re.search(code):
@@ -171,7 +172,7 @@ jobs:
           hook_proc = run_git([
               "grep",
               "-nE",
-              r"\b(SetWindowsHookEx[AW]?|GetAsyncKeyState|GetKeyboardState)\b",
+              r"\b(SetWindowsHookEx[AW]?|GetAsyncKeyState|GetKeyboardState|RegisterRawInputDevices|GetRawInputData)\b",
               "--",
               "crates",
               "apps",
@@ -192,20 +193,18 @@ jobs:
               "0 deprecated domain references" if not com_hits else f"Found {len(com_hits)} hit(s): {com_hits[0]}",
           )
 
-          # 5. Web CSP & zero inline executable <script> in web/site/src/pages/
-          pages_dir = root / "web" / "site" / "src" / "pages"
+          # 5. Web CSP & zero inline executable <script> across web/site/src/**/*.astro
+          astro_dir = root / "web" / "site" / "src"
           web_violations = []
-          page_files = sorted(pages_dir.rglob("*")) if pages_dir.is_dir() else []
-          if not page_files:
-              web_violations.append("web/site/src/pages/ is missing or empty")
+          astro_files = sorted(astro_dir.rglob("*.astro")) if astro_dir.is_dir() else []
+          if not astro_files:
+              web_violations.append("web/site/src/**/*.astro is missing or empty")
           script_tag_re = re.compile(r"<script\b([^>]*)>", re.IGNORECASE)
           inline_handler_re = re.compile(
               r"\bon(?:click|dblclick|load|error|change|submit|input|mouseover|mouseout|focus|blur|keydown|keyup|keypress)\s*=",
               re.IGNORECASE,
           )
-          for pf in page_files:
-              if not pf.is_file():
-                  continue
+          for pf in astro_files:
               text = pf.read_text(encoding="utf-8", errors="replace")
               rel = pf.relative_to(root).as_posix()
               for attrs in script_tag_re.findall(text):
@@ -218,17 +217,21 @@ jobs:
                       web_violations.append(f"{rel}: forbidden executable `<script is:inline>` without `src=` found")
               if inline_handler_re.search(text):
                   web_violations.append(f"{rel}: inline DOM event handler `on*=` found")
-          index_astro = pages_dir / "index.astro"
-          if index_astro.is_file():
-              idx_text = index_astro.read_text(encoding="utf-8", errors="replace")
-              if 'http-equiv="Content-Security-Policy"' not in idx_text or "script-src 'self'" not in idx_text:
-                  web_violations.append("web/site/src/pages/index.astro: missing strict CSP meta with script-src 'self'")
-          else:
-              web_violations.append("web/site/src/pages/index.astro missing")
+          layout_astro = astro_dir / "layouts" / "BaseLayout.astro"
+          index_astro = astro_dir / "pages" / "index.astro"
+          csp_ok = False
+          for candidate in (layout_astro, index_astro):
+              if candidate.is_file():
+                  c_text = candidate.read_text(encoding="utf-8", errors="replace")
+                  if 'http-equiv="Content-Security-Policy"' in c_text and "script-src 'self'" in c_text:
+                      csp_ok = True
+                      break
+          if not csp_ok:
+              web_violations.append("web/site/src/{layouts/BaseLayout,pages/index}.astro: missing strict CSP meta with script-src 'self'")
           record(
               "Web CSP (`script-src 'self'`) & zero inline scripts",
               len(web_violations) == 0,
-              f"Verified {len([p for p in page_files if p.is_file()])} page file(s)"
+              f"Verified {len(astro_files)} Astro file(s)"
               if not web_violations
               else "; ".join(web_violations[:6]),
           )

@@ -21,6 +21,7 @@ fn probe_linux_power_source() -> PowerSource {
     let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") else {
         return PowerSource::Unknown;
     };
+    let mut saw_mains_offline = false;
     let mut saw_battery = false;
     for entry in entries.flatten() {
         let dir = entry.path();
@@ -33,13 +34,13 @@ fn probe_linux_power_source() -> PowerSource {
                 return PowerSource::Ac;
             }
             if online.trim() == "0" {
-                return PowerSource::Battery;
+                saw_mains_offline = true;
             }
         } else if trimmed.eq_ignore_ascii_case("Battery") {
             saw_battery = true;
         }
     }
-    if saw_battery {
+    if saw_mains_offline || saw_battery {
         PowerSource::Battery
     } else {
         PowerSource::Ac
@@ -47,16 +48,24 @@ fn probe_linux_power_source() -> PowerSource {
 }
 
 fn probe_linux_drm_gpus() -> Vec<GpuAdapterInfo> {
+    let mut cards: Vec<(String, std::path::PathBuf)> = std::fs::read_dir("/sys/class/drm")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("card") && !name.contains('-') {
+                Some((name, entry.path()))
+            } else {
+                None
+            }
+        })
+        .collect();
+    cards.sort_by(|a, b| a.0.cmp(&b.0));
+
     let mut out = Vec::new();
-    let Ok(entries) = std::fs::read_dir("/sys/class/drm") else {
-        return out;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.starts_with("card") || name.contains('-') {
-            continue;
-        }
-        let dev_dir = entry.path().join("device");
+    for (name, card_path) in cards {
+        let dev_dir = card_path.join("device");
         let Ok(vendor_raw) = std::fs::read_to_string(dev_dir.join("vendor")) else {
             continue;
         };

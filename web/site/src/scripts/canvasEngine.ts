@@ -85,6 +85,8 @@ export class CanvasEngine {
   private activeLaserStroke: LaserStroke | null = null;
   private animRafId: number | null = null;
   private pendingTextPos: { x: number; y: number } | null = null;
+  private prevWidth = 0;
+  private prevHeight = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -131,10 +133,63 @@ export class CanvasEngine {
   fitCanvas() {
     const rect = this.canvas.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
+    if (rect.width > 0 && rect.height > 0 && this.prevWidth > 0 && this.prevHeight > 0) {
+      const sx = rect.width / this.prevWidth;
+      const sy = rect.height / this.prevHeight;
+      if (Math.abs(sx - 1) > 1e-4 || Math.abs(sy - 1) > 1e-4) {
+        this.rescaleCoordinates(sx, sy);
+      }
+    }
+    if (rect.width > 0 && rect.height > 0) {
+      this.prevWidth = rect.width;
+      this.prevHeight = rect.height;
+    }
     this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
     this.canvas.height = Math.max(1, Math.round(rect.height * dpr));
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.renderAll();
+  }
+
+  private rescaleCoordinates(sx: number, sy: number) {
+    for (const item of this.items) {
+      if (item.kind === "pen" || item.kind === "highlighter") {
+        for (const pt of item.pts) {
+          pt.x *= sx;
+          pt.y *= sy;
+        }
+      } else if (item.kind === "arrow" || item.kind === "rect" || item.kind === "redact") {
+        item.x1 *= sx;
+        item.y1 *= sy;
+        item.x2 *= sx;
+        item.y2 *= sy;
+      } else {
+        item.x *= sx;
+        item.y *= sy;
+      }
+    }
+    for (const ls of this.laserStrokes) {
+      for (const pt of ls.pts) {
+        pt.x *= sx;
+        pt.y *= sy;
+      }
+    }
+    for (const cr of this.clickRipples) {
+      cr.x *= sx;
+      cr.y *= sy;
+    }
+    for (const pt of this.currentStrokePts) {
+      pt.x *= sx;
+      pt.y *= sy;
+    }
+    this.startPos = { x: this.startPos.x * sx, y: this.startPos.y * sy, p: this.startPos.p };
+    this.currentPos = { x: this.currentPos.x * sx, y: this.currentPos.y * sy, p: this.currentPos.p };
+    if (this.pendingTextPos) {
+      this.pendingTextPos = { x: this.pendingTextPos.x * sx, y: this.pendingTextPos.y * sy };
+      if (this.textInput && !this.textInput.classList.contains("hidden")) {
+        this.textInput.style.left = `${this.pendingTextPos.x}px`;
+        this.textInput.style.top = `${this.pendingTextPos.y}px`;
+      }
+    }
   }
 
   computeItemBBox(item: DrawItem): BBox {
