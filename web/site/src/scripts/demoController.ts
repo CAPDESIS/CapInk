@@ -22,6 +22,7 @@ export function initDemoController(deps: DemoControllerDeps) {
   const boardBtn = document.getElementById("demo-board") as HTMLButtonElement | null;
   const boardBtnLabelEl = document.getElementById("demo-board-label");
   const tilesBtn = document.getElementById("demo-tiles") as HTMLButtonElement | null;
+  const fillBtn = document.getElementById("demo-fill") as HTMLButtonElement | null;
   const rainbowBtn = document.getElementById("demo-rainbow") as HTMLButtonElement | null;
   const ripplesBtn = document.getElementById("demo-ripples") as HTMLButtonElement | null;
   const timerBtn = document.getElementById("demo-timer") as HTMLButtonElement | null;
@@ -403,6 +404,12 @@ export function initDemoController(deps: DemoControllerDeps) {
     if (!canTriggerAction("demo-tiles")) return;
     engine.showDirtyTiles = !engine.showDirtyTiles;
     setToggleVisual(tilesBtn, engine.showDirtyTiles);
+    engine.renderAll();
+  });
+
+  fillBtn?.addEventListener("click", () => {
+    engine.shapeFilled = !engine.shapeFilled;
+    setToggleVisual(fillBtn, engine.shapeFilled);
     engine.renderAll();
   });
 

@@ -5,6 +5,7 @@ export type IconName =
   | "eraser"
   | "arrow"
   | "rect"
+  | "fill"
   | "text"
   | "step"
   | "laser"
@@ -78,6 +79,12 @@ const { name, id, class: className = "h-4 w-4 shrink-0" } = Astro.props;
     </>
   )}
   {name === "rect" && <rect x="4" y="6" width="16" height="12" rx="2" />}
+  {name === "fill" && (
+    <>
+      <rect x="4" y="5" width="16" height="14" rx="2" fill="currentColor" fill-opacity="0.28" />
+      <path d="M8 15 16 7" />
+    </>
+  )}
   {name === "text" && (
     <>
       <polyline points="4 7 4 4 20 4 20 7" />

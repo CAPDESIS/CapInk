@@ -1,10 +1,10 @@
 use crate::PlatformError;
-use capink_core::BoardMode;
 use capink_core::config::{AccountLicenseBadge, MonitorTargetMode, ToolbarTheme};
 use capink_core::hardware::{PerformanceProfile, TARGET_FPS_AUTO, TARGET_FPS_UNCAPPED};
 use capink_core::i18n::{
     LanguageSetting, Locale, UiKey, format_monitor_label, format_refresh_auto_label, tr,
 };
+use capink_core::{BoardMode, StrokeStyleKind};
 use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::UI::Shell::{
@@ -114,6 +114,11 @@ const IDM_FPS_144: usize = 4083;
 const IDM_FPS_240: usize = 4084;
 const IDM_FPS_360: usize = 4085;
 const IDM_FPS_UNCAPPED: usize = 4086;
+const IDM_TOGGLE_SHAPE_FILL: usize = 4087;
+const IDM_STROKE_SOLID: usize = 4088;
+const IDM_STROKE_DASHED: usize = 4089;
+const IDM_STROKE_DOTTED: usize = 4090;
+const IDM_OPEN_SETTINGS: usize = 4091;
 const IDM_SWITCH_MONITOR_BASE: usize = 4100;
 const MAX_TRAY_MONITORS: usize = 16;
 
@@ -131,6 +136,9 @@ pub enum TrayAction {
     SetProfile(PerformanceProfile),
     SetTargetFps(u16),
     SetStrokeWidthPreset(u8),
+    ToggleShapeFilled,
+    SetStrokeStyle(StrokeStyleKind),
+    OpenSettings,
     ToggleReducedMotion,
     ToggleAutoHide,
     ToggleCursorRing,
@@ -175,6 +183,8 @@ pub struct TrayMenuState {
     pub loupe_enabled: bool,
     pub rainbow_ink: bool,
     pub active_pen_width_dip: f32,
+    pub shape_filled: bool,
+    pub stroke_style: StrokeStyleKind,
     pub account_badge: AccountLicenseBadge,
     pub autostart: bool,
     pub locale: Locale,
@@ -497,6 +507,52 @@ fn build_context_menu(state: TrayMenuState) -> Option<HMENU> {
 
         append_str_item(
             hmenu,
+            state.shape_filled,
+            IDM_TOGGLE_SHAPE_FILL,
+            tr(loc, UiKey::MenuShapeFill),
+        );
+
+        if let Ok(hstroke_menu) = CreatePopupMenu() {
+            append_str_item(
+                hstroke_menu,
+                state.stroke_style == StrokeStyleKind::Solid,
+                IDM_STROKE_SOLID,
+                tr(loc, UiKey::StrokeStyleSolid),
+            );
+            append_str_item(
+                hstroke_menu,
+                state.stroke_style == StrokeStyleKind::Dashed,
+                IDM_STROKE_DASHED,
+                tr(loc, UiKey::StrokeStyleDashed),
+            );
+            append_str_item(
+                hstroke_menu,
+                state.stroke_style == StrokeStyleKind::Dotted,
+                IDM_STROKE_DOTTED,
+                tr(loc, UiKey::StrokeStyleDotted),
+            );
+            let title = to_wide_z(tr(loc, UiKey::MenuStrokeStyle));
+            if AppendMenuW(
+                hmenu,
+                MF_POPUP,
+                hstroke_menu.0 as usize,
+                PCWSTR(title.as_ptr()),
+            )
+            .is_err()
+            {
+                let _ = DestroyMenu(hstroke_menu);
+            }
+        }
+
+        append_str_item(
+            hmenu,
+            false,
+            IDM_OPEN_SETTINGS,
+            tr(loc, UiKey::MenuSettingsShortcuts),
+        );
+
+        append_str_item(
+            hmenu,
             state.reduced_motion,
             IDM_TOGGLE_REDUCED_MOTION,
             tr(loc, UiKey::MenuReducedMotion),
@@ -726,6 +782,11 @@ pub(crate) fn map_menu_id_to_action(cmd_id: usize) -> Option<TrayAction> {
         IDM_WIDTH_M => Some(TrayAction::SetStrokeWidthPreset(2)),
         IDM_WIDTH_L => Some(TrayAction::SetStrokeWidthPreset(3)),
         IDM_WIDTH_XL => Some(TrayAction::SetStrokeWidthPreset(4)),
+        IDM_TOGGLE_SHAPE_FILL => Some(TrayAction::ToggleShapeFilled),
+        IDM_STROKE_SOLID => Some(TrayAction::SetStrokeStyle(StrokeStyleKind::Solid)),
+        IDM_STROKE_DASHED => Some(TrayAction::SetStrokeStyle(StrokeStyleKind::Dashed)),
+        IDM_STROKE_DOTTED => Some(TrayAction::SetStrokeStyle(StrokeStyleKind::Dotted)),
+        IDM_OPEN_SETTINGS => Some(TrayAction::OpenSettings),
         IDM_TOGGLE_REDUCED_MOTION => Some(TrayAction::ToggleReducedMotion),
         IDM_TOGGLE_AUTO_HIDE => Some(TrayAction::ToggleAutoHide),
         IDM_TOGGLE_CURSOR_RING => Some(TrayAction::ToggleCursorRing),
@@ -842,6 +903,18 @@ mod tests {
         assert_eq!(
             map_menu_id_to_action(IDM_FPS_UNCAPPED),
             Some(TrayAction::SetTargetFps(TARGET_FPS_UNCAPPED))
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_TOGGLE_SHAPE_FILL),
+            Some(TrayAction::ToggleShapeFilled)
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_STROKE_DASHED),
+            Some(TrayAction::SetStrokeStyle(StrokeStyleKind::Dashed))
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_OPEN_SETTINGS),
+            Some(TrayAction::OpenSettings)
         );
         assert_eq!(
             map_menu_id_to_action(IDM_TOGGLE_REDUCED_MOTION),
@@ -1014,6 +1087,8 @@ mod tests {
             loupe_enabled: true,
             rainbow_ink: true,
             active_pen_width_dip: 8.0,
+            shape_filled: true,
+            stroke_style: StrokeStyleKind::Dashed,
             account_badge: AccountLicenseBadge::ProAutoUpdate,
             autostart: true,
             locale: Locale::Es,
@@ -1021,7 +1096,7 @@ mod tests {
         let hmenu1 = build_context_menu(state1).expect("build_context_menu should succeed");
         // SAFETY: Inspecting localized submenus, check states, and cleaning up HMENU.
         unsafe {
-            assert_eq!(GetMenuItemCount(Some(hmenu1)), 31);
+            assert_eq!(GetMenuItemCount(Some(hmenu1)), 34);
             assert_ne!(
                 GetMenuState(hmenu1, IDM_ACCOUNT_STATUS as u32, MF_BYCOMMAND) & MF_GRAYED.0,
                 0
@@ -1071,6 +1146,12 @@ mod tests {
                 map_menu_id_to_action(IDM_WIDTH_XL),
                 Some(TrayAction::SetStrokeWidthPreset(4))
             );
+            assert!(is_checked(hmenu1, IDM_TOGGLE_SHAPE_FILL));
+            let stroke_sub = GetSubMenu(hmenu1, 12);
+            assert!(!stroke_sub.is_invalid());
+            assert_eq!(GetMenuItemCount(Some(stroke_sub)), 3);
+            assert!(is_checked(stroke_sub, IDM_STROKE_DASHED));
+            assert!(!is_checked(stroke_sub, IDM_STROKE_SOLID));
 
             DestroyMenu(hmenu1).expect("DestroyMenu(hmenu1) should succeed");
         }

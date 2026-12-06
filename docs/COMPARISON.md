@@ -17,8 +17,8 @@ capink --smoke --bench --json
 
 | Metric | Observed Measurement | Target / Ceiling | Verification |
 |---|---|---|---|
-| **Release Binary Size (`capink.exe`)** | **`2,033,664` bytes (`1.94 MiB`)** | `< 2,621,440` bytes (`2.5 MiB`) | Verified single-arch Win x64 release |
-| **Startup Resident Memory (P09)** | **`9,176 KiB` (`~8.96 MiB`)** (`+552 KiB` engine delta) | `<= 24,576 KiB` Win / `<= 16,384 KiB` Unix | `P09_memory_footprint_rss` |
+| **Release Binary Size (`capink.exe`)** | **`2,094,080` bytes (`2.00 MiB`)** | `< 2,621,440` bytes (`2.5 MiB`) | Verified single-arch Win x64 release |
+| **Startup Resident Memory (P09)** | **`9,212 KiB` (`~9.00 MiB`)** (`+532 KiB` engine delta) | `<= 24,576 KiB` Win / `<= 16,384 KiB` Unix | `P09_memory_footprint_rss` |
 | **Idle CPU Repaints (P01)** | **`0` repainted tiles** (`engine.tick() == false`) | `0` idle repaints | `P01_idle_zero_repaints` |
 | **Single-Segment Frame Headroom (P07)** | **`p50 = 14 µs` · `p95 = 25 µs`** (Zenbook baseline) | `< 8,333 µs` (`120–480Hz+` headroom) | `P07_120hz_incremental_frame_budget` |
 | **10k-Segment CPU Frame Bench (P03)** | **`p50 = 207 µs` · `p95 = 595 µs` · `p99 = 800 µs`** · `0` dropped · `42,046 seg/s` | `< 16,000 µs` (`p95`/`p99`) | `P03_10k_segments_full_frame_bench` |
@@ -51,7 +51,7 @@ capink --smoke --bench --json
 
 ## 3. Why CapInk Supersedes Every Niche Competitor
 
-- **Versus ZoomIt:** Combines ZoomIt's instant Freeze+Zoom, break countdown timer (`Ctrl+Shift+F8`), and sub-2.5 MiB native footprint (`2,033,664` bytes, `9,176 KiB` RSS) with adaptive `60–480Hz+` display refresh, `240Hz+` `OneEuroFilter2D` stylus smoothing, `350 ms` palm rejection, multi-board `BoardDeck` PDF/PNG export, Privacy Redact mosaic, and Stream Deck/OSC automation.
+- **Versus ZoomIt:** Combines ZoomIt's instant Freeze+Zoom, break countdown timer (`Ctrl+Shift+Alt+T`), and sub-2.5 MiB native footprint (`2,094,080` bytes, `9,212 KiB` RSS) with adaptive `60–480Hz+` display refresh, `240Hz+` `OneEuroFilter2D` stylus smoothing, `350 ms` palm rejection, multi-board `BoardDeck` PDF/PNG export, Privacy Redact mosaic, and Stream Deck/OSC automation.
 - **Versus Presentify, ScreenBrush & Cursor Pro:** Captures all signature presentation workflows—**Zoom Loupe**, **Click Ripples**, **Privacy Redact**, **Rainbow Ink**, **Break Timer**, **Fading Laser**, and **keylogger-free Action HUD**—inside a cross-platform `#![forbid(unsafe_code)]` Rust engine (`capink-core`) with zero MITRE `T1056.001` global keyboard hooks and dual-licensed open source (`MIT OR Apache-2.0`).
 - **Versus Epic Pen Pro & ppInk / gInk:** Eliminates `.NET`/WebView memory bloat (`~100–250+ MB` vs `9.0 MiB` startup RSS), runs on `256×256` dirty tiles with `0` idle repaints, adapts dynamically from AC/battery up to `32+` CPU threads and NVIDIA/AMD/Intel DXGI adapters, hides its floating bar cleanly from OBS (`WDA_EXCLUDEFROMCAPTURE`), and remains `100%` free and open source.
 - **Versus Flameshot & Gromit-MPX:** Unlike snapshot-only tools (Flameshot), CapInk draws live over running windows with click-through ink; unlike config-file-only tools (Gromit-MPX), CapInk includes a full adaptive floating UI, Redact mosaic, Break Timer, Zoom Loupe, EN/ES localization, `System/Light/Dark/HighContrast` themes, Stream Deck v2 (23 actions), and a 40-export C-ABI mobile FFI bridge.

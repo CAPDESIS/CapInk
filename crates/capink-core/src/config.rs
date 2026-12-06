@@ -371,7 +371,10 @@ pub enum ToolbarItem {
     NextPage,
     StealthCapture,
     ClickThrough,
+    Settings,
     HideOrQuit,
+    ToggleFill,
+    StrokeStyle,
     DecreaseWidth,
     IncreaseWidth,
     WidthCycle,
@@ -458,6 +461,8 @@ impl ToolbarConfig {
             ToolbarItem::Loupe,
             ToolbarItem::Timer,
             ToolbarItem::ColorCycle,
+            ToolbarItem::ToggleFill,
+            ToolbarItem::StrokeStyle,
             ToolbarItem::DecreaseWidth,
             ToolbarItem::IncreaseWidth,
             ToolbarItem::Undo,
@@ -466,6 +471,7 @@ impl ToolbarConfig {
             ToolbarItem::NextPage,
             ToolbarItem::ClearBoard,
             ToolbarItem::StealthCapture,
+            ToolbarItem::Settings,
             ToolbarItem::HideOrQuit,
         ]
     }

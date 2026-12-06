@@ -73,6 +73,46 @@ impl Action {
             | Self::DecreaseWidth => HotkeyScope::WhenCanvasInteractive,
         }
     }
+
+    /// Ordered catalog of all 36 user-configurable hotkey actions across mode, tools, style, presenter, boards, and width.
+    pub const ALL_CONFIGURABLE: &'static [Action] = &[
+        Self::ToggleOverlay,
+        Self::ToggleClickThrough,
+        Self::ToggleToolbarCaptureVisibility,
+        Self::ToggleFreezeZoom,
+        Self::SelectTool(ToolKind::Pen),
+        Self::SelectTool(ToolKind::Highlighter),
+        Self::SelectTool(ToolKind::EraserStroke),
+        Self::SelectTool(ToolKind::Arrow),
+        Self::SelectTool(ToolKind::Rect),
+        Self::SelectTool(ToolKind::Ellipse),
+        Self::SelectTool(ToolKind::Line),
+        Self::SelectTool(ToolKind::TextBlock),
+        Self::SelectTool(ToolKind::StepBadge),
+        Self::SelectTool(ToolKind::Laser),
+        Self::SelectTool(ToolKind::Spotlight),
+        Self::SelectTool(ToolKind::Redact),
+        Self::ToggleShapeFilled,
+        Self::CycleStrokeStyle,
+        Self::CycleColor,
+        Self::ToggleFadingInk,
+        Self::ToggleRainbowInk,
+        Self::ToggleLoupe,
+        Self::ToggleTimer,
+        Self::ToggleWhiteboard,
+        Self::ToggleBlackboard,
+        Self::Undo,
+        Self::Redo,
+        Self::ClearBoard,
+        Self::NewPage,
+        Self::PrevPage,
+        Self::NextPage,
+        Self::ScreenshotClipboard,
+        Self::SaveSnapshotPng,
+        Self::ExportPdf,
+        Self::DecreaseWidth,
+        Self::IncreaseWidth,
+    ];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -125,20 +165,24 @@ pub enum KeyCode {
     G,
     H,
     I,
+    J,
     K,
     L,
     M,
     N,
     O,
     P,
+    Q,
     R,
     S,
     T,
     U,
+    V,
     W,
     X,
     Y,
     Z,
+    Digit0,
     Digit1,
     Digit2,
     Digit3,
@@ -147,10 +191,18 @@ pub enum KeyCode {
     Digit6,
     Digit7,
     Digit8,
+    Digit9,
     BracketLeft,
     BracketRight,
     PageUp,
     PageDown,
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
     F8,
     F9,
     F10,
@@ -158,6 +210,66 @@ pub enum KeyCode {
     F12,
     Space,
     Escape,
+}
+
+impl KeyCode {
+    /// All 54 bindable keys supported across core, settings UI, and Win32 VK translation.
+    pub const ALL: &'static [KeyCode] = &[
+        Self::A,
+        Self::B,
+        Self::C,
+        Self::D,
+        Self::E,
+        Self::F,
+        Self::G,
+        Self::H,
+        Self::I,
+        Self::J,
+        Self::K,
+        Self::L,
+        Self::M,
+        Self::N,
+        Self::O,
+        Self::P,
+        Self::Q,
+        Self::R,
+        Self::S,
+        Self::T,
+        Self::U,
+        Self::V,
+        Self::W,
+        Self::X,
+        Self::Y,
+        Self::Z,
+        Self::Digit0,
+        Self::Digit1,
+        Self::Digit2,
+        Self::Digit3,
+        Self::Digit4,
+        Self::Digit5,
+        Self::Digit6,
+        Self::Digit7,
+        Self::Digit8,
+        Self::Digit9,
+        Self::BracketLeft,
+        Self::BracketRight,
+        Self::PageUp,
+        Self::PageDown,
+        Self::F1,
+        Self::F2,
+        Self::F3,
+        Self::F4,
+        Self::F5,
+        Self::F6,
+        Self::F7,
+        Self::F8,
+        Self::F9,
+        Self::F10,
+        Self::F11,
+        Self::F12,
+        Self::Space,
+        Self::Escape,
+    ];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -198,20 +310,24 @@ impl HotkeyBinding {
             KeyCode::G => "G",
             KeyCode::H => "H",
             KeyCode::I => "I",
+            KeyCode::J => "J",
             KeyCode::K => "K",
             KeyCode::L => "L",
             KeyCode::M => "M",
             KeyCode::N => "N",
             KeyCode::O => "O",
             KeyCode::P => "P",
+            KeyCode::Q => "Q",
             KeyCode::R => "R",
             KeyCode::S => "S",
             KeyCode::T => "T",
             KeyCode::U => "U",
+            KeyCode::V => "V",
             KeyCode::W => "W",
             KeyCode::X => "X",
             KeyCode::Y => "Y",
             KeyCode::Z => "Z",
+            KeyCode::Digit0 => "0",
             KeyCode::Digit1 => "1",
             KeyCode::Digit2 => "2",
             KeyCode::Digit3 => "3",
@@ -220,10 +336,18 @@ impl HotkeyBinding {
             KeyCode::Digit6 => "6",
             KeyCode::Digit7 => "7",
             KeyCode::Digit8 => "8",
+            KeyCode::Digit9 => "9",
             KeyCode::BracketLeft => "[",
             KeyCode::BracketRight => "]",
             KeyCode::PageUp => "PgUp",
             KeyCode::PageDown => "PgDn",
+            KeyCode::F1 => "F1",
+            KeyCode::F2 => "F2",
+            KeyCode::F3 => "F3",
+            KeyCode::F4 => "F4",
+            KeyCode::F5 => "F5",
+            KeyCode::F6 => "F6",
+            KeyCode::F7 => "F7",
             KeyCode::F8 => "F8",
             KeyCode::F9 => "F9",
             KeyCode::F10 => "F10",
@@ -294,11 +418,14 @@ mod bindings_as_vec {
 }
 
 impl HotkeyProfile {
-    /// Generates a conflict-free, VS Code-friendly, AltGr-safe default hotkey profile.
+    /// Generates a conflict-free, mnemonic, VS Code-friendly, AltGr-safe default hotkey profile.
     pub fn default_for(layout: KeyboardLayout) -> Self {
         let mut bindings = BTreeMap::new();
-        // Global hotkeys use Ctrl+Shift (or F-keys) so they never block AltGr `{ } [ ] @ \ | ~`
-        // and never steal single-key typing inside code editors.
+        // Global hotkeys use Ctrl+Shift (or Ctrl+Shift+Alt for secondary actions) so they
+        // stay memorable by initial letter, never collide with LATAM AltGr, and never steal
+        // single-key typing inside code editors.
+
+        // Mode & overlay controls
         bindings.insert(
             Action::ToggleOverlay,
             HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::D),
@@ -309,11 +436,101 @@ impl HotkeyProfile {
         );
         bindings.insert(
             Action::ToggleToolbarCaptureVisibility,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::V),
+        );
+        bindings.insert(
+            Action::ToggleFreezeZoom,
+            HotkeyBinding::new(Modifiers::CTRL_ALT_SAFE, KeyCode::Z),
+        );
+
+        // Mnemonic drawing & shape tools
+        bindings.insert(
+            Action::SelectTool(ToolKind::Pen),
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::P),
+        );
+        bindings.insert(
+            Action::SelectTool(ToolKind::Highlighter),
             HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::H),
         );
         bindings.insert(
-            Action::ClearBoard,
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::X),
+            Action::SelectTool(ToolKind::EraserStroke),
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::E),
+        );
+        bindings.insert(
+            Action::SelectTool(ToolKind::Arrow),
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::A),
+        );
+        bindings.insert(
+            Action::SelectTool(ToolKind::Rect),
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::R),
+        );
+        bindings.insert(
+            Action::SelectTool(ToolKind::Ellipse),
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::O),
+        );
+        bindings.insert(
+            Action::SelectTool(ToolKind::Line),
+            HotkeyBinding::new(Modifiers::CTRL_ALT_SAFE, KeyCode::L),
+        );
+        bindings.insert(
+            Action::SelectTool(ToolKind::TextBlock),
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::T),
+        );
+        bindings.insert(
+            Action::SelectTool(ToolKind::StepBadge),
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Digit1),
+        );
+        bindings.insert(
+            Action::SelectTool(ToolKind::Laser),
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::L),
+        );
+        bindings.insert(
+            Action::SelectTool(ToolKind::Spotlight),
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::S),
+        );
+        bindings.insert(
+            Action::SelectTool(ToolKind::Redact),
+            HotkeyBinding::new(Modifiers::CTRL_ALT_SAFE, KeyCode::R),
+        );
+
+        // Shape fill, border style, color & presenter effects
+        bindings.insert(
+            Action::ToggleShapeFilled,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::F),
+        );
+        bindings.insert(
+            Action::CycleStrokeStyle,
+            HotkeyBinding::new(Modifiers::CTRL_ALT_SAFE, KeyCode::D),
+        );
+        bindings.insert(
+            Action::CycleColor,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::C),
+        );
+        bindings.insert(
+            Action::ToggleFadingInk,
+            HotkeyBinding::new(Modifiers::CTRL_ALT_SAFE, KeyCode::F),
+        );
+        bindings.insert(
+            Action::ToggleRainbowInk,
+            HotkeyBinding::new(Modifiers::CTRL_ALT_SAFE, KeyCode::C),
+        );
+        bindings.insert(
+            Action::ToggleLoupe,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::M),
+        );
+        bindings.insert(
+            Action::ToggleTimer,
+            HotkeyBinding::new(Modifiers::CTRL_ALT_SAFE, KeyCode::T),
+        );
+
+        // Boards, history & pages
+        bindings.insert(
+            Action::ToggleWhiteboard,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::W),
+        );
+        bindings.insert(
+            Action::ToggleBlackboard,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::B),
         );
         bindings.insert(
             Action::Undo,
@@ -324,120 +541,44 @@ impl HotkeyProfile {
             HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Y),
         );
         bindings.insert(
-            Action::SelectTool(ToolKind::Pen),
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Digit1),
-        );
-        bindings.insert(
-            Action::SelectTool(ToolKind::Highlighter),
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Digit2),
-        );
-        bindings.insert(
-            Action::SelectTool(ToolKind::EraserStroke),
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Digit3),
-        );
-        bindings.insert(
-            Action::SelectTool(ToolKind::Arrow),
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Digit4),
-        );
-        bindings.insert(
-            Action::SelectTool(ToolKind::Rect),
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Digit5),
-        );
-        bindings.insert(
-            Action::SelectTool(ToolKind::Laser),
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Digit6),
-        );
-        bindings.insert(
-            Action::SelectTool(ToolKind::TextBlock),
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::T),
-        );
-        bindings.insert(
-            Action::SelectTool(ToolKind::StepBadge),
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Digit7),
-        );
-        bindings.insert(
-            Action::SelectTool(ToolKind::Ellipse),
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Digit8),
-        );
-        bindings.insert(
-            Action::SelectTool(ToolKind::Spotlight),
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::O),
-        );
-        bindings.insert(
-            Action::SelectTool(ToolKind::Redact),
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::R),
-        );
-        bindings.insert(
-            Action::ToggleTimer,
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::F8),
-        );
-        bindings.insert(
-            Action::ToggleLoupe,
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::L),
-        );
-        bindings.insert(
-            Action::ToggleRainbowInk,
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::I),
-        );
-        bindings.insert(
-            Action::CycleColor,
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::C),
-        );
-        bindings.insert(
-            Action::ToggleWhiteboard,
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::W),
-        );
-        bindings.insert(
-            Action::ToggleBlackboard,
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::K),
-        );
-        bindings.insert(
-            Action::ToggleFreezeZoom,
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::M),
-        );
-        bindings.insert(
-            Action::ToggleFadingInk,
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::F),
-        );
-        bindings.insert(
-            Action::ToggleShapeFilled,
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::G),
-        );
-        bindings.insert(
-            Action::CycleStrokeStyle,
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::B),
-        );
-        bindings.insert(
-            Action::ScreenshotClipboard,
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::S),
-        );
-        bindings.insert(
-            Action::SaveSnapshotPng,
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::P),
-        );
-        bindings.insert(
-            Action::ExportPdf,
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::E),
+            Action::ClearBoard,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::X),
         );
         bindings.insert(
             Action::NewPage,
             HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::N),
         );
         bindings.insert(
-            Action::NextPage,
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::PageDown),
-        );
-        bindings.insert(
             Action::PrevPage,
             HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::PageUp),
         );
         bindings.insert(
-            Action::IncreaseWidth,
-            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::BracketRight),
+            Action::NextPage,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::PageDown),
         );
+
+        // Capture & export
+        bindings.insert(
+            Action::ScreenshotClipboard,
+            HotkeyBinding::new(Modifiers::CTRL_ALT_SAFE, KeyCode::S),
+        );
+        bindings.insert(
+            Action::SaveSnapshotPng,
+            HotkeyBinding::new(Modifiers::CTRL_ALT_SAFE, KeyCode::P),
+        );
+        bindings.insert(
+            Action::ExportPdf,
+            HotkeyBinding::new(Modifiers::CTRL_ALT_SAFE, KeyCode::E),
+        );
+
+        // Stroke width
         bindings.insert(
             Action::DecreaseWidth,
             HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::BracketLeft),
+        );
+        bindings.insert(
+            Action::IncreaseWidth,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::BracketRight),
         );
 
         let name = match layout {
@@ -527,6 +668,13 @@ mod tests {
         for layout in [KeyboardLayout::UsAnsi, KeyboardLayout::LatamEs] {
             let profile = HotkeyProfile::default_for(layout);
             assert!(profile.validate().is_ok());
+            assert_eq!(profile.bindings.len(), Action::ALL_CONFIGURABLE.len());
+            for action in Action::ALL_CONFIGURABLE {
+                assert!(
+                    profile.bindings.contains_key(action),
+                    "missing default binding for configurable action {action:?}"
+                );
+            }
             let json = profile.to_json().unwrap();
             let roundtrip = HotkeyProfile::from_json(&json).unwrap();
             assert_eq!(profile, roundtrip);
@@ -674,9 +822,59 @@ mod tests {
         let profile = HotkeyProfile::default_for(KeyboardLayout::UsAnsi);
         assert_eq!(
             profile
+                .binding_label(Action::SelectTool(ToolKind::Pen))
+                .as_deref(),
+            Some("Ctrl+Shift+P")
+        );
+        assert_eq!(
+            profile
+                .binding_label(Action::SelectTool(ToolKind::Highlighter))
+                .as_deref(),
+            Some("Ctrl+Shift+H")
+        );
+        assert_eq!(
+            profile
+                .binding_label(Action::SelectTool(ToolKind::EraserStroke))
+                .as_deref(),
+            Some("Ctrl+Shift+E")
+        );
+        assert_eq!(
+            profile
+                .binding_label(Action::SelectTool(ToolKind::Arrow))
+                .as_deref(),
+            Some("Ctrl+Shift+A")
+        );
+        assert_eq!(
+            profile
+                .binding_label(Action::SelectTool(ToolKind::Rect))
+                .as_deref(),
+            Some("Ctrl+Shift+R")
+        );
+        assert_eq!(
+            profile
+                .binding_label(Action::SelectTool(ToolKind::Ellipse))
+                .as_deref(),
+            Some("Ctrl+Shift+O")
+        );
+        assert_eq!(
+            profile
                 .binding_label(Action::SelectTool(ToolKind::TextBlock))
                 .as_deref(),
             Some("Ctrl+Shift+T")
+        );
+        assert_eq!(
+            profile
+                .binding_label(Action::SelectTool(ToolKind::Laser))
+                .as_deref(),
+            Some("Ctrl+Shift+L")
+        );
+        assert_eq!(
+            profile.binding_label(Action::ToggleShapeFilled).as_deref(),
+            Some("Ctrl+Shift+F")
+        );
+        assert_eq!(
+            profile.binding_label(Action::ToggleFreezeZoom).as_deref(),
+            Some("Ctrl+Shift+Alt+Z")
         );
         assert_eq!(
             profile.binding_label(Action::ToggleClickThrough).as_deref(),
@@ -690,10 +888,14 @@ mod tests {
             profile.binding_label(Action::IncreaseWidth).as_deref(),
             Some("Ctrl+Shift+]")
         );
-        assert_eq!(
-            profile.binding_label(Action::SelectTool(ToolKind::Line)),
-            None
-        );
+        assert_eq!(profile.binding_label(Action::ResetTimer), None);
+        for key in KeyCode::ALL {
+            assert!(
+                !HotkeyBinding::new(Modifiers::CTRL_SHIFT, *key)
+                    .format_display()
+                    .is_empty()
+            );
+        }
 
         let ctrl_alt_s = HotkeyBinding::new(
             Modifiers {

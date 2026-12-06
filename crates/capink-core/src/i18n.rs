@@ -161,12 +161,19 @@ pub enum UiKey {
     MenuResetToolbarDefaults,
     ToolToggleFill,
     ToolStrokeStyle,
+    ToolSettings,
     ToolSavePng,
     OverlaySnapshotSaved,
     MenuToggleOverlay,
     MenuToggleClickThrough,
     MenuFreezeZoom,
     MenuBoardMode,
+    MenuShapeFill,
+    MenuStrokeStyle,
+    StrokeStyleSolid,
+    StrokeStyleDashed,
+    StrokeStyleDotted,
+    MenuSettingsShortcuts,
     BoardTransparentOverlay,
     BoardWhiteboard,
     BoardBlackboard,
@@ -227,6 +234,31 @@ pub enum UiKey {
     AdvisorySoftwareGpuOnly,
     AdvisoryIntegratedGpuForUltra,
     AdvisoryLowCoreCount,
+    GdiFill,
+    GdiStrokeStyle,
+    GdiSettings,
+    SettingsTitle,
+    SettingsSectionGeneral,
+    SettingsSectionShortcuts,
+    SettingsShapeFillLabel,
+    SettingsStrokeStyleLabel,
+    SettingsLayoutLabel,
+    SettingsLayoutUs,
+    SettingsLayoutLatam,
+    SettingsGlobalHotkeys,
+    SettingsCapturePrompt,
+    SettingsCaptureBtn,
+    SettingsResetActionBtn,
+    SettingsResetAllShortcutsBtn,
+    SettingsResetToolbarBtn,
+    SettingsApplySaveBtn,
+    SettingsCloseBtn,
+    SettingsSavedOk,
+    SettingsErrDuplicate,
+    SettingsErrAltGr,
+    SettingsErrInvalidKey,
+    ActionNewPage,
+    ActionToggleFadingInk,
 }
 
 impl UiKey {
@@ -322,12 +354,19 @@ impl UiKey {
         Self::MenuResetToolbarDefaults,
         Self::ToolToggleFill,
         Self::ToolStrokeStyle,
+        Self::ToolSettings,
         Self::ToolSavePng,
         Self::OverlaySnapshotSaved,
         Self::MenuToggleOverlay,
         Self::MenuToggleClickThrough,
         Self::MenuFreezeZoom,
         Self::MenuBoardMode,
+        Self::MenuShapeFill,
+        Self::MenuStrokeStyle,
+        Self::StrokeStyleSolid,
+        Self::StrokeStyleDashed,
+        Self::StrokeStyleDotted,
+        Self::MenuSettingsShortcuts,
         Self::BoardTransparentOverlay,
         Self::BoardWhiteboard,
         Self::BoardBlackboard,
@@ -391,6 +430,31 @@ impl UiKey {
         Self::AdvisorySoftwareGpuOnly,
         Self::AdvisoryIntegratedGpuForUltra,
         Self::AdvisoryLowCoreCount,
+        Self::GdiFill,
+        Self::GdiStrokeStyle,
+        Self::GdiSettings,
+        Self::SettingsTitle,
+        Self::SettingsSectionGeneral,
+        Self::SettingsSectionShortcuts,
+        Self::SettingsShapeFillLabel,
+        Self::SettingsStrokeStyleLabel,
+        Self::SettingsLayoutLabel,
+        Self::SettingsLayoutUs,
+        Self::SettingsLayoutLatam,
+        Self::SettingsGlobalHotkeys,
+        Self::SettingsCapturePrompt,
+        Self::SettingsCaptureBtn,
+        Self::SettingsResetActionBtn,
+        Self::SettingsResetAllShortcutsBtn,
+        Self::SettingsResetToolbarBtn,
+        Self::SettingsApplySaveBtn,
+        Self::SettingsCloseBtn,
+        Self::SettingsSavedOk,
+        Self::SettingsErrDuplicate,
+        Self::SettingsErrAltGr,
+        Self::SettingsErrInvalidKey,
+        Self::ActionNewPage,
+        Self::ActionToggleFadingInk,
     ];
 }
 
@@ -618,10 +682,12 @@ pub const fn tr(locale: Locale, key: UiKey) -> &'static str {
         (Locale::Es, UiKey::MenuAutostart) => "Iniciar con el Sistema",
         (Locale::En, UiKey::MenuResetToolbarDefaults) => "Reset Toolbar Defaults",
         (Locale::Es, UiKey::MenuResetToolbarDefaults) => "Restablecer Barra",
-        (Locale::En, UiKey::ToolToggleFill) => "Shape Fill",
-        (Locale::Es, UiKey::ToolToggleFill) => "Relleno de Forma",
-        (Locale::En, UiKey::ToolStrokeStyle) => "Stroke Style",
-        (Locale::Es, UiKey::ToolStrokeStyle) => "Estilo de Trazo",
+        (Locale::En, UiKey::ToolToggleFill) => "Shape Fill (Background)",
+        (Locale::Es, UiKey::ToolToggleFill) => "Relleno en Figuras (Fondo)",
+        (Locale::En, UiKey::ToolStrokeStyle) => "Shape Border Style",
+        (Locale::Es, UiKey::ToolStrokeStyle) => "Estilo de Borde",
+        (Locale::En, UiKey::ToolSettings) => "Settings & Shortcuts",
+        (Locale::Es, UiKey::ToolSettings) => "Configuración y Atajos",
         (Locale::En, UiKey::ToolSavePng) => "Save PNG Snapshot",
         (Locale::Es, UiKey::ToolSavePng) => "Guardar PNG",
         (Locale::En, UiKey::OverlaySnapshotSaved) => "Snapshot saved",
@@ -634,6 +700,18 @@ pub const fn tr(locale: Locale, key: UiKey) -> &'static str {
         (Locale::Es, UiKey::MenuFreezeZoom) => "Congelar + Zoom",
         (Locale::En, UiKey::MenuBoardMode) => "Board Mode",
         (Locale::Es, UiKey::MenuBoardMode) => "Modo Pizarra",
+        (Locale::En, UiKey::MenuShapeFill) => "Shape Fill (Background)",
+        (Locale::Es, UiKey::MenuShapeFill) => "Relleno en Figuras (Fondo)",
+        (Locale::En, UiKey::MenuStrokeStyle) => "Shape Border Style",
+        (Locale::Es, UiKey::MenuStrokeStyle) => "Estilo de Borde",
+        (Locale::En, UiKey::StrokeStyleSolid) => "Solid",
+        (Locale::Es, UiKey::StrokeStyleSolid) => "Sólido",
+        (Locale::En, UiKey::StrokeStyleDashed) => "Dashed",
+        (Locale::Es, UiKey::StrokeStyleDashed) => "Discontinuo",
+        (Locale::En, UiKey::StrokeStyleDotted) => "Dotted",
+        (Locale::Es, UiKey::StrokeStyleDotted) => "Punteado",
+        (Locale::En, UiKey::MenuSettingsShortcuts) => "Settings & Shortcuts...",
+        (Locale::Es, UiKey::MenuSettingsShortcuts) => "Configuración y Atajos...",
         (Locale::En, UiKey::BoardTransparentOverlay) => "Transparent Overlay",
         (Locale::Es, UiKey::BoardTransparentOverlay) => "Lienzo Transparente",
         (Locale::En, UiKey::BoardWhiteboard) => "Whiteboard",
@@ -740,6 +818,115 @@ pub const fn tr(locale: Locale, key: UiKey) -> &'static str {
         (Locale::Es, UiKey::AdvisoryLowCoreCount) => {
             "Pocas unidades de cómputo CPU detectadas: el escalado Ultra se ajustará al máximo de núcleos disponibles."
         }
+        (Locale::En, UiKey::GdiFill) => "Fill",
+        (Locale::Es, UiKey::GdiFill) => "Rell",
+        (Locale::En, UiKey::GdiStrokeStyle) => "Dash",
+        (Locale::Es, UiKey::GdiStrokeStyle) => "Est",
+        (Locale::En | Locale::Es, UiKey::GdiSettings) => "Cfg",
+        (Locale::En, UiKey::SettingsTitle) => "CapInk - Settings & Shortcuts",
+        (Locale::Es, UiKey::SettingsTitle) => "CapInk - Configuración y Atajos",
+        (Locale::En, UiKey::SettingsSectionGeneral) => "General, Canvas & Shapes",
+        (Locale::Es, UiKey::SettingsSectionGeneral) => "General, Lienzo y Figuras",
+        (Locale::En, UiKey::SettingsSectionShortcuts) => "Keyboard Shortcuts (Global Hotkeys)",
+        (Locale::Es, UiKey::SettingsSectionShortcuts) => "Atajos de Teclado (Hotkeys Globales)",
+        (Locale::En, UiKey::SettingsShapeFillLabel) => "Fill shapes with background color",
+        (Locale::Es, UiKey::SettingsShapeFillLabel) => "Rellenar figuras con color de fondo",
+        (Locale::En, UiKey::SettingsStrokeStyleLabel) => "Shape border:",
+        (Locale::Es, UiKey::SettingsStrokeStyleLabel) => "Borde de figuras:",
+        (Locale::En, UiKey::SettingsLayoutLabel) => "Keyboard layout:",
+        (Locale::Es, UiKey::SettingsLayoutLabel) => "Distribución:",
+        (Locale::En, UiKey::SettingsLayoutUs) => "US ANSI (Default)",
+        (Locale::Es, UiKey::SettingsLayoutUs) => "US ANSI (Estándar)",
+        (Locale::En, UiKey::SettingsLayoutLatam) => "LATAM Spanish (AltGr-Safe)",
+        (Locale::Es, UiKey::SettingsLayoutLatam) => "Español LATAM (Seguro para AltGr)",
+        (Locale::En, UiKey::SettingsGlobalHotkeys) => "Enable global shortcuts",
+        (Locale::Es, UiKey::SettingsGlobalHotkeys) => "Activar atajos globales",
+        (Locale::En, UiKey::SettingsCapturePrompt) => {
+            "Press new shortcut (e.g. Ctrl+Shift+R) or Esc to cancel..."
+        }
+        (Locale::Es, UiKey::SettingsCapturePrompt) => {
+            "Presiona el nuevo atajo (ej. Ctrl+Shift+R) o Esc para cancelar..."
+        }
+        (Locale::En, UiKey::SettingsCaptureBtn) => "Change Shortcut...",
+        (Locale::Es, UiKey::SettingsCaptureBtn) => "Cambiar Atajo...",
+        (Locale::En, UiKey::SettingsResetActionBtn) => "Reset Selected",
+        (Locale::Es, UiKey::SettingsResetActionBtn) => "Restablecer Atajo",
+        (Locale::En, UiKey::SettingsResetAllShortcutsBtn) => "Reset All Shortcuts",
+        (Locale::Es, UiKey::SettingsResetAllShortcutsBtn) => "Restablecer Todos",
+        (Locale::En, UiKey::SettingsResetToolbarBtn) => "Reset Toolbar Icons",
+        (Locale::Es, UiKey::SettingsResetToolbarBtn) => "Restablecer Barra",
+        (Locale::En, UiKey::SettingsApplySaveBtn) => "Apply & Save",
+        (Locale::Es, UiKey::SettingsApplySaveBtn) => "Aplicar y Guardar",
+        (Locale::En, UiKey::SettingsCloseBtn) => "Close",
+        (Locale::Es, UiKey::SettingsCloseBtn) => "Cerrar",
+        (Locale::En, UiKey::SettingsSavedOk) => "Settings and shortcuts saved.",
+        (Locale::Es, UiKey::SettingsSavedOk) => "Configuración y atajos guardados.",
+        (Locale::En, UiKey::SettingsErrDuplicate) => "Shortcut already used by another action:",
+        (Locale::Es, UiKey::SettingsErrDuplicate) => "Ese atajo ya está asignado a otra acción:",
+        (Locale::En, UiKey::SettingsErrAltGr) => {
+            "Blocked on LATAM layout (Ctrl+Alt collides with AltGr). Add Shift."
+        }
+        (Locale::Es, UiKey::SettingsErrAltGr) => {
+            "Bloqueado en teclado LATAM (Ctrl+Alt choca con AltGr). Agrega Shift."
+        }
+        (Locale::En, UiKey::SettingsErrInvalidKey) => {
+            "Include Ctrl/Alt/Win + a valid key (not just a modifier)."
+        }
+        (Locale::Es, UiKey::SettingsErrInvalidKey) => {
+            "Incluye Ctrl/Alt/Win + una tecla válida (no solo modificadores)."
+        }
+        (Locale::En, UiKey::ActionNewPage) => "New Board Page",
+        (Locale::Es, UiKey::ActionNewPage) => "Nueva Página",
+        (Locale::En, UiKey::ActionToggleFadingInk) => "Fading Ink",
+        (Locale::Es, UiKey::ActionToggleFadingInk) => "Tinta Desvanecible",
+    }
+}
+
+/// Returns a concise localized label for any hotkey `Action`.
+pub const fn action_label(locale: Locale, action: crate::hotkeys::Action) -> &'static str {
+    use crate::hotkeys::Action;
+    use crate::model::ToolKind;
+    match action {
+        Action::ToggleOverlay => tr(locale, UiKey::MenuToggleOverlay),
+        Action::ToggleClickThrough => tr(locale, UiKey::MenuToggleClickThrough),
+        Action::ToggleToolbarCaptureVisibility => tr(locale, UiKey::ToolHideFromCapture),
+        Action::ToggleFreezeZoom => tr(locale, UiKey::ToolFreezeZoom),
+        Action::ClearBoard => tr(locale, UiKey::ToolClearBoard),
+        Action::Undo => tr(locale, UiKey::ToolUndo),
+        Action::Redo => tr(locale, UiKey::ToolRedo),
+        Action::SelectTool(ToolKind::Pen) => tr(locale, UiKey::ToolPen),
+        Action::SelectTool(ToolKind::Highlighter) => tr(locale, UiKey::ToolHighlighter),
+        Action::SelectTool(ToolKind::EraserStroke | ToolKind::EraserArea) => {
+            tr(locale, UiKey::ToolEraser)
+        }
+        Action::SelectTool(ToolKind::Arrow) => tr(locale, UiKey::ToolArrow),
+        Action::SelectTool(ToolKind::Rect) => tr(locale, UiKey::ToolRectangle),
+        Action::SelectTool(ToolKind::Ellipse) => tr(locale, UiKey::ToolEllipse),
+        Action::SelectTool(ToolKind::Line) => tr(locale, UiKey::ToolLine),
+        Action::SelectTool(ToolKind::TextBlock) => tr(locale, UiKey::ToolTextBlock),
+        Action::SelectTool(ToolKind::StepBadge) => tr(locale, UiKey::ToolStepBadge),
+        Action::SelectTool(ToolKind::Laser) => tr(locale, UiKey::ToolLaserPointer),
+        Action::SelectTool(ToolKind::Spotlight) => tr(locale, UiKey::ToolSpotlight),
+        Action::SelectTool(ToolKind::Redact) => tr(locale, UiKey::ToolRedact),
+        Action::CycleColor => tr(locale, UiKey::ToolCycleColor),
+        Action::ToggleWhiteboard => tr(locale, UiKey::BoardWhiteboard),
+        Action::ToggleBlackboard => tr(locale, UiKey::BoardBlackboard),
+        Action::ToggleFadingInk => tr(locale, UiKey::ActionToggleFadingInk),
+        Action::ToggleShapeFilled => tr(locale, UiKey::ToolToggleFill),
+        Action::CycleStrokeStyle => tr(locale, UiKey::ToolStrokeStyle),
+        Action::ToggleTimer => tr(locale, UiKey::ToolTimer),
+        Action::AdjustTimerSecs(_) => tr(locale, UiKey::MenuTimerPlusMinute),
+        Action::ResetTimer => tr(locale, UiKey::MenuTimerReset),
+        Action::ToggleLoupe => tr(locale, UiKey::ToolLoupe),
+        Action::ToggleRainbowInk => tr(locale, UiKey::ToolRainbowInk),
+        Action::ScreenshotClipboard => tr(locale, UiKey::MenuScreenshotClipboard),
+        Action::SaveSnapshotPng => tr(locale, UiKey::ToolSavePng),
+        Action::ExportPdf => tr(locale, UiKey::MenuExportPdf),
+        Action::NewPage => tr(locale, UiKey::ActionNewPage),
+        Action::PrevPage => tr(locale, UiKey::ToolPrevPage),
+        Action::NextPage => tr(locale, UiKey::ToolNextPage),
+        Action::DecreaseWidth => tr(locale, UiKey::ToolDecreaseWidth),
+        Action::IncreaseWidth => tr(locale, UiKey::ToolIncreaseWidth),
     }
 }
 
@@ -769,6 +956,22 @@ mod tests {
             let es = tr(Locale::Es, key);
             assert!(!en.trim().is_empty(), "Empty EN translation for {key:?}");
             assert!(!es.trim().is_empty(), "Empty ES translation for {key:?}");
+        }
+    }
+
+    #[test]
+    fn every_configurable_action_has_non_empty_en_and_es_labels() {
+        for &action in crate::hotkeys::Action::ALL_CONFIGURABLE {
+            let en = action_label(Locale::En, action);
+            let es = action_label(Locale::Es, action);
+            assert!(
+                !en.trim().is_empty(),
+                "Empty EN action label for {action:?}"
+            );
+            assert!(
+                !es.trim().is_empty(),
+                "Empty ES action label for {action:?}"
+            );
         }
     }
 

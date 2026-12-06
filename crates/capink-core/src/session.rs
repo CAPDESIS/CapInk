@@ -12,6 +12,7 @@ pub enum HostEffect {
     SaveSnapshotPng,
     ExportPdf,
     SwitchMonitor(usize),
+    OpenSettings,
     Quit,
 }
 
@@ -280,6 +281,8 @@ pub fn apply_toolbar_item(
             HostEffect::SyncOverlay
         }
         ToolbarItem::FreezeZoom => apply_action(eng, palette, Action::ToggleFreezeZoom),
+        ToolbarItem::ToggleFill => apply_action(eng, palette, Action::ToggleShapeFilled),
+        ToolbarItem::StrokeStyle => apply_action(eng, palette, Action::CycleStrokeStyle),
         ToolbarItem::ColorCycle => apply_action(eng, palette, Action::CycleColor),
         ToolbarItem::DecreaseWidth => apply_action(eng, palette, Action::DecreaseWidth),
         ToolbarItem::IncreaseWidth => apply_action(eng, palette, Action::IncreaseWidth),
@@ -296,6 +299,7 @@ pub fn apply_toolbar_item(
             apply_action(eng, palette, Action::ToggleToolbarCaptureVisibility)
         }
         ToolbarItem::ClickThrough => apply_action(eng, palette, Action::ToggleClickThrough),
+        ToolbarItem::Settings => HostEffect::OpenSettings,
         ToolbarItem::HideOrQuit => {
             if shift_held {
                 HostEffect::Quit
@@ -845,6 +849,30 @@ mod tests {
             HostEffect::SyncOverlay
         );
         assert!(eng.click_through);
+
+        // ToggleFill / StrokeStyle / Settings
+        assert!(!eng.shape_filled);
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::ToggleFill, false),
+            HostEffect::SyncOverlay
+        );
+        assert!(eng.shape_filled);
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::ToggleFill, false),
+            HostEffect::SyncOverlay
+        );
+        assert!(!eng.shape_filled);
+
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::StrokeStyle, false),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.stroke_style, crate::model::StrokeStyleKind::Dashed);
+
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::Settings, false),
+            HostEffect::OpenSettings
+        );
 
         assert!(eng.overlay_visible);
         assert_eq!(

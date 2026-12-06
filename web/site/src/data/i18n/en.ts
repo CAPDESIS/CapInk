@@ -74,6 +74,8 @@ export const en = {
   tool_laser_title: "Fade Laser Pointer",
   tool_redact: "Redact",
   tool_redact_title: "Privacy Redact Mosaic",
+  demo_fill: "Shape Fill",
+  demo_fill_title: "Toggle background fill inside Rectangle shapes",
   demo_rainbow: "Rainbow Ink",
   demo_rainbow_title: "Cycle Rainbow Ink on Pen strokes",
   demo_ripples: "Click Ripples",
@@ -275,12 +277,12 @@ export const en = {
   eng_subtitle:
     "Built in pure Rust without Chromium or Electron bloat, verified on every commit across 6 OS/architecture targets.",
   eng_tablist_label: "Technical specifications",
-  eng_stat1_val: "1.94 MiB (2,033,664 B)",
+  eng_stat1_val: "2.00 MiB (2,094,080 B)",
   eng_stat1_lbl: "Release Windows binary (< 2.5 MiB cap)",
   eng_stat2_val: "14 µs P07 · 595 µs P03",
   eng_stat2_lbl: "Adaptive 60-480Hz+ & 10k-seg bench (42,046 seg/s)",
   eng_stat3_val: "92.80% Linux · 90.82% Win",
-  eng_stat3_lbl: "CI line coverage (cargo-llvm-cov, 312 Win tests)",
+  eng_stat3_lbl: "CI line coverage (cargo-llvm-cov, 315 Win tests)",
   eng_stat4_val: "0 Keylogger Hooks",
   eng_stat4_lbl: "MITRE T1056.001 clean + NIST SSDF / OWASP",
 
@@ -304,10 +306,10 @@ export const en = {
     "Auto-detects monitor Hz (60 to 480Hz+) or uses any custom Tray/--max-fps limit (Auto, 60, 120, 144, 240, 360, Uncapped). Zenbook Intel Arc 140V release baseline: P03 10,000-seg 207 µs p50 / 595 µs p95 / 800 µs p99 (42,046 seg/s); P07 incremental frame 14 µs p50 / 25 µs p95.",
   eng_bench_2_t: "Memory Footprint & Binary Ceiling (P09)",
   eng_bench_2_d:
-    "Measured startup resident memory: 9,176 KiB (9,728 KiB post-engine, +552 KiB delta vs <= 24 MiB ceiling). Single-arch release capink.exe is 2,033,664 B (1.94 MiB, enforced < 2.5 MiB).",
+    "Measured startup resident memory: 9,212 KiB (9,744 KiB post-engine, +532 KiB delta vs <= 24 MiB ceiling). Single-arch release capink.exe is 2,094,080 B (2.00 MiB, enforced < 2.5 MiB).",
   eng_bench_3_t: "13-Job CI Matrix & Line Coverage",
   eng_bench_3_d:
-    "Every push runs fmt, clippy (-D warnings), Gitleaks, cargo-audit, MITRE T1056.001 checks, 312 Windows + 200+ Unix tests, and cargo-llvm-cov (>= 85% gate: 92.80% Linux, 90.82% Windows).",
+    "Every push runs fmt, clippy (-D warnings), Gitleaks, cargo-audit, MITRE T1056.001 checks, 315 Windows + 200+ Unix tests, and cargo-llvm-cov (>= 85% gate: 92.80% Linux, 90.82% Windows).",
 
   eng_sec_1_t: "Zero Keylogger Hooks (MITRE T1056.001 Clean)",
   eng_sec_1_d:

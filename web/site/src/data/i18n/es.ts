@@ -76,6 +76,8 @@ export const es: TranslationDict = {
   tool_laser_title: "Puntero Láser Efímero",
   tool_redact: "Ocultar",
   tool_redact_title: "Mosaico de Privacidad (Redact)",
+  demo_fill: "Relleno",
+  demo_fill_title: "Activar o quitar color de fondo en rectángulos",
   demo_rainbow: "Arcoíris",
   demo_rainbow_title: "Alternar tinta Arcoíris en trazos de Lápiz",
   demo_ripples: "Ondas Clic",
@@ -277,12 +279,12 @@ export const es: TranslationDict = {
   eng_subtitle:
     "Escrito en Rust puro sin Chromium ni Electron, validado en cada commit sobre 6 combinaciones de sistema operativo y arquitectura.",
   eng_tablist_label: "Especificaciones técnicas",
-  eng_stat1_val: "1.94 MiB (2,033,664 B)",
+  eng_stat1_val: "2.00 MiB (2,094,080 B)",
   eng_stat1_lbl: "Binario release Windows (< 2.5 MiB límite)",
   eng_stat2_val: "14 µs P07 · 595 µs P03",
   eng_stat2_lbl: "Refresco 60-480Hz+ y bench 10k seg (42,046 seg/s)",
   eng_stat3_val: "92.80% Linux · 90.82% Win",
-  eng_stat3_lbl: "Cobertura CI de líneas (cargo-llvm-cov, 312 tests)",
+  eng_stat3_lbl: "Cobertura CI de líneas (cargo-llvm-cov, 315 tests)",
   eng_stat4_val: "0 Hooks Keylogger",
   eng_stat4_lbl: "Limpio MITRE T1056.001 + NIST SSDF / OWASP",
 
@@ -306,10 +308,10 @@ export const es: TranslationDict = {
     "Detecta los Hz reales del monitor (60 a 480Hz+) o aplica tu límite elegido en bandeja/--max-fps (Auto, 60, 120, 144, 240, 360, Sin límite). Línea base Zenbook Intel Arc 140V: bench CPU P03 207 µs p50 / 595 µs p95 / 800 µs p99 (42,046 seg/s); cuadro incremental P07 14 µs p50 / 25 µs p95.",
   eng_bench_2_t: "Uso de Memoria y Techo de Binario (P09)",
   eng_bench_2_d:
-    "Memoria residente al arranque medida: 9,176 KiB (9,728 KiB post-motor, delta +552 KiB frente a techo <= 24 MiB). Binario release capink.exe de 2,033,664 B (1.94 MiB, límite estricto < 2.5 MiB).",
+    "Memoria residente al arranque medida: 9,212 KiB (9,744 KiB post-motor, delta +532 KiB frente a techo <= 24 MiB). Binario release capink.exe de 2,094,080 B (2.00 MiB, límite estricto < 2.5 MiB).",
   eng_bench_3_t: "Matriz CI de 13 Jobs y Cobertura de Código",
   eng_bench_3_d:
-    "Cada push ejecuta fmt, clippy (-D warnings), Gitleaks, cargo-audit, guardas MITRE T1056.001, 312 tests Windows + 200+ Unix y cargo-llvm-cov (umbral >= 85%: 92.80% Linux, 90.82% Windows).",
+    "Cada push ejecuta fmt, clippy (-D warnings), Gitleaks, cargo-audit, guardas MITRE T1056.001, 315 tests Windows + 200+ Unix y cargo-llvm-cov (umbral >= 85%: 92.80% Linux, 90.82% Windows).",
 
   eng_sec_1_t: "Cero Hooks de Teclado Globales (MITRE T1056.001 Limpio)",
   eng_sec_1_d:

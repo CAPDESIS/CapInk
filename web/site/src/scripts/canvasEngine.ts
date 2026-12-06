@@ -21,7 +21,7 @@ export type DrawItem =
   | { kind: "pen"; color: string; rainbow?: boolean; width: number; pts: Point[] }
   | { kind: "highlighter"; color: string; width: number; pts: Point[] }
   | { kind: "arrow"; color: string; width: number; x1: number; y1: number; x2: number; y2: number }
-  | { kind: "rect"; color: string; width: number; x1: number; y1: number; x2: number; y2: number }
+  | { kind: "rect"; color: string; width: number; x1: number; y1: number; x2: number; y2: number; filled?: boolean }
   | { kind: "redact"; width: number; x1: number; y1: number; x2: number; y2: number }
   | { kind: "text"; color: string; x: number; y: number; text: string }
   | { kind: "step"; color: string; width: number; x: number; y: number; num: number };
@@ -70,6 +70,7 @@ export class CanvasEngine {
   showDirtyTiles = false;
   rainbowMode = false;
   ripplesEnabled = false;
+  shapeFilled = false;
   timerActive = false;
   timerRemainingSecs = 900;
 
@@ -250,7 +251,7 @@ export class CanvasEngine {
       if (item.kind === "pen") this.drawPenStroke(item.pts, item.color, Boolean(item.rainbow), item.width);
       else if (item.kind === "highlighter") this.drawHighlighterStroke(item.pts, item.color, item.width);
       else if (item.kind === "arrow") this.drawArrow(item.x1, item.y1, item.x2, item.y2, item.color, item.width);
-      else if (item.kind === "rect") this.drawRect(item.x1, item.y1, item.x2, item.y2, item.color, item.width);
+      else if (item.kind === "rect") this.drawRect(item.x1, item.y1, item.x2, item.y2, item.color, item.width, Boolean(item.filled));
       else if (item.kind === "redact") this.drawRedactRect(item.x1, item.y1, item.x2, item.y2, item.width);
       else if (item.kind === "text") this.drawTextItem(item.x, item.y, item.text, item.color);
       else if (item.kind === "step") this.drawStepBadge(item.x, item.y, item.num, item.color, item.width);
@@ -261,7 +262,7 @@ export class CanvasEngine {
       if (this.activeTool === "pen") this.drawPenStroke(this.currentStrokePts, this.activeColor, this.rainbowMode, w);
       else if (this.activeTool === "highlighter") this.drawHighlighterStroke(this.currentStrokePts, this.activeColor, w);
       else if (this.activeTool === "arrow") this.drawArrow(this.startPos.x, this.startPos.y, this.currentPos.x, this.currentPos.y, this.activeColor, w);
-      else if (this.activeTool === "rect") this.drawRect(this.startPos.x, this.startPos.y, this.currentPos.x, this.currentPos.y, this.activeColor, w);
+      else if (this.activeTool === "rect") this.drawRect(this.startPos.x, this.startPos.y, this.currentPos.x, this.currentPos.y, this.activeColor, w, this.shapeFilled);
       else if (this.activeTool === "redact") this.drawRedactRect(this.startPos.x, this.startPos.y, this.currentPos.x, this.currentPos.y, w);
     }
 
@@ -488,7 +489,7 @@ export class CanvasEngine {
       this.hooks.onStatusActive(performance.now() - t0, pointerType);
     } else if (this.activeTool === "rect") {
       if (Math.abs(pos.x - this.startPos.x) >= 4 || Math.abs(pos.y - this.startPos.y) >= 4) {
-        const item: DrawItem = { kind: "rect", color: this.activeColor, width: this.activeStrokeWidth, x1: this.startPos.x, y1: this.startPos.y, x2: pos.x, y2: pos.y };
+        const item: DrawItem = { kind: "rect", color: this.activeColor, width: this.activeStrokeWidth, x1: this.startPos.x, y1: this.startPos.y, x2: pos.x, y2: pos.y, filled: this.shapeFilled };
         this.items.push(item);
         this.updateDirtyTilesForBBox(this.computeItemBBox(item));
       }
@@ -696,7 +697,7 @@ export class CanvasEngine {
     ctx.restore();
   }
 
-  private drawRect(x1: number, y1: number, x2: number, y2: number, color: string, baseWidth: number) {
+  private drawRect(x1: number, y1: number, x2: number, y2: number, color: string, baseWidth: number, filled = false) {
     const ctx = this.ctx;
     const x = Math.min(x1, x2);
     const y = Math.min(y1, y2);
@@ -706,10 +707,12 @@ export class CanvasEngine {
     ctx.strokeStyle = color;
     ctx.lineWidth = Math.max(1.25, baseWidth * 0.65);
     ctx.lineJoin = "round";
-    ctx.fillStyle = color;
-    ctx.globalAlpha = 0.08;
-    ctx.fillRect(x, y, w, h);
-    ctx.globalAlpha = 1;
+    if (filled) {
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 0.16;
+      ctx.fillRect(x, y, w, h);
+      ctx.globalAlpha = 1;
+    }
     ctx.strokeRect(x, y, w, h);
     ctx.restore();
   }

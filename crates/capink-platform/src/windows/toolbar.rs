@@ -16,8 +16,8 @@ pub use capink_core::toolbar::{
 };
 use capink_core::{
     AppConfig, BoardMode, CapInkEngine, ColorRgba, HostEffect, HotkeyProfile, KeyboardLayout,
-    MonitorRect, ToolKind, ToolbarConfig, ToolbarItem, ToolbarOrientation, ToolbarPosition,
-    apply_toolbar_item,
+    MonitorRect, StrokeStyleKind, ToolKind, ToolbarConfig, ToolbarItem, ToolbarOrientation,
+    ToolbarPosition, apply_toolbar_item,
 };
 use parking_lot::Mutex;
 use std::cell::RefCell;
@@ -91,6 +91,7 @@ pub(crate) const WM_APP_EXEC_ACTION: u32 = WM_APP + 2;
 pub(crate) const WM_APP_SET_TOOLBAR_MONITOR: u32 = WM_APP + 3;
 pub(crate) const WM_APP_SET_CAPTURE_VISIBILITY: u32 = WM_APP + 5;
 pub(crate) const WM_APP_REFRESH_APPEARANCE: u32 = WM_APP + 6;
+pub(crate) const WM_APP_RELOAD_TOOLBAR: u32 = WM_APP + 7;
 
 pub const EXEC_ACTION_TOGGLE_FREEZE_ZOOM: usize = 1;
 pub const EXEC_ACTION_TOGGLE_OVERLAY: usize = 2;
@@ -100,6 +101,7 @@ pub const EXEC_ACTION_SAVE_PNG: usize = 5;
 pub const EXEC_ACTION_EXPORT_PDF: usize = 6;
 pub const EXEC_ACTION_CAPTURE_LOUPE: usize = 7;
 pub const EXEC_ACTION_TOGGLE_LOUPE: usize = 8;
+pub const EXEC_ACTION_OPEN_SETTINGS: usize = 9;
 
 const TIMER_TOOLBAR_ANIM: usize = 1;
 const ANIM_TIMER_MS: u32 = 16;
@@ -110,6 +112,8 @@ const SAVE_CFG_DEBOUNCE_MS: u32 = 600;
 const IDM_TB_COMPACT: usize = 5001;
 const IDM_TB_STEALTH: usize = 5002;
 const IDM_TB_AUTO_HIDE: usize = 5003;
+const IDM_TB_SHAPE_FILL: usize = 5004;
+const IDM_TB_OPEN_SETTINGS: usize = 5005;
 const IDM_TB_SCALE_80: usize = 5010;
 const IDM_TB_SCALE_100: usize = 5011;
 const IDM_TB_SCALE_125: usize = 5012;
@@ -387,6 +391,7 @@ struct ToolbarState {
     responsive: ResponsiveToolbarLayout,
     pending_monitor: Arc<Mutex<Option<MonitorRect>>>,
     pending_appearance: Arc<Mutex<Option<PendingAppearance>>>,
+    pending_reload: Arc<Mutex<Option<(ToolbarConfig, HotkeyProfile, bool)>>>,
     live_appearance: Arc<Mutex<PendingAppearance>>,
     config: ToolbarConfig,
     config_path: Option<PathBuf>,
@@ -420,6 +425,7 @@ pub struct ToolbarWindow {
     pub hwnd: HWND,
     pending_monitor: Arc<Mutex<Option<MonitorRect>>>,
     pending_appearance: Arc<Mutex<Option<PendingAppearance>>>,
+    pending_reload: Arc<Mutex<Option<(ToolbarConfig, HotkeyProfile, bool)>>>,
     live_appearance: Arc<Mutex<PendingAppearance>>,
 }
 
@@ -988,6 +994,7 @@ impl ToolbarWindow {
             .unwrap_or_else(|| HotkeyProfile::default_for(KeyboardLayout::UsAnsi));
         let pending_monitor = Arc::new(Mutex::new(None));
         let pending_appearance = Arc::new(Mutex::new(None));
+        let pending_reload = Arc::new(Mutex::new(None));
         let live_appearance = Arc::new(Mutex::new(PendingAppearance {
             theme: toolbar_config.theme,
             language: language_setting,
@@ -1051,6 +1058,7 @@ impl ToolbarWindow {
                 responsive,
                 pending_monitor: Arc::clone(&pending_monitor),
                 pending_appearance: Arc::clone(&pending_appearance),
+                pending_reload: Arc::clone(&pending_reload),
                 live_appearance: Arc::clone(&live_appearance),
                 config: toolbar_config,
                 config_path,
@@ -1116,6 +1124,7 @@ impl ToolbarWindow {
                             pending_monitor,
                             pending_appearance,
                             live_appearance,
+                            pending_reload,
                         });
                     };
                     st.tooltip_hwnd = tip_hwnd;
@@ -1174,6 +1183,7 @@ impl ToolbarWindow {
                 hwnd,
                 pending_monitor,
                 pending_appearance,
+                pending_reload,
                 live_appearance,
             })
         }
@@ -1223,6 +1233,20 @@ impl ToolbarWindow {
                 WPARAM(0),
                 LPARAM(0),
             );
+        }
+    }
+
+    /// Reloads updated toolbar items/options and mnemonic hotkey profile tooltips cleanly on the UI thread.
+    pub fn reload_config_and_hotkeys(
+        &self,
+        cfg: &ToolbarConfig,
+        hotkeys: &HotkeyProfile,
+        reset_items: bool,
+    ) {
+        *self.pending_reload.lock() = Some((cfg.clone(), hotkeys.clone(), reset_items));
+        // SAFETY: Posting toolbar config + hotkey reload message to the live toolbar HWND.
+        unsafe {
+            let _ = PostMessageW(Some(self.hwnd), WM_APP_RELOAD_TOOLBAR, WPARAM(0), LPARAM(0));
         }
     }
 
@@ -1603,6 +1627,14 @@ fn execute_slot_action(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>, idx: usize) {
                     LPARAM(0),
                 );
             }
+            HostEffect::OpenSettings => {
+                let _ = PostMessageW(
+                    Some(overlay_hwnd),
+                    WM_APP_EXEC_ACTION,
+                    WPARAM(EXEC_ACTION_OPEN_SETTINGS),
+                    LPARAM(0),
+                );
+            }
             HostEffect::Quit => {
                 let _ = PostMessageW(
                     Some(overlay_hwnd),
@@ -1637,6 +1669,7 @@ fn build_toolbar_context_menu(
     compact: bool,
     excluded_from_capture: bool,
     auto_hide_while_drawing: bool,
+    shape_filled: bool,
     scale: f32,
     position: ToolbarPosition,
     orientation: ToolbarOrientation,
@@ -1847,6 +1880,18 @@ fn build_toolbar_context_menu(
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
         append_tb_item(
             hmenu,
+            shape_filled,
+            IDM_TB_SHAPE_FILL,
+            tr(locale, UiKey::MenuShapeFill),
+        );
+        append_tb_item(
+            hmenu,
+            false,
+            IDM_TB_OPEN_SETTINGS,
+            tr(locale, UiKey::MenuSettingsShortcuts),
+        );
+        append_tb_item(
+            hmenu,
             false,
             IDM_TB_RESET,
             tr(locale, UiKey::MenuResetToolbarDefaults),
@@ -1885,6 +1930,50 @@ fn apply_toolbar_context_menu_selection(
     selected: usize,
 ) {
     if !is_toolbar_alive(hwnd) {
+        return;
+    }
+
+    if selected == IDM_TB_OPEN_SETTINGS {
+        let overlay_hwnd = {
+            let Ok(st) = rc.try_borrow() else {
+                return;
+            };
+            st.overlay_hwnd
+        };
+        // SAFETY: Posting Settings & Shortcuts request to overlay HWND.
+        unsafe {
+            let _ = PostMessageW(
+                Some(overlay_hwnd),
+                WM_APP_EXEC_ACTION,
+                WPARAM(EXEC_ACTION_OPEN_SETTINGS),
+                LPARAM(0),
+            );
+        }
+        return;
+    }
+
+    if selected == IDM_TB_SHAPE_FILL {
+        let (ov_hwnd, next_filled) = {
+            let Ok(st) = rc.try_borrow() else {
+                return;
+            };
+            let mut eng = st.engine.lock();
+            eng.shape_filled = !eng.shape_filled;
+            let val = eng.shape_filled;
+            if let Some(ref path) = st.config_path {
+                let mut cfg = AppConfig::load_or_default(path);
+                cfg.tools.shape_filled_default = val;
+                cfg.sanitize();
+                let _ = cfg.save_atomic(path);
+            }
+            (st.overlay_hwnd, val)
+        };
+        let _ = next_filled;
+        // SAFETY: Repainting toolbar pill and syncing overlay after shape fill toggle.
+        unsafe {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+            let _ = PostMessageW(Some(ov_hwnd), WM_APP_SYNC_AND_RENDER, WPARAM(0), LPARAM(0));
+        }
         return;
     }
 
@@ -2058,6 +2147,7 @@ fn show_toolbar_context_menu(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
         compact,
         excluded_from_capture,
         auto_hide,
+        shape_filled,
         scale,
         position,
         orientation,
@@ -2068,10 +2158,12 @@ fn show_toolbar_context_menu(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
         let Ok(st) = rc.try_borrow() else {
             return;
         };
+        let sf = st.engine.lock().shape_filled;
         (
             st.config.compact,
             st.config.excluded_from_capture,
             st.config.auto_hide_while_drawing,
+            sf,
             st.config.scale,
             st.config.position,
             st.config.orientation,
@@ -2085,6 +2177,7 @@ fn show_toolbar_context_menu(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
         compact,
         excluded_from_capture,
         auto_hide,
+        shape_filled,
         scale,
         position,
         orientation,
@@ -2220,6 +2313,37 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                 }
             };
             if updated {
+                apply_toolbar_layout_change(hwnd, &rc);
+            }
+            LRESULT(0)
+        }
+        WM_APP_RELOAD_TOOLBAR => {
+            let reloaded = {
+                let Ok(mut st) = rc.try_borrow_mut() else {
+                    return LRESULT(0);
+                };
+                let pending = st.pending_reload.lock().take();
+                if let Some((new_cfg, new_hk, reset_items)) = pending {
+                    if reset_items {
+                        st.config = new_cfg;
+                    } else {
+                        st.config.theme = new_cfg.theme;
+                        st.config.excluded_from_capture = new_cfg.excluded_from_capture;
+                        st.config.auto_hide_while_drawing = new_cfg.auto_hide_while_drawing;
+                        st.config.scale = new_cfg.scale;
+                        st.config.opacity = new_cfg.opacity;
+                        st.config.position = new_cfg.position;
+                        st.config.orientation = new_cfg.orientation;
+                        st.config.compact = new_cfg.compact;
+                    }
+                    st.hotkeys = new_hk;
+                    st.tooltip_slot = None;
+                    true
+                } else {
+                    false
+                }
+            };
+            if reloaded {
                 apply_toolbar_layout_change(hwnd, &rc);
             }
             LRESULT(0)
@@ -2790,6 +2914,8 @@ struct ToolbarPaintSnapshot {
     frozen: bool,
     excluded: bool,
     compact: bool,
+    shape_filled: bool,
+    stroke_style: StrokeStyleKind,
 }
 
 fn ensure_d2d_resources(hwnd: HWND, st: &mut ToolbarState, width: u32, height: u32) -> bool {
@@ -2880,6 +3006,8 @@ fn paint_toolbar(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
                         frozen: eng.frozen_frame.is_some() || eng.zoom_scale > 1.05,
                         excluded,
                         compact: st_ref.config.compact,
+                        shape_filled: eng.shape_filled,
+                        stroke_style: eng.stroke_style,
                     };
                     (excluded, s)
                 };
@@ -3059,6 +3187,12 @@ fn paint_toolbar_d2d(st: &mut ToolbarState, snap: ToolbarPaintSnapshot) -> (bool
                     rt.FillRoundedRectangle(&cell, &brush);
                     brush.SetColor(&d2d_color(pal.border, 0.45));
                     rt.DrawRoundedRectangle(&cell, &brush, 1.0 * s, None);
+                }
+                ToolbarSlot::Item(ToolbarItem::ToggleFill) if snap.shape_filled => {
+                    brush.SetColor(&d2d_color(pal.active_accent, 0.25));
+                    rt.FillRoundedRectangle(&cell, &brush);
+                    brush.SetColor(&d2d_color(pal.active_accent, 0.90));
+                    rt.DrawRoundedRectangle(&cell, &brush, 1.2 * s, None);
                 }
                 _ => {}
             }
@@ -3616,6 +3750,75 @@ unsafe fn draw_slot_icon_d2d(
                         rt.DrawGeometry(cursor, brush, 1.5, stroke_style);
                     }
                 }
+                ToolbarItem::ToggleFill => {
+                    let sq = D2D1_ROUNDED_RECT {
+                        rect: D2D_RECT_F {
+                            left: -5.2,
+                            top: -5.2,
+                            right: 5.2,
+                            bottom: 5.2,
+                        },
+                        radiusX: 2.0,
+                        radiusY: 2.0,
+                    };
+                    if snap.shape_filled {
+                        brush.SetColor(&d2d_color(snap.active_color, 0.72));
+                        rt.FillRoundedRectangle(&sq, brush);
+                        brush.SetColor(&d2d_color(fg, 1.0));
+                        rt.DrawRoundedRectangle(&sq, brush, 1.7, stroke_style);
+                    } else {
+                        brush.SetColor(&d2d_color(fg, 1.0));
+                        rt.DrawRoundedRectangle(&sq, brush, 1.7, stroke_style);
+                    }
+                }
+                ToolbarItem::StrokeStyle => match snap.stroke_style {
+                    StrokeStyleKind::Solid => {
+                        rt.DrawLine(pt(-6.2, -3.5), pt(6.2, -3.5), brush, 1.8, stroke_style);
+                        rt.DrawLine(pt(-6.2, 0.5), pt(6.2, 0.5), brush, 1.8, stroke_style);
+                        rt.DrawLine(pt(-6.2, 4.5), pt(6.2, 4.5), brush, 1.8, stroke_style);
+                    }
+                    StrokeStyleKind::Dashed => {
+                        rt.DrawLine(pt(-6.2, -3.0), pt(-1.2, -3.0), brush, 1.9, stroke_style);
+                        rt.DrawLine(pt(1.2, -3.0), pt(6.2, -3.0), brush, 1.9, stroke_style);
+                        rt.DrawLine(pt(-6.2, 3.0), pt(-1.2, 3.0), brush, 1.9, stroke_style);
+                        rt.DrawLine(pt(1.2, 3.0), pt(6.2, 3.0), brush, 1.9, stroke_style);
+                    }
+                    StrokeStyleKind::Dotted => {
+                        for x in [-5.0f32, 0.0, 5.0] {
+                            rt.FillEllipse(
+                                &D2D1_ELLIPSE {
+                                    point: pt(x, 0.0),
+                                    radiusX: 1.5,
+                                    radiusY: 1.5,
+                                },
+                                brush,
+                            );
+                        }
+                    }
+                },
+                ToolbarItem::Settings => {
+                    rt.DrawEllipse(
+                        &D2D1_ELLIPSE {
+                            point: pt(0.0, 0.0),
+                            radiusX: 3.4,
+                            radiusY: 3.4,
+                        },
+                        brush,
+                        1.7,
+                        stroke_style,
+                    );
+                    for k in 0..8 {
+                        let a = (k as f32) * std::f32::consts::FRAC_PI_4;
+                        let (s_a, c_a) = a.sin_cos();
+                        rt.DrawLine(
+                            pt(c_a * 4.4, s_a * 4.4),
+                            pt(c_a * 6.5, s_a * 6.5),
+                            brush,
+                            1.8,
+                            stroke_style,
+                        );
+                    }
+                }
                 ToolbarItem::HideOrQuit => {
                     rt.DrawLine(pt(-4.6, -4.6), pt(4.6, 4.6), brush, 1.8, stroke_style);
                     rt.DrawLine(pt(-4.6, 4.6), pt(4.6, -4.6), brush, 1.8, stroke_style);
@@ -3768,6 +3971,9 @@ fn slot_gdi_label(slot: ToolbarSlot, snap: ToolbarPaintSnapshot, locale: Locale)
             ToolbarItem::NextPage => UiKey::GdiNextPage,
             ToolbarItem::StealthCapture => UiKey::GdiCapture,
             ToolbarItem::ClickThrough => UiKey::GdiClickThrough,
+            ToolbarItem::ToggleFill => UiKey::GdiFill,
+            ToolbarItem::StrokeStyle => UiKey::GdiStrokeStyle,
+            ToolbarItem::Settings => UiKey::GdiSettings,
             ToolbarItem::HideOrQuit => UiKey::GdiClose,
         },
     };
@@ -3859,6 +4065,11 @@ fn paint_toolbar_gdi_double_buffered(
                 && snap.click_through
             {
                 FillRect(mem_dc, &cell, click_brush);
+                text_color = color_to_colorref(pal.fg_on_active);
+            } else if matches!(slot, ToolbarSlot::Item(ToolbarItem::ToggleFill))
+                && snap.shape_filled
+            {
+                FillRect(mem_dc, &cell, active_brush);
                 text_color = color_to_colorref(pal.fg_on_active);
             } else if matches!(slot, ToolbarSlot::Item(ToolbarItem::HideOrQuit)) {
                 FillRect(mem_dc, &cell, danger_brush);
@@ -3963,9 +4174,9 @@ mod tests {
 
         cfg.compact = false;
         let full_slots = build_slots(&cfg);
-        assert_eq!(full_slots.len(), 30);
+        assert_eq!(full_slots.len(), 33);
         let (_, _, full_h, full_w) = toolbar_dimensions_for(full_slots.len(), 96);
-        assert_eq!((full_w, full_h), (24 + 29 * 38, 36));
+        assert_eq!((full_w, full_h), (24 + 32 * 38, 36));
     }
 
     #[test]
@@ -4156,6 +4367,9 @@ mod tests {
             ToolbarItem::NextPage,
             ToolbarItem::StealthCapture,
             ToolbarItem::ClickThrough,
+            ToolbarItem::ToggleFill,
+            ToolbarItem::StrokeStyle,
+            ToolbarItem::Settings,
             ToolbarItem::HideOrQuit,
         ];
 
@@ -4173,7 +4387,7 @@ mod tests {
             assert!(!tip.is_empty(), "empty tooltip for {item:?}");
             assert!(seen.insert(tip.clone()), "duplicate tooltip {tip:?}");
         }
-        assert_eq!(seen.len(), 29);
+        assert_eq!(seen.len(), 32);
     }
 
     static TEST_CFG_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -4586,6 +4800,8 @@ mod tests {
             active_tool: ToolKind::Pen,
             active_color: ColorRgba::BLUE_ACCENT,
             board_mode: BoardMode::Whiteboard,
+            shape_filled: false,
+            stroke_style: capink_core::StrokeStyleKind::Solid,
             click_through: false,
             frozen: false,
             excluded: false,
@@ -5218,6 +5434,7 @@ mod tests {
             true,
             true,
             true,
+            true,
             1.25,
             ToolbarPosition::TopRight,
             ToolbarOrientation::Horizontal,
@@ -5228,7 +5445,11 @@ mod tests {
         .expect("build_toolbar_context_menu should succeed");
         // SAFETY: Inspecting built HMENU structure and destroying menu handle cleanly.
         unsafe {
-            assert_eq!(GetMenuItemCount(Some(hmenu)), 12);
+            assert_eq!(GetMenuItemCount(Some(hmenu)), 14);
+            assert_ne!(
+                GetMenuState(hmenu, IDM_TB_SHAPE_FILL as u32, MF_BYCOMMAND) & MF_CHECKED.0,
+                0
+            );
             assert_ne!(
                 GetMenuState(hmenu, IDM_TB_COMPACT as u32, MF_BYCOMMAND) & MF_CHECKED.0,
                 0

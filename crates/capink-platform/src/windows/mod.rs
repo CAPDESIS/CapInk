@@ -2,6 +2,7 @@ pub mod capture;
 pub mod monitors;
 pub mod overlay;
 pub mod pen_input;
+pub mod settings;
 pub mod toolbar;
 pub mod tray;
 
@@ -9,10 +10,10 @@ pub mod tray;
 pub(crate) static WIN32_HWND_TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
 pub use overlay::{
-    EXEC_ACTION_CAPTURE_LOUPE, EXEC_ACTION_EXPORT_PDF, EXEC_ACTION_QUIT, EXEC_ACTION_SAVE_PNG,
-    EXEC_ACTION_SCREENSHOT, EXEC_ACTION_TOGGLE_FREEZE_ZOOM, EXEC_ACTION_TOGGLE_LOUPE,
-    EXEC_ACTION_TOGGLE_OVERLAY, notify_overlay_exec_action, notify_overlay_wakeup,
-    run_overlay_event_loop, run_overlay_event_loop_with_config,
+    EXEC_ACTION_CAPTURE_LOUPE, EXEC_ACTION_EXPORT_PDF, EXEC_ACTION_OPEN_SETTINGS, EXEC_ACTION_QUIT,
+    EXEC_ACTION_SAVE_PNG, EXEC_ACTION_SCREENSHOT, EXEC_ACTION_TOGGLE_FREEZE_ZOOM,
+    EXEC_ACTION_TOGGLE_LOUPE, EXEC_ACTION_TOGGLE_OVERLAY, notify_overlay_exec_action,
+    notify_overlay_wakeup, run_overlay_event_loop, run_overlay_event_loop_with_config,
     run_overlay_event_loop_with_config_path,
 };
 

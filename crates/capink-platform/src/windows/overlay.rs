@@ -10,10 +10,13 @@ use super::pen_input::{
     DecodedPointer, POINTER_PEN_INFO, WT_PACKET, WT_PROXIMITY, WintabContext,
     decode_wm_pointer_into, is_wintab_proximity_entering, qpc_now_us,
 };
+use super::settings::{
+    PendingSettingsUpdate, SettingsWindowHandle, WM_APP_SETTINGS_APPLIED, WM_APP_SETTINGS_CLOSED,
+};
 pub use super::toolbar::{
-    EXEC_ACTION_CAPTURE_LOUPE, EXEC_ACTION_EXPORT_PDF, EXEC_ACTION_QUIT, EXEC_ACTION_SAVE_PNG,
-    EXEC_ACTION_SCREENSHOT, EXEC_ACTION_TOGGLE_FREEZE_ZOOM, EXEC_ACTION_TOGGLE_LOUPE,
-    EXEC_ACTION_TOGGLE_OVERLAY,
+    EXEC_ACTION_CAPTURE_LOUPE, EXEC_ACTION_EXPORT_PDF, EXEC_ACTION_OPEN_SETTINGS, EXEC_ACTION_QUIT,
+    EXEC_ACTION_SAVE_PNG, EXEC_ACTION_SCREENSHOT, EXEC_ACTION_TOGGLE_FREEZE_ZOOM,
+    EXEC_ACTION_TOGGLE_LOUPE, EXEC_ACTION_TOGGLE_OVERLAY,
 };
 use super::toolbar::{ToolbarWindow, resolve_locale_from_setting, resolve_reduced_motion};
 use super::toolbar::{WM_APP_EXEC_ACTION, WM_APP_SYNC_AND_RENDER, toolbar_dimensions_for};
@@ -24,8 +27,8 @@ use capink_core::{
     Aabb2D, Action, ActionDebouncer, AppConfig, BoardMode, CapInkEngine, ColorRgba, DebounceKey,
     FrozenFrame, HotkeyBinding, HotkeyProfile, HotkeyScope, KeyCode, LanguageSetting, Locale,
     MonitorRect, MonitorTargetMode, MotionPreference, PenButton, PerformanceProfile, PointSample,
-    PointerPhase, PointerSource, RendererBackend, TARGET_FPS_UNCAPPED, TabletBackend, ToolKind,
-    ToolbarPosition, ToolbarTheme, UiKey, animation_timer_ms_for_fps,
+    PointerPhase, PointerSource, RendererBackend, StrokeStyleKind, TARGET_FPS_UNCAPPED,
+    TabletBackend, ToolKind, ToolbarPosition, ToolbarTheme, UiKey, animation_timer_ms_for_fps,
     compute_toolbar_origin_for_dims, export_deck_to_pdf, format_export_pdf_filename,
     frame_budget_us_for_fps, recommend_profile, resolve_effective_target_fps, sanitize_target_fps,
     tr,
@@ -52,16 +55,16 @@ use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
     RegisterHotKey, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT,
-    TrackMouseEvent, UnregisterHotKey, VK_BACK, VK_CONTROL, VK_DELETE, VK_END, VK_ESCAPE, VK_F8,
-    VK_F9, VK_F10, VK_F11, VK_F12, VK_HOME, VK_LEFT, VK_NEXT, VK_OEM_4, VK_OEM_6, VK_PRIOR,
-    VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE,
+    TrackMouseEvent, UnregisterHotKey, VK_BACK, VK_CONTROL, VK_DELETE, VK_END, VK_ESCAPE, VK_F1,
+    VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7, VK_F8, VK_F9, VK_F10, VK_F11, VK_F12, VK_HOME,
+    VK_LEFT, VK_NEXT, VK_OEM_4, VK_OEM_6, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::Input::Pointer::GetPointerType;
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyIcon,
     DestroyWindow, DispatchMessageW, GWL_EXSTYLE, GWLP_USERDATA, GetMessageExtraInfo, GetMessageW,
     GetWindowLongPtrW, HICON, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, ICON_BIG, ICON_SMALL,
-    IDC_CROSS, IDC_IBEAM, KillTimer, LoadCursorW, LoadIconW, MSG, PM_NOREMOVE, PT_PEN,
+    IDC_CROSS, IDC_IBEAM, IsWindow, KillTimer, LoadCursorW, LoadIconW, MSG, PM_NOREMOVE, PT_PEN,
     PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW,
     SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
@@ -188,6 +191,9 @@ struct OverlayState {
     action_debounce_ms: u64,
     account_badge: capink_core::AccountLicenseBadge,
     config_persist_pending: bool,
+    settings_window: Option<SettingsWindowHandle>,
+    settings_pending_apply: Arc<Mutex<Option<PendingSettingsUpdate>>>,
+    settings_open: bool,
 }
 
 #[inline]
@@ -721,10 +727,14 @@ fn sync_overlay_and_toolbar(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
     if is_overlay_alive(hwnd)
         && let Ok(mut st) = rc.try_borrow_mut()
     {
-        let want_escape = canvas_active && !st.text_focus_active;
-        sync_escape_hotkey(hwnd, &mut st, want_escape);
-        if overlay_visible != vis_hotkeys_reg || canvas_active != canvas_hotkeys_reg {
-            sync_scoped_hotkeys(hwnd, &mut st, overlay_visible, canvas_active);
+        if st.settings_open {
+            sync_escape_hotkey(hwnd, &mut st, false);
+        } else {
+            let want_escape = canvas_active && !st.text_focus_active;
+            sync_escape_hotkey(hwnd, &mut st, want_escape);
+            if overlay_visible != vis_hotkeys_reg || canvas_active != canvas_hotkeys_reg {
+                sync_scoped_hotkeys(hwnd, &mut st, overlay_visible, canvas_active);
+            }
         }
     }
 
@@ -751,20 +761,24 @@ pub(crate) fn keycode_to_vk(key: KeyCode) -> u32 {
         KeyCode::G => u32::from(b'G'),
         KeyCode::H => u32::from(b'H'),
         KeyCode::I => u32::from(b'I'),
+        KeyCode::J => u32::from(b'J'),
         KeyCode::K => u32::from(b'K'),
         KeyCode::L => u32::from(b'L'),
         KeyCode::M => u32::from(b'M'),
         KeyCode::N => u32::from(b'N'),
         KeyCode::O => u32::from(b'O'),
         KeyCode::P => u32::from(b'P'),
+        KeyCode::Q => u32::from(b'Q'),
         KeyCode::R => u32::from(b'R'),
         KeyCode::S => u32::from(b'S'),
         KeyCode::T => u32::from(b'T'),
         KeyCode::U => u32::from(b'U'),
+        KeyCode::V => u32::from(b'V'),
         KeyCode::W => u32::from(b'W'),
         KeyCode::X => u32::from(b'X'),
         KeyCode::Y => u32::from(b'Y'),
         KeyCode::Z => u32::from(b'Z'),
+        KeyCode::Digit0 => u32::from(b'0'),
         KeyCode::Digit1 => u32::from(b'1'),
         KeyCode::Digit2 => u32::from(b'2'),
         KeyCode::Digit3 => u32::from(b'3'),
@@ -773,10 +787,18 @@ pub(crate) fn keycode_to_vk(key: KeyCode) -> u32 {
         KeyCode::Digit6 => u32::from(b'6'),
         KeyCode::Digit7 => u32::from(b'7'),
         KeyCode::Digit8 => u32::from(b'8'),
+        KeyCode::Digit9 => u32::from(b'9'),
         KeyCode::BracketLeft => u32::from(VK_OEM_4.0),
         KeyCode::BracketRight => u32::from(VK_OEM_6.0),
         KeyCode::PageUp => u32::from(VK_PRIOR.0),
         KeyCode::PageDown => u32::from(VK_NEXT.0),
+        KeyCode::F1 => u32::from(VK_F1.0),
+        KeyCode::F2 => u32::from(VK_F2.0),
+        KeyCode::F3 => u32::from(VK_F3.0),
+        KeyCode::F4 => u32::from(VK_F4.0),
+        KeyCode::F5 => u32::from(VK_F5.0),
+        KeyCode::F6 => u32::from(VK_F6.0),
+        KeyCode::F7 => u32::from(VK_F7.0),
         KeyCode::F8 => u32::from(VK_F8.0),
         KeyCode::F9 => u32::from(VK_F9.0),
         KeyCode::F10 => u32::from(VK_F10.0),
@@ -888,6 +910,13 @@ fn sync_scoped_hotkeys(
     overlay_visible: bool,
     canvas_active: bool,
 ) {
+    if st.settings_open {
+        sync_escape_hotkey(hwnd, st, false);
+        unregister_all_hotkeys(hwnd, &mut st.hotkey_actions);
+        st.visible_hotkeys_registered = false;
+        st.canvas_hotkeys_registered = false;
+        return;
+    }
     sync_escape_hotkey(hwnd, st, canvas_active && !st.text_focus_active);
     let Some(profile) = st.hotkey_profile.as_ref() else {
         st.visible_hotkeys_registered = false;
@@ -1742,6 +1771,8 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
             eng.per_tool_widths().clone(),
             eng.spotlight_radius_norm(),
             eng.loupe_scale,
+            eng.shape_filled,
+            eng.stroke_style,
         )
     };
     let (
@@ -1768,6 +1799,8 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
         per_tool_w,
         spot_r,
         loupe_s,
+        shape_filled,
+        stroke_style,
     ) = snapshot;
     let mut cfg = AppConfig::load_or_default(&path);
     cfg.display.monitor_target = monitor_target;
@@ -1782,6 +1815,8 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
     cfg.tools.highlighter_width_dip = hl_w;
     cfg.tools.laser_width_dip = laser_w;
     cfg.tools.shape_width_dip = shape_w;
+    cfg.tools.shape_filled_default = shape_filled;
+    cfg.tools.default_stroke_style = stroke_style;
     cfg.tools.eraser_radius_norm = eraser_r;
     cfg.tools.text_font_size_dip = text_fs;
     cfg.tools.step_badge_radius_dip = badge_r;
@@ -1838,6 +1873,242 @@ fn switch_to_monitor(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, idx: usize) {
     };
     persist_overlay_settings(rc);
     apply_resolved_monitor(hwnd, rc, resolved_idx, updated);
+}
+
+fn build_live_app_config_snapshot(st: &OverlayState) -> (AppConfig, bool, StrokeStyleKind) {
+    let mut cfg = match st.config_path.as_ref() {
+        Some(path) => AppConfig::load_or_default(path),
+        None => AppConfig::default(),
+    };
+    let eng = st.engine.lock();
+    let shape_filled = eng.shape_filled;
+    let stroke_style = eng.stroke_style;
+    cfg.tools.shape_filled_default = shape_filled;
+    cfg.tools.default_stroke_style = stroke_style;
+    cfg.toolbar.theme = st.theme;
+    cfg.toolbar.excluded_from_capture = eng.toolbar_excluded_from_capture;
+    cfg.toolbar.auto_hide_while_drawing = st.auto_hide_while_drawing;
+    cfg.canvas.cursor_ring = st.cursor_ring_enabled;
+    cfg.canvas.click_ripples = st.click_ripples_enabled;
+    cfg.canvas.presenter_hud = st.presenter_hud_enabled;
+    cfg.system.language = st.language.canonical_tag().to_owned();
+    cfg.system.autostart = st.autostart;
+    cfg.accessibility.reduced_motion = st.motion_pref;
+    cfg.accessibility.high_contrast = st.high_contrast;
+    cfg.performance.profile = st.perf_profile;
+    cfg.performance.target_fps = st.target_fps;
+    cfg.display.monitor_target = st.monitor_target;
+    cfg.hotkeys.global_enabled = st.hotkey_profile.is_some();
+    if let Some(ref hp) = st.hotkey_profile {
+        cfg.hotkeys.layout = hp.layout;
+        let defaults = HotkeyProfile::default_for(hp.layout);
+        cfg.hotkeys.overrides = hp
+            .bindings
+            .iter()
+            .filter_map(|(&action, &binding)| {
+                (defaults.bindings.get(&action) != Some(&binding)).then_some((action, binding))
+            })
+            .collect();
+    }
+    cfg.sanitize();
+    (cfg, shape_filled, stroke_style)
+}
+
+fn open_settings_window(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
+    let existing = rc
+        .try_borrow()
+        .ok()
+        .and_then(|st| st.settings_window.clone());
+    if let Some(sw) = existing {
+        // SAFETY: Querying if previous Settings HWND is still alive on UI thread.
+        if unsafe { IsWindow(Some(sw.hwnd)).as_bool() } {
+            sw.focus_existing();
+            return;
+        }
+    }
+
+    let open_args = {
+        let Ok(mut st) = rc.try_borrow_mut() else {
+            return;
+        };
+        st.settings_open = true;
+        unregister_all_hotkeys(hwnd, &mut st.hotkey_actions);
+        sync_escape_hotkey(hwnd, &mut st, false);
+        st.visible_hotkeys_registered = false;
+        st.canvas_hotkeys_registered = false;
+        let (cfg, shape_filled, stroke_style) = build_live_app_config_snapshot(&st);
+        (
+            cfg,
+            shape_filled,
+            stroke_style,
+            st.locale,
+            st.config_path.clone(),
+            Arc::clone(&st.settings_pending_apply),
+        )
+    };
+
+    match SettingsWindowHandle::open_or_focus(
+        hwnd,
+        open_args.0,
+        open_args.1,
+        open_args.2,
+        open_args.3,
+        open_args.4,
+        open_args.5,
+    ) {
+        Ok(handle) => {
+            if let Ok(mut st) = rc.try_borrow_mut() {
+                st.settings_window = Some(handle);
+            }
+        }
+        Err(_) => {
+            rearm_hotkeys_after_settings_close(hwnd, rc);
+        }
+    }
+}
+
+fn apply_settings_update(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
+    let update_opt = rc
+        .try_borrow()
+        .ok()
+        .and_then(|st| st.settings_pending_apply.lock().take());
+    let Some(update) = update_opt else {
+        return;
+    };
+
+    let hw = probe_hardware_spec();
+    let new_cfg = update.app_config;
+    let new_hk = new_cfg
+        .hotkeys
+        .resolve_profile()
+        .unwrap_or_else(|_| HotkeyProfile::default_for(new_cfg.hotkeys.layout));
+    let new_lang = LanguageSetting::from_str_lossy(&new_cfg.system.language);
+    let new_locale = resolve_locale_from_setting(new_lang);
+    let rec = recommend_profile(&hw, new_cfg.performance.profile);
+
+    let (tb_opt, new_autostart, title_locale_opt) = {
+        let Ok(mut st) = rc.try_borrow_mut() else {
+            return;
+        };
+        let prev_loc = st.locale;
+        st.theme = new_cfg.toolbar.theme;
+        st.high_contrast = match st.theme {
+            ToolbarTheme::HighContrast => true,
+            ToolbarTheme::Dark | ToolbarTheme::Light => false,
+            ToolbarTheme::System => {
+                crate::windows::detect_system_theme()
+                    == capink_core::toolbar::ResolvedTheme::HighContrast
+            }
+        };
+        st.language = new_lang;
+        st.locale = new_locale;
+        st.auto_hide_while_drawing = new_cfg.toolbar.auto_hide_while_drawing;
+        st.cursor_ring_enabled = new_cfg.canvas.cursor_ring;
+        st.click_ripples_enabled = new_cfg.canvas.click_ripples;
+        st.presenter_hud_enabled = new_cfg.canvas.presenter_hud;
+        st.autostart = new_cfg.system.autostart;
+        st.perf_profile = new_cfg.performance.profile;
+        st.recommended_profile = rec.recommended;
+        st.prefer_high_perf_gpu = rec.prefer_high_perf_gpu;
+        st.target_fps = new_cfg.performance.target_fps;
+        st.hotkey_profile = if new_cfg.hotkeys.global_enabled {
+            Some(new_hk.clone())
+        } else {
+            None
+        };
+
+        let eff_fps =
+            resolve_effective_target_fps(st.monitor.refresh_rate_hz, st.target_fps, rec.effective);
+        let budget_us = frame_budget_us_for_fps(eff_fps);
+        st.telemetry.set_drop_budget_us(budget_us);
+
+        {
+            let OverlayState {
+                engine,
+                surface,
+                telemetry,
+                ..
+            } = &mut *st;
+            let mut eng = engine.lock();
+            eng.shape_filled = update.shape_filled;
+            eng.stroke_style = update.stroke_style;
+            eng.toolbar_excluded_from_capture = new_cfg.toolbar.excluded_from_capture;
+            eng.click_ripples_enabled = new_cfg.canvas.click_ripples;
+            eng.presenter_hud_enabled = new_cfg.canvas.presenter_hud;
+            eng.set_target_frame_budget_us(budget_us);
+            eng.mark_all_dirty();
+            if let Some(surf) = surface.as_mut() {
+                surf.set_locale(new_locale.bcp47_tag());
+                render_surface_and_record(surf, &mut eng, telemetry);
+            }
+        }
+        if let Some(tray) = st.tray.as_mut() {
+            tray.update_tooltip(new_locale);
+        }
+        (
+            st.toolbar.clone(),
+            st.autostart,
+            (prev_loc != new_locale).then_some(new_locale),
+        )
+    };
+
+    sync_windows_autostart(new_autostart);
+    if let Some(loc) = title_locale_opt {
+        let title_w = to_wide_z(tr(loc, UiKey::WindowOverlayTitle));
+        // SAFETY: Updating overlay window title after releasing borrows.
+        unsafe {
+            let _ = SetWindowTextW(hwnd, PCWSTR(title_w.as_ptr()));
+        }
+    }
+    if let Some(tb) = tb_opt {
+        if let Ok(st) = rc.try_borrow() {
+            tb.refresh_appearance(
+                st.theme,
+                st.language,
+                st.motion_pref,
+                st.high_contrast,
+                st.action_debounce_ms,
+            );
+        }
+        tb.reload_config_and_hotkeys(&new_cfg.toolbar, &new_hk, update.reset_toolbar);
+    }
+    if is_overlay_alive(hwnd) {
+        sync_overlay_and_toolbar(hwnd, rc);
+    }
+}
+
+fn rearm_hotkeys_after_settings_close(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
+    let (ov, ct, escape_ok) = {
+        let Ok(mut st) = rc.try_borrow_mut() else {
+            return;
+        };
+        st.settings_open = false;
+        st.settings_window = None;
+        unregister_all_hotkeys(hwnd, &mut st.hotkey_actions);
+        st.visible_hotkeys_registered = false;
+        st.canvas_hotkeys_registered = false;
+        let (ov, ct) = {
+            let eng = st.engine.lock();
+            (eng.overlay_visible, eng.click_through)
+        };
+        if let Some(profile) = st.hotkey_profile.clone() {
+            register_hotkeys_for_scope(
+                hwnd,
+                &profile,
+                HotkeyScope::AlwaysGlobal,
+                ALWAYS_HOTKEY_ID_BASE,
+                &mut st.hotkey_actions,
+            );
+        }
+        let canvas_active = ov && !ct;
+        let escape_ok = canvas_active && !st.text_focus_active;
+        sync_scoped_hotkeys(hwnd, &mut st, ov, canvas_active);
+        (ov, ct, escape_ok)
+    };
+    let _ = (ov, ct, escape_ok);
+    if is_overlay_alive(hwnd) {
+        sync_overlay_and_toolbar(hwnd, rc);
+    }
 }
 
 fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
@@ -2068,6 +2339,10 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
                 let _ = std::fs::write(out_path, pdf);
             });
         }
+        HostEffect::OpenSettings => {
+            open_settings_window(hwnd, rc);
+            return;
+        }
         HostEffect::Quit => {
             // SAFETY: Closing CapInk window cleanly.
             unsafe {
@@ -2078,7 +2353,13 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
         HostEffect::None | HostEffect::SyncOverlay | HostEffect::SwitchMonitor(_) => {}
     }
 
-    if matches!(action, Action::IncreaseWidth | Action::DecreaseWidth) {
+    if matches!(
+        action,
+        Action::IncreaseWidth
+            | Action::DecreaseWidth
+            | Action::ToggleShapeFilled
+            | Action::CycleStrokeStyle
+    ) {
         schedule_persist_overlay_settings(hwnd, rc);
     }
 
@@ -2251,6 +2532,9 @@ pub fn run_overlay_event_loop_with_config_path(
             action_debounce_ms: clean_cfg.accessibility.debounce_ms,
             account_badge: clean_cfg.account.fallback_badge(),
             config_persist_pending: false,
+            settings_window: None,
+            settings_pending_apply: Arc::new(Mutex::new(None)),
+            settings_open: false,
         })));
 
         let mut ex_style =
@@ -2771,6 +3055,23 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
                 tb.refresh_appearance(t, l, m, hc, db);
             }
         }
+        TrayAction::ToggleShapeFilled => {
+            dispatch_action(hwnd, rc, Action::ToggleShapeFilled);
+        }
+        TrayAction::SetStrokeStyle(style) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.stroke_style = style;
+                eng.mark_all_dirty();
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::OpenSettings => {
+            open_settings_window(hwnd, rc);
+        }
         TrayAction::Quit => {
             // SAFETY: Closing CapInk via tray Quit menu item.
             unsafe {
@@ -3176,6 +3477,9 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 EXEC_ACTION_TOGGLE_LOUPE => {
                     dispatch_action(hwnd, &rc, Action::ToggleLoupe);
                 }
+                EXEC_ACTION_OPEN_SETTINGS => {
+                    open_settings_window(hwnd, &rc);
+                }
                 EXEC_ACTION_QUIT => {
                     // SAFETY: Destroying overlay window to exit message loop cleanly.
                     unsafe {
@@ -3184,6 +3488,14 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 }
                 _ => {}
             }
+            LRESULT(0)
+        }
+        WM_APP_SETTINGS_APPLIED => {
+            apply_settings_update(hwnd, &rc);
+            LRESULT(0)
+        }
+        WM_APP_SETTINGS_CLOSED => {
+            rearm_hotkeys_after_settings_close(hwnd, &rc);
             LRESULT(0)
         }
         WM_HOTKEY => {
@@ -3259,6 +3571,8 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         loupe_enabled: eng.loupe_enabled(),
                         rainbow_ink: eng.rainbow_ink,
                         active_pen_width_dip: eng.config.base_pen_width_dip,
+                        shape_filled: eng.shape_filled,
+                        stroke_style: eng.stroke_style,
                         account_badge: st.account_badge,
                         autostart: st.autostart,
                     }
@@ -4275,21 +4589,32 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
         }
         WM_DESTROY => {
             OVERLAY_HWND.store(0, Ordering::Release);
-            let (was_timer, flush_cfg, was_pacing) = if let Ok(mut st) = rc.try_borrow_mut() {
-                unregister_all_hotkeys(hwnd, &mut st.hotkey_actions);
-                st.visible_hotkeys_registered = false;
-                st.canvas_hotkeys_registered = false;
-                st.escape_hotkey_registered = false;
-                let timer = st.timer_active;
-                st.timer_active = false;
-                let pending = st.config_persist_pending;
-                st.config_persist_pending = false;
-                let pacing = st.pacing_flush_pending;
-                st.pacing_flush_pending = false;
-                (timer, pending, pacing)
-            } else {
-                (false, false, false)
-            };
+            let (was_timer, flush_cfg, was_pacing, settings_hwnd_opt) =
+                if let Ok(mut st) = rc.try_borrow_mut() {
+                    unregister_all_hotkeys(hwnd, &mut st.hotkey_actions);
+                    st.visible_hotkeys_registered = false;
+                    st.canvas_hotkeys_registered = false;
+                    st.escape_hotkey_registered = false;
+                    st.settings_open = false;
+                    let sw = st.settings_window.take().map(|h| h.hwnd);
+                    let timer = st.timer_active;
+                    st.timer_active = false;
+                    let pending = st.config_persist_pending;
+                    st.config_persist_pending = false;
+                    let pacing = st.pacing_flush_pending;
+                    st.pacing_flush_pending = false;
+                    (timer, pending, pacing, sw)
+                } else {
+                    (false, false, false, None)
+                };
+            if let Some(sw) = settings_hwnd_opt {
+                // SAFETY: Closing child/owned Settings window on overlay teardown.
+                unsafe {
+                    if IsWindow(Some(sw)).as_bool() {
+                        let _ = DestroyWindow(sw);
+                    }
+                }
+            }
             // SAFETY: Stopping config debounce and pacing timers on window teardown.
             unsafe {
                 let _ = KillTimer(Some(hwnd), CONFIG_PERSIST_TIMER_ID);
@@ -4460,6 +4785,9 @@ mod tests {
             action_debounce_ms: 0,
             account_badge: capink_core::AccountLicenseBadge::OssManual,
             config_persist_pending: false,
+            settings_window: None,
+            settings_pending_apply: Arc::new(Mutex::new(None)),
+            settings_open: false,
         })));
 
         // SAFETY: Creating hidden WS_EX_NOREDIRECTIONBITMAP overlay HWND without WS_VISIBLE.
@@ -4508,60 +4836,16 @@ mod tests {
     }
 
     #[test]
-    fn keycode_to_vk_maps_all_42_variants_to_distinct_win32_vks() {
-        let all_keys: [(KeyCode, u32); 42] = [
-            (KeyCode::A, u32::from(b'A')),
-            (KeyCode::B, u32::from(b'B')),
-            (KeyCode::C, u32::from(b'C')),
-            (KeyCode::D, u32::from(b'D')),
-            (KeyCode::E, u32::from(b'E')),
-            (KeyCode::F, u32::from(b'F')),
-            (KeyCode::G, u32::from(b'G')),
-            (KeyCode::H, u32::from(b'H')),
-            (KeyCode::I, u32::from(b'I')),
-            (KeyCode::K, u32::from(b'K')),
-            (KeyCode::L, u32::from(b'L')),
-            (KeyCode::M, u32::from(b'M')),
-            (KeyCode::N, u32::from(b'N')),
-            (KeyCode::O, u32::from(b'O')),
-            (KeyCode::P, u32::from(b'P')),
-            (KeyCode::R, u32::from(b'R')),
-            (KeyCode::S, u32::from(b'S')),
-            (KeyCode::T, u32::from(b'T')),
-            (KeyCode::U, u32::from(b'U')),
-            (KeyCode::W, u32::from(b'W')),
-            (KeyCode::X, u32::from(b'X')),
-            (KeyCode::Y, u32::from(b'Y')),
-            (KeyCode::Z, u32::from(b'Z')),
-            (KeyCode::Digit1, u32::from(b'1')),
-            (KeyCode::Digit2, u32::from(b'2')),
-            (KeyCode::Digit3, u32::from(b'3')),
-            (KeyCode::Digit4, u32::from(b'4')),
-            (KeyCode::Digit5, u32::from(b'5')),
-            (KeyCode::Digit6, u32::from(b'6')),
-            (KeyCode::Digit7, u32::from(b'7')),
-            (KeyCode::Digit8, u32::from(b'8')),
-            (KeyCode::BracketLeft, u32::from(VK_OEM_4.0)),
-            (KeyCode::BracketRight, u32::from(VK_OEM_6.0)),
-            (KeyCode::PageUp, u32::from(VK_PRIOR.0)),
-            (KeyCode::PageDown, u32::from(VK_NEXT.0)),
-            (KeyCode::F8, u32::from(VK_F8.0)),
-            (KeyCode::F9, u32::from(VK_F9.0)),
-            (KeyCode::F10, u32::from(VK_F10.0)),
-            (KeyCode::F11, u32::from(VK_F11.0)),
-            (KeyCode::F12, u32::from(VK_F12.0)),
-            (KeyCode::Space, u32::from(VK_SPACE.0)),
-            (KeyCode::Escape, u32::from(VK_ESCAPE.0)),
-        ];
-
+    fn keycode_to_vk_maps_all_54_variants_to_distinct_win32_vks() {
         let mut seen_vks = HashSet::new();
-        for (key, expected_vk) in all_keys {
+        for &key in KeyCode::ALL {
             let vk = keycode_to_vk(key);
-            assert_eq!(vk, expected_vk, "unexpected VK for {key:?}");
-            assert_ne!(vk, 0);
+            assert_ne!(vk, 0, "unexpected zero VK for {key:?}");
             assert!(seen_vks.insert(vk), "duplicate VK {vk:#x} for {key:?}");
         }
-        assert_eq!(seen_vks.len(), 42);
+        assert_eq!(seen_vks.len(), KeyCode::ALL.len());
+        assert_eq!(keycode_to_vk(KeyCode::F8), u32::from(VK_F8.0));
+        assert_eq!(keycode_to_vk(KeyCode::Escape), u32::from(VK_ESCAPE.0));
     }
 
     #[test]

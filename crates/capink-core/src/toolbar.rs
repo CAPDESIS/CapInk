@@ -228,6 +228,8 @@ pub fn is_divider_before(slots: &[ToolbarSlot], idx: usize) -> bool {
                     | ToolbarItem::Loupe
                     | ToolbarItem::Timer
                     | ToolbarItem::ColorCycle
+                    | ToolbarItem::ToggleFill
+                    | ToolbarItem::StrokeStyle
                     | ToolbarItem::DecreaseWidth
                     | ToolbarItem::IncreaseWidth
                     | ToolbarItem::WidthCycle => 2,
@@ -238,6 +240,7 @@ pub fn is_divider_before(slots: &[ToolbarSlot], idx: usize) -> bool {
                     | ToolbarItem::NextPage => 3,
                     ToolbarItem::StealthCapture
                     | ToolbarItem::ClickThrough
+                    | ToolbarItem::Settings
                     | ToolbarItem::HideOrQuit => 4,
                 }
             };
@@ -1047,7 +1050,12 @@ fn toolbar_item_action(item: ToolbarItem) -> Option<Action> {
         ToolbarItem::Redact => Some(Action::SelectTool(ToolKind::Redact)),
         ToolbarItem::Loupe => Some(Action::ToggleLoupe),
         ToolbarItem::Timer => Some(Action::ToggleTimer),
-        ToolbarItem::BoardMode | ToolbarItem::GridStyle | ToolbarItem::HideOrQuit => None,
+        ToolbarItem::BoardMode
+        | ToolbarItem::GridStyle
+        | ToolbarItem::Settings
+        | ToolbarItem::HideOrQuit => None,
+        ToolbarItem::ToggleFill => Some(Action::ToggleShapeFilled),
+        ToolbarItem::StrokeStyle => Some(Action::CycleStrokeStyle),
         ToolbarItem::FreezeZoom => Some(Action::ToggleFreezeZoom),
         ToolbarItem::ColorCycle => Some(Action::CycleColor),
         ToolbarItem::DecreaseWidth => Some(Action::DecreaseWidth),
@@ -1109,6 +1117,9 @@ pub fn button_tooltip_for_slot_localized(
                 ToolbarItem::NextPage => UiKey::ToolNextPage,
                 ToolbarItem::StealthCapture => UiKey::ToolHideFromCapture,
                 ToolbarItem::ClickThrough => UiKey::ToolClickThrough,
+                ToolbarItem::ToggleFill => UiKey::ToolToggleFill,
+                ToolbarItem::StrokeStyle => UiKey::ToolStrokeStyle,
+                ToolbarItem::Settings => UiKey::ToolSettings,
                 ToolbarItem::HideOrQuit => UiKey::ToolHideOrQuit,
             };
             let base = tr(locale, key);
@@ -1267,15 +1278,23 @@ mod tests {
         );
         assert_eq!(
             button_tooltip_for_slot(ToolbarSlot::Item(ToolbarItem::Laser), true, None),
-            "Laser Pointer (Ctrl+Shift+6)"
+            "Laser Pointer (Ctrl+Shift+L)"
         );
         assert_eq!(
             button_tooltip_for_slot(ToolbarSlot::Item(ToolbarItem::FreezeZoom), true, None),
-            "Freeze + Zoom (Ctrl+Shift+M)"
+            "Freeze + Zoom (Ctrl+Shift+Alt+Z)"
+        );
+        assert_eq!(
+            button_tooltip_for_slot(ToolbarSlot::Item(ToolbarItem::ToggleFill), false, None),
+            "Shape Fill (Background) (Ctrl+Shift+F)"
         );
         assert_eq!(
             button_tooltip_for_slot(ToolbarSlot::Item(ToolbarItem::ColorCycle), true, None),
             "Cycle Color (Ctrl+Shift+C)"
+        );
+        assert_eq!(
+            button_tooltip_for_slot(ToolbarSlot::Item(ToolbarItem::Settings), false, None),
+            "Settings & Shortcuts"
         );
 
         let mut custom = HotkeyProfile::default_for(KeyboardLayout::UsAnsi);
