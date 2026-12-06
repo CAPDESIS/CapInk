@@ -126,7 +126,7 @@ jobs:
               shasum -a 256 "${{ matrix.ffi_asset }}" > "${{ matrix.ffi_asset }}.sha256"
             fi
           )
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.label }}
           path: dist/*
@@ -176,7 +176,7 @@ jobs:
             shasum -a 256 capink-macos-universal > capink-macos-universal.sha256
             shasum -a 256 libcapink_ffi-macos-universal.dylib > libcapink_ffi-macos-universal.dylib.sha256
           )
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: release-macos-universal
           path: dist/*
@@ -256,7 +256,7 @@ jobs:
             sha256sum -c SHA256SUMS.txt
             cat SHA256SUMS.txt
           )
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: release-bundle
           path: all-assets/*

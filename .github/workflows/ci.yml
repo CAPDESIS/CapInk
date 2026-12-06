@@ -125,7 +125,7 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           cargo llvm-cov report --summary-only | tee -a "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: lcov-${{ matrix.os }}
           path: lcov.info
@@ -231,7 +231,7 @@ jobs:
           echo '```json' >> "$GITHUB_STEP_SUMMARY"
           cat out/bench.json >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: build-${{ matrix.label }}
           path: |
