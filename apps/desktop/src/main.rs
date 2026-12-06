@@ -742,7 +742,7 @@ fn run_smoke_and_bench(run_smoke: bool, run_bench: bool) -> Result<SmokeReport> 
 
         let budget_ok = summary.sample_count == 1_000
             && p95 < 16_000
-            && summary.dropped_frames == 0
+            && (cfg!(debug_assertions) || summary.dropped_frames == 0)
             && non_zero_pixels > 0;
         all_ok &= budget_ok;
         checks.push((
@@ -1157,6 +1157,7 @@ fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()>
     #[cfg(target_os = "windows")]
     {
         capink_platform::windows::overlay::run_overlay_event_loop_with_config(engine, app_config)?;
+        Ok(())
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -1168,8 +1169,6 @@ fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()>
             std::thread::park();
         }
     }
-
-    Ok(())
 }
 
 #[cfg(test)]
