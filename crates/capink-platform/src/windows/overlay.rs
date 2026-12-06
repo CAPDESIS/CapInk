@@ -85,6 +85,8 @@ const MI_WP_SIGNATURE: usize = 0xFF51_5700;
 
 const ANIMATION_TIMER_ID: usize = 1;
 const ANIMATION_TIMER_MS: u32 = 16;
+const CONFIG_PERSIST_TIMER_ID: usize = 2;
+const CONFIG_PERSIST_DEBOUNCE_MS: u32 = 600;
 
 /// Global active overlay HWND so background OSC/TCP threads can wake up the Win32 UI immediately.
 static OVERLAY_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -172,6 +174,8 @@ struct OverlayState {
     prefer_high_perf_gpu: bool,
     debouncer: ActionDebouncer,
     action_debounce_ms: u64,
+    account_badge: capink_core::AccountLicenseBadge,
+    config_persist_pending: bool,
 }
 
 #[inline]
@@ -439,12 +443,12 @@ fn sync_overlay_and_toolbar(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
             }
             let should_exit_text = (tool_or_mode_invalid && *text_focus_active)
                 || (*text_focus_active && eng.active_text_session().is_none());
-            if (eng.click_through || !cursor_ring_enabled)
-                && let Some(surf) = surface.as_mut()
-            {
-                surf.set_cursor_ring(None, 0.0, eng.active_color);
-            }
             if let Some(surf) = surface.as_mut() {
+                if eng.click_through || !cursor_ring_enabled || !eng.overlay_visible {
+                    surf.set_cursor_ring(None, 0.0, eng.active_color);
+                } else if let Some(pos) = surf.cursor_ring_pos() {
+                    update_cursor_ring_overlay(surf, &mut eng, true, Some(pos));
+                }
                 render_surface_and_record(surf, &mut eng, telemetry);
             }
             (
@@ -627,8 +631,17 @@ pub(crate) fn keycode_to_vk(key: KeyCode) -> u32 {
     }
 }
 
+#[cfg(test)]
 fn binding_to_win32_mods(binding: HotkeyBinding) -> HOT_KEY_MODIFIERS {
-    let mut mods = MOD_NOREPEAT;
+    binding_to_win32_mods_for_action(Action::ToggleOverlay, binding)
+}
+
+fn binding_to_win32_mods_for_action(action: Action, binding: HotkeyBinding) -> HOT_KEY_MODIFIERS {
+    let mut mods = if matches!(action, Action::IncreaseWidth | Action::DecreaseWidth) {
+        HOT_KEY_MODIFIERS(0)
+    } else {
+        MOD_NOREPEAT
+    };
     if binding.modifiers.ctrl {
         mods |= MOD_CONTROL;
     }
@@ -662,7 +675,7 @@ fn register_hotkeys_for_scope(
         if action.hotkey_scope() != scope {
             continue;
         }
-        let mods = binding_to_win32_mods(binding);
+        let mods = binding_to_win32_mods_for_action(action, binding);
         let vk = keycode_to_vk(binding.key);
         // SAFETY: Registering global hotkey associated with `hwnd`.
         if unsafe { RegisterHotKey(Some(hwnd), id, mods, vk) }.is_ok() {
@@ -928,19 +941,33 @@ fn update_cursor_ring_overlay(
         surf.set_cursor_ring(None, 0.0, eng.active_color);
         return;
     }
-    let radius_dip = match eng.active_tool {
-        ToolKind::Highlighter => eng.config.highlighter_width_dip * 0.5,
-        ToolKind::Laser => eng.laser_width_dip() * 0.5,
-        ToolKind::Line | ToolKind::Arrow | ToolKind::Rect | ToolKind::Ellipse => {
-            eng.shape_width_dip() * 0.5
+    let radius_dip = if let Some(ov) = eng.get_tool_width_dip(eng.active_tool) {
+        match eng.active_tool {
+            ToolKind::Spotlight => {
+                (eng.spotlight_radius_norm() * eng.doc.monitor.height as f32).max(72.0)
+            }
+            ToolKind::EraserStroke | ToolKind::EraserArea => {
+                (eng.eraser_radius_norm() * eng.doc.monitor.width as f32).max(4.0)
+            }
+            ToolKind::Redact => ov.clamp(6.0, 48.0) * 0.5,
+            _ => ov * 0.5,
         }
-        ToolKind::EraserStroke | ToolKind::EraserArea => {
-            (eng.eraser_radius_norm() * eng.doc.monitor.width as f32).max(4.0)
+    } else {
+        match eng.active_tool {
+            ToolKind::Highlighter => eng.config.highlighter_width_dip * 0.5,
+            ToolKind::Laser => eng.laser_width_dip() * 0.5,
+            ToolKind::Line | ToolKind::Arrow | ToolKind::Rect | ToolKind::Ellipse => {
+                eng.shape_width_dip() * 0.5
+            }
+            ToolKind::Redact => 6.0,
+            ToolKind::EraserStroke | ToolKind::EraserArea => {
+                (eng.eraser_radius_norm() * eng.doc.monitor.width as f32).max(4.0)
+            }
+            ToolKind::Spotlight => {
+                (eng.spotlight_radius_norm() * eng.doc.monitor.height as f32).max(72.0)
+            }
+            _ => eng.config.base_pen_width_dip * 0.5,
         }
-        ToolKind::Spotlight => {
-            (eng.spotlight_radius_norm() * eng.doc.monitor.width as f32).max(16.0)
-        }
-        _ => eng.config.base_pen_width_dip * 0.5,
     };
     surf.set_cursor_ring(pos_norm, radius_dip.max(2.5), eng.active_color);
     eng.mark_all_dirty();
@@ -1088,7 +1115,8 @@ pub(crate) fn redact_json_auth_token_multiline(raw: &str) -> String {
             continue;
         }
         let inner = &raw[str_start + 1..str_end - 1];
-        if !inner.eq_ignore_ascii_case("auth_token") {
+        if !inner.eq_ignore_ascii_case("auth_token") && !inner.eq_ignore_ascii_case("license_token")
+        {
             continue;
         }
 
@@ -1251,7 +1279,8 @@ fn export_diagnostics_from_tray(rc: &Rc<RefCell<OverlayState>>) {
 
         let cfg_file = config_path.clone().unwrap_or_else(AppConfig::default_path);
         let raw_cfg = std::fs::read_to_string(&cfg_file).unwrap_or_else(|_| "{}".to_owned());
-        let settings_json = redact_json_auth_token_multiline(&raw_cfg);
+        let settings_json =
+            capink_diag::scrub_sensitive(&redact_json_auth_token_multiline(&raw_cfg));
         let logs_raw = collect_rolling_logs_for_diag(config_path.as_ref());
         let out_path = resolve_export_diag_zip_path(dir_override.as_deref());
         let _ = export_diag_zip(&out_path, &sys, &perf, &settings_json, &logs_raw);
@@ -1324,6 +1353,8 @@ fn hud_label_for_action(
         Action::ToggleClickThrough => UiKey::ToolClickThrough,
         Action::ToggleShapeFilled => UiKey::ToolToggleFill,
         Action::CycleStrokeStyle => UiKey::ToolStrokeStyle,
+        Action::IncreaseWidth => UiKey::HudWidthIncreased,
+        Action::DecreaseWidth => UiKey::HudWidthDecreased,
         Action::Undo if eng.doc.strokes.len() < usize::MAX => UiKey::ToolUndo,
         Action::Redo => UiKey::ToolRedo,
         Action::ClearBoard => UiKey::ToolClearBoard,
@@ -1431,6 +1462,7 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
         let Some(path) = st.config_path.clone() else {
             return;
         };
+        let eng = st.engine.lock();
         (
             path,
             st.monitor_target,
@@ -1444,6 +1476,16 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
             st.click_ripples_enabled,
             st.presenter_hud_enabled,
             st.autostart,
+            eng.config.base_pen_width_dip,
+            eng.config.highlighter_width_dip,
+            eng.laser_width_dip(),
+            eng.shape_width_dip(),
+            eng.eraser_radius_norm(),
+            eng.text_font_size_dip(),
+            eng.step_badge_radius_dip(),
+            eng.per_tool_widths().clone(),
+            eng.spotlight_radius_norm(),
+            eng.loupe_scale,
         )
     };
     let (
@@ -1459,6 +1501,16 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
         click_ripples,
         presenter_hud,
         autostart,
+        base_pen_w,
+        hl_w,
+        laser_w,
+        shape_w,
+        eraser_r,
+        text_fs,
+        badge_r,
+        per_tool_w,
+        spot_r,
+        loupe_s,
     ) = snapshot;
     let mut cfg = AppConfig::load_or_default(&path);
     cfg.display.monitor_target = monitor_target;
@@ -1467,6 +1519,16 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
     cfg.canvas.cursor_ring = cursor_ring;
     cfg.canvas.click_ripples = click_ripples;
     cfg.canvas.presenter_hud = presenter_hud;
+    cfg.canvas.spotlight.radius_norm = spot_r;
+    cfg.canvas.loupe_scale = loupe_s;
+    cfg.tools.base_pen_width_dip = base_pen_w;
+    cfg.tools.highlighter_width_dip = hl_w;
+    cfg.tools.laser_width_dip = laser_w;
+    cfg.tools.shape_width_dip = shape_w;
+    cfg.tools.eraser_radius_norm = eraser_r;
+    cfg.tools.text_font_size_dip = text_fs;
+    cfg.tools.step_badge_radius_dip = badge_r;
+    cfg.tools.per_tool_widths = per_tool_w;
     cfg.system.language = language.canonical_tag().to_owned();
     cfg.system.autostart = autostart;
     cfg.accessibility.reduced_motion = motion_pref;
@@ -1474,6 +1536,29 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
     cfg.performance.profile = perf_profile;
     cfg.sanitize();
     let _ = cfg.save_atomic(&path);
+}
+
+fn schedule_persist_overlay_settings(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
+    let should_arm = if let Ok(mut st) = rc.try_borrow_mut() {
+        if st.config_path.is_none() {
+            return;
+        }
+        st.config_persist_pending = true;
+        true
+    } else {
+        false
+    };
+    if should_arm && is_overlay_alive(hwnd) {
+        // SAFETY: Coalescing rapid wheel/hotkey config writes onto a single UI timer.
+        unsafe {
+            let _ = SetTimer(
+                Some(hwnd),
+                CONFIG_PERSIST_TIMER_ID,
+                CONFIG_PERSIST_DEBOUNCE_MS,
+                None,
+            );
+        }
+    }
 }
 
 fn switch_to_monitor(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, idx: usize) {
@@ -1751,6 +1836,10 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
         HostEffect::None | HostEffect::SyncOverlay | HostEffect::SwitchMonitor(_) => {}
     }
 
+    if matches!(action, Action::IncreaseWidth | Action::DecreaseWidth) {
+        schedule_persist_overlay_settings(hwnd, rc);
+    }
+
     if is_overlay_alive(hwnd) {
         sync_overlay_and_toolbar(hwnd, rc);
     }
@@ -1899,6 +1988,8 @@ pub fn run_overlay_event_loop_with_config_path(
             prefer_high_perf_gpu: hw_rec.prefer_high_perf_gpu,
             debouncer: ActionDebouncer::new(clean_cfg.accessibility.debounce_ms),
             action_debounce_ms: clean_cfg.accessibility.debounce_ms,
+            account_badge: clean_cfg.account.fallback_badge(),
+            config_persist_pending: false,
         })));
 
         let mut ex_style =
@@ -2213,6 +2304,17 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
                 st.recommended_profile = rec.recommended;
                 st.prefer_high_perf_gpu = rec.prefer_high_perf_gpu;
                 st.engine.lock().apply_hardware_recommendation(&rec);
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::SetStrokeWidthPreset(idx) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                let _ = eng.set_pen_width_preset(idx);
+                eng.push_action_hud(tr(st.locale, UiKey::HudWidthCycled), qpc_now_us());
             }
             persist_overlay_settings(rc);
             if is_overlay_alive(hwnd) {
@@ -2693,6 +2795,8 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         timer_visible: eng.timer.visible,
                         loupe_enabled: eng.loupe_enabled(),
                         rainbow_ink: eng.rainbow_ink,
+                        active_pen_width_dip: eng.config.base_pen_width_dip,
+                        account_badge: st.account_badge,
                         autostart: st.autostart,
                     }
                 };
@@ -2730,6 +2834,21 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 };
                 if is_overlay_alive(hwnd) {
                     sync_animation_timer(hwnd, &rc, has_animations);
+                }
+            } else if wparam.0 == CONFIG_PERSIST_TIMER_ID {
+                // SAFETY: One-shot debounce timer expired; stopping timer before disk flush.
+                unsafe {
+                    let _ = KillTimer(Some(hwnd), CONFIG_PERSIST_TIMER_ID);
+                }
+                let flush = if let Ok(mut st) = rc.try_borrow_mut() {
+                    let p = st.config_persist_pending;
+                    st.config_persist_pending = false;
+                    p
+                } else {
+                    false
+                };
+                if flush {
+                    persist_overlay_settings(&rc);
                 }
             }
             LRESULT(0)
@@ -2805,6 +2924,21 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 }
                 if is_overlay_alive(hwnd) {
                     sync_animation_timer(hwnd, &rc, has_animations);
+                }
+            } else if wparam.0 == CONFIG_PERSIST_TIMER_ID {
+                // SAFETY: One-shot debounce timer expired; stopping timer before disk flush.
+                unsafe {
+                    let _ = KillTimer(Some(hwnd), CONFIG_PERSIST_TIMER_ID);
+                }
+                let flush = if let Ok(mut st) = rc.try_borrow_mut() {
+                    let p = st.config_persist_pending;
+                    st.config_persist_pending = false;
+                    p
+                } else {
+                    false
+                };
+                if flush {
+                    persist_overlay_settings(&rc);
                 }
             }
             LRESULT(0)
@@ -3237,13 +3371,15 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             unsafe {
                 let _ = ScreenToClient(hwnd, &mut pt);
             }
-            let (changed, tb_opt) = {
+            let (changed, has_animations, tb_opt) = {
                 let Ok(mut st) = rc.try_borrow_mut() else {
                     return LRESULT(0);
                 };
                 let nx = (pt.x as f32 / st.monitor.physical_width() as f32).clamp(0.0, 1.0);
                 let ny = (pt.y as f32 / st.monitor.physical_height() as f32).clamp(0.0, 1.0);
                 let tb = st.toolbar.clone();
+                let cursor_ring_enabled = st.cursor_ring_enabled;
+                let locale = st.locale;
                 let OverlayState {
                     engine,
                     surface,
@@ -3251,23 +3387,55 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     ..
                 } = &mut *st;
                 let mut eng = engine.lock();
-                let changed = if eng.frozen_frame.is_some() || eng.zoom_scale > 1.05 || ctrl_held {
-                    let factor = if delta > 0 { 1.15 } else { 1.0 / 1.15 };
-                    let next = (eng.zoom_scale * factor).clamp(1.0, 8.0);
-                    capink_core::session::zoom_toward_cursor(&mut eng, next, (nx, ny));
-                    if let Some(surf) = surface.as_mut() {
-                        render_surface_and_record(surf, &mut eng, telemetry);
-                    }
-                    true
-                } else {
-                    false
-                };
-                (changed, tb)
+                let (changed, persist) =
+                    if eng.frozen_frame.is_some() || eng.zoom_scale > 1.05 || ctrl_held {
+                        let factor = if delta > 0 { 1.15 } else { 1.0 / 1.15 };
+                        let next = (eng.zoom_scale * factor).clamp(1.0, 8.0);
+                        capink_core::session::zoom_toward_cursor(&mut eng, next, (nx, ny));
+                        if let Some(surf) = surface.as_mut() {
+                            render_surface_and_record(surf, &mut eng, telemetry);
+                        }
+                        (true, false)
+                    } else if delta != 0 && eng.overlay_visible && !eng.click_through {
+                        if eng.loupe_enabled() {
+                            let step = if delta > 0 { 0.25 } else { -0.25 };
+                            eng.adjust_loupe_scale(step);
+                        } else {
+                            let step = if delta > 0 { 1.0 } else { -1.0 };
+                            capink_core::adjust_active_tool_width(&mut eng, step);
+                            let hud_key = if delta > 0 {
+                                UiKey::HudWidthIncreased
+                            } else {
+                                UiKey::HudWidthDecreased
+                            };
+                            eng.push_action_hud(tr(locale, hud_key), qpc_now_us());
+                        }
+                        if let Some(surf) = surface.as_mut() {
+                            if cursor_ring_enabled {
+                                update_cursor_ring_overlay(surf, &mut eng, true, Some((nx, ny)));
+                            }
+                            render_surface_and_record(surf, &mut eng, telemetry);
+                        }
+                        (true, true)
+                    } else {
+                        (false, false)
+                    };
+                let anims = eng.has_active_animations();
+                drop(eng);
+                (changed, (anims, persist), tb)
             };
-            if changed && let Some(tb) = tb_opt.as_ref() {
-                // SAFETY: Updating toolbar Freeze+Zoom button highlight after zoom scale change.
-                unsafe {
-                    let _ = InvalidateRect(Some(tb.hwnd), None, false);
+            if changed {
+                if has_animations.1 {
+                    schedule_persist_overlay_settings(hwnd, &rc);
+                }
+                if is_overlay_alive(hwnd) {
+                    sync_animation_timer(hwnd, &rc, has_animations.0);
+                }
+                if let Some(tb) = tb_opt.as_ref() {
+                    // SAFETY: Updating toolbar state after wheel zoom or width change.
+                    unsafe {
+                        let _ = InvalidateRect(Some(tb.hwnd), None, false);
+                    }
                 }
             }
             LRESULT(0)
@@ -3539,16 +3707,25 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
         }
         WM_DESTROY => {
             OVERLAY_HWND.store(0, Ordering::Release);
-            let was_timer = if let Ok(mut st) = rc.try_borrow_mut() {
+            let (was_timer, flush_cfg) = if let Ok(mut st) = rc.try_borrow_mut() {
                 unregister_all_hotkeys(hwnd, &mut st.hotkey_actions);
                 st.visible_hotkeys_registered = false;
                 st.canvas_hotkeys_registered = false;
                 let timer = st.timer_active;
                 st.timer_active = false;
-                timer
+                let pending = st.config_persist_pending;
+                st.config_persist_pending = false;
+                (timer, pending)
             } else {
-                false
+                (false, false)
             };
+            // SAFETY: Stopping config debounce timer on window teardown.
+            unsafe {
+                let _ = KillTimer(Some(hwnd), CONFIG_PERSIST_TIMER_ID);
+            }
+            if flush_cfg {
+                persist_overlay_settings(&rc);
+            }
             if was_timer {
                 // SAFETY: Killing active animation timer prior to window destruction.
                 unsafe {
@@ -3700,6 +3877,8 @@ mod tests {
             prefer_high_perf_gpu: false,
             debouncer: ActionDebouncer::new(0),
             action_debounce_ms: 0,
+            account_badge: capink_core::AccountLicenseBadge::OssManual,
+            config_persist_pending: false,
         })));
 
         // SAFETY: Creating hidden WS_EX_NOREDIRECTIONBITMAP overlay HWND without WS_VISIBLE.
@@ -3821,8 +4000,12 @@ mod tests {
             assert!(!profile.bindings.is_empty());
             let mut pairs = HashSet::new();
             for (action, binding) in &profile.bindings {
-                let mods = binding_to_win32_mods(*binding);
-                assert!((mods.0 & MOD_NOREPEAT.0) != 0);
+                let mods = binding_to_win32_mods_for_action(*action, *binding);
+                if matches!(action, Action::IncreaseWidth | Action::DecreaseWidth) {
+                    assert_eq!(mods.0 & MOD_NOREPEAT.0, 0);
+                } else {
+                    assert!((mods.0 & MOD_NOREPEAT.0) != 0);
+                }
                 let vk = keycode_to_vk(binding.key);
                 assert!(
                     pairs.insert((mods.0, vk)),
@@ -4380,6 +4563,33 @@ mod tests {
                 Some(make_xy_lparam(160, 90)),
             );
             assert!(engine.lock().zoom_scale < zoomed_in);
+        }
+
+        // Plain WM_MOUSEWHEEL on transparent interactive canvas adjusts tool width & spotlight radius
+        engine.lock().set_frozen_frame(None);
+        engine.lock().set_zoom(1.0, (0.5, 0.5));
+        engine.lock().active_tool = ToolKind::Pen;
+        let pw0 = engine.lock().config.base_pen_width_dip;
+        // SAFETY: Sending plain WM_MOUSEWHEEL deltas to interactive hidden overlay HWND.
+        unsafe {
+            let up_delta = ((120i16 as u16) as usize) << 16;
+            SendMessageW(
+                hwnd,
+                WM_MOUSEWHEEL,
+                Some(WPARAM(up_delta)),
+                Some(make_xy_lparam(160, 90)),
+            );
+            assert!((engine.lock().config.base_pen_width_dip - (pw0 + 1.0)).abs() < 1e-4);
+
+            engine.lock().active_tool = ToolKind::Spotlight;
+            let sr0 = engine.lock().spotlight_radius_norm();
+            SendMessageW(
+                hwnd,
+                WM_MOUSEWHEEL,
+                Some(WPARAM(up_delta)),
+                Some(make_xy_lparam(160, 90)),
+            );
+            assert!(engine.lock().spotlight_radius_norm() > sr0);
         }
     }
 

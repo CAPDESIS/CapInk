@@ -290,6 +290,73 @@ pub unsafe extern "C" fn capink_engine_set_pen_width(
     .unwrap_or(-1)
 }
 
+/// Adjusts width (or Spotlight radius) for the currently active tool by `delta_steps` (`-64.0..=64.0`).
+/// Returns `0` on success, `-1` on null/panic, `-2` on non-finite or out-of-range `delta_steps`.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_adjust_width(
+    handle: *mut CapInkHandle,
+    delta_steps: f32,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return -1;
+        }
+        if !delta_steps.is_finite() || !(-64.0..=64.0).contains(&delta_steps) {
+            return -2;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        let mut engine = unsafe { &(*handle).engine }.lock();
+        capink_core::adjust_active_tool_width(&mut engine, delta_steps);
+        0
+    }))
+    .unwrap_or(-1)
+}
+
+/// Sets width override (0.5..=128.0 DIP) for `tool_id` (`0..=12`, matching `capink_engine_set_tool`).
+/// Returns `0` on success, `-1` on null/panic, `-2` on invalid `tool_id` or width.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_set_tool_width(
+    handle: *mut CapInkHandle,
+    tool_id: u32,
+    width_dip: f32,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return -1;
+        }
+        if !width_dip.is_finite() || !(0.5..=128.0).contains(&width_dip) {
+            return -2;
+        }
+        let tool = match tool_id {
+            0 => ToolKind::Pen,
+            1 => ToolKind::Highlighter,
+            2 => ToolKind::EraserStroke,
+            3 => ToolKind::EraserArea,
+            4 => ToolKind::Arrow,
+            5 => ToolKind::Rect,
+            6 => ToolKind::Ellipse,
+            7 => ToolKind::Line,
+            8 => ToolKind::TextBlock,
+            9 => ToolKind::StepBadge,
+            10 => ToolKind::Laser,
+            11 => ToolKind::Spotlight,
+            12 => ToolKind::Redact,
+            _ => return -2,
+        };
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        let mut engine = unsafe { &(*handle).engine }.lock();
+        engine.apply_explicit_tool_width_dip(tool, width_dip);
+        0
+    }))
+    .unwrap_or(-1)
+}
+
 /// Sets stroke dash style (`0=Solid`, `1=Dashed`, `2=Dotted`) and whether closed shapes are filled
 /// (`0=unfilled`, non-zero=`filled`).
 /// Returns `0` on success, `-1` on null/panic, `-2` on invalid `style`.
@@ -1705,11 +1772,32 @@ mod tests {
         let h_usize = unsafe { capink_engine_new(1920, 1080, 1.0) as usize };
         assert_ne!(h_usize, 0);
 
-        // Null-pointer safety on new toggle/cycle exports
+        // Null-pointer safety on new toggle/cycle/width exports
         // SAFETY: Passes explicit null pointers and the live handle on this single thread before spawning workers.
         unsafe {
             assert_eq!(capink_engine_toggle_shape_filled(std::ptr::null_mut()), -1);
             assert_eq!(capink_engine_cycle_stroke_style(std::ptr::null_mut()), -1);
+            assert_eq!(capink_engine_adjust_width(std::ptr::null_mut(), 1.0), -1);
+            assert_eq!(
+                capink_engine_set_tool_width(std::ptr::null_mut(), 0, 4.0),
+                -1
+            );
+            assert_eq!(
+                capink_engine_adjust_width(h_usize as *mut CapInkHandle, f32::NAN),
+                -2
+            );
+            assert_eq!(
+                capink_engine_set_tool_width(h_usize as *mut CapInkHandle, 99, 8.0),
+                -2
+            );
+            assert_eq!(
+                capink_engine_set_tool_width(h_usize as *mut CapInkHandle, 0, 12.0),
+                0
+            );
+            assert_eq!(
+                capink_engine_adjust_width(h_usize as *mut CapInkHandle, 2.0),
+                0
+            );
             assert_eq!(
                 capink_engine_set_click_through(h_usize as *mut CapInkHandle, 1),
                 0

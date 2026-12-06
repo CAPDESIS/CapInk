@@ -44,6 +44,54 @@ trait PixelSurface {
     fn write_pixel(&mut self, x: u32, y: u32, rgba: [u8; 4]);
     fn blend_pixel(&mut self, x: u32, y: u32, color: ColorRgba, coverage: f32);
     fn with_row_mut(&mut self, y: u32, x0: u32, x1_excl: u32, f: impl FnMut(&mut [u8]));
+    fn with_row_pixels_mut(&mut self, y: u32, x0: u32, x1_excl: u32, f: impl FnMut(&mut [[u8; 4]]));
+}
+
+#[inline(always)]
+fn blend_span_uniform_pixels(pixels: &mut [[u8; 4]], color: ColorRgba) {
+    let sa = u32::from(color.a);
+    if sa == 0 || pixels.is_empty() {
+        return;
+    }
+    if sa == 255 {
+        pixels.fill([color.r, color.g, color.b, 255]);
+        return;
+    }
+    let sr = u32::from(div255_round(u32::from(color.r) * sa));
+    let sg = u32::from(div255_round(u32::from(color.g) * sa));
+    let sb = u32::from(div255_round(u32::from(color.b) * sa));
+    let inv = 255 - sa;
+    for px in pixels {
+        px[0] = (sr + u32::from(div255_round(u32::from(px[0]) * inv))).min(255) as u8;
+        px[1] = (sg + u32::from(div255_round(u32::from(px[1]) * inv))).min(255) as u8;
+        px[2] = (sb + u32::from(div255_round(u32::from(px[2]) * inv))).min(255) as u8;
+        px[3] = (sa + u32::from(div255_round(u32::from(px[3]) * inv))).min(255) as u8;
+    }
+}
+
+#[inline(always)]
+fn blend_over_rgba_pixel(px: &mut [u8; 4], color: ColorRgba, coverage: f32) {
+    let cov_u32 = (coverage.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+    let sa = if color.a == 255 {
+        cov_u32
+    } else {
+        u32::from(div255_round(u32::from(color.a) * cov_u32))
+    };
+    if sa == 0 {
+        return;
+    }
+    if sa == 255 {
+        *px = [color.r, color.g, color.b, 255];
+        return;
+    }
+    let sr = u32::from(div255_round(u32::from(color.r) * sa));
+    let sg = u32::from(div255_round(u32::from(color.g) * sa));
+    let sb = u32::from(div255_round(u32::from(color.b) * sa));
+    let inv = 255 - sa;
+    px[0] = (sr + u32::from(div255_round(u32::from(px[0]) * inv))).min(255) as u8;
+    px[1] = (sg + u32::from(div255_round(u32::from(px[1]) * inv))).min(255) as u8;
+    px[2] = (sb + u32::from(div255_round(u32::from(px[2]) * inv))).min(255) as u8;
+    px[3] = (sa + u32::from(div255_round(u32::from(px[3]) * inv))).min(255) as u8;
 }
 
 #[inline]
@@ -184,6 +232,25 @@ impl PixelSurface for SliceSurface<'_> {
             f(&mut self.rgba_buf[start..end]);
         }
     }
+
+    #[inline]
+    fn with_row_pixels_mut(
+        &mut self,
+        y: u32,
+        x0: u32,
+        x1_excl: u32,
+        mut f: impl FnMut(&mut [[u8; 4]]),
+    ) {
+        if y >= self.height || x0 >= x1_excl || x0 >= self.width {
+            return;
+        }
+        let cx1 = x1_excl.min(self.width);
+        let start = ((y * self.width + x0) as usize) * 4;
+        let end = ((y * self.width + cx1) as usize) * 4;
+        if end <= self.rgba_buf.len() {
+            f(self.rgba_buf[start..end].as_chunks_mut::<4>().0);
+        }
+    }
 }
 
 struct DisjointFramebuffer {
@@ -224,10 +291,10 @@ impl DisjointFramebuffer {
     }
 }
 
-#[inline]
+#[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn blend_capsule_px_in_row(
-    slot: &mut [u8],
+fn blend_capsule_px_in_pixel(
+    slot: &mut [u8; 4],
     px: i32,
     py_c: f32,
     x0: f32,
@@ -257,7 +324,7 @@ fn blend_capsule_px_in_row(
             (outer_r - dist_sq.sqrt()).clamp(0.0, 1.0)
         };
         if coverage > 0.01 {
-            blend_over_rgba_bytes(slot, 0, color, coverage);
+            blend_over_rgba_pixel(slot, color, coverage);
         }
     }
 }
@@ -399,6 +466,35 @@ impl PixelSurface for DisjointTileSurface<'_> {
         // SAFETY: `[cx0, cx1)` at `y` is strictly inside this worker's disjoint `self.rect`.
         let row = unsafe { std::slice::from_raw_parts_mut(self.fb.ptr.add(start), row_bytes) };
         f(row);
+    }
+
+    #[inline]
+    fn with_row_pixels_mut(
+        &mut self,
+        y: u32,
+        x0: u32,
+        x1_excl: u32,
+        mut f: impl FnMut(&mut [[u8; 4]]),
+    ) {
+        if y < self.rect.y
+            || y >= self.rect.y.saturating_add(self.rect.height)
+            || y >= self.fb.height
+        {
+            return;
+        }
+        let cx0 = x0.max(self.rect.x);
+        let cx1 = x1_excl.min(self.rect.x.saturating_add(self.rect.width));
+        if cx0 >= cx1 {
+            return;
+        }
+        let start = ((y * self.fb.width + cx0) as usize) * 4;
+        let row_bytes = ((cx1 - cx0) as usize) * 4;
+        if start.saturating_add(row_bytes) > self.fb.len {
+            return;
+        }
+        // SAFETY: `[cx0, cx1)` at `y` is strictly inside this worker's disjoint `self.rect`.
+        let row = unsafe { std::slice::from_raw_parts_mut(self.fb.ptr.add(start), row_bytes) };
+        f(row.as_chunks_mut::<4>().0);
     }
 }
 
@@ -1004,7 +1100,9 @@ impl<S: PixelSurface> SurfacePainter<S> {
         if engine.loupe_enabled {
             self.draw_loupe_clipped(engine, rect, dpi, xform);
         }
-        self.draw_click_ripples_clipped(engine, rect, dpi);
+        if engine.has_active_ripples() {
+            self.draw_click_ripples_clipped(engine, rect, dpi);
+        }
         if let Some((sx, sy)) = engine.spotlight_pos {
             self.apply_spotlight(
                 rect,
@@ -1386,6 +1484,9 @@ impl<S: PixelSurface> SurfacePainter<S> {
         pressure_params: (f32, f32, f32),
         xform: ZoomXform,
     ) {
+        if points.len() < 2 {
+            return;
+        }
         let clip_x0 = clip.x as f32;
         let clip_y0 = clip.y as f32;
         let clip_x1 = (clip.x + clip.width) as f32;
@@ -1395,20 +1496,43 @@ impl<S: PixelSurface> SurfacePainter<S> {
         } else {
             0.0
         };
+        let is_identity = xform.is_identity();
+        let is_solid = style == StrokeStyleKind::Solid;
         let mut dist_acc = 0.0f32;
-        for pair in points.windows(2) {
-            let p0 = &pair[0];
-            let p1 = &pair[1];
-            if !p0.x.is_finite()
-                || !p0.y.is_finite()
-                || !p1.x.is_finite()
-                || !p1.y.is_finite()
-                || !p1.pressure.is_finite()
-            {
+        let p0 = &points[0];
+        let mut prev_pt = if p0.x.is_finite() && p0.y.is_finite() {
+            let (px, py) = if is_identity {
+                (p0.x * xform.width, p0.y * xform.height)
+            } else {
+                xform.map_norm_to_px(p0.x, p0.y)
+            };
+            if px.is_finite() && py.is_finite() {
+                Some((px, py))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        for p1 in &points[1..] {
+            if !p1.x.is_finite() || !p1.y.is_finite() || !p1.pressure.is_finite() {
+                prev_pt = None;
                 continue;
             }
-            let (x0, y0) = xform.map_norm_to_px(p0.x, p0.y);
-            let (x1, y1) = xform.map_norm_to_px(p1.x, p1.y);
+            let (x1, y1) = if is_identity {
+                (p1.x * xform.width, p1.y * xform.height)
+            } else {
+                xform.map_norm_to_px(p1.x, p1.y)
+            };
+            if !x1.is_finite() || !y1.is_finite() {
+                prev_pt = None;
+                continue;
+            }
+            let Some((x0, y0)) = prev_pt else {
+                prev_pt = Some((x1, y1));
+                continue;
+            };
+            prev_pt = Some((x1, y1));
             let r = if flat_width {
                 fixed_r
             } else {
@@ -1423,12 +1547,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     .max(1.0)
                     * radius_mult
             };
-            if !x0.is_finite()
-                || !y0.is_finite()
-                || !x1.is_finite()
-                || !y1.is_finite()
-                || !r.is_finite()
-            {
+            if !r.is_finite() {
                 continue;
             }
             let pad = r + 1.5;
@@ -1437,7 +1556,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 || y0.max(y1) + pad < clip_y0
                 || y0.min(y1) - pad > clip_y1
             {
-                if style != StrokeStyleKind::Solid {
+                if !is_solid {
                     let dx = x1 - x0;
                     let dy = y1 - y0;
                     let seg_len = (dx * dx + dy * dy).sqrt();
@@ -1450,18 +1569,22 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 }
                 continue;
             }
-            self.draw_styled_segment_clipped(
-                x0,
-                y0,
-                x1,
-                y1,
-                r,
-                color,
-                style,
-                &mut dist_acc,
-                clip,
-                aa,
-            );
+            if is_solid {
+                self.draw_capsule_clipped(x0, y0, x1, y1, r, color, clip, aa);
+            } else {
+                self.draw_styled_segment_clipped(
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    r,
+                    color,
+                    style,
+                    &mut dist_acc,
+                    clip,
+                    aa,
+                );
+            }
         }
     }
 
@@ -1816,11 +1939,23 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 let right = x0.max(x1);
                 let top = y0.min(y1);
                 let bottom = y0.max(y1);
-                self.draw_redact_mosaic_clipped(left, top, right, bottom, frozen, clip, dpi, xform);
+                self.draw_redact_mosaic_clipped(
+                    left,
+                    top,
+                    right,
+                    bottom,
+                    shape.width_dip,
+                    frozen,
+                    clip,
+                    dpi,
+                    xform,
+                );
             }
         }
     }
 
+    #[cold]
+    #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     fn draw_redact_mosaic_clipped(
         &mut self,
@@ -1828,6 +1963,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
         top: f32,
         right: f32,
         bottom: f32,
+        block_dip: f32,
         frozen: Option<&FrozenFrame>,
         clip: DirtyRect,
         dpi: f32,
@@ -1847,7 +1983,18 @@ impl<S: PixelSurface> SurfacePainter<S> {
         if min_x > max_x || min_y > max_y {
             return;
         }
-        let block = (12.0 * dpi * xform.scale).round().clamp(6.0, 48.0) as i32;
+        let rw = (right - left).max(1.0);
+        let rh = (bottom - top).max(1.0);
+        let base_block = if block_dip.is_finite() && block_dip >= 6.0 {
+            block_dip.clamp(6.0, 48.0)
+        } else {
+            12.0
+        };
+        let block = (base_block * dpi * xform.scale)
+            .round()
+            .max(6.0)
+            .max(rw / 64.0)
+            .max(rh / 64.0) as i32;
         let valid_frozen = frozen.filter(|f| {
             f.width > 0
                 && f.height > 0
@@ -2060,6 +2207,8 @@ impl<S: PixelSurface> SurfacePainter<S> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn draw_click_ripples_clipped(&mut self, engine: &CapInkEngine, clip: DirtyRect, dpi: f32) {
         let now_us = engine.last_seen_us();
         let sw = self.surface.width().max(1) as f32;
@@ -2110,6 +2259,8 @@ impl<S: PixelSurface> SurfacePainter<S> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn draw_timer_hud_clipped(&mut self, engine: &CapInkEngine, clip: DirtyRect, dpi: f32) {
         let aabb = engine.timer_hud_aabb();
         let sw = self.surface.width().max(1) as f32;
@@ -2159,6 +2310,8 @@ impl<S: PixelSurface> SurfacePainter<S> {
         self.draw_string_5x7(text, tx, ty, scale, ColorRgba::CHALK_WHITE, clip);
     }
 
+    #[cold]
+    #[inline(never)]
     fn draw_action_hud_clipped(&mut self, label: &str, clip: DirtyRect, dpi: f32) {
         let sw = self.surface.width().max(1) as f32;
         let sh = self.surface.height().max(1) as f32;
@@ -2803,6 +2956,18 @@ impl<S: PixelSurface> SurfacePainter<S> {
             (outer_r - 1e-3).max(0.0)
         };
         let solve_solid = (max_x - min_x) >= 10 && solid_r > 0.5;
+        let vy_abs_gt = vy.abs() > 1e-3;
+        let vx_abs_gt = vx.abs() > 1e-3;
+        let half_band = if vy_abs_gt {
+            solid_r * seg_len / vy.abs()
+        } else {
+            0.0
+        };
+        let vx_over_vy = if vy_abs_gt { vx / vy } else { 0.0 };
+        let inv_vx = if vx_abs_gt { 1.0 / vx } else { 0.0 };
+        let t_lo_horiz = x0.min(x1);
+        let t_hi_horiz = x0.max(x1);
+        let solid_r_sq = solid_r * solid_r;
 
         for py in min_y..=max_y {
             let py_c = (py as f32) + 0.5;
@@ -2810,14 +2975,13 @@ impl<S: PixelSurface> SurfacePainter<S> {
 
             let (mut s_lo_f, mut s_hi_f) = (f32::INFINITY, f32::NEG_INFINITY);
             if solve_solid {
-                if vy.abs() > 1e-3 {
-                    let half_band = solid_r * seg_len / vy.abs();
-                    let mid = x0 + (wy * vx) / vy;
+                if vy_abs_gt {
+                    let mid = x0 + wy * vx_over_vy;
                     let b_lo = mid - half_band;
                     let b_hi = mid + half_band;
-                    if vx.abs() > 1e-3 {
-                        let a = x0 - (wy * vy) / vx;
-                        let b = x0 + (len_sq - wy * vy) / vx;
+                    if vx_abs_gt {
+                        let a = x0 - (wy * vy) * inv_vx;
+                        let b = x0 + (len_sq - wy * vy) * inv_vx;
                         let t_lo = a.min(b);
                         let t_hi = a.max(b);
                         let ilo = b_lo.max(t_lo);
@@ -2831,17 +2995,14 @@ impl<S: PixelSurface> SurfacePainter<S> {
                         s_hi_f = b_hi;
                     }
                 } else if wy.abs() < solid_r {
-                    let t_lo = x0.min(x1);
-                    let t_hi = x0.max(x1);
-                    let dy0 = py_c - y0;
-                    if dy0.abs() < solid_r {
-                        let dx0 = (solid_r * solid_r - dy0 * dy0).sqrt();
-                        s_lo_f = (x0 - dx0).min(t_lo);
-                        s_hi_f = (x0 + dx0).max(t_hi);
+                    if wy.abs() < solid_r {
+                        let dx0 = (solid_r_sq - wy * wy).sqrt();
+                        s_lo_f = (x0 - dx0).min(t_lo_horiz);
+                        s_hi_f = (x0 + dx0).max(t_hi_horiz);
                     }
                     let dy1 = py_c - y1;
                     if dy1.abs() < solid_r {
-                        let dx1 = (solid_r * solid_r - dy1 * dy1).sqrt();
+                        let dx1 = (solid_r_sq - dy1 * dy1).sqrt();
                         s_lo_f = s_lo_f.min(x1 - dx1);
                         s_hi_f = s_hi_f.max(x1 + dx1);
                     }
@@ -2858,67 +3019,65 @@ impl<S: PixelSurface> SurfacePainter<S> {
             };
 
             self.surface
-                .with_row_mut(uy, min_x as u32, (max_x + 1) as u32, |row| {
-                    if ix0 <= ix1 {
+                .with_row_pixels_mut(uy, min_x as u32, (max_x + 1) as u32, |pixels| {
+                    if ix0 <= ix1 && ix0 >= min_x {
                         let left_px = (ix0 - min_x) as usize;
-                        let mid_px = (ix1 - ix0 + 1) as usize;
-                        let mid_end_byte = (left_px + mid_px) * 4;
-                        let (left_bytes, rest) = row.split_at_mut(left_px * 4);
-                        let (mid_bytes, right_bytes) =
-                            rest.split_at_mut(mid_end_byte - left_px * 4);
-                        for (k, slot) in left_bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                            blend_capsule_px_in_row(
-                                slot,
-                                min_x + k as i32,
-                                py_c,
-                                x0,
-                                y0,
-                                vx,
-                                vy,
-                                inv_len_sq,
-                                outer_r,
-                                outer_r_sq,
-                                inner_r_sq,
-                                aa,
-                                color,
-                            );
+                        let mid_end = (ix1 - min_x + 1) as usize;
+                        if mid_end <= pixels.len() {
+                            for (k, slot) in pixels[..left_px].iter_mut().enumerate() {
+                                blend_capsule_px_in_pixel(
+                                    slot,
+                                    min_x + k as i32,
+                                    py_c,
+                                    x0,
+                                    y0,
+                                    vx,
+                                    vy,
+                                    inv_len_sq,
+                                    outer_r,
+                                    outer_r_sq,
+                                    inner_r_sq,
+                                    aa,
+                                    color,
+                                );
+                            }
+                            blend_span_uniform_pixels(&mut pixels[left_px..mid_end], color);
+                            for (k, slot) in pixels[mid_end..].iter_mut().enumerate() {
+                                blend_capsule_px_in_pixel(
+                                    slot,
+                                    (ix1 + 1) + k as i32,
+                                    py_c,
+                                    x0,
+                                    y0,
+                                    vx,
+                                    vy,
+                                    inv_len_sq,
+                                    outer_r,
+                                    outer_r_sq,
+                                    inner_r_sq,
+                                    aa,
+                                    color,
+                                );
+                            }
+                            return;
                         }
-                        blend_span_uniform(mid_bytes, color);
-                        for (k, slot) in right_bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                            blend_capsule_px_in_row(
-                                slot,
-                                (ix1 + 1) + k as i32,
-                                py_c,
-                                x0,
-                                y0,
-                                vx,
-                                vy,
-                                inv_len_sq,
-                                outer_r,
-                                outer_r_sq,
-                                inner_r_sq,
-                                aa,
-                                color,
-                            );
-                        }
-                    } else {
-                        for (k, slot) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                            blend_capsule_px_in_row(
-                                slot,
-                                min_x + k as i32,
-                                py_c,
-                                x0,
-                                y0,
-                                vx,
-                                vy,
-                                inv_len_sq,
-                                outer_r,
-                                outer_r_sq,
-                                inner_r_sq,
-                                aa,
-                                color,
-                            );
-                        }
+                    }
+                    for (k, slot) in pixels.iter_mut().enumerate() {
+                        blend_capsule_px_in_pixel(
+                            slot,
+                            min_x + k as i32,
+                            py_c,
+                            x0,
+                            y0,
+                            vx,
+                            vy,
+                            inv_len_sq,
+                            outer_r,
+                            outer_r_sq,
+                            inner_r_sq,
+                            aa,
+                            color,
+                        );
                     }
                 });
         }

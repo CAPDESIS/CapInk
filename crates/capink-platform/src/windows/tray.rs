@@ -1,6 +1,6 @@
 use crate::PlatformError;
 use capink_core::BoardMode;
-use capink_core::config::{MonitorTargetMode, ToolbarTheme};
+use capink_core::config::{AccountLicenseBadge, MonitorTargetMode, ToolbarTheme};
 use capink_core::hardware::PerformanceProfile;
 use capink_core::i18n::{LanguageSetting, Locale, UiKey, format_monitor_label, tr};
 use std::mem::size_of;
@@ -12,9 +12,9 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
     GetSystemMetrics, HICON, HMENU, IDI_APPLICATION, LR_DEFAULTCOLOR, LoadIconW, MF_CHECKED,
-    MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, PostMessageW, SM_CXSMICON, SM_CYSMICON,
-    SetForegroundWindow, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WM_APP, WM_NULL,
+    MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, PostMessageW, SM_CXSMICON,
+    SM_CYSMICON, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
 };
 use windows::core::PCWSTR;
 
@@ -99,6 +99,12 @@ const IDM_TOGGLE_LOUPE: usize = 4068;
 const IDM_TOGGLE_RAINBOW: usize = 4069;
 const IDM_TOGGLE_RIPPLES: usize = 4070;
 const IDM_TOGGLE_ACTION_HUD: usize = 4071;
+const IDM_WIDTH_XS: usize = 4072;
+const IDM_WIDTH_S: usize = 4073;
+const IDM_WIDTH_M: usize = 4074;
+const IDM_WIDTH_L: usize = 4075;
+const IDM_WIDTH_XL: usize = 4076;
+const IDM_ACCOUNT_STATUS: usize = 4077;
 const IDM_SWITCH_MONITOR_BASE: usize = 4100;
 const MAX_TRAY_MONITORS: usize = 16;
 
@@ -114,6 +120,7 @@ pub enum TrayAction {
     SetTheme(ToolbarTheme),
     SetLanguage(LanguageSetting),
     SetProfile(PerformanceProfile),
+    SetStrokeWidthPreset(u8),
     ToggleReducedMotion,
     ToggleAutoHide,
     ToggleCursorRing,
@@ -155,6 +162,8 @@ pub struct TrayMenuState {
     pub timer_visible: bool,
     pub loupe_enabled: bool,
     pub rainbow_ink: bool,
+    pub active_pen_width_dip: f32,
+    pub account_badge: AccountLicenseBadge,
     pub autostart: bool,
     pub locale: Locale,
 }
@@ -170,6 +179,22 @@ fn to_wide_z(s: &str) -> Vec<u16> {
     let mut w: Vec<u16> = s.encode_utf16().collect();
     w.push(0);
     w
+}
+
+fn account_badge_label(loc: Locale, badge: AccountLicenseBadge) -> &'static str {
+    match badge {
+        AccountLicenseBadge::OssManual => tr(loc, UiKey::AccountBadgeOssManual),
+        AccountLicenseBadge::ProAutoUpdate => tr(loc, UiKey::AccountBadgeProAuto),
+        AccountLicenseBadge::ProGrace => tr(loc, UiKey::AccountBadgeProGrace),
+        AccountLicenseBadge::Invalid => tr(loc, UiKey::AccountBadgeInvalid),
+    }
+}
+
+/// Helper invoking `AppendMenuW` with localized disabled text.
+fn append_disabled_item(hmenu: HMENU, cmd_id: usize, label: &str) {
+    let wide = to_wide_z(label);
+    // SAFETY: Valid `HMENU` and NUL-terminated UTF-16 buffer live for duration of `AppendMenuW`.
+    let _ = unsafe { AppendMenuW(hmenu, MF_STRING | MF_GRAYED, cmd_id, PCWSTR(wide.as_ptr())) };
 }
 
 /// Helper invoking `AppendMenuW` with localized text.
@@ -395,6 +420,35 @@ fn build_context_menu(state: TrayMenuState) -> Option<HMENU> {
             }
         }
 
+        if let Ok(hwidth_menu) = CreatePopupMenu() {
+            const PRESET_DEFS: [(usize, f32, UiKey); 5] = [
+                (IDM_WIDTH_XS, 2.0, UiKey::MenuStrokeWidthXs),
+                (IDM_WIDTH_S, 4.0, UiKey::MenuStrokeWidthS),
+                (IDM_WIDTH_M, 8.0, UiKey::MenuStrokeWidthM),
+                (IDM_WIDTH_L, 14.0, UiKey::MenuStrokeWidthL),
+                (IDM_WIDTH_XL, 24.0, UiKey::MenuStrokeWidthXl),
+            ];
+            for (cmd, w_val, key) in PRESET_DEFS {
+                append_str_item(
+                    hwidth_menu,
+                    (state.active_pen_width_dip - w_val).abs() < 0.5,
+                    cmd,
+                    tr(loc, key),
+                );
+            }
+            let title = to_wide_z(tr(loc, UiKey::MenuStrokeWidth));
+            if AppendMenuW(
+                hmenu,
+                MF_POPUP,
+                hwidth_menu.0 as usize,
+                PCWSTR(title.as_ptr()),
+            )
+            .is_err()
+            {
+                let _ = DestroyMenu(hwidth_menu);
+            }
+        }
+
         append_str_item(
             hmenu,
             state.reduced_motion,
@@ -484,6 +538,11 @@ fn build_context_menu(state: TrayMenuState) -> Option<HMENU> {
             tr(loc, UiKey::MenuExportDiagnostics),
         );
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
+        append_disabled_item(
+            hmenu,
+            IDM_ACCOUNT_STATUS,
+            account_badge_label(loc, state.account_badge),
+        );
         append_str_item(hmenu, false, IDM_QUIT, tr(loc, UiKey::MenuQuitCapInk));
 
         Some(hmenu)
@@ -609,6 +668,11 @@ pub(crate) fn map_menu_id_to_action(cmd_id: usize) -> Option<TrayAction> {
         IDM_PROFILE_BALANCED => Some(TrayAction::SetProfile(PerformanceProfile::Balanced)),
         IDM_PROFILE_PERFORMANCE => Some(TrayAction::SetProfile(PerformanceProfile::Performance)),
         IDM_PROFILE_ULTRA => Some(TrayAction::SetProfile(PerformanceProfile::Ultra)),
+        IDM_WIDTH_XS => Some(TrayAction::SetStrokeWidthPreset(0)),
+        IDM_WIDTH_S => Some(TrayAction::SetStrokeWidthPreset(1)),
+        IDM_WIDTH_M => Some(TrayAction::SetStrokeWidthPreset(2)),
+        IDM_WIDTH_L => Some(TrayAction::SetStrokeWidthPreset(3)),
+        IDM_WIDTH_XL => Some(TrayAction::SetStrokeWidthPreset(4)),
         IDM_TOGGLE_REDUCED_MOTION => Some(TrayAction::ToggleReducedMotion),
         IDM_TOGGLE_AUTO_HIDE => Some(TrayAction::ToggleAutoHide),
         IDM_TOGGLE_CURSOR_RING => Some(TrayAction::ToggleCursorRing),
@@ -882,13 +946,20 @@ mod tests {
             timer_visible: true,
             loupe_enabled: true,
             rainbow_ink: true,
+            active_pen_width_dip: 8.0,
+            account_badge: AccountLicenseBadge::ProAutoUpdate,
             autostart: true,
             locale: Locale::Es,
         };
         let hmenu1 = build_context_menu(state1).expect("build_context_menu should succeed");
         // SAFETY: Inspecting localized submenus, check states, and cleaning up HMENU.
         unsafe {
-            assert_eq!(GetMenuItemCount(Some(hmenu1)), 28);
+            assert_eq!(GetMenuItemCount(Some(hmenu1)), 30);
+            assert_ne!(
+                GetMenuState(hmenu1, IDM_ACCOUNT_STATUS as u32, MF_BYCOMMAND) & MF_GRAYED.0,
+                0
+            );
+            assert_eq!(map_menu_id_to_action(IDM_ACCOUNT_STATUS), None);
             assert!(is_checked(hmenu1, IDM_TOGGLE_OVERLAY));
             assert!(!is_checked(hmenu1, IDM_TOGGLE_CLICK_THROUGH));
             assert!(is_checked(hmenu1, IDM_TOGGLE_TOOLBAR_CAPTURE));
@@ -919,6 +990,15 @@ mod tests {
             let prof_sub = GetSubMenu(hmenu1, 8);
             assert_eq!(GetMenuItemCount(Some(prof_sub)), 5);
             assert!(is_checked(prof_sub, IDM_PROFILE_ULTRA));
+
+            let width_sub = GetSubMenu(hmenu1, 9);
+            assert_eq!(GetMenuItemCount(Some(width_sub)), 5);
+            assert!(is_checked(width_sub, IDM_WIDTH_M));
+            assert!(!is_checked(width_sub, IDM_WIDTH_XL));
+            assert_eq!(
+                map_menu_id_to_action(IDM_WIDTH_XL),
+                Some(TrayAction::SetStrokeWidthPreset(4))
+            );
 
             DestroyMenu(hmenu1).expect("DestroyMenu(hmenu1) should succeed");
         }

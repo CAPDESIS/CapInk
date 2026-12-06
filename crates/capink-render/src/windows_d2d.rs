@@ -693,6 +693,11 @@ impl WindowsD2dSurface {
     }
 
     /// Configures or clears the optional GPU cursor brush size preview ring in normalized coords.
+    #[inline]
+    pub fn cursor_ring_pos(&self) -> Option<(f32, f32)> {
+        self.cursor_ring.map(|(nx, ny, _, _)| (nx, ny))
+    }
+
     pub fn set_cursor_ring(
         &mut self,
         pos_norm: Option<(f32, f32)>,
@@ -706,7 +711,7 @@ impl WindowsD2dSurface {
                 Some((
                     nx.clamp(0.0, 1.0),
                     ny.clamp(0.0, 1.0),
-                    radius_dip.clamp(2.0, 256.0),
+                    radius_dip.clamp(2.0, 2048.0),
                     color,
                 ))
             }
@@ -1936,7 +1941,12 @@ unsafe fn draw_d2d_shape_with_frozen(
                 let bottom = y0.max(y1);
                 let rw = (right - left).max(1.0);
                 let rh = (bottom - top).max(1.0);
-                let block = 12.0f32.max(rw / 64.0).max(rh / 64.0);
+                let base_block = if shape.width_dip.is_finite() && shape.width_dip >= 6.0 {
+                    shape.width_dip
+                } else {
+                    12.0
+                };
+                let block = base_block.clamp(6.0, 48.0).max(rw / 64.0).max(rh / 64.0);
                 let valid_frozen = frozen.filter(|f| {
                     f.width > 0
                         && f.height > 0

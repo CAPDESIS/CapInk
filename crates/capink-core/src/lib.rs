@@ -21,11 +21,11 @@ pub mod tiles;
 pub mod toolbar;
 
 pub use config::{
-    AccessibilityConfig, AppConfig, CanvasConfig, ConfigError, DisplayConfig, FadingInkConfig,
-    HotkeysConfig, InputConfig, MonitorTargetMode, MotionPreference, NetworkControlConfig,
-    PaletteConfig, PerformanceConfig, RendererBackend, SpotlightConfig, SystemConfig,
-    TabletBackend, ToolbarConfig, ToolbarItem, ToolbarOrientation, ToolbarPosition, ToolbarTheme,
-    ToolsConfig,
+    AccessibilityConfig, AccountLicenseBadge, AccountLicenseConfig, AppConfig, CanvasConfig,
+    ConfigError, DisplayConfig, FadingInkConfig, HotkeysConfig, InputConfig, MonitorTargetMode,
+    MotionPreference, NetworkControlConfig, PaletteConfig, PerformanceConfig, RendererBackend,
+    SpotlightConfig, SystemConfig, TabletBackend, ToolbarConfig, ToolbarItem, ToolbarOrientation,
+    ToolbarPosition, ToolbarTheme, ToolsConfig, UpdateChannel,
 };
 pub use debounce::{ActionDebouncer, DebounceKey};
 pub use engine::{
@@ -56,7 +56,9 @@ pub use model::{
 };
 pub use palm::{PalmDecision, PalmRejectionConfig, PalmRejectionState, PenButton, PointerSource};
 pub use quality::{QualityController, QualityPolicy, QualityTier};
-pub use session::{HostEffect, apply_action, apply_toolbar_item, zoom_toward_cursor};
+pub use session::{
+    HostEffect, adjust_active_tool_width, apply_action, apply_toolbar_item, zoom_toward_cursor,
+};
 pub use tiles::{DirtyRect, DirtyTile, TILE_SIZE, TileGrid};
 pub use toolbar::{
     ANIM_SETTLE_EPS, BASE_BTN_H, BASE_BTN_W, BASE_GRIP_W, COL_ACTIVE_COBALT, COL_BLACKBOARD_BG,

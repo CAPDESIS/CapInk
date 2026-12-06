@@ -14,7 +14,7 @@ const softwareSchema = JSON.stringify({
   downloadUrl: "https://github.com/CAPDESIS/CapInk/releases",
   codeRepository: "https://github.com/CAPDESIS/CapInk",
   description:
-    "Free open-source (MIT OR Apache-2.0) native Rust screen annotation software featuring a live Windows Direct2D/DirectComposition GPU overlay, cross-platform Rust core and headless CLI bridge for Linux and macOS, 240Hz+ stylus palm rejection, 256px dirty-tile rendering, hardware-adaptive profiles (Auto to Ultra across 32+ threads and NVIDIA/AMD/Intel DXGI GPUs), and 38-export C-ABI FFI.",
+    "Free open-source (MIT OR Apache-2.0) native Rust screen annotation software featuring a live Windows Direct2D/DirectComposition GPU overlay, cross-platform Rust core and headless CLI bridge for Linux and macOS, 240Hz+ stylus palm rejection, 256px dirty-tile rendering, hardware-adaptive profiles (Auto to Ultra across 32+ threads and NVIDIA/AMD/Intel DXGI GPUs), and 40-export C-ABI FFI.",
   author: {
     "@type": "Organization",
     name: "CAPDESIS",
@@ -42,17 +42,17 @@ const softwareSchema = JSON.stringify({
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f8fafc" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#090d16" />
-    <title>CapInk — Native Rust Screen Annotation Overlay (29 µs P07 / 1.22 ms 10k Bench)</title>
+    <title>CapInk — Native Rust Screen Annotation Overlay (12 µs P07 / 0.55 ms 10k Bench)</title>
     <meta
       id="meta-description"
       name="description"
-      content="Open-source native Rust screen annotation workspace: Windows Direct2D GPU overlay, hardware-adaptive profiles (32+ threads & DXGI GPUs), cross-platform Rust core, and C-ABI FFI for macOS/Linux/Android/iOS."
+      content="Open-source native Rust screen annotation workspace: Windows Direct2D GPU overlay, hardware-adaptive profiles (32+ threads & DXGI GPUs), cross-platform Rust core, and 40-export C-ABI FFI for macOS/Linux/Android/iOS."
     />
     <link rel="canonical" href="https://capink.pro/" />
     <meta property="og:site_name" content="CapInk" />
     <meta property="og:locale" content="en_US" />
     <meta property="og:locale:alternate" content="es_MX" />
-    <meta property="og:title" content="CapInk — Native Rust Screen Annotation Overlay (29 µs P07 / 1.22 ms 10k Bench)" />
+    <meta property="og:title" content="CapInk — Native Rust Screen Annotation Overlay (12 µs P07 / 0.55 ms 10k Bench)" />
     <meta
       property="og:description"
       content="Draw over VS Code, terminals, slides, and OBS/Zoom with 240Hz+ stylus input, 0 idle repaints, zero WebView overhead, strict palm rejection, hardware-adaptive profiles, and stealth toolbar capture hiding."
@@ -64,7 +64,7 @@ const softwareSchema = JSON.stringify({
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="CapInk — Native Rust Screen Annotation Overlay" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="CapInk — Native Rust Screen Annotation Overlay (29 µs P07 / 1.22 ms 10k Bench)" />
+    <meta name="twitter:title" content="CapInk — Native Rust Screen Annotation Overlay (12 µs P07 / 0.55 ms 10k Bench)" />
     <meta
       name="twitter:description"
       content="Pure Rust + Direct2D/DirectComposition screen annotation overlay with strict palm rejection, 256px dirty-tile rendering, hardware-adaptive scaling, and OBS-invisible toolbar."
@@ -99,7 +99,7 @@ const softwareSchema = JSON.stringify({
           <span class="text-base sm:text-lg">CapInk</span>
           <span
             data-i18n="brand_badge"
-            class="hidden whitespace-nowrap rounded-full border border-[#2454D8]/30 bg-[#2454D8]/10 px-2 py-0.5 text-xs font-medium text-[#254CCB] dark:border-[#4F7CFF]/40 dark:bg-[#4F7CFF]/15 dark:text-[#93B4FF] lg:inline-flex"
+            class="hidden whitespace-nowrap rounded-full border border-[#2454D8]/30 bg-[#2454D8]/10 px-2 py-0.5 text-xs font-medium text-[#254CCB] dark:border-[#4F7CFF]/40 dark:bg-[#4F7CFF]/15 dark:text-[#93B4FF] xl:inline-flex"
           >
             Rust Native
           </span>
@@ -108,7 +108,7 @@ const softwareSchema = JSON.stringify({
         <nav
           aria-label="Primary navigation"
           data-i18n-aria-label="primary_nav_label"
-          class="hidden items-center gap-2.5 whitespace-nowrap text-xs text-slate-600 dark:text-slate-300 md:flex lg:gap-5 lg:text-sm xl:gap-6"
+          class="hidden items-center gap-2.5 whitespace-nowrap text-xs text-slate-600 dark:text-slate-300 md:flex lg:gap-4 lg:text-sm xl:gap-6"
         >
           <a
             href="#demo"
@@ -253,7 +253,7 @@ const softwareSchema = JSON.stringify({
             aria-expanded="false"
             aria-controls="mobile-nav"
             aria-label="Open navigation menu"
-            class="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-300/80 bg-white/80 text-slate-700 hover:border-[#2454D8] hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:border-white/15 dark:bg-white/5 dark:text-slate-200 dark:hover:border-[#4F7CFF] dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] md:hidden"
+            class="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300/80 bg-white/80 text-slate-700 hover:border-[#2454D8] hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:border-white/15 dark:bg-white/5 dark:text-slate-200 dark:hover:border-[#4F7CFF] dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] md:hidden"
           >
             <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path id="mobile-menu-icon-open" stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
@@ -394,22 +394,22 @@ const softwareSchema = JSON.stringify({
               </a>
             </div>
 
-            <div class="mt-8 grid grid-cols-2 gap-3 border-t border-slate-200 pt-6 dark:border-white/10 sm:grid-cols-4">
+            <div class="mt-8 grid grid-cols-2 gap-3 border-t border-slate-200 pt-6 dark:border-white/10 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4">
               <div class="rounded-xl border border-slate-200 bg-white/80 px-3 py-2.5 text-center dark:border-white/10 dark:bg-white/[0.03]">
-                <div data-i18n="kpi_ink_val" class="text-lg font-bold tracking-tight text-slate-900 dark:text-white">1.22 ms p95</div>
-                <div data-i18n="kpi_ink_label" class="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">10k Bench · 29 µs 120Hz</div>
+                <div data-i18n="kpi_ink_val" class="text-lg font-bold tracking-tight text-slate-900 dark:text-white">0.55 ms p95</div>
+                <div data-i18n="kpi_ink_label" class="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">10k Bench · 12 µs 120Hz</div>
               </div>
               <div class="rounded-xl border border-slate-200 bg-white/80 px-3 py-2.5 text-center dark:border-white/10 dark:bg-white/[0.03]">
                 <div data-i18n="kpi_idle_val" class="text-lg font-bold tracking-tight text-emerald-700 dark:text-emerald-300">0 Repaints</div>
                 <div data-i18n="kpi_idle_label" class="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">240Hz+ Stylus · 0% Idle</div>
               </div>
               <div class="rounded-xl border border-slate-200 bg-white/80 px-3 py-2.5 text-center dark:border-white/10 dark:bg-white/[0.03]">
-                <div data-i18n="kpi_hw_val" class="text-lg font-bold tracking-tight text-cyan-700 dark:text-cyan-300">32+ Threads</div>
-                <div data-i18n="kpi_hw_label" class="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">DXGI Auto–Ultra · 2.34 MiB</div>
+                <div data-i18n="kpi_hw_val" class="text-lg font-bold tracking-tight text-cyan-700 dark:text-cyan-300">45.7k seg/s</div>
+                <div data-i18n="kpi_hw_label" class="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">32+ Threads · 2.47 MiB</div>
               </div>
               <div class="rounded-xl border border-slate-200 bg-white/80 px-3 py-2.5 text-center dark:border-white/10 dark:bg-white/[0.03]">
                 <div data-i18n="kpi_cov_val" class="text-lg font-bold tracking-tight text-[#254CCB] dark:text-[#93B4FF]">&gt;= 85% CI Gate</div>
-                <div data-i18n="kpi_cov_label" class="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">298 Win / 200+ Unix</div>
+                <div data-i18n="kpi_cov_label" class="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">302 Win / 200+ Unix</div>
               </div>
             </div>
           </div>
@@ -798,36 +798,103 @@ const softwareSchema = JSON.stringify({
                     </svg>
                     <span data-i18n="demo_clear">Clear</span>
                   </button>
+
+                  <button
+                    id="demo-fullscreen"
+                    type="button"
+                    aria-pressed="false"
+                    title="Toggle Fullscreen Preview (F)"
+                    data-i18n-title="demo_fullscreen_title"
+                    class="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[#2454D8]/35 bg-[#2454D8]/10 px-2.5 py-1.5 font-medium text-[#254CCB] transition duration-150 hover:border-[#2454D8]/60 hover:bg-[#2454D8]/15 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:border-[#4F7CFF]/40 dark:bg-[#4F7CFF]/15 dark:text-[#93B4FF] dark:hover:border-[#4F7CFF]/65 dark:hover:bg-[#4F7CFF]/25 dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:py-1"
+                  >
+                    <svg id="demo-fs-enter-icon" class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+                      <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
+                      <path d="M3 16v3a2 2 0 0 0 2 2h3" />
+                      <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
+                    </svg>
+                    <svg id="demo-fs-exit-icon" class="hidden h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M8 3v3a2 2 0 0 1-2 2H3" />
+                      <path d="M21 8h-3a2 2 0 0 1-2-2V3" />
+                      <path d="M3 16h3a2 2 0 0 1 2 2v3" />
+                      <path d="M16 21v-3a2 2 0 0 1 2-2h3" />
+                    </svg>
+                    <span id="demo-fullscreen-label" data-i18n="demo_fullscreen">Fullscreen</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Row 3: Stroke Width Controls (1–28 px, XS–XL presets, [ / ]) -->
+              <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2 text-xs dark:border-white/10">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span data-i18n="demo_width_label" class="font-medium text-slate-600 dark:text-slate-300">Stroke Width</span>
+                  <div class="inline-flex items-center gap-0.5 rounded-lg border border-slate-300/80 bg-white/80 p-0.5 dark:border-white/10 dark:bg-white/[0.04]" role="group" aria-label="Stroke width presets" data-i18n-aria-label="demo_width_presets_aria">
+                    <button type="button" data-width-preset="2" aria-pressed="false" class="width-preset-btn min-h-8 rounded-md px-2 py-1 font-mono text-[11px] font-medium text-slate-700 transition hover:bg-slate-900/10 dark:text-slate-200 dark:hover:bg-white/10 sm:min-h-6 sm:px-1.5 sm:py-0.5">XS</button>
+                    <button type="button" data-width-preset="4" aria-pressed="true" class="width-preset-btn min-h-8 rounded-md bg-[#2454D8] px-2 py-1 font-mono text-[11px] font-semibold text-white transition sm:min-h-6 sm:px-1.5 sm:py-0.5">S</button>
+                    <button type="button" data-width-preset="8" aria-pressed="false" class="width-preset-btn min-h-8 rounded-md px-2 py-1 font-mono text-[11px] font-medium text-slate-700 transition hover:bg-slate-900/10 dark:text-slate-200 dark:hover:bg-white/10 sm:min-h-6 sm:px-1.5 sm:py-0.5">M</button>
+                    <button type="button" data-width-preset="14" aria-pressed="false" class="width-preset-btn min-h-8 rounded-md px-2 py-1 font-mono text-[11px] font-medium text-slate-700 transition hover:bg-slate-900/10 dark:text-slate-200 dark:hover:bg-white/10 sm:min-h-6 sm:px-1.5 sm:py-0.5">L</button>
+                    <button type="button" data-width-preset="24" aria-pressed="false" class="width-preset-btn min-h-8 rounded-md px-2 py-1 font-mono text-[11px] font-medium text-slate-700 transition hover:bg-slate-900/10 dark:text-slate-200 dark:hover:bg-white/10 sm:min-h-6 sm:px-1.5 sm:py-0.5">XL</button>
+                  </div>
+                </div>
+                <div class="flex flex-1 items-center justify-end gap-2 min-w-[170px] max-w-xs">
+                  <button
+                    id="demo-width-dec"
+                    type="button"
+                    aria-label="Decrease stroke width ([)"
+                    title="Decrease width ([)"
+                    data-i18n-aria-label="demo_width_dec_aria"
+                    data-i18n-title="demo_width_dec_aria"
+                    class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-300/80 bg-white/80 font-mono text-sm font-semibold text-slate-700 hover:border-slate-400 dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-200 sm:h-7 sm:w-7"
+                  >−</button>
+                  <input
+                    id="demo-width-range"
+                    type="range"
+                    min="1"
+                    max="28"
+                    step="1"
+                    value="4"
+                    aria-label="Stroke width (1 to 28 px)"
+                    data-i18n-aria-label="demo_width_slider_aria"
+                    class="h-6 w-full cursor-pointer"
+                  />
+                  <button
+                    id="demo-width-inc"
+                    type="button"
+                    aria-label="Increase stroke width (])"
+                    title="Increase width (])"
+                    data-i18n-aria-label="demo_width_inc_aria"
+                    data-i18n-title="demo_width_inc_aria"
+                    class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-300/80 bg-white/80 font-mono text-sm font-semibold text-slate-700 hover:border-slate-400 dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-200 sm:h-7 sm:w-7"
+                  >+</button>
+                  <span id="demo-width-val" class="hud-telemetry-pill inline-flex min-w-[3.25rem] justify-center rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-800 dark:text-slate-100">4 px</span>
                 </div>
               </div>
             </div>
 
-            <!-- HUD Telemetry Pills -->
-            <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <!-- Live 5-Pill Performance HUD -->
+            <div id="demo-hud-bar" class="mb-2.5 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
               <div class="flex flex-wrap items-center gap-1.5">
-                <span class="hud-telemetry-pill inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-emerald-700 dark:text-emerald-300">
-                  <span class="h-1.5 w-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" aria-hidden="true"></span>
-                  <span data-i18n="hud_idle_cpu">0% Idle CPU</span>
+                <span class="hud-telemetry-pill inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-slate-700 dark:text-slate-200">
+                  <span data-i18n="hud_frame_prefix">Frame:</span>
+                  <strong id="hud-frame-time" class="font-semibold text-[#254CCB] dark:text-[#93B4FF]">0.00 ms</strong>
                 </span>
-                <span
-                  data-i18n="hud_dirty_tiles"
-                  class="hud-telemetry-pill inline-flex items-center rounded-full px-2.5 py-0.5 font-mono text-cyan-800 dark:text-cyan-300"
-                >
-                  256px Dirty Tiles
+                <span class="hud-telemetry-pill inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-cyan-800 dark:text-cyan-300">
+                  <strong id="hud-fps" class="font-semibold">0 FPS</strong>
                 </span>
-                <span
-                  data-i18n="hud_stealth"
-                  class="hud-telemetry-pill hidden items-center rounded-full px-2.5 py-0.5 font-mono text-[#254CCB] dark:text-[#93B4FF] sm:inline-flex"
-                >
-                  OBS-Hidden Pill
+                <span class="hud-telemetry-pill inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-slate-700 dark:text-slate-200">
+                  <strong id="hud-objects" class="font-semibold">0 · 0 pts</strong>
+                </span>
+                <span class="hud-telemetry-pill inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-slate-700 dark:text-slate-200">
+                  <span data-i18n="hud_width_prefix">Width:</span>
+                  <strong id="hud-width" class="font-semibold text-slate-900 dark:text-white">4 px</strong>
                 </span>
               </div>
               <span
                 id="demo-latency"
                 aria-live="polite"
-                class="hud-telemetry-pill inline-flex items-center rounded-full px-2.5 py-0.5 font-mono text-emerald-700 dark:text-emerald-300"
+                class="hud-telemetry-pill inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-emerald-700 dark:text-emerald-300"
               >
-                idle (0 repaints)
+                0% Idle (0 repaints)
               </span>
             </div>
 
@@ -963,9 +1030,9 @@ const softwareSchema = JSON.stringify({
               <div data-i18n="bench1_eyebrow" class="font-mono text-[11px] font-semibold uppercase tracking-wider text-cyan-700 dark:text-cyan-300">
                 10k-Segment CPU Bench
               </div>
-              <div data-i18n="bench1_val" class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white">29 µs P07 · 1.22 ms P03</div>
+              <div data-i18n="bench1_val" class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white">12 µs P07 · 548 µs P03</div>
               <p data-i18n="bench1_desc" class="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Zenbook Intel Arc 140V release bench: 29 µs 120Hz p50 and 1,218 µs 10k-seg p95 (&lt; 16 ms CI gate); &lt; 10 ms live GPU target.
+                Zenbook Intel Arc 140V release bench: 12 µs 120Hz p50 and 183 µs p50 / 548 µs p95 in 10k-seg bench (45,677 seg/s).
               </p>
             </div>
 
@@ -983,9 +1050,9 @@ const softwareSchema = JSON.stringify({
               <div data-i18n="bench3_eyebrow" class="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#254CCB] dark:text-[#93B4FF]">
                 6-Target Release Matrix
               </div>
-              <div data-i18n="bench3_val" class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white">2.34 MiB (&lt; 2.5)</div>
+              <div data-i18n="bench3_val" class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white">2.47 MiB (&lt; 2.5)</div>
               <p data-i18n="bench3_desc" class="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Measured capink.exe = 2,456,064 B (~3.4 MB macOS Universal) across Windows, macOS, and Linux (x86_64 &amp; ARM64).
+                Measured release capink.exe = 2,586,624 B (&lt; 2.5 MiB cap; ~3.4 MB macOS Universal) across Win/Mac/Linux (x86_64 &amp; ARM64).
               </p>
             </div>
 
@@ -995,7 +1062,7 @@ const softwareSchema = JSON.stringify({
               </div>
               <div data-i18n="bench4_val" class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white">&gt;= 85% CI Coverage</div>
               <p data-i18n="bench4_desc" class="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Automated Windows &amp; Linux line coverage enforced via cargo-llvm-cov (&gt;= 85% gates) backed by 298 Win / 200+ Unix tests.
+                Automated Windows &amp; Linux line coverage enforced via cargo-llvm-cov (&gt;= 85% gates) backed by 302 Win / 200+ Unix tests.
               </p>
             </div>
           </div>
@@ -1010,7 +1077,7 @@ const softwareSchema = JSON.stringify({
         <p data-i18n="platforms_subtitle" class="mt-2 max-w-2xl text-sm text-slate-600 dark:text-slate-300">
           Transparent maturity status across desktop and mobile targets.
         </p>
-        <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           <div class="capink-glass-card capink-card-hover flex flex-col rounded-xl border-emerald-600/30 p-5 dark:border-emerald-400/30">
             <div data-i18n="plat_win_name" class="text-sm font-semibold text-slate-900 dark:text-white">Windows 10/11</div>
             <span
@@ -1059,7 +1126,7 @@ const softwareSchema = JSON.stringify({
               FFI Bridge Ready / Mobile Apps Roadmap
             </span>
             <p class="mt-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              <span data-i18n="plat_and_p1">38-export C-ABI </span><code class="text-[#254CCB] dark:text-[#93B4FF]">capink-ffi</code><span data-i18n="plat_and_p2"> + high-frequency protocol packets ready; Kotlin (</span><code class="text-[#254CCB] dark:text-[#93B4FF]">SYSTEM_ALERT_WINDOW</code><span data-i18n="plat_and_p3">) app coming next.</span>
+              <span data-i18n="plat_and_p1">40-export C-ABI </span><code class="text-[#254CCB] dark:text-[#93B4FF]">capink-ffi</code><span data-i18n="plat_and_p2"> + high-frequency protocol packets ready; Kotlin (</span><code class="text-[#254CCB] dark:text-[#93B4FF]">SYSTEM_ALERT_WINDOW</code><span data-i18n="plat_and_p3">) app coming next.</span>
             </p>
           </div>
 
@@ -1072,7 +1139,7 @@ const softwareSchema = JSON.stringify({
               FFI Bridge Ready / Mobile Apps Roadmap
             </span>
             <p class="mt-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              <span data-i18n="plat_ios_p1">38-export C-ABI </span><code class="text-[#254CCB] dark:text-[#93B4FF]">capink-ffi</code><span data-i18n="plat_ios_p2"> + high-frequency protocol packets ready; Swift (</span><code class="text-[#254CCB] dark:text-[#93B4FF]">PencilKit</code><span data-i18n="plat_ios_p3">) companion coming next.</span>
+              <span data-i18n="plat_ios_p1">40-export C-ABI </span><code class="text-[#254CCB] dark:text-[#93B4FF]">capink-ffi</code><span data-i18n="plat_ios_p2"> + high-frequency protocol packets ready; Swift (</span><code class="text-[#254CCB] dark:text-[#93B4FF]">PencilKit</code><span data-i18n="plat_ios_p3">) companion coming next.</span>
             </p>
           </div>
         </div>
@@ -1111,10 +1178,10 @@ const softwareSchema = JSON.stringify({
                 Binary Size &amp; RSS (P09)
               </div>
               <div data-i18n="proof1_val" class="mt-1 text-xl font-bold text-slate-900 dark:text-white">
-                2.34 MiB · 9.0 MiB RSS
+                2.47 MiB · 9.0 MiB RSS
               </div>
               <p data-i18n="proof1_desc" class="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Measured release capink.exe = 2,456,064 B (&lt; 2.5 MiB cap) and startup_rss_kb = 9,188 KiB (+576 KiB delta).
+                Measured release capink.exe = 2,586,624 B (&lt; 2.5 MiB cap) and startup_rss_kb = 9,176 KiB (+612 KiB delta).
               </p>
             </div>
             <div class="capink-glass-card rounded-xl border-[#2454D8]/30 p-4 dark:border-[#4F7CFF]/25">
@@ -1122,10 +1189,10 @@ const softwareSchema = JSON.stringify({
                 Zenbook P07 &amp; 10k-Seg P03
               </div>
               <div data-i18n="proof2_val" class="mt-1 text-xl font-bold text-slate-900 dark:text-white">
-                29 µs P07 · 1.22 ms P03 p95
+                12 µs P07 · 548 µs P03 p95
               </div>
               <p data-i18n="proof2_desc" class="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                120Hz frame p50 = 29 µs (p95 = 87 µs) and 10k-seg CPU bench p50 = 413 µs, p95 = 1,218 µs, 20,270 seg/s on Intel Arc 140V.
+                120Hz frame p50 = 12 µs (p95 = 29 µs) and 10k-seg CPU bench p50 = 183 µs, p95 = 548 µs, 45,677 seg/s on Intel Arc 140V.
               </p>
             </div>
             <div class="capink-glass-card rounded-xl border-cyan-600/30 p-4 dark:border-cyan-400/25">
@@ -1148,7 +1215,7 @@ const softwareSchema = JSON.stringify({
                   <th
                     scope="col"
                     data-i18n="compare_col_feature"
-                    class="compare-sticky-cell sticky left-0 z-10 w-56 px-4 py-4 font-semibold text-slate-900 dark:text-white"
+                    class="compare-sticky-cell sticky left-0 z-10 w-36 min-w-[9rem] px-3 py-3 font-semibold text-slate-900 dark:text-white sm:w-48 sm:px-4 sm:py-4 md:w-56"
                   >
                     Capability
                   </th>
@@ -1232,7 +1299,7 @@ const softwareSchema = JSON.stringify({
                     Idle Repaints / 256px Dirty Tiles
                   </th>
                   <td data-i18n="cmp_capink_tiles" class="compare-highlight-col px-4 py-3.5 font-medium text-emerald-800 dark:text-emerald-300">
-                    0 Idle Repaints · 29 µs p50 · 256×256 tiles
+                    0 Idle Repaints · 12 µs p50 · 256×256 tiles
                   </td>
                   <td data-i18n="cmp_epic_tiles" class="px-4 py-3.5">Full-overlay redraw</td>
                   <td data-i18n="cmp_zoomit_tiles" class="px-4 py-3.5">Static screenshot freeze</td>
@@ -1334,7 +1401,7 @@ const softwareSchema = JSON.stringify({
                     Automation (OSC / TCP / Stream Deck)
                   </th>
                   <td data-i18n="cmp_capink_auto" class="compare-highlight-col px-4 py-3.5 font-medium text-slate-900 dark:text-white">
-                    Yes — Auth OSC + TCP + 21-Action Stream Deck v2
+                    Yes — Auth OSC + TCP + 23-Action Stream Deck v2
                   </td>
                   <td data-i18n="cmp_epic_auto" class="px-4 py-3.5">Hotkeys only</td>
                   <td data-i18n="cmp_zoomit_auto" class="px-4 py-3.5">Hotkeys &amp; CLI flags</td>
@@ -1348,10 +1415,10 @@ const softwareSchema = JSON.stringify({
 
                 <tr class="compare-table-row">
                   <th scope="row" data-i18n="compare_row_ai" class="compare-sticky-cell sticky left-0 z-10 px-4 py-3.5 font-semibold text-slate-900 dark:text-white">
-                    38-Export Mobile FFI &amp; AI-Agent Specs
+                    40-Export Mobile FFI &amp; AI-Agent Specs
                   </th>
                   <td data-i18n="cmp_capink_ai" class="compare-highlight-col px-4 py-3.5 font-medium text-[#254CCB] dark:text-[#93B4FF]">
-                    38-fn C-ABI + AGENTS.md / CLAUDE.md + CodeRabbit
+                    40-fn C-ABI + AGENTS.md / CLAUDE.md + CodeRabbit
                   </td>
                   <td data-i18n="cmp_epic_ai" class="px-4 py-3.5">Closed source</td>
                   <td data-i18n="cmp_zoomit_ai" class="px-4 py-3.5">Closed source</td>
@@ -1367,7 +1434,7 @@ const softwareSchema = JSON.stringify({
           </div>
 
           <p data-i18n="compare_note" class="mt-4 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-            Note: CapInk’s native GPU overlay (Direct2D 1.1 + DirectComposition) is live on Windows 10/11 (v0.1.0). On macOS and Linux, the shared Rust core, OSC/TCP headless control bridge, 21-action Stream Deck plugin, and --smoke --bench CLI ship natively while native Cocoa/Metal and Wayland/X11 overlay shells are in active development. Android &amp; iOS link downstream via the 38-export C-ABI.
+            Note: CapInk’s native GPU overlay (Direct2D 1.1 + DirectComposition) is live on Windows 10/11 (v0.1.0). On macOS and Linux, the shared Rust core, OSC/TCP headless control bridge, 23-action Stream Deck plugin, and --smoke --bench CLI ship natively while native Cocoa/Metal and Wayland/X11 overlay shells are in active development. Android &amp; iOS link downstream via the 40-export C-ABI.
           </p>
         </div>
       </section>
@@ -1382,17 +1449,17 @@ const softwareSchema = JSON.stringify({
             Early Access / Planned Pricing
           </p>
           <h2 data-i18n="pricing_title" class="text-2xl font-bold text-slate-900 dark:text-white sm:text-3xl">
-            Open Source. Pay Once for Signed Releases.
+            Open Source with Manual Updates, or Pro with Continuous Signed Updates.
           </h2>
           <p data-i18n="pricing_subtitle" class="mt-2 max-w-2xl text-sm text-slate-600 dark:text-slate-300">
-            No subscriptions. Build free from source anytime, or support development for upcoming signed builds and offline-first Ed25519 license keys.
+            All 13 drawing tools &amp; 40-export FFI are free and open source under MIT/Apache-2.0. Choose Free OSS (manual GitHub Releases updates) or CapInk Pro Account for signed continuous auto-updates.
           </p>
           <div class="mt-8 grid gap-6 md:grid-cols-3">
             <div class="capink-glass-card capink-card-hover flex flex-col rounded-2xl p-6">
-              <div data-i18n="tier1_name" class="text-sm font-semibold text-slate-800 dark:text-slate-200">Open-Source &amp; CI Binaries</div>
+              <div data-i18n="tier1_name" class="text-sm font-semibold text-slate-800 dark:text-slate-200">Open-Source · Manual Updates</div>
               <div data-i18n="tier1_price" class="mt-2 text-3xl font-bold text-slate-900 dark:text-white">$0</div>
               <p data-i18n="tier1_desc" class="mt-2 flex-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Dual MIT / Apache-2.0. &gt;= 85% Windows &amp; Linux line-coverage CI gates via cargo-llvm-cov (298 Win / 200+ Unix tests) and &lt; 2.5 MiB single-arch binaries (~3.4 MB macOS Universal).
+                Dual MIT / Apache-2.0 with full tool parity &amp; 0 feature locks. Update manually via GitHub Releases / SHA256SUMS.txt or build from source (&gt;= 85% CI gates, &lt; 2.5 MiB binary).
               </p>
               <a
                 href="https://github.com/CAPDESIS/CapInk/releases"
@@ -1407,19 +1474,19 @@ const softwareSchema = JSON.stringify({
 
             <div class="capink-glass-card capink-card-hover flex flex-col rounded-2xl border-[#2454D8] bg-white p-6 shadow-xl shadow-[#2454D8]/10 dark:border-[#4F7CFF] dark:bg-[#0f172a] dark:shadow-[#4F7CFF]/15">
               <div class="flex items-center justify-between gap-2">
-                <div data-i18n="tier2_name" class="text-sm font-semibold text-[#254CCB] dark:text-[#93B4FF]">All-Platforms Pro (Planned)</div>
+                <div data-i18n="tier2_name" class="text-sm font-semibold text-[#254CCB] dark:text-[#93B4FF]">Pro Account · Continuous Auto-Updates</div>
                 <span
                   data-i18n="tier2_badge"
                   class="rounded-full border border-amber-600/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-800 dark:border-amber-400/30 dark:text-amber-300"
                 >
-                  Early Access / Planned
+                  CLI Verify Live / Portal v0.2+
                 </span>
               </div>
               <div class="mt-2 text-3xl font-bold text-slate-900 dark:text-white">
-                $19 <span data-i18n="tier2_price_unit" class="text-xs font-normal text-slate-600 dark:text-slate-300">one-time (planned)</span>
+                $19 <span data-i18n="tier2_price_unit" class="text-xs font-normal text-slate-600 dark:text-slate-300">one-time license</span>
               </div>
               <p data-i18n="tier2_desc" class="mt-2 flex-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Upcoming signed Win/Mac/Linux convenience installers, updates, offline Ed25519 key &amp; priority support. Stream Deck plugin is included free in the MIT/Apache-2.0 repo.
+                Continuous signed CAPINK-UPDATE-V1 auto-updates verified via Ed25519 + constant-time SHA-256 &amp; offline CAPINK1 account activation (--activate / --verify-update-manifest live today; hosted Stripe + Cloudflare login portal planned v0.2+).
               </p>
               <a
                 href="https://github.com/sponsors/chochy2001"
@@ -1482,9 +1549,9 @@ const softwareSchema = JSON.stringify({
 
       const translations: Record<Lang, Record<string, string>> = {
         en: {
-          page_title: "CapInk — Native Rust Screen Annotation Overlay (29 µs P07 / 1.22 ms 10k Bench)",
+          page_title: "CapInk — Native Rust Screen Annotation Overlay (12 µs P07 / 0.55 ms 10k Bench)",
           meta_description:
-            "Open-source native Rust screen annotation workspace: Windows Direct2D GPU overlay, hardware-adaptive profiles (32+ threads & DXGI GPUs), cross-platform Rust core, and C-ABI FFI for macOS/Linux/Android/iOS.",
+            "Open-source native Rust screen annotation workspace: Windows Direct2D GPU overlay, hardware-adaptive profiles (32+ threads & DXGI GPUs), cross-platform Rust core, and 40-export C-ABI FFI for macOS/Linux/Android/iOS.",
           skip_to_content: "Skip to content",
           logo_alt: "CapInk Logo",
           brand_badge: "Rust Native",
@@ -1515,14 +1582,14 @@ const softwareSchema = JSON.stringify({
           hero_cta_download: "Download Preview (GitHub Releases)",
           hero_cta_source: "Build Free from Source",
           hero_cta_sponsor: "Sponsor CAPDESIS (@chochy2001)",
-          kpi_ink_val: "1.22 ms p95",
-          kpi_ink_label: "10k Bench · 29 µs 120Hz",
+          kpi_ink_val: "0.55 ms p95",
+          kpi_ink_label: "10k Bench · 12 µs 120Hz",
           kpi_idle_val: "0 Repaints",
           kpi_idle_label: "240Hz+ Stylus · 0% Idle",
-          kpi_hw_val: "32+ Threads",
-          kpi_hw_label: "DXGI Auto–Ultra · 2.34 MiB",
+          kpi_hw_val: "45.7k seg/s",
+          kpi_hw_label: "32+ Threads · 2.47 MiB",
           kpi_cov_val: ">= 85% CI Gate",
-          kpi_cov_label: "298 Win / 200+ Unix",
+          kpi_cov_label: "302 Win / 200+ Unix",
           toolbar_grip_title: "Draggable WS_EX_NOACTIVATE Stealth Pill",
           toolbar_aria_label: "Annotation tools",
           palette_aria_label: "Ink palette",
@@ -1574,17 +1641,25 @@ const softwareSchema = JSON.stringify({
           demo_undo_title: "Undo (Ctrl+Z)",
           demo_clear: "Clear",
           demo_clear_title: "Clear Canvas",
-          hud_idle_cpu: "0% Idle CPU",
-          hud_dirty_tiles: "256px Dirty Tiles",
-          hud_stealth: "OBS-Hidden Pill",
-          status_idle: "idle (0 repaints)",
+          demo_fullscreen: "Fullscreen",
+          demo_fullscreen_title: "Toggle Fullscreen Preview (F)",
+          demo_fullscreen_exit: "Exit Fullscreen",
+          demo_fullscreen_exit_title: "Exit Fullscreen Preview (Esc / F)",
+          demo_width_label: "Stroke Width",
+          demo_width_presets_aria: "Stroke width presets",
+          demo_width_dec_aria: "Decrease stroke width ([)",
+          demo_width_slider_aria: "Stroke width (1 to 28 px)",
+          demo_width_inc_aria: "Increase stroke width (])",
+          hud_frame_prefix: "Frame:",
+          hud_width_prefix: "Width:",
+          status_idle: "0% Idle (0 repaints)",
           tile_unit_one: "tile",
           tile_unit_many: "tiles",
           tile_overlay_label: "256px tile",
           ptr_mouse: "mouse",
           ptr_pen: "pen",
           ptr_touch: "touch",
-          demo_hint: "Tip: Resize window without losing ink • Ctrl+Z to Undo • Text: Enter to place, Esc to cancel",
+          demo_hint: "Tip: [ / ] adjusts width • F toggles Fullscreen • Ctrl+Z to Undo • Text: Enter commits, Esc cancels",
           text_placeholder: "Type note, Enter commits...",
           arch_title: "Engineered without shortcuts",
           arch_subtitle:
@@ -1623,19 +1698,20 @@ const softwareSchema = JSON.stringify({
           pillar6_p2: ", ",
           pillar6_p3: ", CodeRabbit, and Sourcery PR readiness.",
           bench1_eyebrow: "10k-Segment CPU Bench",
-          bench1_val: "29 µs P07 · 1.22 ms P03",
+          bench1_val: "12 µs P07 · 548 µs P03",
           bench1_desc:
-            "Zenbook Intel Arc 140V release bench: 29 µs 120Hz p50 and 1,218 µs 10k-seg p95 (< 16 ms CI gate); < 10 ms live GPU target.",
+            "Zenbook Intel Arc 140V release bench: 12 µs 120Hz p50 and 183 µs p50 / 548 µs p95 in 10k-seg bench (45,677 seg/s).",
           bench2_eyebrow: "256px Dirty-Tile Engine",
           bench2_val: "0 Idle Repaints",
           bench2_desc: "Demand-driven 256×256 dirty-tile invalidation keeps idle CPU and GPU usage at 0%.",
           bench3_eyebrow: "6-Target Release Matrix",
-          bench3_val: "2.34 MiB (< 2.5)",
-          bench3_desc: "Measured capink.exe = 2,456,064 B (~3.4 MB macOS Universal) across Windows, macOS, and Linux (x86_64 & ARM64).",
+          bench3_val: "2.47 MiB (< 2.5)",
+          bench3_desc:
+            "Measured release capink.exe = 2,586,624 B (< 2.5 MiB cap; ~3.4 MB macOS Universal) across Win/Mac/Linux (x86_64 & ARM64).",
           bench4_eyebrow: "Deterministic Quality",
           bench4_val: ">= 85% CI Coverage",
           bench4_desc:
-            "Automated Windows & Linux line coverage enforced via cargo-llvm-cov (>= 85% gates) backed by 298 Win / 200+ Unix tests.",
+            "Automated Windows & Linux line coverage enforced via cargo-llvm-cov (>= 85% gates) backed by 302 Win / 200+ Unix tests.",
           platforms_title: "One Rust Core. Five Platforms.",
           platforms_subtitle: "Transparent maturity status across desktop and mobile targets.",
           plat_win_name: "Windows 10/11",
@@ -1653,12 +1729,12 @@ const softwareSchema = JSON.stringify({
           plat_lin_p2: " green on Linux (sub-ms bench, x86_64 & ARM64); Wayland/X11 overlays in active development.",
           plat_and_name: "Android",
           plat_and_badge: "FFI Bridge Ready / Mobile Apps Roadmap",
-          plat_and_p1: "38-export C-ABI ",
+          plat_and_p1: "40-export C-ABI ",
           plat_and_p2: " + high-frequency protocol packets ready; Kotlin (",
           plat_and_p3: ") app coming next.",
           plat_ios_name: "iOS / iPadOS",
           plat_ios_badge: "FFI Bridge Ready / Mobile Apps Roadmap",
-          plat_ios_p1: "38-export C-ABI ",
+          plat_ios_p1: "40-export C-ABI ",
           plat_ios_p2: " + high-frequency protocol packets ready; Swift (",
           plat_ios_p3: ") companion coming next.",
           compare_badge: "Transparent Technical Matrix",
@@ -1667,13 +1743,13 @@ const softwareSchema = JSON.stringify({
             "An honest side-by-side look at architecture, GPU/multi-core scaling, accessibility, and openness against popular screen annotation tools.",
           compare_scroll_hint: "Swipe horizontally to inspect all tools →",
           proof1_label: "Binary Size & RSS (P09)",
-          proof1_val: "2.34 MiB · 9.0 MiB RSS",
+          proof1_val: "2.47 MiB · 9.0 MiB RSS",
           proof1_desc:
-            "Measured release capink.exe = 2,456,064 B (< 2.5 MiB cap) and startup_rss_kb = 9,188 KiB (+576 KiB delta).",
+            "Measured release capink.exe = 2,586,624 B (< 2.5 MiB cap) and startup_rss_kb = 9,176 KiB (+612 KiB delta).",
           proof2_label: "Zenbook P07 & 10k-Seg P03",
-          proof2_val: "29 µs P07 · 1.22 ms P03 p95",
+          proof2_val: "12 µs P07 · 548 µs P03 p95",
           proof2_desc:
-            "120Hz frame p50 = 29 µs (p95 = 87 µs) and 10k-seg CPU bench p50 = 413 µs, p95 = 1,218 µs, 20,270 seg/s on Intel Arc 140V.",
+            "120Hz frame p50 = 12 µs (p95 = 29 µs) and 10k-seg CPU bench p50 = 183 µs, p95 = 548 µs, 45,677 seg/s on Intel Arc 140V.",
           proof3_label: "Reproducible Command & Zero Hooks",
           proof3_desc:
             "0 idle repaints (P01), 0 global keylogger hooks (MITRE T1056.001 clean), and 14/14 anti-false-positive checks.",
@@ -1688,7 +1764,7 @@ const softwareSchema = JSON.stringify({
           compare_row_monitor: "Multi-Monitor, Themes (Light/Dark/HC) & EN/ES",
           compare_row_obs: "OBS-Invisible Toolbar",
           compare_row_auto: "Automation (OSC / TCP / Stream Deck)",
-          compare_row_ai: "38-Export Mobile FFI & AI-Agent Specs",
+          compare_row_ai: "40-Export Mobile FFI & AI-Agent Specs",
           cmp_capink_license: "$0 • MIT / Apache-2.0 Open Source",
           cmp_epic_license: "Paid (~$25–$39) · Closed",
           cmp_zoomit_license: "$0 Freeware · Closed Source",
@@ -1707,7 +1783,7 @@ const softwareSchema = JSON.stringify({
           cmp_ppink_hw: ".NET WinForms / GDI+ (Win)",
           cmp_flameshot_hw: "C++ Qt6 (snapshot-first)",
           cmp_gromit_hw: "C GTK3 / Cairo CPU",
-          cmp_capink_tiles: "0 Idle Repaints · 29 µs p50 · 256×256 tiles",
+          cmp_capink_tiles: "0 Idle Repaints · 12 µs p50 · 256×256 tiles",
           cmp_epic_tiles: "Full-overlay redraw",
           cmp_zoomit_tiles: "Static screenshot freeze",
           cmp_presentify_tiles: "Standard window redraw",
@@ -1761,7 +1837,7 @@ const softwareSchema = JSON.stringify({
           cmp_ppink_obs: "Toolbar visible unless hidden",
           cmp_flameshot_obs: "Hidden after shot",
           cmp_gromit_obs: "No floating toolbar",
-          cmp_capink_auto: "Yes — Auth OSC + TCP + 21-Action Stream Deck v2",
+          cmp_capink_auto: "Yes — Auth OSC + TCP + 23-Action Stream Deck v2",
           cmp_epic_auto: "Hotkeys only",
           cmp_zoomit_auto: "Hotkeys & CLI flags",
           cmp_presentify_auto: "macOS Shortcuts",
@@ -1770,7 +1846,7 @@ const softwareSchema = JSON.stringify({
           cmp_ppink_auto: "Hotkeys only",
           cmp_flameshot_auto: "CLI subcommands",
           cmp_gromit_auto: "Hotkeys / CLI toggle",
-          cmp_capink_ai: "38-fn C-ABI + AGENTS.md / CLAUDE.md + CodeRabbit",
+          cmp_capink_ai: "40-fn C-ABI + AGENTS.md / CLAUDE.md + CodeRabbit",
           cmp_epic_ai: "Closed source",
           cmp_zoomit_ai: "Closed source",
           cmp_presentify_ai: "Closed source",
@@ -1780,21 +1856,21 @@ const softwareSchema = JSON.stringify({
           cmp_flameshot_ai: "Standard OSS (no FFI/specs)",
           cmp_gromit_ai: "Standard OSS (no FFI/specs)",
           compare_note:
-            "Note: CapInk’s native GPU overlay (Direct2D 1.1 + DirectComposition) is live on Windows 10/11 (v0.1.0). On macOS and Linux, the shared Rust core, OSC/TCP headless control bridge, 21-action Stream Deck plugin, and --smoke --bench CLI ship natively while native Cocoa/Metal and Wayland/X11 overlay shells are in active development. Android & iOS link downstream via the 38-export C-ABI.",
-          pricing_badge: "Early Access / Planned Pricing",
-          pricing_title: "Open Source. Pay Once for Signed Releases.",
+            "Note: CapInk’s native GPU overlay (Direct2D 1.1 + DirectComposition) is live on Windows 10/11 (v0.1.0). On macOS and Linux, the shared Rust core, OSC/TCP headless control bridge, 23-action Stream Deck plugin, and --smoke --bench CLI ship natively while native Cocoa/Metal and Wayland/X11 overlay shells are in active development. Android & iOS link downstream via the 40-export C-ABI.",
+          pricing_badge: "Open Source · Verified Pro Auto-Updates",
+          pricing_title: "Open Source with Manual Updates, or Pro with Continuous Signed Updates.",
           pricing_subtitle:
-            "No subscriptions. Build free from source anytime, or support development for upcoming signed builds and offline-first Ed25519 license keys.",
-          tier1_name: "Open-Source & CI Binaries",
+            "All 13 drawing tools & 40-export FFI are free and open source under MIT/Apache-2.0. Choose Free OSS (manual GitHub Releases updates) or CapInk Pro Account for signed continuous auto-updates.",
+          tier1_name: "Open-Source · Manual Updates",
           tier1_price: "$0",
           tier1_desc:
-            "Dual MIT / Apache-2.0. >= 85% Windows & Linux line-coverage CI gates via cargo-llvm-cov (298 Win / 200+ Unix tests) and < 2.5 MiB single-arch binaries (~3.4 MB macOS Universal).",
+            "Dual MIT / Apache-2.0 with full tool parity & 0 feature locks. Update manually via GitHub Releases / SHA256SUMS.txt or build from source (>= 85% CI gates, < 2.5 MiB binary).",
           tier1_cta: "Download on GitHub Releases",
-          tier2_name: "All-Platforms Pro (Planned)",
-          tier2_badge: "Early Access / Planned",
-          tier2_price_unit: "one-time (planned)",
+          tier2_name: "Pro Account · Continuous Auto-Updates",
+          tier2_badge: "CLI Verify Live / Portal v0.2+",
+          tier2_price_unit: "one-time license",
           tier2_desc:
-            "Upcoming signed Win/Mac/Linux convenience installers, updates, offline Ed25519 key & priority support. Stream Deck plugin is included free in the MIT/Apache-2.0 repo.",
+            "Continuous signed CAPINK-UPDATE-V1 auto-updates verified via Ed25519 + constant-time SHA-256 & offline CAPINK1 account activation (--activate / --verify-update-manifest live today; hosted Stripe + Cloudflare login portal planned v0.2+).",
           tier2_cta: "Sponsor & Get Early Access",
           tier3_name: "App Stores & Teams (Planned)",
           tier3_badge: "Planned",
@@ -1804,9 +1880,9 @@ const softwareSchema = JSON.stringify({
           footer_copy: "© 2026 CAPDESIS S.A. de C.V. • CapInk is dual-licensed under MIT OR Apache-2.0 •",
         },
         es: {
-          page_title: "CapInk — Overlay Nativo en Rust (29 µs P07 / 1.22 ms Bench 10k)",
+          page_title: "CapInk — Overlay Nativo en Rust (12 µs P07 / 0.55 ms Bench 10k)",
           meta_description:
-            "Espacio de anotación en pantalla nativo en Rust open source: overlay GPU Direct2D en Windows, perfiles adaptativos por hardware (32+ hilos y GPUs DXGI), núcleo multiplataforma y FFI C-ABI para macOS/Linux/Android/iOS.",
+            "Espacio de anotación en pantalla nativo en Rust open source: overlay GPU Direct2D en Windows, perfiles adaptativos por hardware (32+ hilos y GPUs DXGI), núcleo multiplataforma y FFI C-ABI de 40 exports para macOS/Linux/Android/iOS.",
           skip_to_content: "Saltar al contenido",
           logo_alt: "Logotipo de CapInk",
           brand_badge: "Nativo en Rust",
@@ -1837,14 +1913,14 @@ const softwareSchema = JSON.stringify({
           hero_cta_download: "Descargar Preview (GitHub Releases)",
           hero_cta_source: "Compilar Gratis desde Código",
           hero_cta_sponsor: "Patrocinar a CAPDESIS (@chochy2001)",
-          kpi_ink_val: "1.22 ms p95",
-          kpi_ink_label: "Bench 10k · 29 µs 120Hz",
+          kpi_ink_val: "0.55 ms p95",
+          kpi_ink_label: "Bench 10k · 12 µs 120Hz",
           kpi_idle_val: "0 Repintados",
           kpi_idle_label: "Lápiz 240Hz+ · 0% Reposo",
-          kpi_hw_val: "32+ Hilos",
-          kpi_hw_label: "DXGI Auto–Ultra · 2.34 MiB",
+          kpi_hw_val: "45.7k seg/s",
+          kpi_hw_label: "32+ Hilos · 2.47 MiB",
           kpi_cov_val: ">= 85% Gate CI",
-          kpi_cov_label: "298 Win / 200+ Unix",
+          kpi_cov_label: "302 Win / 200+ Unix",
           toolbar_grip_title: "Barra Flotante Arrastrable WS_EX_NOACTIVATE",
           toolbar_aria_label: "Herramientas de anotación",
           palette_aria_label: "Paleta de tinta",
@@ -1896,17 +1972,26 @@ const softwareSchema = JSON.stringify({
           demo_undo_title: "Deshacer (Ctrl+Z)",
           demo_clear: "Limpiar",
           demo_clear_title: "Limpiar lienzo",
-          hud_idle_cpu: "0% CPU Reposo",
-          hud_dirty_tiles: "Mosaicos Sucios 256px",
-          hud_stealth: "Barra Oculta OBS",
-          status_idle: "reposo (0 repintados)",
+          demo_fullscreen: "Pantalla completa",
+          demo_fullscreen_title: "Alternar vista previa en pantalla completa (F)",
+          demo_fullscreen_exit: "Salir de pantalla completa",
+          demo_fullscreen_exit_title: "Salir de pantalla completa (Esc / F)",
+          demo_width_label: "Grosor de trazo",
+          demo_width_presets_aria: "Preajustes de grosor de trazo",
+          demo_width_dec_aria: "Reducir grosor de trazo ([)",
+          demo_width_slider_aria: "Grosor de trazo (1 a 28 px)",
+          demo_width_inc_aria: "Aumentar grosor de trazo (])",
+          hud_frame_prefix: "Cuadro:",
+          hud_width_prefix: "Grosor:",
+          status_idle: "0% Reposo (0 repintados)",
           tile_unit_one: "mosaico",
           tile_unit_many: "mosaicos",
           tile_overlay_label: "mosaico 256px",
           ptr_mouse: "ratón",
           ptr_pen: "lápiz",
           ptr_touch: "táctil",
-          demo_hint: "Tip: Redimensiona sin perder trazos • Ctrl+Z deshace • Texto: Enter confirma, Esc cancela",
+          demo_hint:
+            "Tip: [ / ] ajusta el grosor • F pantalla completa • Ctrl+Z deshace • Texto: Enter confirma, Esc cancela",
           text_placeholder: "Escribe nota, Enter confirma...",
           arch_title: "Diseñado sin atajos",
           arch_subtitle:
@@ -1945,19 +2030,19 @@ const softwareSchema = JSON.stringify({
           pillar6_p2: ", ",
           pillar6_p3: ", CodeRabbit y Sourcery para PRs.",
           bench1_eyebrow: "Bench CPU 10k Segmentos",
-          bench1_val: "29 µs P07 · 1.22 ms P03",
+          bench1_val: "12 µs P07 · 548 µs P03",
           bench1_desc:
-            "Medición release en Zenbook Intel Arc 140V: 29 µs p50 a 120Hz y 1,218 µs p95 en bench 10k (< 16 ms gate CI); objetivo < 10 ms en GPU en vivo.",
+            "Medición release en Zenbook Intel Arc 140V: 12 µs p50 a 120Hz y 183 µs p50 / 548 µs p95 en bench 10k (45,677 seg/s).",
           bench2_eyebrow: "Motor Dirty-Tile 256px",
           bench2_val: "0 Repintados en Reposo",
           bench2_desc: "La invalidación bajo demanda por mosaicos de 256×256 mantiene el uso de CPU y GPU en 0%.",
           bench3_eyebrow: "Matriz Release 6 Targets",
-          bench3_val: "2.34 MiB (< 2.5)",
-          bench3_desc: "Binario release medido capink.exe = 2,456,064 B (~3.4 MB macOS Universal) en Windows, macOS y Linux (x86_64 y ARM64).",
+          bench3_val: "2.47 MiB (< 2.5)",
+          bench3_desc: "Binario release medido capink.exe = 2,586,624 B (~3.4 MB macOS Universal) en Windows, macOS y Linux (x86_64 y ARM64).",
           bench4_eyebrow: "Calidad Determinista",
           bench4_val: ">= 85% Cobertura CI",
           bench4_desc:
-            "Cobertura automática de líneas Windows y Linux exigida vía cargo-llvm-cov (gates CI >= 85%) respaldada por 298 tests Win / 200+ Unix.",
+            "Cobertura automática de líneas Windows y Linux exigida vía cargo-llvm-cov (gates CI >= 85%) respaldada por 302 tests Win / 200+ Unix.",
           platforms_title: "Un Núcleo Rust. Cinco Plataformas.",
           platforms_subtitle: "Estado transparente de madurez en escritorio y dispositivos móviles.",
           plat_win_name: "Windows 10/11",
@@ -1975,12 +2060,12 @@ const softwareSchema = JSON.stringify({
           plat_lin_p2: " en verde en Linux (bench sub-ms, x86_64 y ARM64); overlays Wayland/X11 en desarrollo activo.",
           plat_and_name: "Android",
           plat_and_badge: "Puente FFI Listo / Apps Móviles en Roadmap",
-          plat_and_p1: "Paquetes C-ABI (38 exports) ",
+          plat_and_p1: "Paquetes C-ABI (40 exports) ",
           plat_and_p2: " + protocolo de alta frecuencia listos; app Kotlin (",
           plat_and_p3: ") en camino.",
           plat_ios_name: "iOS / iPadOS",
           plat_ios_badge: "Puente FFI Listo / Apps Móviles en Roadmap",
-          plat_ios_p1: "Paquetes C-ABI (38 exports) ",
+          plat_ios_p1: "Paquetes C-ABI (40 exports) ",
           plat_ios_p2: " + protocolo de alta frecuencia listos; app Swift (",
           plat_ios_p3: ") companion en camino.",
           compare_badge: "Matriz Técnica Transparente",
@@ -1989,13 +2074,13 @@ const softwareSchema = JSON.stringify({
             "Una comparación honesta frente a herramientas populares de anotación en pantalla en arquitectura, escalado GPU/multi-core, accesibilidad y apertura.",
           compare_scroll_hint: "Desliza horizontalmente para ver todas las herramientas →",
           proof1_label: "Peso Binario y RSS (P09)",
-          proof1_val: "2.34 MiB · 9.0 MiB RSS",
+          proof1_val: "2.47 MiB · 9.0 MiB RSS",
           proof1_desc:
-            "Medición release capink.exe = 2,456,064 B (techo < 2.5 MiB) y startup_rss_kb = 9,188 KiB (delta +576 KiB).",
+            "Medición release capink.exe = 2,586,624 B (techo < 2.5 MiB) y startup_rss_kb = 9,176 KiB (delta +612 KiB).",
           proof2_label: "Zenbook P07 y Bench 10k P03",
-          proof2_val: "29 µs P07 · 1.22 ms P03 p95",
+          proof2_val: "12 µs P07 · 548 µs P03 p95",
           proof2_desc:
-            "Frame 120Hz p50 = 29 µs (p95 = 87 µs) y bench CPU 10k p50 = 413 µs, p95 = 1,218 µs, 20,270 seg/s en Intel Arc 140V.",
+            "Frame 120Hz p50 = 12 µs (p95 = 29 µs) y bench CPU 10k p50 = 183 µs, p95 = 548 µs, 45,677 seg/s en Intel Arc 140V.",
           proof3_label: "Comando Reproducible y Cero Hooks",
           proof3_desc:
             "0 repintados en reposo (P01), 0 hooks globales keylogger (MITRE T1056.001 limpio) y 14/14 verificaciones anti-falsos positivos.",
@@ -2010,7 +2095,7 @@ const softwareSchema = JSON.stringify({
           compare_row_monitor: "Multi-Monitor, Temas (Claro/Oscuro/HC) y EN/ES",
           compare_row_obs: "Barra Invisible en OBS",
           compare_row_auto: "Automatización (OSC / TCP / Stream Deck)",
-          compare_row_ai: "FFI Móvil 38 Exports y Agentes IA",
+          compare_row_ai: "FFI Móvil 40 Exports y Agentes IA",
           cmp_capink_license: "$0 • Código Abierto MIT / Apache-2.0",
           cmp_epic_license: "Pago (~$25–$39) · Cerrado",
           cmp_zoomit_license: "$0 Freeware · Código Cerrado",
@@ -2029,7 +2114,7 @@ const softwareSchema = JSON.stringify({
           cmp_ppink_hw: ".NET WinForms / GDI+ (Win)",
           cmp_flameshot_hw: "C++ Qt6 (captura estática)",
           cmp_gromit_hw: "C GTK3 / Cairo en CPU",
-          cmp_capink_tiles: "0 Repintados · 29 µs p50 · mosaicos 256×256",
+          cmp_capink_tiles: "0 Repintados · 12 µs p50 · mosaicos 256×256",
           cmp_epic_tiles: "Redibujado overlay completo",
           cmp_zoomit_tiles: "Captura estática congelada",
           cmp_presentify_tiles: "Redibujado estándar de ventana",
@@ -2083,7 +2168,7 @@ const softwareSchema = JSON.stringify({
           cmp_ppink_obs: "Barra visible salvo ocultamiento",
           cmp_flameshot_obs: "Oculta tras captura",
           cmp_gromit_obs: "Sin barra flotante",
-          cmp_capink_auto: "Sí — OSC + TCP Auth + Stream Deck v2 (21 acciones)",
+          cmp_capink_auto: "Sí — OSC + TCP Auth + Stream Deck v2 (23 acciones)",
           cmp_epic_auto: "Solo atajos",
           cmp_zoomit_auto: "Atajos y flags CLI",
           cmp_presentify_auto: "Atajos macOS",
@@ -2092,7 +2177,7 @@ const softwareSchema = JSON.stringify({
           cmp_ppink_auto: "Solo atajos",
           cmp_flameshot_auto: "Subcomandos CLI",
           cmp_gromit_auto: "Atajos / toggle CLI",
-          cmp_capink_ai: "C-ABI 38-fn + AGENTS.md / CLAUDE.md + CodeRabbit",
+          cmp_capink_ai: "C-ABI 40-fn + AGENTS.md / CLAUDE.md + CodeRabbit",
           cmp_epic_ai: "Código cerrado",
           cmp_zoomit_ai: "Código cerrado",
           cmp_presentify_ai: "Código cerrado",
@@ -2102,21 +2187,21 @@ const softwareSchema = JSON.stringify({
           cmp_flameshot_ai: "OSS estándar (sin FFI/specs)",
           cmp_gromit_ai: "OSS estándar (sin FFI/specs)",
           compare_note:
-            "Nota: El overlay GPU nativo de CapInk (Direct2D 1.1 + DirectComposition) ya funciona en vivo en Windows 10/11 (v0.1.0). En macOS y Linux, el núcleo Rust compartido, el puente OSC/TCP headless, el plugin Stream Deck de 21 acciones y el CLI --smoke --bench funcionan de forma nativa mientras avanzan los overlays Cocoa/Metal y Wayland/X11. Android e iOS enlazan vía el C-ABI de 38 exports.",
-          pricing_badge: "Acceso Anticipado / Precios Planificados",
-          pricing_title: "Código Abierto. Pago Único por Binarios Firmados.",
+            "Nota: El overlay GPU nativo de CapInk (Direct2D 1.1 + DirectComposition) ya funciona en vivo en Windows 10/11 (v0.1.0). En macOS y Linux, el núcleo Rust compartido, el puente OSC/TCP headless, el plugin Stream Deck de 23 acciones y el CLI --smoke --bench funcionan de forma nativa mientras avanzan los overlays Cocoa/Metal y Wayland/X11. Android e iOS enlazan vía el C-ABI de 40 exports.",
+          pricing_badge: "Open Source · Actualizaciones Pro Verificadas",
+          pricing_title: "Open Source con Actualizaciones Manuales, o Pro con Actualizaciones Firmadas Continuas.",
           pricing_subtitle:
-            "Sin suscripciones. Compila gratis desde el código fuente cuando quieras, o apoya el desarrollo para los próximos instaladores firmados y llaves Ed25519 offline.",
-          tier1_name: "Open Source y Binarios CI",
+            "Las 13 herramientas de dibujo y el FFI de 40 exports son gratuitos y open source bajo MIT/Apache-2.0. Elige OSS Gratis (actualizaciones manuales en GitHub Releases) o Cuenta CapInk Pro para auto-actualizaciones firmadas continuas.",
+          tier1_name: "Open-Source · Actualizaciones Manuales",
           tier1_price: "$0",
           tier1_desc:
-            "Licencia dual MIT / Apache-2.0. Gates CI >= 85% cobertura de líneas en Windows y Linux vía cargo-llvm-cov (298 tests Win / 200+ Unix) y binarios single-arch de < 2.5 MiB (~3.4 MB macOS Universal).",
+            "Licencia dual MIT / Apache-2.0 con paridad total de herramientas y 0 bloqueos. Actualiza manualmente vía GitHub Releases / SHA256SUMS.txt o compila desde el código (>= 85% gates CI, binario < 2.5 MiB).",
           tier1_cta: "Descargar en GitHub Releases",
-          tier2_name: "All-Platforms Pro (Planificado)",
-          tier2_badge: "Acceso Anticipado / Planificado",
-          tier2_price_unit: "pago único (planificado)",
+          tier2_name: "Cuenta Pro · Auto-Actualizaciones Continuas",
+          tier2_badge: "Verificación CLI Viva / Portal v0.2+",
+          tier2_price_unit: "licencia de pago único",
           tier2_desc:
-            "Próximos instaladores firmados Win/Mac/Linux, actualizaciones, llave Ed25519 offline y soporte prioritario. El plugin Stream Deck viene gratis en el repo MIT/Apache-2.0.",
+            "Auto-actualizaciones continuas firmadas CAPINK-UPDATE-V1 verificadas vía Ed25519 + SHA-256 tiempo constante y activación de cuenta offline CAPINK1 (--activate / --verify-update-manifest ya funcionan en CLI; portal Stripe + Cloudflare planeado para v0.2+).",
           tier2_cta: "Patrocinar y Acceso Anticipado",
           tier3_name: "Tiendas y Equipos (Planificado)",
           tier3_badge: "Planificado",
@@ -2258,13 +2343,13 @@ const softwareSchema = JSON.stringify({
       }
 
       type DrawItem =
-        | { kind: "pen"; color: string; rainbow?: boolean; pts: Point[] }
-        | { kind: "highlighter"; color: string; pts: Point[] }
-        | { kind: "arrow"; color: string; x1: number; y1: number; x2: number; y2: number }
-        | { kind: "rect"; color: string; x1: number; y1: number; x2: number; y2: number }
-        | { kind: "redact"; x1: number; y1: number; x2: number; y2: number }
+        | { kind: "pen"; color: string; rainbow?: boolean; width: number; pts: Point[] }
+        | { kind: "highlighter"; color: string; width: number; pts: Point[] }
+        | { kind: "arrow"; color: string; width: number; x1: number; y1: number; x2: number; y2: number }
+        | { kind: "rect"; color: string; width: number; x1: number; y1: number; x2: number; y2: number }
+        | { kind: "redact"; width: number; x1: number; y1: number; x2: number; y2: number }
         | { kind: "text"; color: string; x: number; y: number; text: string }
-        | { kind: "step"; color: string; x: number; y: number; num: number };
+        | { kind: "step"; color: string; width: number; x: number; y: number; num: number };
 
       interface LaserStroke {
         pts: Point[];
@@ -2287,9 +2372,14 @@ const softwareSchema = JSON.stringify({
       const LASER_TTL_MS = 1200;
       const RIPPLE_TTL_MS = 380;
 
+      const demoEl = document.getElementById("demo");
       const canvas = document.getElementById("ink-canvas") as HTMLCanvasElement | null;
       const ctx = canvas?.getContext("2d") ?? null;
       const latencyEl = document.getElementById("demo-latency");
+      const hudFrameEl = document.getElementById("hud-frame-time");
+      const hudFpsEl = document.getElementById("hud-fps");
+      const hudObjectsEl = document.getElementById("hud-objects");
+      const hudWidthEl = document.getElementById("hud-width");
       const stageEl = document.getElementById("demo-stage");
       const backdropEl = document.getElementById("code-backdrop");
       const boardLabelEl = document.getElementById("board-overlay-label");
@@ -2299,12 +2389,21 @@ const softwareSchema = JSON.stringify({
       const rainbowBtn = document.getElementById("demo-rainbow") as HTMLButtonElement | null;
       const ripplesBtn = document.getElementById("demo-ripples") as HTMLButtonElement | null;
       const timerBtn = document.getElementById("demo-timer") as HTMLButtonElement | null;
+      const fullscreenBtn = document.getElementById("demo-fullscreen") as HTMLButtonElement | null;
+      const fullscreenLabelEl = document.getElementById("demo-fullscreen-label");
+      const fsEnterIconEl = document.getElementById("demo-fs-enter-icon");
+      const fsExitIconEl = document.getElementById("demo-fs-exit-icon");
+      const widthRange = document.getElementById("demo-width-range") as HTMLInputElement | null;
+      const widthValEl = document.getElementById("demo-width-val");
+      const widthDecBtn = document.getElementById("demo-width-dec") as HTMLButtonElement | null;
+      const widthIncBtn = document.getElementById("demo-width-inc") as HTMLButtonElement | null;
       const textInput = document.getElementById("canvas-text-input") as HTMLInputElement | null;
       const toolTrack = document.getElementById("tool-pill-track");
       const toolSliderPill = document.getElementById("tool-active-pill");
 
       let activeTool: Tool = "pen";
       let activeColor = "#4F7CFF";
+      let activeStrokeWidth = 4;
       let boardMode: BoardMode = "code";
       let showDirtyTiles = false;
       let rainbowMode = false;
@@ -2312,6 +2411,9 @@ const softwareSchema = JSON.stringify({
       let timerActive = false;
       let timerRemainingSecs = 900;
       let timerIntervalId: number | null = null;
+      let demoFullscreen = false;
+      let lastFrameStamp = 0;
+      let idleResetTimerId: number | null = null;
 
       let items: DrawItem[] = [];
       let laserStrokes: LaserStroke[] = [];
@@ -2453,6 +2555,7 @@ const softwareSchema = JSON.stringify({
         }
 
         applyBoardMode();
+        syncFullscreenButtonLabels();
         renderAll();
         requestAnimationFrame(() => updateToolSlider(true));
 
@@ -2504,24 +2607,175 @@ const softwareSchema = JSON.stringify({
         return dict.ptr_mouse;
       }
 
+      function updateObjectsHud() {
+        if (!hudObjectsEl) return;
+        let pts = currentStrokePts.length;
+        for (const item of items) {
+          if (item.kind === "pen" || item.kind === "highlighter") {
+            pts += item.pts.length;
+          } else {
+            pts += 2;
+          }
+        }
+        for (const ls of laserStrokes) {
+          pts += ls.pts.length;
+        }
+        const objCount = items.length + (drawing && currentStrokePts.length > 0 ? 1 : 0);
+        hudObjectsEl.textContent = `${objCount} · ${pts} pts`;
+      }
+
+      function applyStrokeWidth(nextWidth: number) {
+        const clamped = Math.max(1, Math.min(28, Math.round(nextWidth)));
+        activeStrokeWidth = clamped;
+        if (widthRange) {
+          widthRange.value = String(clamped);
+        }
+        if (widthValEl) {
+          widthValEl.textContent = `${clamped} px`;
+        }
+        if (hudWidthEl) {
+          hudWidthEl.textContent = `${clamped} px`;
+        }
+        document.querySelectorAll<HTMLButtonElement>(".width-preset-btn").forEach((btn) => {
+          const preset = Number(btn.dataset.widthPreset || "0");
+          const active = preset === clamped;
+          btn.setAttribute("aria-pressed", String(active));
+          btn.classList.toggle("bg-[#2454D8]", active);
+          btn.classList.toggle("text-white", active);
+          btn.classList.toggle("font-semibold", active);
+          btn.classList.toggle("text-slate-700", !active);
+          btn.classList.toggle("dark:text-slate-200", !active);
+          btn.classList.toggle("font-medium", !active);
+        });
+      }
+
       function setIdleStatus() {
+        if (idleResetTimerId !== null) {
+          clearTimeout(idleResetTimerId);
+          idleResetTimerId = null;
+        }
+        lastFrameStamp = 0;
         if (latencyEl) {
           latencyEl.textContent = i18n[currentLang].status_idle;
         }
+        if (hudFpsEl) {
+          hudFpsEl.textContent = "0 FPS";
+        }
+        if (hudFrameEl) {
+          hudFrameEl.textContent = "0.00 ms";
+        }
+        updateObjectsHud();
+      }
+
+      function scheduleIdleReset() {
+        if (idleResetTimerId !== null) {
+          clearTimeout(idleResetTimerId);
+        }
+        idleResetTimerId = window.setTimeout(() => {
+          idleResetTimerId = null;
+          if (!drawing && laserStrokes.length === 0 && clickRipples.length === 0) {
+            setIdleStatus();
+          }
+        }, 650);
       }
 
       function setActiveStatus(dtMs: number, pointerType: string) {
-        if (!latencyEl) return;
+        const now = performance.now();
+        if (hudFrameEl) {
+          hudFrameEl.textContent = `${dtMs.toFixed(2)} ms`;
+        }
+        if (hudFpsEl) {
+          if (lastFrameStamp > 0) {
+            const interval = Math.max(4, now - lastFrameStamp);
+            const fps = Math.min(240, Math.round(1000 / interval));
+            hudFpsEl.textContent = `${fps} FPS`;
+          } else {
+            hudFpsEl.textContent = "60 FPS";
+          }
+        }
+        lastFrameStamp = now;
+        updateObjectsHud();
+        if (latencyEl) {
+          const dict = i18n[currentLang];
+          const count = activeDirtyTiles.length;
+          const unit = count === 1 ? dict.tile_unit_one : dict.tile_unit_many;
+          const tileNote = showDirtyTiles && count > 0 ? ` • ${count} ${unit}` : "";
+          latencyEl.textContent = `${dtMs.toFixed(2)} ms (${localizePointerType(pointerType)}${tileNote})`;
+        }
+        if (!drawing && laserStrokes.length === 0 && clickRipples.length === 0) {
+          scheduleIdleReset();
+        }
+      }
+
+      function syncFullscreenButtonLabels() {
         const dict = i18n[currentLang];
-        const count = activeDirtyTiles.length;
-        const unit = count === 1 ? dict.tile_unit_one : dict.tile_unit_many;
-        const tileNote = showDirtyTiles && count > 0 ? ` • ${count} ${unit}` : "";
-        latencyEl.textContent = `${Math.max(0.2, dtMs).toFixed(2)} ms (${localizePointerType(pointerType)}${tileNote})`;
+        if (fullscreenBtn) {
+          fullscreenBtn.setAttribute("aria-pressed", String(demoFullscreen));
+          fullscreenBtn.setAttribute(
+            "title",
+            demoFullscreen ? dict.demo_fullscreen_exit_title : dict.demo_fullscreen_title
+          );
+        }
+        if (fullscreenLabelEl) {
+          fullscreenLabelEl.textContent = demoFullscreen ? dict.demo_fullscreen_exit : dict.demo_fullscreen;
+        }
+        fsEnterIconEl?.classList.toggle("hidden", demoFullscreen);
+        fsExitIconEl?.classList.toggle("hidden", !demoFullscreen);
+      }
+
+      async function enterDemoFullscreen() {
+        if (!demoEl || demoFullscreen) return;
+        let usedNative = false;
+        if (typeof demoEl.requestFullscreen === "function") {
+          try {
+            await demoEl.requestFullscreen();
+            usedNative = document.fullscreenElement === demoEl;
+          } catch {
+            usedNative = false;
+          }
+        }
+        if (!usedNative) {
+          demoEl.classList.add("demo-fs-fallback");
+          document.body.classList.add("demo-fs-lock");
+        }
+        demoFullscreen = true;
+        syncFullscreenButtonLabels();
+        requestAnimationFrame(() => {
+          fitCanvas();
+          updateToolSlider(true);
+        });
+      }
+
+      async function exitDemoFullscreen() {
+        if (!demoEl || !demoFullscreen) return;
+        if (document.fullscreenElement === demoEl && typeof document.exitFullscreen === "function") {
+          try {
+            await document.exitFullscreen();
+          } catch {
+            // fallback cleanup below
+          }
+        }
+        demoEl.classList.remove("demo-fs-fallback");
+        document.body.classList.remove("demo-fs-lock");
+        demoFullscreen = false;
+        syncFullscreenButtonLabels();
+        requestAnimationFrame(() => {
+          fitCanvas();
+          updateToolSlider(true);
+        });
+      }
+
+      function toggleDemoFullscreen() {
+        if (demoFullscreen) {
+          void exitDemoFullscreen();
+        } else {
+          void enterDemoFullscreen();
+        }
       }
 
       function computeItemBBox(item: DrawItem): BBox {
         if (item.kind === "pen" || item.kind === "highlighter") {
-          const pad = item.kind === "highlighter" ? 10 : 6;
+          const pad = item.kind === "highlighter" ? Math.max(10, item.width * 1.4) : Math.max(6, item.width + 2);
           let minX = Infinity,
             minY = Infinity,
             maxX = -Infinity,
@@ -2535,7 +2789,7 @@ const softwareSchema = JSON.stringify({
           return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
         }
         if (item.kind === "arrow" || item.kind === "rect" || item.kind === "redact") {
-          const pad = 14;
+          const pad = Math.max(14, item.width + 6);
           return {
             minX: Math.min(item.x1, item.x2) - pad,
             minY: Math.min(item.y1, item.y2) - pad,
@@ -2544,7 +2798,8 @@ const softwareSchema = JSON.stringify({
           };
         }
         if (item.kind === "step") {
-          return { minX: item.x - 16, minY: item.y - 16, maxX: item.x + 16, maxY: item.y + 16 };
+          const r = 10 + Math.min(8, item.width * 0.25) + 4;
+          return { minX: item.x - r, minY: item.y - r, maxX: item.x + r, maxY: item.y + r };
         }
         const width = Math.max(24, item.text.length * 8.5);
         return { minX: item.x - 4, minY: item.y - 18, maxX: item.x + width + 4, maxY: item.y + 8 };
@@ -2568,7 +2823,7 @@ const softwareSchema = JSON.stringify({
         activeDirtyTiles = tiles;
       }
 
-      function drawPenStroke(pts: Point[], color: string, rainbow = false) {
+      function drawPenStroke(pts: Point[], color: string, rainbow = false, baseWidth = 4) {
         if (!ctx || pts.length === 0) return;
         ctx.save();
         ctx.strokeStyle = rainbow ? "hsl(210, 92%, 62%)" : color;
@@ -2576,7 +2831,7 @@ const softwareSchema = JSON.stringify({
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
         if (pts.length === 1) {
-          const r = (2 + pts[0].p * 5.5) / 2;
+          const r = Math.max(0.75, (baseWidth * (0.45 + pts[0].p * 0.9)) / 2);
           ctx.beginPath();
           ctx.arc(pts[0].x, pts[0].y, r, 0, Math.PI * 2);
           ctx.fill();
@@ -2592,7 +2847,7 @@ const softwareSchema = JSON.stringify({
             hue = (hue + Math.max(4, dist * 1.4)) % 360;
             ctx.strokeStyle = `hsl(${Math.round(hue)}, 92%, 60%)`;
           }
-          ctx.lineWidth = 2 + ((prev.p + curr.p) * 0.5) * 5.5;
+          ctx.lineWidth = Math.max(1, baseWidth * (0.45 + ((prev.p + curr.p) * 0.5) * 0.9));
           ctx.beginPath();
           ctx.moveTo(prev.x, prev.y);
           ctx.lineTo(curr.x, curr.y);
@@ -2601,12 +2856,12 @@ const softwareSchema = JSON.stringify({
         ctx.restore();
       }
 
-      function drawHighlighterStroke(pts: Point[], color: string) {
+      function drawHighlighterStroke(pts: Point[], color: string, baseWidth = 4) {
         if (!ctx || pts.length === 0) return;
         ctx.save();
         ctx.globalAlpha = 0.35;
         ctx.strokeStyle = color;
-        ctx.lineWidth = 18;
+        ctx.lineWidth = Math.max(8, baseWidth * 2.5);
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
         ctx.beginPath();
@@ -2622,12 +2877,13 @@ const softwareSchema = JSON.stringify({
         ctx.restore();
       }
 
-      function drawArrow(x1: number, y1: number, x2: number, y2: number, color: string) {
+      function drawArrow(x1: number, y1: number, x2: number, y2: number, color: string, baseWidth = 4) {
         if (!ctx) return;
+        const lw = Math.max(1.5, baseWidth * 0.75);
         ctx.save();
         ctx.strokeStyle = color;
         ctx.fillStyle = color;
-        ctx.lineWidth = 3;
+        ctx.lineWidth = lw;
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
         ctx.beginPath();
@@ -2636,7 +2892,7 @@ const softwareSchema = JSON.stringify({
         ctx.stroke();
 
         const angle = Math.atan2(y2 - y1, x2 - x1);
-        const head = 13;
+        const head = Math.max(10, lw * 3.8);
         ctx.beginPath();
         ctx.moveTo(x2, y2);
         ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
@@ -2646,7 +2902,7 @@ const softwareSchema = JSON.stringify({
         ctx.restore();
       }
 
-      function drawRect(x1: number, y1: number, x2: number, y2: number, color: string) {
+      function drawRect(x1: number, y1: number, x2: number, y2: number, color: string, baseWidth = 4) {
         if (!ctx) return;
         const x = Math.min(x1, x2);
         const y = Math.min(y1, y2);
@@ -2654,7 +2910,7 @@ const softwareSchema = JSON.stringify({
         const h = Math.abs(y2 - y1);
         ctx.save();
         ctx.strokeStyle = color;
-        ctx.lineWidth = 2.5;
+        ctx.lineWidth = Math.max(1.25, baseWidth * 0.65);
         ctx.lineJoin = "round";
         ctx.fillStyle = color;
         ctx.globalAlpha = 0.08;
@@ -2664,7 +2920,7 @@ const softwareSchema = JSON.stringify({
         ctx.restore();
       }
 
-      function drawRedactRect(x1: number, y1: number, x2: number, y2: number) {
+      function drawRedactRect(x1: number, y1: number, x2: number, y2: number, baseWidth = 4) {
         if (!ctx) return;
         const x = Math.min(x1, x2);
         const y = Math.min(y1, y2);
@@ -2675,7 +2931,7 @@ const softwareSchema = JSON.stringify({
         ctx.beginPath();
         ctx.rect(x, y, w, h);
         ctx.clip();
-        const cell = 12;
+        const cell = Math.max(6, Math.min(40, Math.round(baseWidth * 1.5)));
         const cols = Math.ceil(w / cell);
         const rows = Math.ceil(h / cell);
         for (let r = 0; r < rows; r++) {
@@ -2728,11 +2984,12 @@ const softwareSchema = JSON.stringify({
         ctx.restore();
       }
 
-      function drawStepBadge(x: number, y: number, num: number, color: string) {
+      function drawStepBadge(x: number, y: number, num: number, color: string, baseWidth = 4) {
         if (!ctx) return;
+        const rPx = 10 + Math.min(8, baseWidth * 0.25);
         ctx.save();
         ctx.beginPath();
-        ctx.arc(x, y, 13, 0, Math.PI * 2);
+        ctx.arc(x, y, rPx, 0, Math.PI * 2);
         ctx.fillStyle = color;
         ctx.fill();
         ctx.lineWidth = 2;
@@ -2797,22 +3054,22 @@ const softwareSchema = JSON.stringify({
         ctx.clearRect(0, 0, rect.width, rect.height);
 
         for (const item of items) {
-          if (item.kind === "pen") drawPenStroke(item.pts, item.color, Boolean(item.rainbow));
-          else if (item.kind === "highlighter") drawHighlighterStroke(item.pts, item.color);
-          else if (item.kind === "arrow") drawArrow(item.x1, item.y1, item.x2, item.y2, item.color);
-          else if (item.kind === "rect") drawRect(item.x1, item.y1, item.x2, item.y2, item.color);
-          else if (item.kind === "redact") drawRedactRect(item.x1, item.y1, item.x2, item.y2);
+          if (item.kind === "pen") drawPenStroke(item.pts, item.color, Boolean(item.rainbow), item.width);
+          else if (item.kind === "highlighter") drawHighlighterStroke(item.pts, item.color, item.width);
+          else if (item.kind === "arrow") drawArrow(item.x1, item.y1, item.x2, item.y2, item.color, item.width);
+          else if (item.kind === "rect") drawRect(item.x1, item.y1, item.x2, item.y2, item.color, item.width);
+          else if (item.kind === "redact") drawRedactRect(item.x1, item.y1, item.x2, item.y2, item.width);
           else if (item.kind === "text") drawTextItem(item.x, item.y, item.text, item.color);
-          else if (item.kind === "step") drawStepBadge(item.x, item.y, item.num, item.color);
+          else if (item.kind === "step") drawStepBadge(item.x, item.y, item.num, item.color, item.width);
         }
 
         // Live preview for active stroke/shape
         if (drawing) {
-          if (activeTool === "pen") drawPenStroke(currentStrokePts, activeColor, rainbowMode);
-          else if (activeTool === "highlighter") drawHighlighterStroke(currentStrokePts, activeColor);
-          else if (activeTool === "arrow") drawArrow(startPos.x, startPos.y, currentPos.x, currentPos.y, activeColor);
-          else if (activeTool === "rect") drawRect(startPos.x, startPos.y, currentPos.x, currentPos.y, activeColor);
-          else if (activeTool === "redact") drawRedactRect(startPos.x, startPos.y, currentPos.x, currentPos.y);
+          if (activeTool === "pen") drawPenStroke(currentStrokePts, activeColor, rainbowMode, activeStrokeWidth);
+          else if (activeTool === "highlighter") drawHighlighterStroke(currentStrokePts, activeColor, activeStrokeWidth);
+          else if (activeTool === "arrow") drawArrow(startPos.x, startPos.y, currentPos.x, currentPos.y, activeColor, activeStrokeWidth);
+          else if (activeTool === "rect") drawRect(startPos.x, startPos.y, currentPos.x, currentPos.y, activeColor, activeStrokeWidth);
+          else if (activeTool === "redact") drawRedactRect(startPos.x, startPos.y, currentPos.x, currentPos.y, activeStrokeWidth);
         }
 
         // Demand-driven fading laser strokes (instant collapse when reduced motion is active after lift)
@@ -2900,8 +3157,8 @@ const softwareSchema = JSON.stringify({
         if (!canvas || !ctx) return;
         const rect = canvas.getBoundingClientRect();
         const dpr = window.devicePixelRatio || 1;
-        canvas.width = Math.max(1, Math.floor(rect.width * dpr));
-        canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+        canvas.width = Math.max(1, Math.round(rect.width * dpr));
+        canvas.height = Math.max(1, Math.round(rect.height * dpr));
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         renderAll();
       }
@@ -3043,6 +3300,7 @@ const softwareSchema = JSON.stringify({
           commitPendingText();
         } else if (e.key === "Escape") {
           e.preventDefault();
+          e.stopPropagation();
           cancelPendingText();
         }
       });
@@ -3144,6 +3402,7 @@ const softwareSchema = JSON.stringify({
         const idx = BOARD_MODES.indexOf(boardMode);
         boardMode = BOARD_MODES[(idx + 1) % BOARD_MODES.length];
         applyBoardMode();
+        syncFullscreenButtonLabels();
         renderAll();
       });
 
@@ -3260,6 +3519,40 @@ const softwareSchema = JSON.stringify({
         setIdleStatus();
       });
 
+      fullscreenBtn?.addEventListener("click", () => {
+        if (!canTriggerAction("demo-fullscreen")) return;
+        toggleDemoFullscreen();
+      });
+
+      document.addEventListener("fullscreenchange", () => {
+        const fsNow = document.fullscreenElement === demoEl;
+        if (!fsNow && !demoEl?.classList.contains("demo-fs-fallback")) {
+          demoFullscreen = false;
+          document.body.classList.remove("demo-fs-lock");
+        } else if (fsNow) {
+          demoFullscreen = true;
+          demoEl?.classList.remove("demo-fs-fallback");
+          document.body.classList.remove("demo-fs-lock");
+        }
+        syncFullscreenButtonLabels();
+        requestAnimationFrame(() => {
+          fitCanvas();
+          updateToolSlider(true);
+        });
+      });
+
+      widthRange?.addEventListener("input", () => {
+        applyStrokeWidth(Number(widthRange.value));
+      });
+      document.querySelectorAll<HTMLButtonElement>(".width-preset-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const preset = Number(btn.dataset.widthPreset || "4");
+          applyStrokeWidth(preset);
+        });
+      });
+      widthDecBtn?.addEventListener("click", () => applyStrokeWidth(activeStrokeWidth - 1));
+      widthIncBtn?.addEventListener("click", () => applyStrokeWidth(activeStrokeWidth + 1));
+
       window.addEventListener("keydown", (e) => {
         if (e.key === "Escape" && mobileMenuOpen) {
           e.preventDefault();
@@ -3267,10 +3560,39 @@ const softwareSchema = JSON.stringify({
           mobileToggle?.focus();
           return;
         }
+        if (e.key === "Escape" && demoFullscreen) {
+          e.preventDefault();
+          void exitDemoFullscreen();
+          return;
+        }
         if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
           if (document.activeElement === textInput && textInput?.value) return;
           e.preventDefault();
           undoLast();
+          return;
+        }
+        if (document.activeElement === textInput) return;
+
+        // AltGr-safe: allow AltGraph (Ctrl+Alt on LATAM/EU keyboards) when typing `[` or `]`.
+        const altGr = typeof e.getModifierState === "function" && e.getModifierState("AltGraph");
+        const cleanMods = !(e.ctrlKey || e.metaKey || e.altKey) || altGr;
+        if (cleanMods && e.key === "[") {
+          e.preventDefault();
+          applyStrokeWidth(activeStrokeWidth - 1);
+          return;
+        }
+        if (cleanMods && e.key === "]") {
+          e.preventDefault();
+          applyStrokeWidth(activeStrokeWidth + 1);
+          return;
+        }
+        if (
+          !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) &&
+          e.key.toLowerCase() === "f" &&
+          document.activeElement !== widthRange
+        ) {
+          e.preventDefault();
+          toggleDemoFullscreen();
         }
       });
 
@@ -3328,6 +3650,7 @@ const softwareSchema = JSON.stringify({
           const item: DrawItem = {
             kind: "step",
             color: activeColor,
+            width: activeStrokeWidth,
             x: pos.x,
             y: pos.y,
             num: nextStepNumber(),
@@ -3395,8 +3718,8 @@ const softwareSchema = JSON.stringify({
           currentStrokePts.push(pos);
           const tempItem: DrawItem =
             activeTool === "pen"
-              ? { kind: "pen", color: activeColor, rainbow: rainbowMode, pts: currentStrokePts }
-              : { kind: "highlighter", color: activeColor, pts: currentStrokePts };
+              ? { kind: "pen", color: activeColor, rainbow: rainbowMode, width: activeStrokeWidth, pts: currentStrokePts }
+              : { kind: "highlighter", color: activeColor, width: activeStrokeWidth, pts: currentStrokePts };
           updateDirtyTilesForBBox(computeItemBBox(tempItem));
           renderAll();
           setActiveStatus(performance.now() - t0, e.pointerType);
@@ -3425,8 +3748,8 @@ const softwareSchema = JSON.stringify({
           if (currentStrokePts.length > 0) {
             const item: DrawItem =
               activeTool === "pen"
-                ? { kind: "pen", color: activeColor, rainbow: rainbowMode, pts: [...currentStrokePts] }
-                : { kind: "highlighter", color: activeColor, pts: [...currentStrokePts] };
+                ? { kind: "pen", color: activeColor, rainbow: rainbowMode, width: activeStrokeWidth, pts: [...currentStrokePts] }
+                : { kind: "highlighter", color: activeColor, width: activeStrokeWidth, pts: [...currentStrokePts] };
             items.push(item);
             updateDirtyTilesForBBox(computeItemBBox(item));
           }
@@ -3438,6 +3761,7 @@ const softwareSchema = JSON.stringify({
             const item: DrawItem = {
               kind: "arrow",
               color: activeColor,
+              width: activeStrokeWidth,
               x1: startPos.x,
               y1: startPos.y,
               x2: pos.x,
@@ -3453,6 +3777,7 @@ const softwareSchema = JSON.stringify({
             const item: DrawItem = {
               kind: "rect",
               color: activeColor,
+              width: activeStrokeWidth,
               x1: startPos.x,
               y1: startPos.y,
               x2: pos.x,
@@ -3467,6 +3792,7 @@ const softwareSchema = JSON.stringify({
           if (Math.abs(pos.x - startPos.x) >= 4 && Math.abs(pos.y - startPos.y) >= 4) {
             const item: DrawItem = {
               kind: "redact",
+              width: activeStrokeWidth,
               x1: startPos.x,
               y1: startPos.y,
               x2: pos.x,
@@ -3502,14 +3828,22 @@ const softwareSchema = JSON.stringify({
       canvas?.addEventListener("pointerup", finishStroke);
       canvas?.addEventListener("pointercancel", cancelStroke);
 
-      // Initialize theme, i18n, tool slider, and canvas
+      // Initialize theme, i18n, stroke width, fullscreen state, tool slider, and canvas
       applyTheme(detectInitialThemePref(), false);
+      applyStrokeWidth(4);
       applyLanguage(detectInitialLang());
+      syncFullscreenButtonLabels();
       fitCanvas();
       requestAnimationFrame(() => updateToolSlider(true));
 
       if (toolTrack && typeof ResizeObserver !== "undefined") {
         new ResizeObserver(() => updateToolSlider(true)).observe(toolTrack);
+      }
+      if (stageEl && typeof ResizeObserver !== "undefined") {
+        new ResizeObserver(() => {
+          fitCanvas();
+          updateToolSlider(true);
+        }).observe(stageEl);
       }
       document.fonts?.ready.then(() => updateToolSlider(true));
     </script>

@@ -227,7 +227,10 @@ pub fn is_divider_before(slots: &[ToolbarSlot], idx: usize) -> bool {
                     | ToolbarItem::FreezeZoom
                     | ToolbarItem::Loupe
                     | ToolbarItem::Timer
-                    | ToolbarItem::ColorCycle => 2,
+                    | ToolbarItem::ColorCycle
+                    | ToolbarItem::DecreaseWidth
+                    | ToolbarItem::IncreaseWidth
+                    | ToolbarItem::WidthCycle => 2,
                     ToolbarItem::Undo
                     | ToolbarItem::Redo
                     | ToolbarItem::ClearBoard
@@ -1047,6 +1050,9 @@ fn toolbar_item_action(item: ToolbarItem) -> Option<Action> {
         ToolbarItem::BoardMode | ToolbarItem::GridStyle | ToolbarItem::HideOrQuit => None,
         ToolbarItem::FreezeZoom => Some(Action::ToggleFreezeZoom),
         ToolbarItem::ColorCycle => Some(Action::CycleColor),
+        ToolbarItem::DecreaseWidth => Some(Action::DecreaseWidth),
+        ToolbarItem::IncreaseWidth => Some(Action::IncreaseWidth),
+        ToolbarItem::WidthCycle => None,
         ToolbarItem::Undo => Some(Action::Undo),
         ToolbarItem::Redo => Some(Action::Redo),
         ToolbarItem::ClearBoard => Some(Action::ClearBoard),
@@ -1093,6 +1099,9 @@ pub fn button_tooltip_for_slot_localized(
                 ToolbarItem::GridStyle => UiKey::ToolCycleGrid,
                 ToolbarItem::FreezeZoom => UiKey::ToolFreezeZoom,
                 ToolbarItem::ColorCycle => UiKey::ToolCycleColor,
+                ToolbarItem::DecreaseWidth => UiKey::ToolDecreaseWidth,
+                ToolbarItem::IncreaseWidth => UiKey::ToolIncreaseWidth,
+                ToolbarItem::WidthCycle => UiKey::ToolCycleWidth,
                 ToolbarItem::Undo => UiKey::ToolUndo,
                 ToolbarItem::Redo => UiKey::ToolRedo,
                 ToolbarItem::ClearBoard => UiKey::ToolClearBoard,

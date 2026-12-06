@@ -73,6 +73,10 @@ const ACTION_COMMANDS = Object.freeze({
   "com.capdesis.capink.loupe": "ToggleLoupe",
   rainbow: "ToggleRainbowInk",
   "com.capdesis.capink.rainbow": "ToggleRainbowInk",
+  widthdown: "DecreaseWidth",
+  "com.capdesis.capink.widthdown": "DecreaseWidth",
+  widthup: "IncreaseWidth",
+  "com.capdesis.capink.widthup": "IncreaseWidth",
 });
 
 function isValidPort(port) {

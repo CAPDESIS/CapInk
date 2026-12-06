@@ -27,6 +27,9 @@ pub enum RemoteCommand {
     ExportPdf,
     SetTool(ToolKind),
     SetColor(ColorRgba),
+    IncreaseWidth,
+    DecreaseWidth,
+    SetWidth { width_dip: f32 },
     Ping,
 }
 
@@ -227,6 +230,9 @@ mod tests {
             RemoteCommand::ScreenshotClipboard,
             RemoteCommand::ExportPdf,
             RemoteCommand::SetColor(ColorRgba::from_hex("#4F7CFF").unwrap()),
+            RemoteCommand::IncreaseWidth,
+            RemoteCommand::DecreaseWidth,
+            RemoteCommand::SetWidth { width_dip: 12.5 },
             RemoteCommand::Ping,
         ];
         let tools = [
@@ -246,7 +252,7 @@ mod tests {
         for tool in tools {
             commands.push(RemoteCommand::SetTool(tool));
         }
-        assert_eq!(commands.len(), 16 + 12);
+        assert_eq!(commands.len(), 19 + 12);
 
         for (idx, cmd) in commands.into_iter().enumerate() {
             let req = ControlRequest {

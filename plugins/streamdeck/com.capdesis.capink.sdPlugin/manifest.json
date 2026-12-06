@@ -146,6 +146,18 @@
       "Name": "Toggle Rainbow Ink",
       "UUID": "com.capdesis.capink.rainbow",
       "States": [{ "Image": "icons/rainbow" }]
+    },
+    {
+      "Icon": "icons/widthdown-action",
+      "Name": "Decrease Stroke Width",
+      "UUID": "com.capdesis.capink.widthdown",
+      "States": [{ "Image": "icons/widthdown" }]
+    },
+    {
+      "Icon": "icons/widthup-action",
+      "Name": "Increase Stroke Width",
+      "UUID": "com.capdesis.capink.widthup",
+      "States": [{ "Image": "icons/widthup" }]
     }
   ]
 }

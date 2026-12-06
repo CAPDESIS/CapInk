@@ -23,14 +23,14 @@ cd web/site && npm ci && npm run build
 ## Workspace Map
 
 - `crates/capink-core` (`#![forbid(unsafe_code)]`): Vector model (`BoardDeck`), `OneEuroFilter2D`, `PalmRejectionState`, `256×256` `TileGrid`, `QualityController` (`Q3Ultra`→`Q0LowLatency`), `HardwareProfileSpec`/`PerformanceProfile`, `i18n` (`Locale::{En, Es}`, `UiKey`, `tr`), `ToolbarPalette` (`Dark`/`Light`/`HighContrast`), `ActionDebouncer`, US/LATAM hotkeys, `AppConfig`, WinAnsi PDF 1.4 export.
-- `crates/capink-license` (`#![forbid(unsafe_code)]`): Pure-Rust constant-time RFC 8032 Ed25519 offline verifier (`CAPINK1.*`, small-order rejection).
+- `crates/capink-license` (`#![forbid(unsafe_code)]`): Pure-Rust constant-time RFC 8032 Ed25519 offline verifier (`CAPINK1.*`, small-order rejection) + `CAPINK-UPDATE-V1` manifest verification.
 - `crates/capink-protocol` (`#![forbid(unsafe_code)]`): OSC 1.0 UDP (`127.0.0.1:9001`), TCP JSON-RPC (`127.0.0.1:9002`), LAN mobile packets, XML-AST `sanitize_svg`.
-- `crates/capink-diag` (`#![forbid(unsafe_code)]`): `TelemetryRing`, `RollingLogger`, `scrub_sensitive`, `diag.zip` generator.
+- `crates/capink-diag` (`#![forbid(unsafe_code)]`): `TelemetryRing`, `RollingLogger`, `scrub_sensitive` (`CAPINK1.*`, `auth_token`, `license_token`), `diag.zip` generator.
 - `crates/capink-render`: `SoftwareTiledRenderer` (`256×256` per-tile clipping, PNG export) + `WindowsD2dSurface` (`Direct2D 1.1 + DirectWrite + DirectComposition`, `committed_cache`, Freeze+Zoom).
 - `crates/capink-platform`: Trait adapters (`traits.rs`: `DisplayProbe`) + `windows/`, `macos.rs`, `linux.rs`.
-- `crates/capink-ffi`: 38-function C-ABI bridge (`include/capink.h`).
+- `crates/capink-ffi`: 40-function C-ABI bridge (`include/capink.h`).
 - `apps/desktop` (`#![forbid(unsafe_code)]` in `src/main.rs`): `capink` binary (`< 2.5 MiB` / `2,621,440` bytes release ceiling), `P01–P09` suite.
-- `plugins/streamdeck/com.capdesis.capink.sdPlugin`: Stream Deck SDK v2 `manifest.json` (21 actions) + `bridge.js`.
+- `plugins/streamdeck/com.capdesis.capink.sdPlugin`: Stream Deck SDK v2 `manifest.json` (23 actions) + `bridge.js`.
 - `web/site`: Astro + Tailwind v4 landing page & interactive canvas demo (`https://capink.pro/`).
 
 ## Non-Negotiable Safety & Policy Invariants

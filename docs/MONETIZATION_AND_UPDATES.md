@@ -1,0 +1,64 @@
+# Monetization, Account Licensing & Signed Continuous Auto-Updates
+
+CapInk uses an **open-core distribution model**: the full desktop drawing engine (`MIT / Apache-2.0`) compiles from source with zero telemetry and complete tool parity, while **CapInk Pro** funds ongoing development by providing convenience binary builds, priority support, and **continuous cryptographically verified auto-updates** via an activated account license.
+
+---
+
+## Comparison: Open-Source Manual vs CapInk Pro Account
+
+| Capability | Open-Source (Free, MIT / Apache-2.0) | CapInk Pro (Paid Account) |
+| :--- | :--- | :--- |
+| **Drawing Tools & Render Speed** | All 13 tools, Direct2D GPU + multi-core CPU | Identical (zero artificial feature locks) |
+| **Account Login / Activation** | Not required | Offline-first Ed25519 `CAPINK1` activation (`capink --activate`) |
+| **Updates** | **Manual** via GitHub Releases / source builds | **Continuous** via signed `CAPINK-UPDATE-V1` manifests |
+| **Update Verification** | Manual SHA-256 verification against `SHA256SUMS.txt` | Automated Ed25519 manifest + constant-time SHA-256 artifact check |
+| **Diagnostics Privacy** | Scrubs paths, `auth_token`, emails | Scrubs paths, `auth_token`, `license_token`, emails, masked email |
+
+---
+
+## Implemented Today (Offline-First Cryptographic Core)
+
+The desktop runtime and CLI enforce two independent Ed25519 signature layers in pure Rust (`#![forbid(unsafe_code)]` in `capink-license`) with **zero external HTTP/TLS bloat added to the desktop binary**:
+
+### 1. Offline-First License Token (`CAPINK1`)
+Implemented in [`crates/capink-license/src/lib.rs`](../crates/capink-license/src/lib.rs):
+- Compact format: `CAPINK1.<base64url_payload>.<base64url_ed25519_sig>`.
+- Verifies issuer Ed25519 signature (`ed25519::verify_checked`), product string (`"capink"`), license tier (`Personal`, `AllPlatformsBundle`, `Team5Seats`), issuance timestamp (`300s` clock-skew tolerance), expiration, and `offline_grace_days`.
+- Stored safely under `AppConfig::account` (`crates/capink-core/src/config.rs`) with atomic temporary-file writes and symlink / Windows reparse-point refusal.
+
+### 2. Signed Continuous Update Manifest (`CAPINK-UPDATE-V1`)
+Implemented in [`crates/capink-license/src/update.rs`](../crates/capink-license/src/update.rs):
+- Domain-separated canonical payload:
+  ```text
+  CAPINK-UPDATE-V1
+  version=<semver>
+  channel=<channel>
+  platform=<target>
+  artifact=<filename>
+  sha256=<64-hex-lowercase>
+  url=https://...
+  issued_at=<unix>
+  ```
+- Rejects non-`https://` URLs, control characters, path traversal (`..`, `/`, `\`), malformed digests, invalid Ed25519 keys/signatures, and constant-time (`subtle::ConstantTimeEq`) SHA-256 artifact mismatches.
+
+### 3. CLI Activation, Account Status & Manifest Verification
+Implemented in [`apps/desktop/src/main.rs`](../apps/desktop/src/main.rs):
+- `capink --activate <CAPINK1_TOKEN> --pubkey-hex <64-HEX> [--email <EMAIL>]`
+  Verifies the token signature and expiration, records the license under `AppConfig::account`, switches `update_channel` to `ProAutoUpdate`, and saves `config.json` atomically.
+- `capink --account-status [--pubkey-hex <64-HEX>] [--json]`
+  Reports OSS Manual vs Pro Continuous Auto-Update badge, update channel, and masked email (`al***@domain`), **never** printing the raw `license_token`.
+- `capink --verify-update-manifest <manifest.json> --pubkey-hex <64-HEX> [--artifact <binary.zip>]`
+  Verifies the Ed25519 manifest signature and optional artifact SHA-256 checksum (exiting non-zero on any tamper or mismatch).
+
+### 4. System Tray & Privacy Scrubbing
+- **System Tray Status Row:** Displays localized (`EN` / `ES`) status (`OSS · Manual Updates`, `Pro · Continuous Auto-Updates`, `Pro · Offline Grace`, or `License · Re-verification Needed`).
+- **3-Layer Token Redaction:** `license_token` and `CAPINK1.*` strings are scrubbed across `AccountLicenseConfig::fmt(Debug)`, `capink_diag::scrub_sensitive`, `apps/desktop/src/main.rs --diag-zip`, and `overlay.rs` tray diagnostic bundles.
+
+---
+
+## Planned Roadmap (`v0.2+` Cloud Checkout & Background Updater Service)
+
+To preserve CapInk's `< 2.5 MiB` static binary ceiling and avoid shipping an unverified stub endpoint, the online hosted control plane is **intentionally scoped for `v0.2+`** rather than hardcoded into `v0.1`:
+1. **Stripe Checkout & Customer Portal (`v0.2+`):** Stripe Checkout Session webhook signing `CAPINK1` entitlements upon subscription payment/renewal.
+2. **Cloudflare Workers + D1 Account Portal (`v0.2+`):** Hosted behind `capink.pro` (on Cloudflare Pages/Workers) to exchange login magic links / Stripe customer sessions for refreshed `CAPINK1` tokens and serve signed `CAPINK-UPDATE-V1` release feeds (`stable` / `beta`).
+3. **Background Delta Fetch & Staged Swap (`v0.2+`):** OS-native background fetcher (WinHTTP / `NSURLSession` / helper) feeding downloaded installers straight into `capink_license::update::verify_manifest` + `verify_artifact_bytes` before replacing the executable.

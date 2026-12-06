@@ -128,6 +128,25 @@ int32_t capink_engine_set_pen_width(
 );
 
 /**
+ * Adjusts width (or Spotlight radius) for the active tool by delta_steps (-64.0..=64.0).
+ * Returns 0 on success, -1 on null/panic, -2 on non-finite or out-of-range delta_steps.
+ */
+int32_t capink_engine_adjust_width(
+    CapInkHandle *handle,
+    float delta_steps
+);
+
+/**
+ * Sets per-tool stroke width override (0.5..=128.0 DIP) for tool_id (0..=12).
+ * Returns 0 on success, -1 on null/panic, -2 on invalid tool_id or width.
+ */
+int32_t capink_engine_set_tool_width(
+    CapInkHandle *handle,
+    uint32_t tool_id,
+    float width_dip
+);
+
+/**
  * Sets stroke style (0=Solid, 1=Dashed, 2=Dotted) and shape fill flag (0=unfilled, non-zero=filled).
  * Returns 0 on success, -1 on null/panic, -2 if style is invalid.
  */

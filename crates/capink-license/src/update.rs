@@ -1,0 +1,266 @@
+//! Offline-first signed update manifest (`CAPINK-UPDATE-V1`) verification via pure-Rust Ed25519 + SHA-256.
+
+use crate::ed25519;
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
+use subtle::ConstantTimeEq as _;
+use thiserror::Error;
+
+pub const UPDATE_MANIFEST_PREFIX: &str = "CAPINK-UPDATE-V1";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedUpdateManifest {
+    pub version: String,
+    pub channel: String,
+    pub platform: String,
+    pub artifact_name: String,
+    pub sha256_hex: String,
+    pub download_url: String,
+    pub issued_at_unix: u64,
+    pub signature_b64: String,
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum UpdateError {
+    #[error("invalid update manifest field: {0}")]
+    InvalidManifest(&'static str),
+    #[error("invalid base64 encoding in manifest signature")]
+    InvalidBase64,
+    #[error("invalid Ed25519 public key")]
+    InvalidKey,
+    #[error("invalid Ed25519 signature on update manifest")]
+    InvalidSignature,
+    #[error("invalid hex digest: {0}")]
+    InvalidHex(&'static str),
+    #[error("artifact SHA-256 mismatch")]
+    HashMismatch,
+}
+
+fn has_control_or_newline(s: &str) -> bool {
+    s.chars().any(|c| c.is_control())
+}
+
+fn validate_manifest_fields(manifest: &SignedUpdateManifest) -> Result<(), UpdateError> {
+    let ver = manifest.version.trim();
+    let ch = manifest.channel.trim();
+    let plat = manifest.platform.trim();
+    let art = manifest.artifact_name.trim();
+    let hash = manifest.sha256_hex.trim();
+    let url = manifest.download_url.trim();
+
+    if ver.is_empty() || ver.len() > 64 || has_control_or_newline(ver) {
+        return Err(UpdateError::InvalidManifest("version"));
+    }
+    if ch.is_empty() || ch.len() > 32 || has_control_or_newline(ch) {
+        return Err(UpdateError::InvalidManifest("channel"));
+    }
+    if plat.is_empty() || plat.len() > 64 || has_control_or_newline(plat) {
+        return Err(UpdateError::InvalidManifest("platform"));
+    }
+    if art.is_empty()
+        || art.len() > 128
+        || has_control_or_newline(art)
+        || art.contains('/')
+        || art.contains('\\')
+        || art.contains(':')
+        || art.contains("..")
+    {
+        return Err(UpdateError::InvalidManifest("artifact_name"));
+    }
+    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(UpdateError::InvalidManifest("sha256_hex"));
+    }
+    if !url.starts_with("https://") || url.len() > 512 || has_control_or_newline(url) {
+        return Err(UpdateError::InvalidManifest("download_url"));
+    }
+    Ok(())
+}
+
+/// Canonical domain-separated signing payload for `CAPINK-UPDATE-V1` manifests.
+pub fn canonical_manifest_payload(manifest: &SignedUpdateManifest) -> String {
+    format!(
+        "{UPDATE_MANIFEST_PREFIX}\nversion={}\nchannel={}\nplatform={}\nartifact={}\nsha256={}\nurl={}\nissued_at={}",
+        manifest.version.trim(),
+        manifest.channel.trim(),
+        manifest.platform.trim(),
+        manifest.artifact_name.trim(),
+        manifest.sha256_hex.trim().to_ascii_lowercase(),
+        manifest.download_url.trim(),
+        manifest.issued_at_unix,
+    )
+}
+
+/// Decodes a 64-character hex string into a 32-byte array.
+pub fn parse_hex_32(hex: &str) -> Result<[u8; 32], UpdateError> {
+    let trimmed = hex.trim();
+    if trimmed.len() != 64 || !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(UpdateError::InvalidHex("expected 64 hex chars"));
+    }
+    let mut out = [0u8; 32];
+    let bytes = trimmed.as_bytes();
+    for (i, slot) in out.iter_mut().enumerate() {
+        let hi = (bytes[i * 2] as char)
+            .to_digit(16)
+            .ok_or(UpdateError::InvalidHex("invalid hex char"))?;
+        let lo = (bytes[i * 2 + 1] as char)
+            .to_digit(16)
+            .ok_or(UpdateError::InvalidHex("invalid hex char"))?;
+        *slot = ((hi << 4) | lo) as u8;
+    }
+    Ok(out)
+}
+
+/// Signs `manifest` in-place using the Ed25519 private 32-byte seed.
+pub fn sign_manifest(
+    manifest: &mut SignedUpdateManifest,
+    seed_32: &[u8; 32],
+) -> Result<(), UpdateError> {
+    validate_manifest_fields(manifest)?;
+    let payload = canonical_manifest_payload(manifest);
+    let sig = ed25519::sign(seed_32, payload.as_bytes());
+    manifest.signature_b64 = URL_SAFE_NO_PAD.encode(sig);
+    Ok(())
+}
+
+/// Verifies a `SignedUpdateManifest` against a 32-byte Ed25519 public key.
+pub fn verify_manifest(
+    manifest: &SignedUpdateManifest,
+    pubkey_32: &[u8; 32],
+) -> Result<(), UpdateError> {
+    validate_manifest_fields(manifest)?;
+    let sig_b64 = manifest.signature_b64.trim();
+    if sig_b64.len() != 86 {
+        return Err(UpdateError::InvalidBase64);
+    }
+    let mut sig_arr = [0u8; 64];
+    URL_SAFE_NO_PAD
+        .decode_slice(sig_b64, &mut sig_arr)
+        .map_err(|_| UpdateError::InvalidBase64)?;
+
+    let payload = canonical_manifest_payload(manifest);
+    ed25519::verify_checked(pubkey_32, payload.as_bytes(), &sig_arr).map_err(|err| match err {
+        ed25519::VerifyError::InvalidKey => UpdateError::InvalidKey,
+        ed25519::VerifyError::InvalidSignature => UpdateError::InvalidSignature,
+    })?;
+    Ok(())
+}
+
+/// Verifies an update artifact payload against its expected SHA-256 hex digest in constant time.
+pub fn verify_artifact_bytes(bytes: &[u8], expected_sha256_hex: &str) -> Result<(), UpdateError> {
+    let expected = parse_hex_32(expected_sha256_hex)?;
+    let actual: [u8; 32] = Sha256::digest(bytes).into();
+    if bool::from(actual.ct_eq(&expected)) {
+        Ok(())
+    } else {
+        Err(UpdateError::HashMismatch)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::public_key_from_seed;
+
+    fn sample_bytes() -> &'static [u8] {
+        b"CapInk signed pro release binary payload"
+    }
+
+    fn sample_manifest(seed: &[u8; 32]) -> SignedUpdateManifest {
+        let digest = Sha256::digest(sample_bytes());
+        let sha256_hex = digest
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let mut m = SignedUpdateManifest {
+            version: "0.1.1".to_owned(),
+            channel: "pro-auto-update".to_owned(),
+            platform: "windows-x86_64".to_owned(),
+            artifact_name: "capink-windows-x86_64.zip".to_owned(),
+            sha256_hex,
+            download_url: "https://capink.pro/releases/v0.1.1/capink-windows-x86_64.zip".to_owned(),
+            issued_at_unix: 1_765_000_000,
+            signature_b64: String::new(),
+        };
+        sign_manifest(&mut m, seed).unwrap();
+        m
+    }
+
+    #[test]
+    fn signed_manifest_and_artifact_verify_and_reject_tampering() {
+        let seed = [17u8; 32];
+        let pk = public_key_from_seed(&seed).unwrap();
+        let manifest = sample_manifest(&seed);
+
+        verify_manifest(&manifest, &pk).unwrap();
+        verify_artifact_bytes(sample_bytes(), &manifest.sha256_hex).unwrap();
+
+        // Tamper version
+        let mut bad_ver = manifest.clone();
+        bad_ver.version = "0.1.2".to_owned();
+        assert_eq!(
+            verify_manifest(&bad_ver, &pk),
+            Err(UpdateError::InvalidSignature)
+        );
+
+        // Tamper sha256
+        let mut bad_hash = manifest.clone();
+        bad_hash.sha256_hex = "0".repeat(64);
+        assert_eq!(
+            verify_manifest(&bad_hash, &pk),
+            Err(UpdateError::InvalidSignature)
+        );
+
+        // Tamper download URL
+        let mut bad_url = manifest.clone();
+        bad_url.download_url = "https://evil.example/capink.zip".to_owned();
+        assert_eq!(
+            verify_manifest(&bad_url, &pk),
+            Err(UpdateError::InvalidSignature)
+        );
+
+        // Reject insecure http:// URL even before signature check
+        let mut http_url = manifest.clone();
+        http_url.download_url = "http://capink.pro/capink.zip".to_owned();
+        assert_eq!(
+            verify_manifest(&http_url, &pk),
+            Err(UpdateError::InvalidManifest("download_url"))
+        );
+
+        // Wrong public key
+        let wrong_pk = public_key_from_seed(&[19u8; 32]).unwrap();
+        assert_eq!(
+            verify_manifest(&manifest, &wrong_pk),
+            Err(UpdateError::InvalidSignature)
+        );
+
+        // Truncated signature
+        let mut trunc_sig = manifest.clone();
+        trunc_sig.signature_b64.pop();
+        assert_eq!(
+            verify_manifest(&trunc_sig, &pk),
+            Err(UpdateError::InvalidBase64)
+        );
+
+        // Corrupted artifact bytes
+        assert_eq!(
+            verify_artifact_bytes(b"corrupted bytes", &manifest.sha256_hex),
+            Err(UpdateError::HashMismatch)
+        );
+
+        // Path traversal in artifact_name rejected
+        let mut traversal = manifest.clone();
+        traversal.artifact_name = "../capink.exe".to_owned();
+        assert_eq!(
+            verify_manifest(&traversal, &pk),
+            Err(UpdateError::InvalidManifest("artifact_name"))
+        );
+
+        // Low-order identity public key rejected cleanly
+        assert_eq!(
+            verify_manifest(&manifest, &[0u8; 32]),
+            Err(UpdateError::InvalidKey)
+        );
+    }
+}

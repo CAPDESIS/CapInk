@@ -541,6 +541,19 @@ function glyphFreeze(px, u, v, aa, mask) {
   if (c > 0) overPremul(px, ...COL_WHITE, c);
 }
 
+function glyphWidthDown(px, u, v, aa, mask) {
+  const c = (1 - smoothstep(-aa, aa, Math.hypot(u - 0.36, v - 0.5) - 0.14)) * mask;
+  if (c > 0) overPremul(px, ...COL_WHITE, c);
+  drawSeg(px, u, v, aa, mask, 0.58, 0.5, 0.78, 0.5, 0.036, COL_SKY);
+}
+
+function glyphWidthUp(px, u, v, aa, mask) {
+  const c = (1 - smoothstep(-aa, aa, Math.hypot(u - 0.34, v - 0.5) - 0.21)) * mask;
+  if (c > 0) overPremul(px, ...COL_COBALT, c);
+  drawSeg(px, u, v, aa, mask, 0.60, 0.5, 0.80, 0.5, 0.036, COL_WHITE);
+  drawSeg(px, u, v, aa, mask, 0.70, 0.40, 0.70, 0.60, 0.036, COL_WHITE);
+}
+
 function glyphStealth(px, u, v, aa, mask) {
   const arcPtsTop = sdCubicSamples(0.2, 0.5, 0.35, 0.3, 0.65, 0.3, 0.8, 0.5, 28);
   const arcPtsBot = sdCubicSamples(0.2, 0.5, 0.35, 0.7, 0.65, 0.7, 0.8, 0.5, 28);
@@ -1006,6 +1019,8 @@ const SD_SVGS = {
   timer: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><path d="M58 30H86" stroke="#F8FAFC" stroke-width="8" stroke-linecap="round"/><circle cx="72" cy="78" r="38" stroke="#22D3EE" stroke-width="8"/><path d="M72 54V78L92 88" stroke="#10B981" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   loupe: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><circle cx="62" cy="62" r="30" stroke="#38BDF8" stroke-width="8"/><path d="M50 62H74M62 50V74" stroke="#F8FAFC" stroke-width="7" stroke-linecap="round"/><path d="M84 84L110 110" stroke="#4F7CFF" stroke-width="11" stroke-linecap="round"/></svg>`,
   rainbow: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><path d="M26 94A46 46 0 0 1 118 94" stroke="#F43F5E" stroke-width="8" stroke-linecap="round"/><path d="M38 94A34 34 0 0 1 106 94" stroke="#F59E0B" stroke-width="8" stroke-linecap="round"/><path d="M50 94A22 22 0 0 1 94 94" stroke="#10B981" stroke-width="8" stroke-linecap="round"/><path d="M62 94A10 10 0 0 1 82 94" stroke="#38BDF8" stroke-width="8" stroke-linecap="round"/></svg>`,
+  widthdown: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><circle cx="52" cy="72" r="20" fill="#F8FAFC"/><path d="M84 72H112" stroke="#38BDF8" stroke-width="10" stroke-linecap="round"/></svg>`,
+  widthup: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><circle cx="49" cy="72" r="30" fill="#4F7CFF"/><path d="M86 72H116M101 57V87" stroke="#F8FAFC" stroke-width="10" stroke-linecap="round"/></svg>`,
 };
 
 // ---------------------------------------------------------------------------
@@ -1079,6 +1094,8 @@ const sdGlyphs = {
   timer: glyphTimer,
   loupe: glyphLoupe,
   rainbow: glyphRainbow,
+  widthdown: glyphWidthDown,
+  widthup: glyphWidthUp,
 };
 
 for (const [name, fn] of Object.entries(sdGlyphs)) {

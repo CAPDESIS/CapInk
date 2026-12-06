@@ -134,6 +134,7 @@ pub struct CapInkEngine {
     pub action_hud: ActionHudState,
     ripples: [Option<ClickRipple>; 8],
     ripple_cursor: usize,
+    active_ripple_count: u8,
     last_seen_us: u64,
     pub next_step_number: u32,
     pub zoom_scale: f32,
@@ -211,6 +212,7 @@ impl CapInkEngine {
             action_hud: ActionHudState::default(),
             ripples: [None; 8],
             ripple_cursor: 0,
+            active_ripple_count: 0,
             last_seen_us: 0,
             next_step_number: 1,
             zoom_scale: 1.0,
@@ -282,7 +284,7 @@ impl CapInkEngine {
 
     pub fn set_laser_width_dip(&mut self, width_dip: f32) {
         if width_dip.is_finite() {
-            self.laser_width_dip = width_dip.clamp(1.0, 64.0);
+            self.laser_width_dip = width_dip.clamp(0.5, 64.0);
         }
     }
 
@@ -293,7 +295,7 @@ impl CapInkEngine {
 
     pub fn set_shape_width_dip(&mut self, width_dip: f32) {
         if width_dip.is_finite() {
-            self.shape_width_dip = width_dip.clamp(1.0, 64.0);
+            self.shape_width_dip = width_dip.clamp(0.5, 64.0);
         }
     }
 
@@ -304,7 +306,7 @@ impl CapInkEngine {
 
     pub fn set_eraser_radius_norm(&mut self, radius_norm: f32) {
         if radius_norm.is_finite() {
-            self.eraser_radius_norm = radius_norm.clamp(0.005, 0.15);
+            self.eraser_radius_norm = radius_norm.clamp(0.002, 0.2);
         }
     }
 
@@ -334,18 +336,203 @@ impl CapInkEngine {
         self.per_tool_widths.get(&tool).copied()
     }
 
+    #[inline]
+    pub fn per_tool_widths(&self) -> &BTreeMap<ToolKind, f32> {
+        &self.per_tool_widths
+    }
+
     pub fn set_tool_width_dip(&mut self, tool: ToolKind, width_dip: f32) {
         if width_dip.is_finite() {
-            self.per_tool_widths
-                .insert(tool, width_dip.clamp(0.5, 96.0));
+            let clamped = match tool {
+                ToolKind::Pen
+                | ToolKind::Laser
+                | ToolKind::Line
+                | ToolKind::Arrow
+                | ToolKind::Rect
+                | ToolKind::Ellipse => width_dip.clamp(0.5, 64.0),
+                ToolKind::Highlighter => width_dip.clamp(2.0, 128.0),
+                ToolKind::Redact => width_dip.clamp(6.0, 48.0),
+                ToolKind::TextBlock => width_dip.clamp(8.0, 128.0),
+                ToolKind::StepBadge => width_dip.clamp(6.0, 64.0),
+                ToolKind::EraserStroke | ToolKind::EraserArea | ToolKind::Spotlight => {
+                    width_dip.clamp(0.5, 128.0)
+                }
+            };
+            self.per_tool_widths.insert(tool, clamped);
         }
+    }
+
+    /// Sets explicit stroke/shape/annotation width in DIPs for `tool`, updating both
+    /// underlying tool defaults and `per_tool_widths` consistently.
+    pub fn apply_explicit_tool_width_dip(&mut self, tool: ToolKind, width_dip: f32) {
+        if !width_dip.is_finite() {
+            return;
+        }
+        match tool {
+            ToolKind::Pen => {
+                let clamped = width_dip.clamp(0.5, 64.0);
+                self.config.base_pen_width_dip = clamped;
+                self.per_tool_widths.insert(tool, clamped);
+            }
+            ToolKind::Highlighter => {
+                let clamped = width_dip.clamp(2.0, 128.0);
+                self.config.highlighter_width_dip = clamped;
+                self.per_tool_widths.insert(tool, clamped);
+            }
+            ToolKind::Laser => {
+                let clamped = width_dip.clamp(0.5, 64.0);
+                self.set_laser_width_dip(clamped);
+                self.per_tool_widths.insert(tool, clamped);
+            }
+            ToolKind::Line | ToolKind::Arrow | ToolKind::Rect | ToolKind::Ellipse => {
+                let clamped = width_dip.clamp(0.5, 64.0);
+                self.set_shape_width_dip(clamped);
+                self.per_tool_widths.insert(tool, clamped);
+            }
+            ToolKind::Redact => {
+                let clamped = width_dip.clamp(6.0, 48.0);
+                self.per_tool_widths.insert(tool, clamped);
+            }
+            ToolKind::TextBlock => {
+                self.set_text_font_size_dip(width_dip);
+            }
+            ToolKind::StepBadge => {
+                self.set_step_badge_radius_dip(width_dip);
+            }
+            ToolKind::EraserStroke | ToolKind::EraserArea | ToolKind::Spotlight => {}
+        }
+    }
+
+    pub fn set_pen_width_preset(&mut self, idx: u8) -> f32 {
+        const PRESETS: [f32; 5] = [2.0, 4.0, 8.0, 14.0, 24.0];
+        let w = PRESETS[usize::from(idx).min(PRESETS.len() - 1)];
+        self.config.base_pen_width_dip = w;
+        if self.per_tool_widths.contains_key(&ToolKind::Pen) {
+            self.per_tool_widths.insert(ToolKind::Pen, w);
+        }
+        w
+    }
+
+    pub fn active_tool_width_dip(&self) -> f32 {
+        let tool = self.active_tool;
+        if let Some(ov) = self.per_tool_widths.get(&tool).copied() {
+            return ov;
+        }
+        match tool {
+            ToolKind::Highlighter => self.config.highlighter_width_dip,
+            ToolKind::Laser => self.laser_width_dip,
+            ToolKind::Line | ToolKind::Arrow | ToolKind::Rect | ToolKind::Ellipse => {
+                self.shape_width_dip
+            }
+            ToolKind::Redact => 12.0,
+            ToolKind::TextBlock => self.text_font_size_dip,
+            ToolKind::StepBadge => self.step_badge_radius_dip,
+            ToolKind::EraserStroke | ToolKind::EraserArea => self.eraser_radius_norm * 500.0,
+            ToolKind::Spotlight => self.spotlight_radius_norm * 100.0,
+            ToolKind::Pen => self.config.base_pen_width_dip,
+        }
+    }
+
+    pub fn cycle_stroke_width_preset(&mut self) -> f32 {
+        const PEN_PRESETS: [f32; 5] = [2.0, 4.0, 8.0, 14.0, 24.0];
+        const HIGHLIGHTER_PRESETS: [f32; 5] = [8.0, 14.0, 20.0, 28.0, 40.0];
+        const REDACT_PRESETS: [f32; 5] = [8.0, 12.0, 18.0, 26.0, 36.0];
+        let tool = self.active_tool;
+        let presets = match tool {
+            ToolKind::Highlighter => &HIGHLIGHTER_PRESETS,
+            ToolKind::Redact => &REDACT_PRESETS,
+            _ => &PEN_PRESETS,
+        };
+        let cur = self.active_tool_width_dip();
+        let next = presets
+            .iter()
+            .copied()
+            .find(|&p| p > cur + 0.25)
+            .unwrap_or(presets[0]);
+        match tool {
+            ToolKind::Highlighter => {
+                self.config.highlighter_width_dip = next;
+                if self.per_tool_widths.contains_key(&tool) {
+                    self.per_tool_widths.insert(tool, next);
+                }
+            }
+            ToolKind::Laser => {
+                self.set_laser_width_dip(next);
+                if self.per_tool_widths.contains_key(&tool) {
+                    self.per_tool_widths.insert(tool, next);
+                }
+            }
+            ToolKind::Line | ToolKind::Arrow | ToolKind::Rect | ToolKind::Ellipse => {
+                self.set_shape_width_dip(next);
+                if self.per_tool_widths.contains_key(&tool) {
+                    self.per_tool_widths.insert(tool, next);
+                }
+            }
+            ToolKind::Redact => {
+                self.per_tool_widths.insert(ToolKind::Redact, next);
+            }
+            ToolKind::Spotlight => {
+                const SPOT_PRESETS: [f32; 4] = [0.08, 0.14, 0.22, 0.34];
+                let spot_cur = self.spotlight_radius_norm;
+                let spot_next = SPOT_PRESETS
+                    .iter()
+                    .copied()
+                    .find(|&p| p > spot_cur + 0.01)
+                    .unwrap_or(SPOT_PRESETS[0]);
+                self.set_spotlight_radius_norm(spot_next);
+                return spot_next;
+            }
+            ToolKind::TextBlock => {
+                const TEXT_PRESETS: [f32; 5] = [14.0, 18.0, 24.0, 34.0, 48.0];
+                let text_next = TEXT_PRESETS
+                    .iter()
+                    .copied()
+                    .find(|&p| p > cur + 0.5)
+                    .unwrap_or(TEXT_PRESETS[0]);
+                self.set_text_font_size_dip(text_next);
+                return text_next;
+            }
+            ToolKind::StepBadge => {
+                const BADGE_PRESETS: [f32; 5] = [10.0, 14.0, 18.0, 24.0, 32.0];
+                let badge_next = BADGE_PRESETS
+                    .iter()
+                    .copied()
+                    .find(|&p| p > cur + 0.5)
+                    .unwrap_or(BADGE_PRESETS[0]);
+                self.set_step_badge_radius_dip(badge_next);
+                return badge_next;
+            }
+            ToolKind::EraserStroke | ToolKind::EraserArea => {
+                const ERASER_PRESETS: [f32; 4] = [0.01, 0.02, 0.04, 0.08];
+                let eraser_cur = self.eraser_radius_norm;
+                let eraser_next = ERASER_PRESETS
+                    .iter()
+                    .copied()
+                    .find(|&p| p > eraser_cur + 0.002)
+                    .unwrap_or(ERASER_PRESETS[0]);
+                self.set_eraser_radius_norm(eraser_next);
+                return eraser_next;
+            }
+            ToolKind::Pen => {
+                self.config.base_pen_width_dip = next;
+                if self.per_tool_widths.contains_key(&ToolKind::Pen) {
+                    self.per_tool_widths.insert(ToolKind::Pen, next);
+                }
+            }
+        }
+        next
     }
 
     pub fn has_active_animations(&self) -> bool {
         self.fading_stroke_count > 0
             || (self.timer.visible && self.timer.running && self.timer.remaining_ms > 0)
-            || self.ripples.iter().any(Option::is_some)
+            || self.active_ripple_count > 0
             || self.action_hud.label.is_some()
+    }
+
+    #[inline]
+    pub const fn has_active_ripples(&self) -> bool {
+        self.active_ripple_count > 0
     }
 
     #[inline]
@@ -469,7 +656,11 @@ impl CapInkEngine {
             started_us: now_us,
             duration_us: RIPPLE_DURATION_US,
         };
-        self.ripples[self.ripple_cursor % 8] = Some(ripple);
+        let slot = &mut self.ripples[self.ripple_cursor % 8];
+        if slot.is_none() {
+            self.active_ripple_count = self.active_ripple_count.saturating_add(1);
+        }
+        *slot = Some(ripple);
         self.ripple_cursor = (self.ripple_cursor + 1) % 8;
         self.mark_ripple_dirty(&ripple);
     }
@@ -589,6 +780,36 @@ impl CapInkEngine {
     #[inline]
     pub fn spotlight_radius_norm(&self) -> f32 {
         self.spotlight_radius_norm
+    }
+
+    pub fn set_spotlight_radius_norm(&mut self, radius_norm: f32) {
+        if radius_norm.is_finite() {
+            let clamped = radius_norm.clamp(0.04, 0.45);
+            if (clamped - self.spotlight_radius_norm).abs() > 1e-5 {
+                self.spotlight_radius_norm = clamped;
+                if self.spotlight_pos.is_some() {
+                    self.tiles.mark_all_dirty();
+                }
+            }
+        }
+    }
+
+    pub fn adjust_spotlight_radius(&mut self, delta: f32) {
+        if delta.is_finite() {
+            self.set_spotlight_radius_norm(self.spotlight_radius_norm + delta);
+        }
+    }
+
+    pub fn adjust_loupe_scale(&mut self, delta: f32) {
+        if delta.is_finite() {
+            let next = (self.loupe_scale + delta).clamp(1.5, 6.0);
+            if (next - self.loupe_scale).abs() > 1e-4 {
+                self.loupe_scale = next;
+                if self.loupe_enabled {
+                    self.tiles.mark_all_dirty();
+                }
+            }
+        }
     }
 
     #[inline]
@@ -984,48 +1205,50 @@ impl CapInkEngine {
             }
             return;
         }
-        let base_width_dip = self
-            .per_tool_widths
-            .get(&tool)
-            .copied()
-            .unwrap_or(match tool {
-                ToolKind::Highlighter => self.config.highlighter_width_dip,
-                ToolKind::Laser => self.laser_width_dip,
-                _ => self.config.base_pen_width_dip,
-            });
-        let base_color = if let Some(&op) = self.per_tool_opacities.get(&tool) {
-            let base = match tool {
-                ToolKind::Laser => ColorRgba::LASER_CRIMSON,
-                _ => self.active_color,
-            };
-            ColorRgba {
-                a: (f32::from(base.a) * op.clamp(0.05, 1.0))
-                    .round()
-                    .clamp(1.0, 255.0) as u8,
-                ..base
-            }
-        } else {
-            match tool {
-                ToolKind::Highlighter if self.active_color.a == 255 => ColorRgba {
-                    a: (self.highlighter_opacity.clamp(0.05, 1.0) * 255.0)
-                        .round()
-                        .clamp(1.0, 255.0) as u8,
-                    ..self.active_color
-                },
-                ToolKind::Laser => ColorRgba::LASER_CRIMSON,
-                _ => self.active_color,
-            }
-        };
-        let color = if tool == ToolKind::Laser || !matches!(phase, PointerPhase::Down) {
-            base_color
-        } else {
-            self.next_ink_color(base_color)
-        };
-        let radius_px = (base_width_dip * 0.5 * self.doc.monitor.dpi_scale).max(2.0);
-        let pad_px = radius_px * 1.25 * if tool == ToolKind::Laser { 2.0 } else { 1.0 };
+        let pad_mult = if tool == ToolKind::Laser { 2.0 } else { 1.0 };
 
         match phase {
             PointerPhase::Down => {
+                let base_width_dip =
+                    self.per_tool_widths
+                        .get(&tool)
+                        .copied()
+                        .unwrap_or(match tool {
+                            ToolKind::Highlighter => self.config.highlighter_width_dip,
+                            ToolKind::Laser => self.laser_width_dip,
+                            _ => self.config.base_pen_width_dip,
+                        });
+                let base_color = if let Some(&op) = self.per_tool_opacities.get(&tool) {
+                    let base = match tool {
+                        ToolKind::Laser => ColorRgba::LASER_CRIMSON,
+                        _ => self.active_color,
+                    };
+                    ColorRgba {
+                        a: (f32::from(base.a) * op.clamp(0.05, 1.0))
+                            .round()
+                            .clamp(1.0, 255.0) as u8,
+                        ..base
+                    }
+                } else {
+                    match tool {
+                        ToolKind::Highlighter if self.active_color.a == 255 => ColorRgba {
+                            a: (self.highlighter_opacity.clamp(0.05, 1.0) * 255.0)
+                                .round()
+                                .clamp(1.0, 255.0) as u8,
+                            ..self.active_color
+                        },
+                        ToolKind::Laser => ColorRgba::LASER_CRIMSON,
+                        _ => self.active_color,
+                    }
+                };
+                let color = if tool == ToolKind::Laser {
+                    base_color
+                } else {
+                    self.next_ink_color(base_color)
+                };
+                let radius_px = (base_width_dip * 0.5 * self.doc.monitor.dpi_scale).max(2.0);
+                let pad_px = radius_px * 1.25 * pad_mult;
+
                 self.filter.reset();
                 let (fx, fy) = self.filter_or_raw(sample.x, sample.y, sample.timestamp_us);
                 let filtered = PointSample {
@@ -1064,6 +1287,9 @@ impl CapInkEngine {
             PointerPhase::Move => {
                 let (fx, fy) = self.filter_or_raw(sample.x, sample.y, sample.timestamp_us);
                 if let Some(stroke) = self.active_stroke.as_mut() {
+                    let radius_px =
+                        (stroke.base_width_dip * 0.5 * self.doc.monitor.dpi_scale).max(2.0);
+                    let pad_px = radius_px * 1.25 * pad_mult;
                     if let Some(prev) = stroke.points.last() {
                         let (sx0, sy0) =
                             doc_norm_to_screen(self.zoom_scale, self.zoom_center, prev.x, prev.y);
@@ -1091,6 +1317,9 @@ impl CapInkEngine {
             PointerPhase::Up => {
                 let (fx, fy) = self.filter_or_raw(sample.x, sample.y, sample.timestamp_us);
                 if let Some(mut stroke) = self.active_stroke.take() {
+                    let radius_px =
+                        (stroke.base_width_dip * 0.5 * self.doc.monitor.dpi_scale).max(2.0);
+                    let pad_px = radius_px * 1.25 * pad_mult;
                     let filtered = PointSample {
                         x: fx,
                         y: fy,
@@ -1302,11 +1531,15 @@ impl CapInkEngine {
             _ => return,
         };
 
-        let width_dip = self
-            .per_tool_widths
-            .get(&tool)
-            .copied()
-            .unwrap_or(self.shape_width_dip);
+        let width_dip =
+            self.per_tool_widths
+                .get(&tool)
+                .copied()
+                .unwrap_or(if tool == ToolKind::Redact {
+                    12.0
+                } else {
+                    self.shape_width_dip
+                });
         let base_color = if tool == ToolKind::Redact {
             ColorRgba::new(0x1E, 0x29, 0x3B, 0xFF)
         } else if let Some(&op) = self.per_tool_opacities.get(&tool) {
@@ -1712,13 +1945,16 @@ impl CapInkEngine {
         }
 
         // 2. Active click ripples
-        for idx in 0..self.ripples.len() {
-            if let Some(ripple) = self.ripples[idx] {
-                if now_us.saturating_sub(ripple.started_us) >= ripple.duration_us {
-                    self.ripples[idx] = None;
+        if self.active_ripple_count > 0 {
+            for idx in 0..self.ripples.len() {
+                if let Some(ripple) = self.ripples[idx] {
+                    if now_us.saturating_sub(ripple.started_us) >= ripple.duration_us {
+                        self.ripples[idx] = None;
+                        self.active_ripple_count = self.active_ripple_count.saturating_sub(1);
+                    }
+                    self.mark_ripple_dirty(&ripple);
+                    changed = true;
                 }
-                self.mark_ripple_dirty(&ripple);
-                changed = true;
             }
         }
 

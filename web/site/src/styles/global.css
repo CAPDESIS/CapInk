@@ -289,6 +289,44 @@ body {
     }
   }
 
+  /* Fullscreen Interactive Demo Container & Stacking Fix */
+  body.demo-fs-lock {
+    overflow: hidden;
+  }
+
+  body.demo-fs-lock > header {
+    display: none;
+  }
+
+  #demo:fullscreen,
+  #demo.demo-fs-fallback {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    width: 100vw;
+    height: 100dvh;
+    max-width: none;
+    margin: 0;
+    border-radius: 0;
+    border: none;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: clamp(0.625rem, 1.5vw, 1.25rem);
+    background: var(--bg-page);
+  }
+
+  #demo:fullscreen #demo-stage,
+  #demo.demo-fs-fallback #demo-stage {
+    flex: 1 1 0%;
+    height: auto;
+    min-height: 0;
+  }
+
+  #demo-width-range {
+    accent-color: var(--accent-cobalt);
+  }
+
   @media (prefers-reduced-motion: reduce) {
     html {
       scroll-behavior: auto !important;

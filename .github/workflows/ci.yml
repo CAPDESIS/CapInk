@@ -258,8 +258,8 @@ jobs:
             const base = "plugins/streamdeck/com.capdesis.capink.sdPlugin";
             const m = JSON.parse(fs.readFileSync(path.join(base, "manifest.json"), "utf8"));
             const bridgeSrc = fs.readFileSync(path.join(base, "bridge.js"), "utf8");
-            if (!m.CategoryIcon || !Array.isArray(m.Actions) || m.Actions.length !== 21) {
-              throw new Error("Expected 21 Stream Deck actions, got " + (m.Actions ? m.Actions.length : 0));
+            if (!m.CategoryIcon || !Array.isArray(m.Actions) || m.Actions.length !== 23) {
+              throw new Error("Expected 23 Stream Deck actions, got " + (m.Actions ? m.Actions.length : 0));
             }
             for (const a of m.Actions) {
               if (!Array.isArray(a.States) || a.States.length === 0 || !a.States[0].Image) {
@@ -275,7 +275,7 @@ jobs:
                 }
               }
             }
-            console.log("Validated 21 Stream Deck actions, all @1x/@2x icons, and bridge.js UUID mappings.");
+            console.log("Validated 23 Stream Deck actions, all @1x/@2x icons, and bridge.js UUID mappings.");
           '
       - working-directory: web/site
         run: |

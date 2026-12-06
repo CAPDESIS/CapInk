@@ -231,14 +231,18 @@ fn find_rust_debug_some_end(bytes: &[u8]) -> Option<usize> {
 }
 
 fn redact_auth_tokens(s: &mut String) {
-    const KEY: &[u8] = b"auth_token";
+    redact_key_tokens(s, b"auth_token", "auth_token");
+    redact_key_tokens(s, b"license_token", "license_token");
+}
+
+fn redact_key_tokens(s: &mut String, key_bytes: &[u8], key_str: &str) {
     let mut cursor = 0usize;
     while cursor < s.len() {
-        let Some(rel) = find_ascii_ci(&s.as_bytes()[cursor..], KEY) else {
+        let Some(rel) = find_ascii_ci(&s.as_bytes()[cursor..], key_bytes) else {
             break;
         };
         let tok_pos = cursor + rel;
-        let after_tok = tok_pos + KEY.len();
+        let after_tok = tok_pos + key_bytes.len();
         let bytes = s.as_bytes();
 
         let (key_start, mut idx, is_quoted_key, is_escaped_json) = if tok_pos >= 2
@@ -323,8 +327,8 @@ fn redact_auth_tokens(s: &mut String) {
                 val_end += 1;
             }
             let replace_end = closed_end.map(|e| e + 1).unwrap_or(val_end);
-            let replacement = r#"\"auth_token\":\"<REDACTED>\""#;
-            s.replace_range(key_start..replace_end, replacement);
+            let replacement = format!(r#"\"{key_str}\":\"<REDACTED>\""#);
+            s.replace_range(key_start..replace_end, &replacement);
             cursor = key_start + replacement.len();
         } else if bytes[idx] == b'"' {
             let mut val_end = idx + 1;
@@ -352,8 +356,8 @@ fn redact_auth_tokens(s: &mut String) {
                 bytes.len()
             };
             if is_quoted_key {
-                let replacement = "\"auth_token\":\"<REDACTED>\"";
-                s.replace_range(key_start..replace_end, replacement);
+                let replacement = format!("\"{key_str}\":\"<REDACTED>\"");
+                s.replace_range(key_start..replace_end, &replacement);
                 cursor = key_start + replacement.len();
             } else {
                 let replacement = "\"<REDACTED>\"";
@@ -1865,15 +1869,20 @@ mod tests {
         let mut payload = String::with_capacity(128 * 1024);
         for i in 0..400 {
             payload.push_str(&format!(
-                "path=C:\\Users\\alice{i}\\doc.txt auth_token=\"tok_{i}\" CAPINK99.secret_{i} user{i}@example.com\n"
+                "path=C:\\Users\\alice{i}\\doc.txt auth_token=\"tok_{i}\" license_token=\"CAPINK1.pay{i}.sig{i}\" CAPINK99.secret_{i} user{i}@example.com\n"
             ));
         }
         let scrubbed = scrub_sensitive(&payload);
         assert!(!scrubbed.contains("alice0"));
         assert!(!scrubbed.contains("tok_399"));
+        assert!(!scrubbed.contains("pay399"));
         assert!(!scrubbed.contains("secret_399"));
         assert!(!scrubbed.contains("@example.com"));
         assert!(scrubbed.contains("C:\\Users\\<USER>\\doc.txt"));
         assert!(scrubbed.contains("CAPINK99.<REDACTED>"));
+        assert!(
+            scrubbed.contains("\"license_token\":\"<REDACTED>\"")
+                || scrubbed.contains("license_token=\"<REDACTED>\"")
+        );
     }
 }

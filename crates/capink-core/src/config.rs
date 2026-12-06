@@ -112,8 +112,8 @@ impl ToolsConfig {
         self.eraser_radius_norm = clamp_finite(self.eraser_radius_norm, 0.02, 0.002, 0.2);
         self.highlighter_opacity = clamp_finite(self.highlighter_opacity, 0.533, 0.05, 1.0);
         self.snap_angle_deg = clamp_finite(self.snap_angle_deg, 15.0, 1.0, 90.0);
-        self.text_font_size_dip = clamp_finite(self.text_font_size_dip, 18.0, 8.0, 96.0);
-        self.step_badge_radius_dip = clamp_finite(self.step_badge_radius_dip, 14.0, 6.0, 48.0);
+        self.text_font_size_dip = clamp_finite(self.text_font_size_dip, 18.0, 8.0, 128.0);
+        self.step_badge_radius_dip = clamp_finite(self.step_badge_radius_dip, 14.0, 6.0, 64.0);
 
         for width in self.per_tool_widths.values_mut() {
             *width = clamp_finite(*width, 4.0, 0.5, 128.0);
@@ -372,6 +372,9 @@ pub enum ToolbarItem {
     StealthCapture,
     ClickThrough,
     HideOrQuit,
+    DecreaseWidth,
+    IncreaseWidth,
+    WidthCycle,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -427,6 +430,7 @@ impl ToolbarConfig {
             ToolbarItem::Highlighter,
             ToolbarItem::Eraser,
             ToolbarItem::ColorCycle,
+            ToolbarItem::WidthCycle,
             ToolbarItem::Undo,
             ToolbarItem::ClickThrough,
             ToolbarItem::HideOrQuit,
@@ -453,6 +457,8 @@ impl ToolbarConfig {
             ToolbarItem::Loupe,
             ToolbarItem::Timer,
             ToolbarItem::ColorCycle,
+            ToolbarItem::DecreaseWidth,
+            ToolbarItem::IncreaseWidth,
             ToolbarItem::Undo,
             ToolbarItem::Redo,
             ToolbarItem::PrevPage,
@@ -509,7 +515,7 @@ impl ToolbarConfig {
         if self.full_items.len() < 4 {
             self.full_items = Self::default_full_items();
         }
-        self.full_items.truncate(28);
+        self.full_items.truncate(32);
     }
 }
 
@@ -600,7 +606,7 @@ impl CanvasConfig {
     pub fn sanitize(&mut self) {
         self.loupe_scale = clamp_finite(self.loupe_scale, 2.5, 1.5, 6.0);
         self.timer_default_secs = self.timer_default_secs.clamp(10, 5_999);
-        self.spotlight.radius_norm = clamp_finite(self.spotlight.radius_norm, 0.14, 0.03, 0.5);
+        self.spotlight.radius_norm = clamp_finite(self.spotlight.radius_norm, 0.14, 0.04, 0.45);
         self.spotlight.dim_opacity = clamp_finite(self.spotlight.dim_opacity, 0.65, 0.1, 0.95);
         self.fading_ink.lifetime_ms = self.fading_ink.lifetime_ms.clamp(250, 30_000);
     }
@@ -732,6 +738,81 @@ impl SystemConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum UpdateChannel {
+    #[default]
+    ManualOss,
+    ProAutoUpdate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AccountLicenseBadge {
+    #[default]
+    OssManual,
+    ProAutoUpdate,
+    ProGrace,
+    Invalid,
+}
+
+/// Persistent account/licensing preferences (offline Ed25519 `CAPINK1` + update channel).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AccountLicenseConfig {
+    pub email: String,
+    pub license_token: String,
+    pub update_channel: UpdateChannel,
+    pub auto_check_updates: bool,
+}
+
+impl Default for AccountLicenseConfig {
+    fn default() -> Self {
+        Self {
+            email: String::new(),
+            license_token: String::new(),
+            update_channel: UpdateChannel::ManualOss,
+            auto_check_updates: true,
+        }
+    }
+}
+
+impl std::fmt::Debug for AccountLicenseConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AccountLicenseConfig")
+            .field("email", &self.email)
+            .field(
+                "license_token",
+                if self.license_token.is_empty() {
+                    &""
+                } else {
+                    &"<REDACTED>"
+                },
+            )
+            .field("update_channel", &self.update_channel)
+            .field("auto_check_updates", &self.auto_check_updates)
+            .finish()
+    }
+}
+
+impl AccountLicenseConfig {
+    pub fn sanitize(&mut self) {
+        self.email = self.email.trim().chars().take(320).collect();
+        self.license_token = self.license_token.trim().chars().take(16_384).collect();
+        if self.license_token.is_empty() && self.update_channel == UpdateChannel::ProAutoUpdate {
+            self.update_channel = UpdateChannel::ManualOss;
+        }
+    }
+
+    pub fn fallback_badge(&self) -> AccountLicenseBadge {
+        if self.license_token.trim().is_empty() {
+            AccountLicenseBadge::OssManual
+        } else if self.update_channel == UpdateChannel::ProAutoUpdate {
+            AccountLicenseBadge::ProAutoUpdate
+        } else {
+            AccountLicenseBadge::OssManual
+        }
+    }
+}
+
 /// Top-level persistent configuration for CapInk.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -748,6 +829,7 @@ pub struct AppConfig {
     pub system: SystemConfig,
     pub accessibility: AccessibilityConfig,
     pub display: DisplayConfig,
+    pub account: AccountLicenseConfig,
 }
 
 impl Default for AppConfig {
@@ -765,6 +847,7 @@ impl Default for AppConfig {
             system: SystemConfig::default(),
             accessibility: AccessibilityConfig::default(),
             display: DisplayConfig::default(),
+            account: AccountLicenseConfig::default(),
         }
     }
 }
@@ -828,6 +911,7 @@ impl AppConfig {
         self.system.sanitize();
         self.accessibility.sanitize();
         self.display.sanitize();
+        self.account.sanitize();
     }
 
     /// Loads config from `path`, falling back to `Self::default()` if missing or malformed,
@@ -898,11 +982,26 @@ impl AppConfig {
 
 fn ensure_not_symlink(path: &Path) -> std::io::Result<()> {
     match fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_symlink() => Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "refusing to overwrite symlink config path",
-        )),
-        Ok(_) => Ok(()),
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "refusing to overwrite symlink config path",
+                ));
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+                if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "refusing to overwrite reparse-point config path",
+                    ));
+                }
+            }
+            Ok(())
+        }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(err) => Err(err),
     }
@@ -960,7 +1059,7 @@ mod tests {
         assert_eq!(cfg.input.palm_rejection.post_lift_guard_ms, 5_000);
         assert_eq!(cfg.toolbar.opacity, 0.25);
         assert_eq!(cfg.toolbar.scale, 2.5);
-        assert_eq!(cfg.canvas.spotlight.radius_norm, 0.5);
+        assert_eq!(cfg.canvas.spotlight.radius_norm, 0.45);
         assert_eq!(cfg.canvas.fading_ink.lifetime_ms, 250);
         assert_eq!(cfg.performance.max_undo_depth, 16);
         assert_eq!(cfg.network.osc_port, 9001);

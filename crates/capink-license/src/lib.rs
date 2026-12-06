@@ -2,6 +2,12 @@
 //! Offline-first pure-Rust Ed25519 license token validation (`CAPINK1.<payload_b64>.<sig_b64>`).
 
 mod ed25519;
+pub mod update;
+
+pub use update::{
+    SignedUpdateManifest, UPDATE_MANIFEST_PREFIX, UpdateError, canonical_manifest_payload,
+    parse_hex_32, sign_manifest, verify_artifact_bytes, verify_manifest,
+};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;

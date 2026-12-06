@@ -70,10 +70,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow, TPM_NONOTIFY,
     TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_APP,
     WM_CAPTURECHANGED, WM_CREATE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST,
-    WM_NCMOUSEMOVE, WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SHOWWINDOW,
-    WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
+    WM_NCHITTEST, WM_NCMOUSEMOVE, WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE,
+    WM_SHOWWINDOW, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 use windows_numerics::{Matrix3x2, Vector2};
@@ -1309,6 +1309,25 @@ fn save_toolbar_config_snapshot(path: Option<&PathBuf>, tb_cfg: &ToolbarConfig) 
     let _ = cfg.save_atomic(path);
 }
 
+fn save_toolbar_engine_widths(path: Option<&PathBuf>, eng: &CapInkEngine) {
+    let Some(path) = path else {
+        return;
+    };
+    let mut cfg = AppConfig::load_or_default(path);
+    cfg.tools.base_pen_width_dip = eng.config.base_pen_width_dip;
+    cfg.tools.highlighter_width_dip = eng.config.highlighter_width_dip;
+    cfg.tools.laser_width_dip = eng.laser_width_dip();
+    cfg.tools.shape_width_dip = eng.shape_width_dip();
+    cfg.tools.eraser_radius_norm = eng.eraser_radius_norm();
+    cfg.tools.text_font_size_dip = eng.text_font_size_dip();
+    cfg.tools.step_badge_radius_dip = eng.step_badge_radius_dip();
+    cfg.tools.per_tool_widths = eng.per_tool_widths().clone();
+    cfg.canvas.spotlight.radius_norm = eng.spotlight_radius_norm();
+    cfg.canvas.loupe_scale = eng.loupe_scale;
+    cfg.sanitize();
+    let _ = cfg.save_atomic(path);
+}
+
 fn apply_toolbar_layout_change(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
     let (visibility, tip_hwnd, work_rect, pos, layout, opacity) = {
         let Ok(mut st) = rc.try_borrow_mut() else {
@@ -1474,6 +1493,12 @@ fn execute_slot_action(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>, idx: usize) {
         let (effect, active_tool_after, excluded_after) = {
             let mut eng = st.engine.lock();
             let eff = apply_toolbar_item(&mut eng, &st.palette, item, shift_held);
+            if matches!(
+                item,
+                ToolbarItem::DecreaseWidth | ToolbarItem::IncreaseWidth | ToolbarItem::WidthCycle
+            ) {
+                save_toolbar_engine_widths(st.config_path.as_ref(), &eng);
+            }
             (eff, eng.active_tool, eng.toolbar_excluded_from_capture)
         };
         let stealth_update = if matches!(item, ToolbarItem::StealthCapture) {
@@ -2611,6 +2636,28 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
             show_toolbar_context_menu(hwnd, &rc);
             LRESULT(0)
         }
+        WM_MOUSEWHEEL => {
+            let delta = ((wparam.0 >> 16) & 0xFFFF) as i16;
+            if delta != 0 {
+                let ov_hwnd = if let Ok(st) = rc.try_borrow() {
+                    let step = if delta > 0 { 1.0 } else { -1.0 };
+                    let mut eng = st.engine.lock();
+                    capink_core::adjust_active_tool_width(&mut eng, step);
+                    save_toolbar_engine_widths(st.config_path.as_ref(), &eng);
+                    Some(st.overlay_hwnd)
+                } else {
+                    None
+                };
+                if let Some(ov) = ov_hwnd {
+                    // SAFETY: Requesting overlay re-render after toolbar wheel stroke-width change.
+                    unsafe {
+                        let _ =
+                            PostMessageW(Some(ov), WM_APP_SYNC_AND_RENDER, WPARAM(0), LPARAM(0));
+                    }
+                }
+            }
+            LRESULT(0)
+        }
         WM_TIMER => {
             if wparam.0 == TIMER_TOOLBAR_ANIM {
                 let (changed, still_anim) = {
@@ -3382,6 +3429,51 @@ unsafe fn draw_slot_icon_d2d(
                         stroke_style,
                     );
                 }
+                ToolbarItem::DecreaseWidth => {
+                    rt.DrawEllipse(
+                        &D2D1_ELLIPSE {
+                            point: pt(-2.4, 0.0),
+                            radiusX: 3.1,
+                            radiusY: 3.1,
+                        },
+                        brush,
+                        1.7,
+                        stroke_style,
+                    );
+                    rt.DrawLine(pt(2.6, 0.0), pt(6.6, 0.0), brush, 1.8, stroke_style);
+                }
+                ToolbarItem::IncreaseWidth => {
+                    rt.FillEllipse(
+                        &D2D1_ELLIPSE {
+                            point: pt(-2.4, 0.0),
+                            radiusX: 4.3,
+                            radiusY: 4.3,
+                        },
+                        brush,
+                    );
+                    rt.DrawLine(pt(2.8, 0.0), pt(6.8, 0.0), brush, 1.8, stroke_style);
+                    rt.DrawLine(pt(4.8, -2.0), pt(4.8, 2.0), brush, 1.8, stroke_style);
+                }
+                ToolbarItem::WidthCycle => {
+                    rt.DrawEllipse(
+                        &D2D1_ELLIPSE {
+                            point: pt(0.0, 0.0),
+                            radiusX: 6.4,
+                            radiusY: 6.4,
+                        },
+                        brush,
+                        1.4,
+                        stroke_style,
+                    );
+                    rt.FillEllipse(
+                        &D2D1_ELLIPSE {
+                            point: pt(0.0, 0.0),
+                            radiusX: 3.2,
+                            radiusY: 3.2,
+                        },
+                        brush,
+                    );
+                }
                 ToolbarItem::Undo => {
                     if let Some(geom) = icons.undo_arc.as_ref() {
                         rt.DrawGeometry(geom, brush, 1.7, stroke_style);
@@ -3592,6 +3684,9 @@ fn slot_gdi_label(slot: ToolbarSlot, snap: ToolbarPaintSnapshot, locale: Locale)
             ToolbarItem::GridStyle => UiKey::GdiGrid,
             ToolbarItem::FreezeZoom => UiKey::GdiFreeze,
             ToolbarItem::ColorCycle => UiKey::GdiColor,
+            ToolbarItem::DecreaseWidth => UiKey::GdiDecreaseWidth,
+            ToolbarItem::IncreaseWidth => UiKey::GdiIncreaseWidth,
+            ToolbarItem::WidthCycle => UiKey::GdiWidthCycle,
             ToolbarItem::Undo => UiKey::GdiUndo,
             ToolbarItem::Redo => UiKey::GdiRedo,
             ToolbarItem::ClearBoard => UiKey::GdiClear,
@@ -3784,18 +3879,18 @@ mod tests {
         let mut cfg = ToolbarConfig::default();
         assert!(cfg.compact);
         let compact_slots = build_slots(&cfg);
-        assert_eq!(compact_slots.len(), 9);
+        assert_eq!(compact_slots.len(), 10);
         assert_eq!(compact_slots[0], ToolbarSlot::Grip);
-        assert_eq!(compact_slots[8], ToolbarSlot::ToggleCompact);
+        assert_eq!(compact_slots[9], ToolbarSlot::ToggleCompact);
 
         let (grip_w, btn_w, btn_h, total_w) = toolbar_dimensions_for(compact_slots.len(), 96);
-        assert_eq!((grip_w, btn_w, btn_h, total_w), (24, 38, 36, 328));
+        assert_eq!((grip_w, btn_w, btn_h, total_w), (24, 38, 36, 366));
 
         cfg.compact = false;
         let full_slots = build_slots(&cfg);
-        assert_eq!(full_slots.len(), 28);
+        assert_eq!(full_slots.len(), 30);
         let (_, _, full_h, full_w) = toolbar_dimensions_for(full_slots.len(), 96);
-        assert_eq!((full_w, full_h), (24 + 27 * 38, 36));
+        assert_eq!((full_w, full_h), (24 + 29 * 38, 36));
     }
 
     #[test]
@@ -3976,6 +4071,9 @@ mod tests {
             ToolbarItem::GridStyle,
             ToolbarItem::FreezeZoom,
             ToolbarItem::ColorCycle,
+            ToolbarItem::DecreaseWidth,
+            ToolbarItem::IncreaseWidth,
+            ToolbarItem::WidthCycle,
             ToolbarItem::Undo,
             ToolbarItem::Redo,
             ToolbarItem::ClearBoard,
@@ -4000,7 +4098,7 @@ mod tests {
             assert!(!tip.is_empty(), "empty tooltip for {item:?}");
             assert!(seen.insert(tip.clone()), "duplicate tooltip {tip:?}");
         }
-        assert_eq!(seen.len(), 26);
+        assert_eq!(seen.len(), 29);
     }
 
     static TEST_CFG_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -4774,7 +4872,7 @@ mod tests {
         {
             let st = rc.borrow();
             assert!(st.config.compact);
-            assert_eq!(st.slots.len(), 9);
+            assert_eq!(st.slots.len(), 10);
             let (_, _, compact_h, compact_w) =
                 toolbar_dimensions_for_scale(st.slots.len(), st.dpi, st.config.scale);
             if let Some(rt) = st.d2d_target.as_ref() {

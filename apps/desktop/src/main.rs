@@ -2,18 +2,19 @@
 
 use anyhow::Result;
 use capink_core::{
-    Action, AppConfig, BoardMode, CapInkEngine, ColorRgba, EngineConfig, HardwareProfileSpec,
-    HardwareRecommendation, HotkeyProfile, KeyboardLayout, LanguageSetting, Locale, MonitorId,
-    MonitorRect, MonitorTargetMode, NetworkControlConfig, PenButton, PerformanceProfile,
-    PointSample, PointerPhase, PointerResolution, PointerSource, QualityTier, ToolKind,
-    ToolbarTheme, export_deck_to_pdf, recommend_profile,
+    AccountLicenseBadge, Action, AppConfig, BoardMode, CapInkEngine, ColorRgba, EngineConfig,
+    HardwareProfileSpec, HardwareRecommendation, HotkeyProfile, KeyboardLayout, LanguageSetting,
+    Locale, MonitorId, MonitorRect, MonitorTargetMode, NetworkControlConfig, PenButton,
+    PerformanceProfile, PointSample, PointerPhase, PointerResolution, PointerSource, QualityTier,
+    ToolKind, ToolbarTheme, UpdateChannel, adjust_active_tool_width, export_deck_to_pdf,
+    recommend_profile,
 };
 use capink_diag::{
     DiagSystemInfo, RollingLogger, TelemetryRing, build_diag_zip_bytes, export_diag_zip,
 };
 use capink_license::{
-    LicenseChannel, LicenseError, LicensePayload, LicenseTier, public_key_from_seed, sign_token,
-    verify_token,
+    LicenseChannel, LicenseError, LicensePayload, LicenseTier, SignedUpdateManifest, parse_hex_32,
+    public_key_from_seed, sign_token, verify_artifact_bytes, verify_manifest, verify_token,
 };
 use capink_platform::{
     PlatformCapabilities, current_process_rss_kb, probe_hardware_spec, probe_platform_capabilities,
@@ -89,6 +90,30 @@ struct Cli {
     /// Override target monitor mode (`all`, `active`, or 0-based monitor index).
     #[arg(long)]
     monitor: Option<String>,
+
+    /// Activate an offline-first `CAPINK1` license token against `--pubkey-hex` and switch to Pro auto-updates.
+    #[arg(long)]
+    activate: Option<String>,
+
+    /// Optional account email associated with `--activate`.
+    #[arg(long)]
+    email: Option<String>,
+
+    /// Print sanitized account licensing and update channel status (never prints raw tokens).
+    #[arg(long)]
+    account_status: bool,
+
+    /// Verify a signed `CAPINK-UPDATE-V1` JSON manifest file using `--pubkey-hex`.
+    #[arg(long)]
+    verify_update_manifest: Option<PathBuf>,
+
+    /// Optional update artifact binary whose SHA-256 must match the verified manifest.
+    #[arg(long)]
+    artifact: Option<PathBuf>,
+
+    /// 64-character hex Ed25519 public key for `--activate`, `--account-status`, or `--verify-update-manifest`.
+    #[arg(long)]
+    pubkey_hex: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -303,11 +328,79 @@ fn main() -> Result<()> {
         if !diag_cfg.network.auth_token.is_empty() {
             diag_cfg.network.auth_token = "<REDACTED>".to_owned();
         }
-        let settings_json = serde_json::to_string(&diag_cfg)?;
+        if !diag_cfg.account.license_token.is_empty() {
+            diag_cfg.account.license_token = "<REDACTED>".to_owned();
+        }
+        if !diag_cfg.account.email.is_empty() {
+            diag_cfg.account.email = mask_email(&diag_cfg.account.email);
+        }
+        let settings_json = capink_diag::scrub_sensitive(&serde_json::to_string(&diag_cfg)?);
         let log_dir = capink_log_dir(&config_path);
         let logs_raw = read_latest_rolling_log(&log_dir);
         export_diag_zip(&zip_path, &sys, &ring.summary(), &settings_json, &logs_raw)?;
         println!("Exported scrubbed diagnostics to {}", zip_path.display());
+        return Ok(());
+    }
+
+    if let Some(ref token) = cli.activate {
+        let pk_hex =
+            resolve_cli_pubkey_hex(cli.pubkey_hex.as_deref(), "CAPINK_LICENSE_PUBKEY_HEX")?;
+        let now_unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let summary = activate_license_into_config(
+            &config_path,
+            &mut app_config,
+            token,
+            cli.email.as_deref(),
+            &pk_hex,
+            now_unix,
+        )?;
+        if cli.json {
+            println!("{}", serde_json::to_string_pretty(&summary)?);
+        } else {
+            println!(
+                "Activated CapInk {:?} (channel={:?}, grace={}, account={})",
+                summary.tier, summary.update_channel, summary.in_grace_period, summary.masked_email
+            );
+        }
+        return Ok(());
+    }
+
+    if cli.account_status {
+        let now_unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let pk_hex =
+            resolve_optional_pubkey_hex(cli.pubkey_hex.as_deref(), "CAPINK_LICENSE_PUBKEY_HEX")?;
+        let report = build_account_status_report(&app_config, pk_hex.as_deref(), now_unix);
+        if cli.json {
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        } else {
+            println!("CapInk Account & Updates:");
+            println!("  Status: {:?}", report.badge);
+            println!("  Update Channel: {:?}", report.update_channel);
+            println!("  Auto-Check Updates: {}", report.auto_check_updates);
+            println!("  Account Email: {}", report.masked_email);
+            println!("  Token Configured: {}", report.token_configured);
+        }
+        return Ok(());
+    }
+
+    if let Some(ref manifest_path) = cli.verify_update_manifest {
+        let pk_hex = resolve_cli_pubkey_hex(cli.pubkey_hex.as_deref(), "CAPINK_UPDATE_PUBKEY_HEX")?;
+        let manifest =
+            verify_update_manifest_files(manifest_path, cli.artifact.as_deref(), &pk_hex)?;
+        if cli.json {
+            println!("{}", serde_json::to_string_pretty(&manifest)?);
+        } else {
+            println!(
+                "Verified CAPINK-UPDATE-V1 manifest: version={} channel={} platform={} artifact={}",
+                manifest.version, manifest.channel, manifest.platform, manifest.artifact_name
+            );
+        }
         return Ok(());
     }
 
@@ -348,6 +441,145 @@ fn main() -> Result<()> {
     }
 
     run_interactive_app(&config_path, &app_config)
+}
+
+#[derive(Debug, Serialize)]
+struct AccountStatusReport {
+    badge: AccountLicenseBadge,
+    tier: Option<LicenseTier>,
+    update_channel: UpdateChannel,
+    auto_check_updates: bool,
+    masked_email: String,
+    token_configured: bool,
+    in_grace_period: bool,
+}
+
+fn mask_email(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return "(none)".to_owned();
+    }
+    let Some((local, domain)) = trimmed.split_once('@') else {
+        return "<REDACTED>".to_owned();
+    };
+    let prefix: String = local.chars().take(2).collect();
+    format!("{prefix}***@{domain}")
+}
+
+fn resolve_optional_pubkey_hex(cli_hex: Option<&str>, env_var: &str) -> Result<Option<String>> {
+    if let Some(h) = cli_hex.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(Some(h.to_owned()));
+    }
+    if let Ok(h) = std::env::var(env_var) {
+        let t = h.trim().to_owned();
+        if !t.is_empty() {
+            return Ok(Some(t));
+        }
+    }
+    Ok(None)
+}
+
+fn resolve_cli_pubkey_hex(cli_hex: Option<&str>, env_var: &str) -> Result<String> {
+    resolve_optional_pubkey_hex(cli_hex, env_var)?.ok_or_else(|| {
+        anyhow::anyhow!("Ed25519 public key required: pass --pubkey-hex <64-hex> or set {env_var}")
+    })
+}
+
+fn activate_license_into_config(
+    config_path: &Path,
+    app_config: &mut AppConfig,
+    token: &str,
+    email_opt: Option<&str>,
+    pubkey_hex: &str,
+    now_unix: u64,
+) -> Result<AccountStatusReport> {
+    let pk = parse_hex_32(pubkey_hex).map_err(|e| anyhow::anyhow!("invalid --pubkey-hex: {e}"))?;
+    let verified = verify_token(token, &pk, now_unix)
+        .map_err(|e| anyhow::anyhow!("license verification failed: {e}"))?;
+    app_config.account.license_token = token.trim().to_owned();
+    if let Some(email) = email_opt {
+        app_config.account.email = email.trim().to_owned();
+    }
+    app_config.account.update_channel = UpdateChannel::ProAutoUpdate;
+    app_config.account.auto_check_updates = true;
+    app_config.sanitize();
+    app_config.save_atomic(config_path)?;
+    Ok(AccountStatusReport {
+        badge: if verified.in_grace_period {
+            AccountLicenseBadge::ProGrace
+        } else {
+            AccountLicenseBadge::ProAutoUpdate
+        },
+        tier: Some(verified.payload.tier),
+        update_channel: app_config.account.update_channel,
+        auto_check_updates: app_config.account.auto_check_updates,
+        masked_email: mask_email(&app_config.account.email),
+        token_configured: true,
+        in_grace_period: verified.in_grace_period,
+    })
+}
+
+fn build_account_status_report(
+    app_config: &AppConfig,
+    pubkey_hex: Option<&str>,
+    now_unix: u64,
+) -> AccountStatusReport {
+    let tok = app_config.account.license_token.trim();
+    let token_configured = !tok.is_empty();
+    let mut tier = None;
+    let mut in_grace_period = false;
+    let badge = if !token_configured {
+        AccountLicenseBadge::OssManual
+    } else if let Some(pk_hex) = pubkey_hex {
+        match parse_hex_32(pk_hex)
+            .ok()
+            .and_then(|pk| verify_token(tok, &pk, now_unix).ok())
+        {
+            Some(v) => {
+                tier = Some(v.payload.tier);
+                in_grace_period = v.in_grace_period;
+                if v.in_grace_period {
+                    AccountLicenseBadge::ProGrace
+                } else {
+                    AccountLicenseBadge::ProAutoUpdate
+                }
+            }
+            None => AccountLicenseBadge::Invalid,
+        }
+    } else {
+        app_config.account.fallback_badge()
+    };
+    AccountStatusReport {
+        badge,
+        tier,
+        update_channel: app_config.account.update_channel,
+        auto_check_updates: app_config.account.auto_check_updates,
+        masked_email: mask_email(&app_config.account.email),
+        token_configured,
+        in_grace_period,
+    }
+}
+
+fn verify_update_manifest_files(
+    manifest_path: &Path,
+    artifact_path: Option<&Path>,
+    pubkey_hex: &str,
+) -> Result<SignedUpdateManifest> {
+    let raw = std::fs::read_to_string(manifest_path)?;
+    anyhow::ensure!(
+        raw.len() <= 256 * 1024,
+        "update manifest exceeds 256 KiB limit"
+    );
+    let manifest: SignedUpdateManifest = serde_json::from_str(&raw)?;
+    let pk = parse_hex_32(pubkey_hex).map_err(|e| anyhow::anyhow!("invalid --pubkey-hex: {e}"))?;
+    verify_manifest(&manifest, &pk)
+        .map_err(|e| anyhow::anyhow!("manifest verification failed: {e}"))?;
+    if let Some(art_path) = artifact_path {
+        let bytes = std::fs::read(art_path)?;
+        verify_artifact_bytes(&bytes, &manifest.sha256_hex)
+            .map_err(|e| anyhow::anyhow!("artifact SHA-256 verification failed: {e}"))?;
+    }
+    Ok(manifest)
 }
 
 fn capink_log_dir(config_path: &Path) -> PathBuf {
@@ -2139,6 +2371,22 @@ fn apply_remote_command(
                 eng.active_color = c;
                 Ok(format!("color={}", c.to_hex()))
             }
+            RemoteCommand::IncreaseWidth => {
+                adjust_active_tool_width(&mut eng, 1.0);
+                Ok(format!("width={:.1}", eng.active_tool_width_dip()))
+            }
+            RemoteCommand::DecreaseWidth => {
+                adjust_active_tool_width(&mut eng, -1.0);
+                Ok(format!("width={:.1}", eng.active_tool_width_dip()))
+            }
+            RemoteCommand::SetWidth { width_dip } => {
+                if !width_dip.is_finite() || !(0.5..=128.0).contains(&width_dip) {
+                    return Err("width_dip must be finite and within 0.5..=128.0".to_owned());
+                }
+                let tool = eng.active_tool;
+                eng.apply_explicit_tool_width_dip(tool, width_dip);
+                Ok(format!("width={:.1}", eng.active_tool_width_dip()))
+            }
             RemoteCommand::Ping => Ok("pong".to_owned()),
         }
     };
@@ -3603,6 +3851,12 @@ mod tests {
             lang: Some("es".to_owned()),
             theme: Some("light".to_owned()),
             monitor: Some("all".to_owned()),
+            activate: None,
+            email: None,
+            account_status: false,
+            verify_update_manifest: None,
+            artifact: None,
+            pubkey_hex: None,
         };
         let mut cfg = AppConfig::default();
         apply_cli_overrides(&mut cfg, &cli);
@@ -3638,5 +3892,106 @@ mod tests {
                 .is_some_and(|m| !m.is_empty())
         );
         assert_ne!(rep_en.advisory_message, rep_es.advisory_message);
+    }
+
+    #[test]
+    fn remote_width_commands_activate_status_and_signed_update_manifest_work() {
+        let eng = test_engine();
+        let w0 = eng.lock().config.base_pen_width_dip;
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::IncreaseWidth).unwrap(),
+            format!("width={:.1}", w0 + 1.0)
+        );
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::DecreaseWidth).unwrap(),
+            format!("width={:.1}", w0)
+        );
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::SetWidth { width_dip: 14.0 }).unwrap(),
+            "width=14.0"
+        );
+        assert!(
+            apply_remote_command(
+                &eng,
+                RemoteCommand::SetWidth {
+                    width_dip: f32::NAN
+                }
+            )
+            .is_err()
+        );
+
+        // Dynamic Ed25519 keypair: activate CAPINK1 token -> verify account status masks email & hides token
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("capink-cli-acct-{nonce}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg_path = dir.join("config.json");
+
+        let seed = [31u8; 32];
+        let pk = public_key_from_seed(&seed).unwrap();
+        let pk_hex = pk.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let payload = LicensePayload {
+            license_id: "lic_test_01".to_owned(),
+            holder_hash: "sha256:test".to_owned(),
+            product: "capink".to_owned(),
+            tier: LicenseTier::Personal,
+            channels: vec![LicenseChannel::StripeWeb],
+            issued_at_unix: 1_750_000_000,
+            expires_at_unix: None,
+            offline_grace_days: 14,
+        };
+        let token = sign_token(&payload, &seed).unwrap();
+        let mut cfg = AppConfig::default();
+
+        let act = activate_license_into_config(
+            &cfg_path,
+            &mut cfg,
+            &token,
+            Some("alice.dev@example.com"),
+            &pk_hex,
+            1_760_000_000,
+        )
+        .unwrap();
+        assert_eq!(act.badge, AccountLicenseBadge::ProAutoUpdate);
+        assert_eq!(act.update_channel, UpdateChannel::ProAutoUpdate);
+        assert_eq!(act.masked_email, "al***@example.com");
+
+        let status = build_account_status_report(&cfg, Some(&pk_hex), 1_760_000_000);
+        let status_json = serde_json::to_string(&status).unwrap();
+        assert!(!status_json.contains(&token));
+        assert!(!status_json.contains("alice.dev@example.com"));
+        assert_eq!(status.badge, AccountLicenseBadge::ProAutoUpdate);
+
+        // Verify signed update manifest + binary SHA-256 artifact
+        let art_path = dir.join("capink-pro.zip");
+        let art_bytes = b"capink pro binary bytes";
+        std::fs::write(&art_path, art_bytes).unwrap();
+        let sha_hex = sha2::Sha256::digest(art_bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let mut manifest = SignedUpdateManifest {
+            version: "0.2.0".to_owned(),
+            channel: "pro-auto-update".to_owned(),
+            platform: "windows-x86_64".to_owned(),
+            artifact_name: "capink-pro.zip".to_owned(),
+            sha256_hex: sha_hex,
+            download_url: "https://capink.pro/releases/v0.2.0/capink-pro.zip".to_owned(),
+            issued_at_unix: 1_760_000_000,
+            signature_b64: String::new(),
+        };
+        capink_license::sign_manifest(&mut manifest, &seed).unwrap();
+        let man_path = dir.join("manifest.json");
+        std::fs::write(&man_path, serde_json::to_string(&manifest).unwrap()).unwrap();
+
+        let verified = verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex).unwrap();
+        assert_eq!(verified.version, "0.2.0");
+
+        std::fs::write(&art_path, b"corrupted").unwrap();
+        assert!(verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

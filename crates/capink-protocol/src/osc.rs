@@ -225,6 +225,17 @@ impl OscMessage {
                 }
                 _ => None,
             },
+            "/capink/width/increase" => Some(RemoteCommand::IncreaseWidth),
+            "/capink/width/decrease" => Some(RemoteCommand::DecreaseWidth),
+            "/capink/pen/width" | "/capink/width/set" => match self.args.first() {
+                Some(OscArg::Float(w)) if w.is_finite() => {
+                    Some(RemoteCommand::SetWidth { width_dip: *w })
+                }
+                Some(OscArg::Int(w)) => Some(RemoteCommand::SetWidth {
+                    width_dip: *w as f32,
+                }),
+                _ => None,
+            },
             "/capink/tool" => match self.args.first() {
                 Some(OscArg::String(name)) => parse_tool(name).map(RemoteCommand::SetTool),
                 _ => None,
@@ -538,8 +549,28 @@ mod tests {
                 vec![OscArg::String("redact".to_owned())],
                 RemoteCommand::SetTool(ToolKind::Redact),
             ),
+            (
+                "/capink/width/increase",
+                vec![],
+                RemoteCommand::IncreaseWidth,
+            ),
+            (
+                "/capink/width/decrease",
+                vec![],
+                RemoteCommand::DecreaseWidth,
+            ),
+            (
+                "/capink/pen/width",
+                vec![OscArg::Float(10.5)],
+                RemoteCommand::SetWidth { width_dip: 10.5 },
+            ),
+            (
+                "/capink/width/set",
+                vec![OscArg::Int(14)],
+                RemoteCommand::SetWidth { width_dip: 14.0 },
+            ),
         ];
-        assert_eq!(all_cmds.len(), 24);
+        assert_eq!(all_cmds.len(), 28);
         for (addr, args, expected) in all_cmds {
             let msg = OscMessage {
                 address: addr.to_owned(),

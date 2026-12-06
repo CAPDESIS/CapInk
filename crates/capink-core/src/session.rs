@@ -149,45 +149,49 @@ pub fn apply_action(eng: &mut CapInkEngine, palette: &[ColorRgba], action: Actio
     }
 }
 
-fn adjust_active_tool_width(eng: &mut CapInkEngine, delta_steps: f32) {
+pub fn adjust_active_tool_width(eng: &mut CapInkEngine, delta_steps: f32) {
+    if !delta_steps.is_finite() {
+        return;
+    }
     let tool = eng.active_tool;
     match tool {
         ToolKind::Highlighter => {
             if let Some(ov) = eng.get_tool_width_dip(tool) {
-                let next = (ov + delta_steps * 2.0).clamp(2.0, 96.0);
+                let next = (ov + delta_steps * 2.0).clamp(2.0, 128.0);
                 eng.set_tool_width_dip(tool, next);
                 eng.config.highlighter_width_dip = next;
             } else {
                 eng.config.highlighter_width_dip =
-                    (eng.config.highlighter_width_dip + delta_steps * 2.0).clamp(2.0, 96.0);
+                    (eng.config.highlighter_width_dip + delta_steps * 2.0).clamp(2.0, 128.0);
             }
         }
         ToolKind::Laser => {
             if let Some(ov) = eng.get_tool_width_dip(tool) {
-                let next = (ov + delta_steps).clamp(1.0, 64.0);
+                let next = (ov + delta_steps).clamp(0.5, 64.0);
                 eng.set_tool_width_dip(tool, next);
                 eng.set_laser_width_dip(next);
             } else {
-                let next = (eng.laser_width_dip() + delta_steps).clamp(1.0, 64.0);
+                let next = (eng.laser_width_dip() + delta_steps).clamp(0.5, 64.0);
                 eng.set_laser_width_dip(next);
             }
         }
-        ToolKind::Line
-        | ToolKind::Arrow
-        | ToolKind::Rect
-        | ToolKind::Ellipse
-        | ToolKind::Redact => {
+        ToolKind::Line | ToolKind::Arrow | ToolKind::Rect | ToolKind::Ellipse => {
             if let Some(ov) = eng.get_tool_width_dip(tool) {
-                let next = (ov + delta_steps).clamp(1.0, 64.0);
+                let next = (ov + delta_steps).clamp(0.5, 64.0);
                 eng.set_tool_width_dip(tool, next);
                 eng.set_shape_width_dip(next);
             } else {
-                let next = (eng.shape_width_dip() + delta_steps).clamp(1.0, 64.0);
+                let next = (eng.shape_width_dip() + delta_steps).clamp(0.5, 64.0);
                 eng.set_shape_width_dip(next);
             }
+        }
+        ToolKind::Redact => {
+            let cur = eng.get_tool_width_dip(ToolKind::Redact).unwrap_or(12.0);
+            let next = (cur + delta_steps * 2.0).clamp(6.0, 48.0);
+            eng.set_tool_width_dip(ToolKind::Redact, next);
         }
         ToolKind::EraserStroke | ToolKind::EraserArea => {
-            let next = (eng.eraser_radius_norm() + delta_steps * 0.005).clamp(0.005, 0.15);
+            let next = (eng.eraser_radius_norm() + delta_steps * 0.005).clamp(0.002, 0.2);
             eng.set_eraser_radius_norm(next);
         }
         ToolKind::TextBlock => {
@@ -198,7 +202,10 @@ fn adjust_active_tool_width(eng: &mut CapInkEngine, delta_steps: f32) {
             let next = (eng.step_badge_radius_dip() + delta_steps).clamp(6.0, 64.0);
             eng.set_step_badge_radius_dip(next);
         }
-        ToolKind::Pen | ToolKind::Spotlight => {
+        ToolKind::Spotlight => {
+            eng.adjust_spotlight_radius(delta_steps * 0.015);
+        }
+        ToolKind::Pen => {
             if let Some(ov) = eng.get_tool_width_dip(ToolKind::Pen) {
                 let next = (ov + delta_steps).clamp(0.5, 64.0);
                 eng.set_tool_width_dip(ToolKind::Pen, next);
@@ -262,6 +269,12 @@ pub fn apply_toolbar_item(
         }
         ToolbarItem::FreezeZoom => apply_action(eng, palette, Action::ToggleFreezeZoom),
         ToolbarItem::ColorCycle => apply_action(eng, palette, Action::CycleColor),
+        ToolbarItem::DecreaseWidth => apply_action(eng, palette, Action::DecreaseWidth),
+        ToolbarItem::IncreaseWidth => apply_action(eng, palette, Action::IncreaseWidth),
+        ToolbarItem::WidthCycle => {
+            let _ = eng.cycle_stroke_width_preset();
+            HostEffect::SyncOverlay
+        }
         ToolbarItem::Undo => apply_action(eng, palette, Action::Undo),
         ToolbarItem::Redo => apply_action(eng, palette, Action::Redo),
         ToolbarItem::ClearBoard => apply_action(eng, palette, Action::ClearBoard),
@@ -444,6 +457,41 @@ mod tests {
         assert_eq!(eng.stroke_style, crate::model::StrokeStyleKind::Dotted);
         apply_action(&mut eng, &palette, Action::CycleStrokeStyle);
         assert_eq!(eng.stroke_style, crate::model::StrokeStyleKind::Solid);
+    }
+
+    #[test]
+    fn spotlight_redact_and_width_cycle_adjust_cleanly() {
+        let mut eng = test_engine();
+        let palette = ColorRgba::default_palette();
+
+        // Spotlight width adjust updates spotlight_radius_norm without altering Pen width
+        let pen_w0 = eng.config.base_pen_width_dip;
+        let spot_r0 = eng.spotlight_radius_norm();
+        eng.active_tool = ToolKind::Spotlight;
+        apply_action(&mut eng, &palette, Action::IncreaseWidth);
+        assert!(eng.spotlight_radius_norm() > spot_r0);
+        assert_eq!(eng.config.base_pen_width_dip, pen_w0);
+
+        // Redact adjusts mosaic block size independently from shape_width_dip
+        let shape_w0 = eng.shape_width_dip();
+        eng.active_tool = ToolKind::Redact;
+        apply_action(&mut eng, &palette, Action::IncreaseWidth);
+        assert_eq!(eng.get_tool_width_dip(ToolKind::Redact), Some(14.0));
+        assert_eq!(eng.shape_width_dip(), shape_w0);
+
+        // Toolbar WidthCycle cycles Pen presets cleanly
+        eng.active_tool = ToolKind::Pen;
+        eng.config.base_pen_width_dip = 4.0;
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::WidthCycle, false),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.config.base_pen_width_dip, 8.0);
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::WidthCycle, false),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.config.base_pen_width_dip, 14.0);
     }
 
     #[test]
