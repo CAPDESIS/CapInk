@@ -314,6 +314,8 @@ body {
     overflow: hidden;
     padding: clamp(0.625rem, 1.5vw, 1.25rem);
     background: var(--bg-page);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 
   #demo:fullscreen #demo-stage,

@@ -2412,6 +2412,7 @@ const softwareSchema = JSON.stringify({
       let timerRemainingSecs = 900;
       let timerIntervalId: number | null = null;
       let demoFullscreen = false;
+      let nativeFsActive = false;
       let lastFrameStamp = 0;
       let idleResetTimerId: number | null = null;
 
@@ -2723,53 +2724,57 @@ const softwareSchema = JSON.stringify({
         fsExitIconEl?.classList.toggle("hidden", !demoFullscreen);
       }
 
-      async function enterDemoFullscreen() {
+      function enterDemoFullscreen() {
         if (!demoEl || demoFullscreen) return;
-        let usedNative = false;
-        if (typeof demoEl.requestFullscreen === "function") {
-          try {
-            await demoEl.requestFullscreen();
-            usedNative = document.fullscreenElement === demoEl;
-          } catch {
-            usedNative = false;
-          }
-        }
-        if (!usedNative) {
-          demoEl.classList.add("demo-fs-fallback");
-          document.body.classList.add("demo-fs-lock");
-        }
+        demoEl.classList.add("demo-fs-fallback");
+        document.body.classList.add("demo-fs-lock");
         demoFullscreen = true;
         syncFullscreenButtonLabels();
         requestAnimationFrame(() => {
           fitCanvas();
           updateToolSlider(true);
         });
-      }
-
-      async function exitDemoFullscreen() {
-        if (!demoEl || !demoFullscreen) return;
-        if (document.fullscreenElement === demoEl && typeof document.exitFullscreen === "function") {
+        if (typeof demoEl.requestFullscreen === "function") {
           try {
-            await document.exitFullscreen();
+            const p = demoEl.requestFullscreen();
+            if (p && typeof p.catch === "function") {
+              p.catch(() => {});
+            }
           } catch {
-            // fallback cleanup below
+            // fallback already active above
           }
         }
+      }
+
+      function exitDemoFullscreen() {
+        if (!demoEl || !demoFullscreen) return;
+        const wasNative = document.fullscreenElement === demoEl;
+        demoFullscreen = false;
+        nativeFsActive = false;
         demoEl.classList.remove("demo-fs-fallback");
         document.body.classList.remove("demo-fs-lock");
-        demoFullscreen = false;
         syncFullscreenButtonLabels();
         requestAnimationFrame(() => {
           fitCanvas();
           updateToolSlider(true);
         });
+        if (wasNative && typeof document.exitFullscreen === "function") {
+          try {
+            const p = document.exitFullscreen();
+            if (p && typeof p.catch === "function") {
+              p.catch(() => {});
+            }
+          } catch {
+            // fallback cleanup already done
+          }
+        }
       }
 
       function toggleDemoFullscreen() {
         if (demoFullscreen) {
-          void exitDemoFullscreen();
+          exitDemoFullscreen();
         } else {
-          void enterDemoFullscreen();
+          enterDemoFullscreen();
         }
       }
 
@@ -3526,11 +3531,14 @@ const softwareSchema = JSON.stringify({
 
       document.addEventListener("fullscreenchange", () => {
         const fsNow = document.fullscreenElement === demoEl;
-        if (!fsNow && !demoEl?.classList.contains("demo-fs-fallback")) {
-          demoFullscreen = false;
-          document.body.classList.remove("demo-fs-lock");
-        } else if (fsNow) {
+        if (fsNow) {
+          nativeFsActive = true;
           demoFullscreen = true;
+          demoEl?.classList.remove("demo-fs-fallback");
+          document.body.classList.remove("demo-fs-lock");
+        } else if (nativeFsActive) {
+          nativeFsActive = false;
+          demoFullscreen = false;
           demoEl?.classList.remove("demo-fs-fallback");
           document.body.classList.remove("demo-fs-lock");
         }
@@ -3562,7 +3570,7 @@ const softwareSchema = JSON.stringify({
         }
         if (e.key === "Escape" && demoFullscreen) {
           e.preventDefault();
-          void exitDemoFullscreen();
+          exitDemoFullscreen();
           return;
         }
         if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
