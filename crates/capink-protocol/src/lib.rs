@@ -12,7 +12,7 @@ pub mod stickers;
 pub use control::{
     ControlRequest, ControlResponse, MobileStrokePacket, PairingChallenge, RemoteCommand,
 };
-pub use osc::{OscArg, OscError, OscMessage};
+pub use osc::{MAX_OSC_PACKET_BYTES, OscArg, OscError, OscMessage};
 pub use stickers::{
     StickerItem, StickerManifest, StickerPackError, sanitize_svg, validate_manifest,
 };

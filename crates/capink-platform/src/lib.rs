@@ -63,6 +63,96 @@ pub fn probe_platform_capabilities() -> PlatformCapabilities {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn parse_proc_status_rss_kb(status_text: &str) -> Option<u64> {
+    for line in status_text.lines() {
+        let Some(rest) = line.trim_start().strip_prefix("VmRSS:") else {
+            continue;
+        };
+        let mut parts = rest.split_whitespace();
+        let num_str = parts.next()?;
+        let val = num_str.parse::<u64>().ok()?;
+        if let Some(unit) = parts.next()
+            && !unit.eq_ignore_ascii_case("kb")
+        {
+            return None;
+        }
+        return Some(val);
+    }
+    None
+}
+
+/// Returns the current process resident set size (Working Set / RSS) in KiB, or `None` if unavailable.
+pub fn current_process_rss_kb() -> Option<u64> {
+    #[cfg(target_os = "windows")]
+    {
+        use ::windows::Win32::System::ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+        };
+        use ::windows::Win32::System::Threading::GetCurrentProcess;
+        use std::mem::size_of;
+
+        let mut pmc = PROCESS_MEMORY_COUNTERS {
+            cb: size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: Querying the current process working set into a stack-allocated
+        // `PROCESS_MEMORY_COUNTERS` struct initialized with `cb = size_of::<PROCESS_MEMORY_COUNTERS>()`.
+        let ok =
+            unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, pmc.cb) }.as_bool();
+        if ok {
+            Some((pmc.WorkingSetSize as u64) / 1024)
+        } else {
+            None
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        parse_proc_status_rss_kb(&status)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // Darwin LP64 `struct timeval` (16B) + 14 `c_long` fields (112B) = 144 bytes total.
+        // `ru_maxrss` is at byte offset 32 and is reported in bytes on macOS.
+        #[repr(C)]
+        struct TimeVal {
+            tv_sec: i64,
+            tv_usec: i32,
+            _pad: i32,
+        }
+        #[repr(C)]
+        struct Rusage {
+            ru_utime: TimeVal,
+            ru_stime: TimeVal,
+            ru_maxrss: i64,
+            _rest: [i64; 13],
+        }
+        const RUSAGE_SELF: i32 = 0;
+        unsafe extern "C" {
+            fn getrusage(who: i32, rusage: *mut Rusage) -> i32;
+        }
+        let mut ru = std::mem::MaybeUninit::<Rusage>::zeroed();
+        // SAFETY: Calling Darwin `getrusage(RUSAGE_SELF, &mut ru)` with a valid 144-byte
+        // `Rusage` buffer matching the macOS LP64 ABI layout; checking return == 0 before reading.
+        if unsafe { getrusage(RUSAGE_SELF, ru.as_mut_ptr()) } == 0 {
+            // SAFETY: `getrusage` returned 0 and initialized the struct.
+            let ru = unsafe { ru.assume_init() };
+            if ru.ru_maxrss > 0 {
+                Some((ru.ru_maxrss as u64) / 1024)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -729,5 +819,24 @@ mod tests {
                 .iter()
                 .any(|n| n.contains("WSL2 detected"))
         );
+    }
+
+    #[test]
+    fn current_process_rss_kb_reports_nonzero_and_proc_parser_handles_valid_and_invalid() {
+        assert_eq!(
+            parse_proc_status_rss_kb("Name:\tcapink\nVmRSS:\t  18432 kB\nThreads:\t2\n"),
+            Some(18_432)
+        );
+        assert_eq!(parse_proc_status_rss_kb("VmRSS: 0 KB\n"), Some(0));
+        assert_eq!(parse_proc_status_rss_kb("VmRSS: 512\n"), Some(512));
+        assert_eq!(parse_proc_status_rss_kb("VmRSS: 100 MB\n"), None);
+        assert_eq!(parse_proc_status_rss_kb("VmRSS_Extra: 100 kB\n"), None);
+        assert_eq!(parse_proc_status_rss_kb(""), None);
+
+        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+        {
+            let rss = current_process_rss_kb().expect("RSS should be available on host OS");
+            assert!(rss > 0, "expected positive RSS in KiB, got {rss}");
+        }
     }
 }

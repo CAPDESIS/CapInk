@@ -1,4 +1,5 @@
 use crate::model::{ShapeItem, StepBadgeItem, Stroke, TextItem};
+use std::collections::VecDeque;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum HistoryOp {
@@ -32,7 +33,7 @@ pub enum HistoryOp {
 
 #[derive(Debug, Clone)]
 pub struct HistoryStack {
-    undo_stack: Vec<HistoryOp>,
+    undo_stack: VecDeque<HistoryOp>,
     redo_stack: Vec<HistoryOp>,
     max_depth: usize,
 }
@@ -46,7 +47,7 @@ impl Default for HistoryStack {
 impl HistoryStack {
     pub fn new(max_depth: usize) -> Self {
         Self {
-            undo_stack: Vec::new(),
+            undo_stack: VecDeque::new(),
             redo_stack: Vec::new(),
             max_depth: max_depth.max(16),
         }
@@ -63,13 +64,13 @@ impl HistoryStack {
     pub fn push(&mut self, op: HistoryOp) {
         self.redo_stack.clear();
         if self.undo_stack.len() >= self.max_depth {
-            self.undo_stack.remove(0);
+            self.undo_stack.pop_front();
         }
-        self.undo_stack.push(op);
+        self.undo_stack.push_back(op);
     }
 
     pub fn pop_undo(&mut self) -> Option<HistoryOp> {
-        self.undo_stack.pop()
+        self.undo_stack.pop_back()
     }
 
     pub fn push_redo(&mut self, op: HistoryOp) {
@@ -81,7 +82,7 @@ impl HistoryStack {
     }
 
     pub fn push_undo_direct(&mut self, op: HistoryOp) {
-        self.undo_stack.push(op);
+        self.undo_stack.push_back(op);
     }
 
     pub fn can_undo(&self) -> bool {

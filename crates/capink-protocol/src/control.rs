@@ -22,12 +22,25 @@ pub enum RemoteCommand {
     Ping,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct ControlRequest {
     pub id: u64,
     pub command: RemoteCommand,
     #[serde(default)]
     pub auth_token: Option<String>,
+}
+
+impl std::fmt::Debug for ControlRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ControlRequest")
+            .field("id", &self.id)
+            .field("command", &self.command)
+            .field(
+                "auth_token",
+                &self.auth_token.as_ref().map(|_| "<REDACTED>"),
+            )
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -69,6 +82,28 @@ impl MobileStrokePacket {
             "up" => Some(PointerPhase::Up),
             _ => None,
         }
+    }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let char_count = self.session_id.chars().count();
+        if char_count == 0 || char_count > 64 {
+            return Err("session_id must be 1..=64 characters");
+        }
+        if self.session_id.chars().any(|c| c.is_control()) {
+            return Err("session_id must not contain control characters");
+        }
+        if self.parsed_phase().is_none() {
+            return Err("invalid pointer phase");
+        }
+        if !self.sample.x.is_finite()
+            || !self.sample.y.is_finite()
+            || !self.sample.pressure.is_finite()
+            || !self.sample.tilt_x.is_finite()
+            || !self.sample.tilt_y.is_finite()
+        {
+            return Err("non-finite pointer sample values");
+        }
+        Ok(())
     }
 }
 
@@ -214,5 +249,86 @@ mod tests {
         let challenge_json = serde_json::to_string(&challenge).unwrap();
         let decoded_challenge: PairingChallenge = serde_json::from_str(&challenge_json).unwrap();
         assert_eq!(decoded_challenge, challenge);
+    }
+
+    #[test]
+    fn control_request_debug_redacts_auth_token_and_mobile_packet_validates() {
+        let secret = "super-secret-bearer-token-999";
+        let req_with = ControlRequest {
+            id: 1,
+            command: RemoteCommand::Ping,
+            auth_token: Some(secret.to_owned()),
+        };
+        let dbg_with = format!("{req_with:?}");
+        assert!(!dbg_with.contains(secret));
+        assert!(dbg_with.contains("Some(\"<REDACTED>\")"));
+
+        let req_without = ControlRequest {
+            id: 2,
+            command: RemoteCommand::Undo,
+            auth_token: None,
+        };
+        let dbg_without = format!("{req_without:?}");
+        assert!(dbg_without.contains("auth_token: None"));
+
+        let base_pkt = MobileStrokePacket {
+            session_id: "ipad-classroom-1".to_owned(),
+            seq: 1,
+            phase: "down".to_owned(),
+            source: PointerSource::Pen,
+            button: PenButton::Primary,
+            sample: PointSample::new(0.25, 0.75, 0.8, 1_000).with_tilt(10.0, -5.0),
+        };
+        assert!(base_pkt.validate().is_ok());
+
+        // session_id boundaries & control chars
+        let mut bad_sess = base_pkt.clone();
+        bad_sess.session_id = String::new();
+        assert!(bad_sess.validate().is_err());
+
+        bad_sess.session_id = "a".repeat(65);
+        assert!(bad_sess.validate().is_err());
+
+        bad_sess.session_id = "a".repeat(64);
+        assert!(bad_sess.validate().is_ok());
+
+        bad_sess.session_id = "sess\n1".to_owned();
+        assert!(bad_sess.validate().is_err());
+
+        bad_sess.session_id = "sess\x7F1".to_owned();
+        assert!(bad_sess.validate().is_err());
+
+        // invalid phase
+        let mut bad_phase = base_pkt.clone();
+        bad_phase.phase = "hover".to_owned();
+        assert!(bad_phase.validate().is_err());
+
+        // non-finite sample fields
+        for bad_sample in [
+            PointSample {
+                x: f32::NAN,
+                ..base_pkt.sample
+            },
+            PointSample {
+                y: f32::INFINITY,
+                ..base_pkt.sample
+            },
+            PointSample {
+                pressure: f32::NEG_INFINITY,
+                ..base_pkt.sample
+            },
+            PointSample {
+                tilt_x: f32::NAN,
+                ..base_pkt.sample
+            },
+            PointSample {
+                tilt_y: f32::INFINITY,
+                ..base_pkt.sample
+            },
+        ] {
+            let mut pkt = base_pkt.clone();
+            pkt.sample = bad_sample;
+            assert!(pkt.validate().is_err());
+        }
     }
 }

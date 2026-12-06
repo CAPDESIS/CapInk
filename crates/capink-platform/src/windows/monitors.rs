@@ -50,6 +50,23 @@ pub fn enumerate_monitors() -> Vec<MonitorRect> {
     monitors
 }
 
+pub(crate) fn monitor_rect_from_win32_rect(
+    id: MonitorId,
+    r: RECT,
+    scale: f32,
+) -> Option<MonitorRect> {
+    let phys_w = (r.right - r.left).max(1) as u32;
+    let phys_h = (r.bottom - r.top).max(1) as u32;
+    let dip_x = ((r.left as f32) / scale).round() as i32;
+    let dip_y = ((r.top as f32) / scale).round() as i32;
+    let dip_w = ((phys_w as f32) / scale).round().max(1.0) as u32;
+    let dip_h = ((phys_h as f32) / scale).round().max(1.0) as u32;
+    MonitorRect::with_physical_bounds(
+        id, dip_x, dip_y, dip_w, dip_h, r.left, r.top, phys_w, phys_h, scale,
+    )
+    .ok()
+}
+
 unsafe extern "system" fn enum_monitor_cb(
     hmon: HMONITOR,
     _hdc: HDC,
@@ -73,17 +90,9 @@ unsafe extern "system" fn enum_monitor_cb(
         let _ = unsafe { GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
         let scale = (dpi_x.max(96) as f32) / 96.0;
         let r = info.monitorInfo.rcMonitor;
-        let phys_w = (r.right - r.left).max(1) as f32;
-        let phys_h = (r.bottom - r.top).max(1) as f32;
-        let dip_x = ((r.left as f32) / scale).round() as i32;
-        let dip_y = ((r.top as f32) / scale).round() as i32;
-        let dip_w = (phys_w / scale).round().max(1.0) as u32;
-        let dip_h = (phys_h / scale).round().max(1.0) as u32;
         let is_primary = (info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0;
         let id = MonitorId((out.len() as u32) + 1);
-        if let Ok(rect) =
-            MonitorRect::with_physical_origin(id, dip_x, dip_y, r.left, r.top, dip_w, dip_h, scale)
-        {
+        if let Some(rect) = monitor_rect_from_win32_rect(id, r, scale) {
             out.push((is_primary, rect));
         }
     }
@@ -163,5 +172,39 @@ mod tests {
             assert!(m.width > 0 && m.height > 0);
             assert!(m.dpi_scale.is_finite() && (0.25..=8.0).contains(&m.dpi_scale));
         }
+    }
+
+    #[test]
+    fn win32_rect_preserves_exact_physical_bounds_at_175_percent_dpi() {
+        // ASUS Zenbook S 14: 2880x1800 @ 175% DPI (168 DPI)
+        let rc = RECT {
+            left: 0,
+            top: 0,
+            right: 2880,
+            bottom: 1800,
+        };
+        let m = monitor_rect_from_win32_rect(MonitorId(1), rc, 1.75)
+            .expect("Zenbook 2880x1800 @ 1.75x should build");
+        assert_eq!(m.phys_width, 2880);
+        assert_eq!(m.phys_height, 1800);
+        assert_eq!(m.physical_width(), 2880);
+        assert_eq!(m.physical_height(), 1800);
+        assert_eq!(m.width, 1646);
+        assert_eq!(m.height, 1029);
+
+        // Secondary fractional-DPI monitor with non-zero negative physical origin
+        let sec = RECT {
+            left: -2560,
+            top: 120,
+            right: 0,
+            bottom: 1560,
+        };
+        let m_sec = monitor_rect_from_win32_rect(MonitorId(2), sec, 1.25).unwrap();
+        assert_eq!(m_sec.phys_x, -2560);
+        assert_eq!(m_sec.phys_y, 120);
+        assert_eq!(m_sec.phys_width, 2560);
+        assert_eq!(m_sec.phys_height, 1440);
+        assert_eq!(m_sec.physical_width(), 2560);
+        assert_eq!(m_sec.physical_height(), 1440);
     }
 }

@@ -1,19 +1,203 @@
 use crate::PlatformCapabilities;
 use capink_core::{MonitorId, MonitorRect};
 
+#[cfg(target_os = "macos")]
+mod cg {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy, Default)]
+    pub struct CGPoint {
+        pub x: f64,
+        pub y: f64,
+    }
+
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy, Default)]
+    pub struct CGSize {
+        pub width: f64,
+        pub height: f64,
+    }
+
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy, Default)]
+    pub struct CGRect {
+        pub origin: CGPoint,
+        pub size: CGSize,
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {}
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        pub fn CGGetActiveDisplayList(
+            max_displays: u32,
+            active_displays: *mut u32,
+            display_count: *mut u32,
+        ) -> i32;
+        pub fn CGMainDisplayID() -> u32;
+        pub fn CGDisplayBounds(display: u32) -> CGRect;
+        pub fn CGDisplayCopyDisplayMode(display: u32) -> *mut c_void;
+        pub fn CGDisplayModeGetPixelWidth(mode: *const c_void) -> usize;
+        pub fn CGDisplayModeGetWidth(mode: *const c_void) -> usize;
+        pub fn CGDisplayModeRelease(mode: *mut c_void);
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn build_macos_monitor(
+    id: MonitorId,
+    x_dip: f64,
+    y_dip: f64,
+    w_dip: f64,
+    h_dip: f64,
+    pixel_w: usize,
+    mode_w: usize,
+) -> Option<MonitorRect> {
+    let logical_w = if w_dip > 0.0 {
+        w_dip
+    } else {
+        (mode_w as f64).max(1.0)
+    };
+    let logical_h = h_dip.max(1.0);
+    let dpi_scale = if pixel_w > 0 && logical_w > 0.0 {
+        (pixel_w as f32 / logical_w as f32).clamp(1.0, 4.0)
+    } else {
+        1.0
+    };
+    let dip_x = x_dip.round() as i32;
+    let dip_y = y_dip.round() as i32;
+    let dip_w = logical_w.round().max(1.0) as u32;
+    let dip_h = logical_h.round().max(1.0) as u32;
+    let phys_x = (x_dip * f64::from(dpi_scale)).round() as i32;
+    let phys_y = (y_dip * f64::from(dpi_scale)).round() as i32;
+    let phys_w = if pixel_w > 0 {
+        (pixel_w as u32).max(1)
+    } else {
+        (logical_w * f64::from(dpi_scale)).round().max(1.0) as u32
+    };
+    let phys_h = (logical_h * f64::from(dpi_scale)).round().max(1.0) as u32;
+
+    MonitorRect::with_physical_bounds(
+        id, dip_x, dip_y, dip_w, dip_h, phys_x, phys_y, phys_w, phys_h, dpi_scale,
+    )
+    .ok()
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn sort_macos_displays_main_first(
+    entries: &mut [(u32, MonitorRect)],
+    main_id: u32,
+) -> Vec<MonitorRect> {
+    entries.sort_by_key(|(cg_id, _)| std::cmp::Reverse(*cg_id == main_id));
+    entries
+        .iter()
+        .enumerate()
+        .map(|(idx, (_, rect))| {
+            let mut m = *rect;
+            m.id = MonitorId((idx as u32) + 1);
+            m
+        })
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn enumerate_macos_monitors() -> Vec<MonitorRect> {
+    const MAX_DISPLAYS: usize = 16;
+    let mut ids = [0u32; MAX_DISPLAYS];
+    let mut count: u32 = 0;
+
+    // SAFETY: Calling CoreGraphics `CGGetActiveDisplayList` with a 16-element stack buffer and valid `count` pointer.
+    let err =
+        unsafe { cg::CGGetActiveDisplayList(MAX_DISPLAYS as u32, ids.as_mut_ptr(), &mut count) };
+    if err != 0 || count == 0 {
+        return Vec::new();
+    }
+
+    let n = (count as usize).min(MAX_DISPLAYS);
+    // SAFETY: `CGMainDisplayID` takes no pointers and returns the active main display ID.
+    let main_id = unsafe { cg::CGMainDisplayID() };
+
+    let mut entries = Vec::with_capacity(n);
+    for (idx, &disp_id) in ids[..n].iter().enumerate() {
+        // SAFETY: `disp_id` came from `CGGetActiveDisplayList`.
+        let bounds = unsafe { cg::CGDisplayBounds(disp_id) };
+        // SAFETY: `CGDisplayCopyDisplayMode` returns an owned `CGDisplayModeRef` (or null) that we release below.
+        let mode = unsafe { cg::CGDisplayCopyDisplayMode(disp_id) };
+        let (pixel_w, mode_w) = if !mode.is_null() {
+            // SAFETY: Non-null `CGDisplayModeRef` queried and immediately released via `CGDisplayModeRelease`.
+            unsafe {
+                let pw = cg::CGDisplayModeGetPixelWidth(mode);
+                let mw = cg::CGDisplayModeGetWidth(mode);
+                cg::CGDisplayModeRelease(mode);
+                (pw, mw)
+            }
+        } else {
+            (0, 0)
+        };
+
+        if let Some(mon) = build_macos_monitor(
+            MonitorId((idx as u32) + 1),
+            bounds.origin.x,
+            bounds.origin.y,
+            bounds.size.width,
+            bounds.size.height,
+            pixel_w,
+            mode_w,
+        ) {
+            entries.push((disp_id, mon));
+        }
+    }
+
+    sort_macos_displays_main_first(&mut entries, main_id)
+}
+
 /// Reports macOS overlay/sandbox strategy (`NSApplicationActivationPolicyAccessory`,
 /// `[.canJoinAllSpaces, .fullScreenAuxiliary]`, `NSWindow.sharingType = .none`).
-/// Reports truthful `gpu_available: false` and `capture_exclusion_supported: false`
+/// Uses real `CoreGraphics` display enumeration on macOS (falling back to 1920x1080 @ 2.0x in headless CI)
+/// and reports truthful `gpu_available: false` and `capture_exclusion_supported: false`
 /// until the native Metal/Cocoa backend is compiled on macOS.
 pub fn probe_capabilities() -> PlatformCapabilities {
-    let fallback_mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 2.0)
-        .into_iter()
-        .collect();
+    #[cfg(target_os = "macos")]
+    let (monitors, session_type) = {
+        let enumerated = enumerate_macos_monitors();
+        if enumerated.is_empty() {
+            let fallback = MonitorRect::with_physical_bounds(
+                MonitorId(1),
+                0,
+                0,
+                1920,
+                1080,
+                0,
+                0,
+                3840,
+                2160,
+                2.0,
+            )
+            .into_iter()
+            .collect();
+            (
+                fallback,
+                "Cocoa / CoreGraphics (headless fallback)".to_owned(),
+            )
+        } else {
+            (enumerated, "Cocoa / CoreGraphics".to_owned())
+        }
+    };
+
+    #[cfg(not(target_os = "macos"))]
+    let (monitors, session_type) = {
+        let fallback_mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 2.0)
+            .into_iter()
+            .collect();
+        (fallback_mon, "Cocoa / CoreGraphics (stub)".to_owned())
+    };
 
     PlatformCapabilities {
         os: "macos".to_owned(),
-        session_type: "Cocoa / CoreGraphics (stub)".to_owned(),
-        monitors: fallback_mon,
+        session_type,
+        monitors,
         gpu_backend: "SoftwareTiledRenderer (Metal backend pending)".to_owned(),
         gpu_available: false,
         wintab_dll_present: false,
@@ -24,5 +208,45 @@ pub fn probe_capabilities() -> PlatformCapabilities {
             "Planned: NSWindow.sharingType = .none for Zoom/OBS/ScreenCaptureKit exclusion and App Store sandbox RegisterEventHotKey."
                 .to_owned(),
         ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn macos_retina_display_sorting_and_scale_clamping_are_exact() {
+        let ext = build_macos_monitor(MonitorId(1), -1920.0, 0.0, 1920.0, 1080.0, 1920, 1920)
+            .expect("external 1x display should build");
+        assert_eq!(ext.dpi_scale, 1.0);
+        assert_eq!(ext.phys_x, -1920);
+        assert_eq!(ext.physical_width(), 1920);
+
+        // Built-in MacBook Pro Retina display (1728x1117 DIP -> 3456px wide @ 2.0x)
+        let retina = build_macos_monitor(MonitorId(2), 0.0, 0.0, 1728.0, 1117.0, 3456, 1728)
+            .expect("Retina display should build");
+        assert_eq!(retina.dpi_scale, 2.0);
+        assert_eq!(retina.width, 1728);
+        assert_eq!(retina.height, 1117);
+        assert_eq!(retina.physical_width(), 3456);
+        assert_eq!(retina.physical_height(), 2234);
+
+        // Extreme/missing mode pixel width clamps safely to [1.0, 4.0]
+        let clamped_hi = build_macos_monitor(MonitorId(3), 0.0, 0.0, 1000.0, 800.0, 8000, 1000)
+            .expect("clamped hi display should build");
+        assert_eq!(clamped_hi.dpi_scale, 4.0);
+        let fallback_1x = build_macos_monitor(MonitorId(4), 0.0, 0.0, 1280.0, 720.0, 0, 0)
+            .expect("fallback 1x display should build");
+        assert_eq!(fallback_1x.dpi_scale, 1.0);
+
+        let mut entries = vec![(101u32, ext), (202u32, retina)];
+        let sorted = sort_macos_displays_main_first(&mut entries, 202);
+        assert_eq!(sorted.len(), 2);
+        assert_eq!(sorted[0].id, MonitorId(1));
+        assert_eq!(sorted[0].width, 1728);
+        assert_eq!(sorted[0].dpi_scale, 2.0);
+        assert_eq!(sorted[1].id, MonitorId(2));
+        assert_eq!(sorted[1].phys_x, -1920);
     }
 }

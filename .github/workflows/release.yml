@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -15,6 +15,7 @@ env:
 jobs:
   build-release:
     name: Build ${{ matrix.label }} (${{ matrix.target }})
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -74,9 +75,12 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: "v2-release-${{ matrix.label }}"
       - name: Run workspace unit tests (${{ matrix.target }})
         shell: bash
         run: |
+          set -euo pipefail
           if [ "${{ matrix.rosetta }}" = "true" ]; then
             export CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER="arch -x86_64"
           fi
@@ -84,34 +88,45 @@ jobs:
       - name: Build release capink & capink-ffi (${{ matrix.target }})
         shell: bash
         run: |
-          cargo build --release --target ${{ matrix.target }} --bin capink
-          cargo build --release --target ${{ matrix.target }} -p capink-ffi
+          set -euo pipefail
+          cargo build --release --target ${{ matrix.target }} -p capink -p capink-ffi
       - name: Verify release binary (P01–P08 smoke & benchmark)
         shell: bash
         run: |
+          set -euo pipefail
           BIN="target/${{ matrix.target }}/release/capink${{ matrix.ext }}"
           if [ "${{ matrix.rosetta }}" = "true" ]; then
             arch -x86_64 "$BIN" --smoke --bench --json
           else
             "$BIN" --smoke --bench --json
           fi
-      - name: Stage release assets
+      - name: Enforce <2.5 MiB size gate and stage release assets
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p dist
           cp "target/${{ matrix.target }}/release/capink${{ matrix.ext }}" "dist/${{ matrix.asset }}"
           cp "target/${{ matrix.target }}/release/${{ matrix.ffi_src }}" "dist/${{ matrix.ffi_asset }}"
-          sha256sum "dist/${{ matrix.asset }}" > "dist/${{ matrix.asset }}.sha256"
-          sha256sum "dist/${{ matrix.ffi_asset }}" > "dist/${{ matrix.ffi_asset }}.sha256"
+          SIZE_BYTES="$(wc -c < "dist/${{ matrix.asset }}" | tr -d '[:space:]')"
+          if [ "${SIZE_BYTES}" -ge 2621440 ]; then
+            echo "ERROR: ${SIZE_BYTES} bytes exceeds 2.5 MiB (2,621,440 bytes) ceiling" >&2
+            exit 1
+          fi
+          (
+            cd dist
+            sha256sum "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
+            sha256sum "${{ matrix.ffi_asset }}" > "${{ matrix.ffi_asset }}.sha256"
+          )
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.label }}
           path: dist/*
+          retention-days: 1
           if-no-files-found: error
 
   macos-universal:
     name: Build macOS Universal Binary
+    timeout-minutes: 15
     needs: build-release
     runs-on: macos-latest
     steps:
@@ -123,7 +138,7 @@ jobs:
         with:
           name: release-macos-x86_64
           path: in-x86_64
-      - name: Create Universal Mach-O binary via lipo
+      - name: Create & verify Universal Mach-O binary via lipo
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -136,28 +151,49 @@ jobs:
             in-arm64/libcapink_ffi-macos-arm64.dylib \
             in-x86_64/libcapink_ffi-macos-x86_64.dylib \
             -output dist/libcapink_ffi-macos-universal.dylib
+          chmod +x dist/capink-macos-universal
           INFO="$(lipo -info dist/capink-macos-universal)"
           echo "$INFO"
           echo "$INFO" | grep -Fq "x86_64"
           echo "$INFO" | grep -Fq "arm64"
-          sha256sum dist/capink-macos-universal > dist/capink-macos-universal.sha256
-          sha256sum dist/libcapink_ffi-macos-universal.dylib > dist/libcapink_ffi-macos-universal.dylib.sha256
+          ./dist/capink-macos-universal --smoke --bench --json
+          arch -x86_64 ./dist/capink-macos-universal --smoke --bench --json
+          (
+            cd dist
+            sha256sum capink-macos-universal > capink-macos-universal.sha256
+            sha256sum libcapink_ffi-macos-universal.dylib > libcapink_ffi-macos-universal.dylib.sha256
+          )
       - uses: actions/upload-artifact@v4
         with:
           name: release-macos-universal
           path: dist/*
+          retention-days: 1
           if-no-files-found: error
 
   publish-release:
     name: Publish GitHub Release
+    timeout-minutes: 15
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build-release, macos-universal]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: all-assets
           merge-multiple: true
+      - name: Generate combined SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          (
+            cd all-assets
+            rm -f SHA256SUMS.txt
+            find . -maxdepth 1 -type f ! -name '*.sha256' ! -name 'SHA256SUMS.txt' -printf '%f\n' \
+              | sort \
+              | xargs sha256sum > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          )
       - uses: softprops/action-gh-release@v2
         with:
           files: all-assets/*

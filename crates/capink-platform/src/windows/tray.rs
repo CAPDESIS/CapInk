@@ -6,11 +6,11 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
-    HICON, IDI_APPLICATION, LR_DEFAULTCOLOR, LoadIconW, MF_CHECKED, MF_SEPARATOR, MF_STRING,
-    MF_UNCHECKED, PostMessageW, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
+    HICON, IDI_APPLICATION, LR_DEFAULTCOLOR, LoadIconW, MF_CHECKED, MF_POPUP, MF_SEPARATOR,
+    MF_STRING, MF_UNCHECKED, PostMessageW, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_NONOTIFY,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
 };
-use windows::core::w;
+use windows::core::{PCWSTR, w};
 
 /// Custom window message dispatched when the user interacts with the CapInk system tray icon.
 pub const WM_APP_TRAY: u32 = WM_APP + 100;
@@ -43,6 +43,8 @@ const IDM_SCREENSHOT: usize = 4005;
 const IDM_EXPORT_PDF: usize = 4006;
 const IDM_CLEAR_BOARD: usize = 4007;
 const IDM_QUIT: usize = 4008;
+const IDM_SWITCH_MONITOR_BASE: usize = 4100;
+const MAX_TRAY_MONITORS: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
@@ -53,6 +55,7 @@ pub enum TrayAction {
     ScreenshotClipboard,
     ExportPdf,
     ClearBoard,
+    SwitchMonitor(usize),
     Quit,
 }
 
@@ -62,6 +65,8 @@ pub struct TrayMenuState {
     pub click_through: bool,
     pub toolbar_excluded_from_capture: bool,
     pub frozen: bool,
+    pub monitor_count: usize,
+    pub active_monitor_idx: usize,
 }
 
 pub struct TrayIcon {
@@ -152,6 +157,26 @@ impl TrayIcon {
                 IDM_FREEZE_ZOOM,
                 w!("Freeze + Zoom"),
             );
+            if state.monitor_count > 1
+                && let Ok(hmon_menu) = CreatePopupMenu()
+            {
+                let count = state.monitor_count.min(MAX_TRAY_MONITORS);
+                for idx in 0..count {
+                    let label = if idx == 0 {
+                        "Monitor 1 (Primary)\0".to_owned()
+                    } else {
+                        format!("Monitor {}\0", idx + 1)
+                    };
+                    let wide: Vec<u16> = label.encode_utf16().collect();
+                    let _ = AppendMenuW(
+                        hmon_menu,
+                        check_flag(idx == state.active_monitor_idx),
+                        IDM_SWITCH_MONITOR_BASE + idx,
+                        PCWSTR(wide.as_ptr()),
+                    );
+                }
+                let _ = AppendMenuW(hmenu, MF_POPUP, hmon_menu.0 as usize, w!("Switch Monitor"));
+            }
             let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(
                 hmenu,
@@ -194,6 +219,11 @@ pub(crate) fn map_menu_id_to_action(cmd_id: usize) -> Option<TrayAction> {
         IDM_EXPORT_PDF => Some(TrayAction::ExportPdf),
         IDM_CLEAR_BOARD => Some(TrayAction::ClearBoard),
         IDM_QUIT => Some(TrayAction::Quit),
+        id if (IDM_SWITCH_MONITOR_BASE..IDM_SWITCH_MONITOR_BASE + MAX_TRAY_MONITORS)
+            .contains(&id) =>
+        {
+            Some(TrayAction::SwitchMonitor(id - IDM_SWITCH_MONITOR_BASE))
+        }
         _ => None,
     }
 }
@@ -251,6 +281,16 @@ mod tests {
             Some(TrayAction::ClearBoard)
         );
         assert_eq!(map_menu_id_to_action(IDM_QUIT), Some(TrayAction::Quit));
+        for idx in 0..MAX_TRAY_MONITORS {
+            assert_eq!(
+                map_menu_id_to_action(IDM_SWITCH_MONITOR_BASE + idx),
+                Some(TrayAction::SwitchMonitor(idx))
+            );
+        }
+        assert_eq!(
+            map_menu_id_to_action(IDM_SWITCH_MONITOR_BASE + MAX_TRAY_MONITORS),
+            None
+        );
         assert_eq!(map_menu_id_to_action(0), None);
         assert_eq!(map_menu_id_to_action(9999), None);
     }

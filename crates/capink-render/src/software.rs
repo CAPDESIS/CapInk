@@ -5,7 +5,7 @@ use capink_core::model::{
     parse_markdown_lines,
 };
 use capink_core::{CapInkEngine, DirtyRect, DirtyTile, QualityTier};
-use std::io::Cursor;
+use std::io::{Cursor, Write};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -130,7 +130,11 @@ impl SoftwareTiledRenderer {
         if w != self.width || h != self.height {
             self.width = w;
             self.height = h;
-            self.rgba_buf.resize((w as usize) * (h as usize) * 4, 0);
+            let new_bytes = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+            self.rgba_buf.resize(new_bytes, 0);
+            if new_bytes < self.rgba_buf.capacity() / 2 {
+                self.rgba_buf.shrink_to_fit();
+            }
             self.rgba_buf.fill(0);
         }
     }
@@ -563,6 +567,10 @@ impl SoftwareTiledRenderer {
         aa: bool,
         xform: ZoomXform,
     ) {
+        let clip_x0 = clip.x as f32;
+        let clip_y0 = clip.y as f32;
+        let clip_x1 = (clip.x + clip.width) as f32;
+        let clip_y1 = (clip.y + clip.height) as f32;
         let mut dist_acc = 0.0f32;
         for pair in points.windows(2) {
             let p0 = &pair[0];
@@ -571,6 +579,19 @@ impl SoftwareTiledRenderer {
             let (x1, y1) = xform.map_norm_to_px(p1.x, p1.y);
             let r = (pressure_radius_dip(base_width_dip, p1) * dpi * xform.scale).max(1.0)
                 * radius_mult;
+            let pad = r + 1.5;
+            if x0.max(x1) + pad < clip_x0
+                || x0.min(x1) - pad > clip_x1
+                || y0.max(y1) + pad < clip_y0
+                || y0.min(y1) - pad > clip_y1
+            {
+                if style != StrokeStyleKind::Solid {
+                    let dx = x1 - x0;
+                    let dy = y1 - y0;
+                    dist_acc += (dx * dx + dy * dy).sqrt();
+                }
+                continue;
+            }
             self.draw_styled_segment_clipped(
                 x0,
                 y0,
@@ -600,16 +621,31 @@ impl SoftwareTiledRenderer {
         clip: DirtyRect,
         aa: bool,
     ) {
-        let dx = x1 - x0;
-        let dy = y1 - y0;
-        let seg_len = (dx * dx + dy * dy).sqrt();
+        let clip_x0 = clip.x as f32;
+        let clip_y0 = clip.y as f32;
+        let clip_x1 = (clip.x + clip.width) as f32;
+        let clip_y1 = (clip.y + clip.height) as f32;
+        let pad = r + 1.5;
+        let overlaps = x0.max(x1) + pad >= clip_x0
+            && x0.min(x1) - pad <= clip_x1
+            && y0.max(y1) + pad >= clip_y0
+            && y0.min(y1) - pad <= clip_y1;
+
         match style {
             StrokeStyleKind::Solid => {
-                self.draw_capsule_clipped(x0, y0, x1, y1, r, color, clip, aa);
-                *dist_acc += seg_len;
+                if overlaps {
+                    self.draw_capsule_clipped(x0, y0, x1, y1, r, color, clip, aa);
+                }
             }
             StrokeStyleKind::Dashed => {
+                let dx = x1 - x0;
+                let dy = y1 - y0;
+                let seg_len = (dx * dx + dy * dy).sqrt();
                 if seg_len <= 1e-4 {
+                    return;
+                }
+                if !overlaps {
+                    *dist_acc += seg_len;
                     return;
                 }
                 let dash = (r * 6.0).max(10.0);
@@ -637,11 +673,18 @@ impl SoftwareTiledRenderer {
                 *dist_acc += seg_len;
             }
             StrokeStyleKind::Dotted => {
+                let dx = x1 - x0;
+                let dy = y1 - y0;
+                let seg_len = (dx * dx + dy * dy).sqrt();
                 let step = (r * 3.4).max(5.0);
                 if seg_len <= 1e-4 {
-                    if *dist_acc == 0.0 {
+                    if overlaps && *dist_acc == 0.0 {
                         self.draw_capsule_clipped(x0, y0, x0, y0, r, color, clip, aa);
                     }
+                    return;
+                }
+                if !overlaps {
+                    *dist_acc += seg_len;
                     return;
                 }
                 let inv_len = 1.0 / seg_len;
@@ -1086,8 +1129,9 @@ impl SoftwareTiledRenderer {
         let (cx, cy) = xform.map_norm_to_px(step.pos.0, step.pos.1);
         self.draw_capsule_clipped(cx, cy, cx, cy, r, step.color, clip, true);
 
-        let label = step.number.to_string();
-        let char_count = label.chars().count() as i32;
+        let mut num_buf = [0u8; 12];
+        let label = format_u32_stack(step.number, &mut num_buf);
+        let char_count = label.len() as i32;
         let max_scale_h = ((r * 1.15) / 7.0).floor().max(1.0) as i32;
         let max_scale_w = ((r * 1.65) / ((char_count * 6 - 1).max(5) as f32))
             .floor()
@@ -1098,7 +1142,7 @@ impl SoftwareTiledRenderer {
         let tx = (cx - (text_w as f32) * 0.5).round() as i32;
         let ty = (cy - (text_h as f32) * 0.5).round() as i32;
         let fg = ColorRgba::new(255, 255, 255, step.color.a);
-        self.draw_string_5x7(&label, tx, ty, scale, fg, clip);
+        self.draw_string_5x7(label, tx, ty, scale, fg, clip);
     }
 
     fn draw_string_5x7(
@@ -1326,34 +1370,48 @@ fn sample_frozen_premul(frame: &FrozenFrame, x: usize, y: usize) -> [u8; 4] {
     ])
 }
 
+#[inline]
+fn format_u32_stack(mut n: u32, buf: &mut [u8; 12]) -> &str {
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    std::str::from_utf8(&buf[i..]).unwrap_or("0")
+}
+
 /// Encodes a premultiplied RGBA8 framebuffer to PNG bytes (unpremultiplied for crisp standard PNG viewers).
 pub fn encode_rgba_png(
     width: u32,
     height: u32,
     premul_rgba: &[u8],
 ) -> Result<Vec<u8>, RenderError> {
-    let mut unpremul = vec![0u8; premul_rgba.len()];
-    for (src, dst) in premul_rgba
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(unpremul.as_chunks_mut::<4>().0.iter_mut())
-    {
-        let a = src[3];
-        if a == 0 {
-            *dst = [0, 0, 0, 0];
-        } else if a == 255 {
-            *dst = *src;
-        } else {
-            let af = f32::from(a) / 255.0;
-            dst[0] = (f32::from(src[0]) / af).min(255.0) as u8;
-            dst[1] = (f32::from(src[1]) / af).min(255.0) as u8;
-            dst[2] = (f32::from(src[2]) / af).min(255.0) as u8;
-            dst[3] = a;
-        }
+    if width == 0 || height == 0 {
+        return Err(RenderError::Png(
+            "image dimensions must be non-zero".to_owned(),
+        ));
+    }
+    let stride = (width as usize)
+        .checked_mul(4)
+        .ok_or_else(|| RenderError::Png("image stride overflow".to_owned()))?;
+    let expected_bytes = stride
+        .checked_mul(height as usize)
+        .ok_or_else(|| RenderError::Png("image byte size overflow".to_owned()))?;
+    if premul_rgba.len() < expected_bytes {
+        return Err(RenderError::Png(format!(
+            "RGBA buffer too small: expected {expected_bytes} bytes, got {}",
+            premul_rgba.len()
+        )));
     }
 
-    let mut out = Cursor::new(Vec::with_capacity(width as usize * height as usize / 2));
+    let mut row_buf = vec![0u8; stride];
+    let mut out = Cursor::new(Vec::with_capacity(
+        (width as usize).saturating_mul(height as usize) / 2,
+    ));
     {
         let mut encoder = png::Encoder::new(&mut out, width, height);
         encoder.set_color(png::ColorType::Rgba);
@@ -1361,8 +1419,40 @@ pub fn encode_rgba_png(
         let mut writer = encoder
             .write_header()
             .map_err(|e| RenderError::Png(e.to_string()))?;
+        let mut stream = writer
+            .stream_writer()
+            .map_err(|e| RenderError::Png(e.to_string()))?;
+
+        for y in 0..height as usize {
+            let src_row = &premul_rgba[y * stride..(y + 1) * stride];
+            for (src, dst) in src_row
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(row_buf.as_chunks_mut::<4>().0.iter_mut())
+            {
+                let a = src[3];
+                if a == 0 {
+                    *dst = [0, 0, 0, 0];
+                } else if a == 255 {
+                    *dst = *src;
+                } else {
+                    let af = f32::from(a) / 255.0;
+                    dst[0] = (f32::from(src[0]) / af).min(255.0) as u8;
+                    dst[1] = (f32::from(src[1]) / af).min(255.0) as u8;
+                    dst[2] = (f32::from(src[2]) / af).min(255.0) as u8;
+                    dst[3] = a;
+                }
+            }
+            stream
+                .write_all(&row_buf)
+                .map_err(|e| RenderError::Png(e.to_string()))?;
+        }
+        stream
+            .finish()
+            .map_err(|e| RenderError::Png(e.to_string()))?;
         writer
-            .write_image_data(&unpremul)
+            .finish()
             .map_err(|e| RenderError::Png(e.to_string()))?;
     }
     Ok(out.into_inner())
@@ -2285,5 +2375,50 @@ mod tests {
         assert!(z_renderer.rgba_buf[tl] >= 230);
         assert!(z_renderer.rgba_buf[tl + 1] <= 30);
         assert!(z_renderer.rgba_buf[tl + 2] <= 30);
+    }
+
+    #[test]
+    fn resize_shrink_reclaims_buffer_and_streaming_png_roundtrips_and_stack_digits() {
+        let mut buf = [0u8; 12];
+        assert_eq!(format_u32_stack(0, &mut buf), "0");
+        assert_eq!(format_u32_stack(7, &mut buf), "7");
+        assert_eq!(format_u32_stack(42, &mut buf), "42");
+        assert_eq!(format_u32_stack(u32::MAX, &mut buf), "4294967295");
+
+        let mut renderer = SoftwareTiledRenderer::new(1920, 1080);
+        let large_cap = renderer.rgba_buf.capacity();
+        assert!(large_cap >= 1920 * 1080 * 4);
+        renderer.resize(320, 180);
+        let small_cap = renderer.rgba_buf.capacity();
+        assert!(
+            small_cap < large_cap / 2,
+            "expected shrink_to_fit to reclaim capacity: {small_cap} vs {large_cap}"
+        );
+
+        // Multi-row streaming PNG decode check (transparent, semi-transparent, opaque)
+        let premul = vec![
+            0, 0, 0, 0, // (0,0) transparent
+            100, 50, 25, 128, // (1,0) semi-transparent
+            200, 150, 100, 255, // (0,1) opaque
+            64, 0, 128, 128, // (1,1) semi-transparent
+        ];
+        let png_bytes = encode_rgba_png(2, 2, &premul).unwrap();
+        let (w, h, decoded) = decode_png_rgba(&png_bytes);
+        assert_eq!((w, h), (2, 2));
+        assert_eq!(&decoded[0..4], &[0, 0, 0, 0]);
+        assert!((i16::from(decoded[4]) - 199).abs() <= 2);
+        assert!((i16::from(decoded[5]) - 100).abs() <= 2);
+        assert!((i16::from(decoded[6]) - 50).abs() <= 2);
+        assert_eq!(decoded[7], 128);
+        assert_eq!(&decoded[8..12], &[200, 150, 100, 255]);
+        assert!((i16::from(decoded[12]) - 127).abs() <= 2);
+        assert_eq!(decoded[13], 0);
+        assert!((i16::from(decoded[14]) - 255).abs() <= 2);
+        assert_eq!(decoded[15], 128);
+
+        assert!(matches!(
+            encode_rgba_png(2, 2, &[0u8; 8]),
+            Err(RenderError::Png(_))
+        ));
     }
 }

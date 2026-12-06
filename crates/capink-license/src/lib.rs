@@ -93,21 +93,18 @@ pub fn verify_token(
     }
 
     let payload_b64 = parts[1];
-    let sig_bytes = URL_SAFE_NO_PAD
-        .decode(parts[2])
+    let mut sig_arr = [0u8; 64];
+    URL_SAFE_NO_PAD
+        .decode_slice(parts[2], &mut sig_arr)
         .map_err(|_| LicenseError::InvalidBase64)?;
-    let sig_arr: [u8; 64] = sig_bytes
-        .try_into()
-        .map_err(|_| LicenseError::InvalidSignature)?;
-
-    if !ed25519::is_valid_public_key(pubkey_32) {
-        return Err(LicenseError::InvalidKey);
-    }
 
     let signing_input = format!("{TOKEN_PREFIX}.{payload_b64}");
-    if !ed25519::verify(pubkey_32, signing_input.as_bytes(), &sig_arr) {
-        return Err(LicenseError::InvalidSignature);
-    }
+    ed25519::verify_checked(pubkey_32, signing_input.as_bytes(), &sig_arr).map_err(
+        |err| match err {
+            ed25519::VerifyError::InvalidKey => LicenseError::InvalidKey,
+            ed25519::VerifyError::InvalidSignature => LicenseError::InvalidSignature,
+        },
+    )?;
 
     let payload_bytes = URL_SAFE_NO_PAD
         .decode(payload_b64)

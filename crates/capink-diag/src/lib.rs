@@ -118,8 +118,8 @@ impl TelemetryRing {
     }
 }
 
-const PATH_DELIMITERS: &[char] = &[
-    '\\', '/', '"', '\'', ' ', '\t', ',', '}', ']', ')', ';', '\r',
+const STRUCTURAL_DELIMITERS: &[char] = &[
+    '"', '\'', ',', '}', ']', ')', ';', '\r', '\n', '\t', '<', '>',
 ];
 
 fn redact_profile_prefixes(s: &mut String, lower_prefixes: &[&str]) {
@@ -132,10 +132,18 @@ fn redact_profile_prefixes(s: &mut String, lower_prefixes: &[&str]) {
             };
             let pos = cursor + rel;
             let after = pos + prefix.len();
-            let end = s[after..]
-                .find(PATH_DELIMITERS)
+            let delim_end = s[after..]
+                .find(STRUCTURAL_DELIMITERS)
                 .map(|i| after + i)
                 .unwrap_or(s.len());
+            let end = if let Some(sep_rel) = s[after..delim_end].find(['\\', '/']) {
+                after + sep_rel
+            } else {
+                s[after..delim_end]
+                    .find(' ')
+                    .map(|i| after + i)
+                    .unwrap_or(delim_end)
+            };
             if end == after {
                 cursor = after;
                 continue;
@@ -145,6 +153,57 @@ fn redact_profile_prefixes(s: &mut String, lower_prefixes: &[&str]) {
             }
             cursor = after + "<USER>".len().min(s.len().saturating_sub(after));
         }
+    }
+}
+
+fn redact_auth_tokens(s: &mut String) {
+    const KEY: &str = "\"auth_token\"";
+    const REPLACEMENT: &str = "\"auth_token\":\"<REDACTED>\"";
+    let mut cursor = 0usize;
+    while let Some(rel) = s[cursor..].find(KEY) {
+        let key_pos = cursor + rel;
+        let bytes = s.as_bytes();
+        let mut idx = key_pos + KEY.len();
+        while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+            idx += 1;
+        }
+        if idx >= bytes.len() || bytes[idx] != b':' {
+            cursor = idx;
+            continue;
+        }
+        idx += 1;
+        while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+            idx += 1;
+        }
+        if idx >= bytes.len() || bytes[idx] != b'"' {
+            cursor = idx;
+            continue;
+        }
+        let mut val_end = idx + 1;
+        let mut escaped = false;
+        while val_end < bytes.len() {
+            let b = bytes[val_end];
+            if escaped {
+                escaped = false;
+                val_end += 1;
+                continue;
+            }
+            if b == b'\\' {
+                escaped = true;
+                val_end += 1;
+                continue;
+            }
+            if b == b'"' {
+                break;
+            }
+            val_end += 1;
+        }
+        if val_end >= bytes.len() {
+            s.replace_range(key_pos..s.len(), REPLACEMENT);
+            break;
+        }
+        s.replace_range(key_pos..=val_end, REPLACEMENT);
+        cursor = key_pos + REPLACEMENT.len();
     }
 }
 
@@ -215,15 +274,27 @@ fn redact_emails(s: &mut String) {
     }
 }
 
-/// Scrubs user paths, license tokens (`CAPINK1.*`), and email addresses before writing diagnostics.
+/// Scrubs user paths, `"auth_token"` secrets, `CAPINK1.*` license tokens, and email addresses.
 pub fn scrub_sensitive(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for line in input.lines() {
         let mut s = line.to_owned();
         // Redact Windows user profile paths (case-insensitive across \, \\, and /)
         redact_profile_prefixes(&mut s, &[":\\\\users\\\\", ":\\users\\", ":/users/"]);
-        // Redact Linux/macOS home paths (/home/<name>, /Users/<name>)
-        redact_profile_prefixes(&mut s, &["/home/", "/users/"]);
+        // Redact Linux/macOS/UNC home & user paths (/home/, \home\, /Users/, \Users\)
+        redact_profile_prefixes(
+            &mut s,
+            &[
+                "/home/",
+                "/users/",
+                "\\\\home\\\\",
+                "\\home\\",
+                "\\\\users\\\\",
+                "\\users\\",
+            ],
+        );
+        // Redact JSON auth_token fields
+        redact_auth_tokens(&mut s);
         // Redact email addresses
         redact_emails(&mut s);
         // Redact CAPINK1.* license tokens
@@ -241,6 +312,42 @@ pub fn scrub_sensitive(input: &str) -> String {
         out.push('\n');
     }
     out
+}
+
+fn open_private_file(path: &Path, append: bool, truncate: bool) -> std::io::Result<fs::File> {
+    let mut opts = OpenOptions::new();
+    opts.create(true).write(true);
+    if append {
+        opts.append(true);
+    }
+    if truncate {
+        opts.truncate(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    opts.open(path)
+}
+
+/// Parses the `VmRSS:` line (in kB) from Linux `/proc/<pid>/status` text.
+pub fn parse_proc_status_rss_kb(status_text: &str) -> Option<u64> {
+    for line in status_text.lines() {
+        let Some(rest) = line.trim_start().strip_prefix("VmRSS:") else {
+            continue;
+        };
+        let mut parts = rest.split_whitespace();
+        let num_str = parts.next()?;
+        let val = num_str.parse::<u64>().ok()?;
+        if let Some(unit) = parts.next()
+            && !unit.eq_ignore_ascii_case("kb")
+        {
+            return None;
+        }
+        return Some(val);
+    }
+    None
 }
 
 /// Daily rolling logger keeping at most 7 `capink-*.log` files and 20 MB total.
@@ -284,17 +391,46 @@ impl RollingLogger {
             .collect();
 
         {
-            let mut f = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&file_path)?;
+            let mut f = open_private_file(&file_path, true, false)?;
             writeln!(
                 f,
                 "{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z [{clean_level}] {clean_msg}"
             )?;
         }
 
+        self.cap_active_file(&file_path)?;
         self.prune_old_files(&active_name)?;
+        Ok(())
+    }
+
+    fn cap_active_file(&self, file_path: &Path) -> Result<(), DiagError> {
+        let len = fs::metadata(file_path)?.len();
+        if len <= self.max_total_bytes {
+            return Ok(());
+        }
+        let bytes = fs::read(file_path)?;
+        if (bytes.len() as u64) <= self.max_total_bytes {
+            return Ok(());
+        }
+        let budget = usize::try_from(self.max_total_bytes).unwrap_or(usize::MAX);
+        let slice = if budget == 0 {
+            &[][..]
+        } else {
+            let min_start = bytes.len() - budget;
+            let start = if min_start > 0 && bytes[min_start - 1] == b'\n' {
+                min_start
+            } else if let Some(rel_nl) = bytes[min_start..bytes.len().saturating_sub(1)]
+                .iter()
+                .position(|&b| b == b'\n')
+            {
+                min_start + rel_nl + 1
+            } else {
+                min_start
+            };
+            &bytes[start..]
+        };
+        let mut f = open_private_file(file_path, false, true)?;
+        f.write_all(slice)?;
         Ok(())
     }
 
@@ -391,7 +527,8 @@ pub fn export_diag_zip(
     {
         fs::create_dir_all(parent)?;
     }
-    fs::write(output_path, bytes)?;
+    let mut f = open_private_file(output_path, false, true)?;
+    f.write_all(&bytes)?;
     Ok(())
 }
 
@@ -672,10 +809,25 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("{prefix}_{}_{unique}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        TempDirGuard(dir)
+        let leaf = format!("{prefix}_{}_{unique}", std::process::id());
+        let mut candidates = vec![std::env::temp_dir()];
+        if let Ok(cwd) = std::env::current_dir() {
+            candidates.push(cwd);
+        }
+        if let Some(exe_dir) = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+        {
+            candidates.push(exe_dir);
+        }
+        for base in candidates {
+            let dir = base.join(&leaf);
+            let _ = fs::remove_dir_all(&dir);
+            if fs::create_dir_all(&dir).is_ok() {
+                return TempDirGuard(dir);
+            }
+        }
+        panic!("failed to create temp dir for {leaf}");
     }
 
     #[test]
@@ -978,5 +1130,88 @@ mod tests {
         assert!(once.contains("bad5=user@example.12 "));
         assert!(once.contains("tok1=CAPINK1.<REDACTED> "));
         assert!(once.contains("tok2=CAPINK1.<REDACTED>\n"));
+    }
+
+    #[test]
+    fn scrub_multi_word_usernames_auth_tokens_and_email_dots() {
+        let raw = concat!(
+            r"win=C:\Users\Jorge Perez\AppData\Local ",
+            r#"win_json="C:\\Users\\Jorge Perez\\AppData" "#,
+            "mac=/Users/Maria Garcia/Docs ",
+            "nix=/home/Ana Maria/notes ",
+            r"unc=\home\Juan Carlos\work ",
+            r#"tok1={"id":1,"auth_token":"secret-xyz-123"} "#,
+            r#"tok2={"id":2,"auth_token": "spaced-\"secret\""} "#,
+            r#"tok3={"id":3,"auth_token": null} "#,
+            "mail=...user@example.com.",
+        );
+        let scrubbed = scrub_sensitive(raw);
+        assert_eq!(scrub_sensitive(&scrubbed), scrubbed);
+
+        assert!(!scrubbed.contains("Jorge"));
+        assert!(!scrubbed.contains("Perez"));
+        assert!(!scrubbed.contains("Maria"));
+        assert!(!scrubbed.contains("Garcia"));
+        assert!(!scrubbed.contains("Ana"));
+        assert!(!scrubbed.contains("Juan"));
+        assert!(!scrubbed.contains("Carlos"));
+        assert!(!scrubbed.contains("secret-xyz-123"));
+        assert!(!scrubbed.contains("spaced-"));
+        assert!(!scrubbed.contains("user@example.com"));
+
+        assert!(scrubbed.contains(r"win=C:\Users\<USER>\AppData\Local "));
+        assert!(scrubbed.contains(r#"win_json="C:\\Users\\<USER>\\AppData" "#));
+        assert!(scrubbed.contains("mac=/Users/<USER>/Docs "));
+        assert!(scrubbed.contains("nix=/home/<USER>/notes "));
+        assert!(scrubbed.contains(r"unc=\home\<USER>\work "));
+        assert!(scrubbed.contains(r#"tok1={"id":1,"auth_token":"<REDACTED>"} "#));
+        assert!(scrubbed.contains(r#"tok2={"id":2,"auth_token":"<REDACTED>"} "#));
+        assert!(scrubbed.contains(r#"tok3={"id":3,"auth_token": null} "#));
+        assert!(scrubbed.contains("mail=...<EMAIL>."));
+    }
+
+    #[test]
+    fn rolling_logger_caps_active_file_growth_to_max_total_bytes() {
+        let dir_guard = make_temp_dir("capink_diag_active_cap");
+        let logger = RollingLogger {
+            dir: dir_guard.0.clone(),
+            max_files: 7,
+            max_total_bytes: 120,
+            lock: Mutex::new(()),
+        };
+
+        for i in 0..8 {
+            logger
+                .append_line("INFO", &format!("entry-{i:02}-payload"))
+                .unwrap();
+        }
+
+        let files: Vec<PathBuf> = fs::read_dir(&dir_guard.0)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|x| x.path()))
+            .collect();
+        assert_eq!(files.len(), 1);
+        let meta = fs::metadata(&files[0]).unwrap();
+        assert!(
+            meta.len() <= 120,
+            "active log exceeded cap: {} bytes",
+            meta.len()
+        );
+        let contents = fs::read_to_string(&files[0]).unwrap();
+        assert!(contents.contains("entry-07-payload"));
+        assert!(!contents.contains("entry-00-payload"));
+    }
+
+    #[test]
+    fn parse_proc_status_rss_kb_parses_valid_and_rejects_invalid() {
+        let sample = "Name:\tcapink\nVmPeak:\t   99999 kB\nVmRSS:\t   42168 kB\nThreads:\t4\n";
+        assert_eq!(parse_proc_status_rss_kb(sample), Some(42_168));
+        assert_eq!(parse_proc_status_rss_kb("VmRSS: 0 KB\n"), Some(0));
+        assert_eq!(parse_proc_status_rss_kb("VmRSS: 512\n"), Some(512));
+        assert_eq!(parse_proc_status_rss_kb("VmRSS_Extra: 100 kB\n"), None);
+        assert_eq!(parse_proc_status_rss_kb("VmRSS: 100 MB\n"), None);
+        assert_eq!(parse_proc_status_rss_kb("VmRSS: bad kB\n"), None);
+        assert_eq!(parse_proc_status_rss_kb("VmSize: 1024 kB\n"), None);
+        assert_eq!(parse_proc_status_rss_kb(""), None);
     }
 }

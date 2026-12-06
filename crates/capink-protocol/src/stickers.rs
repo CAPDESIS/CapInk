@@ -5,7 +5,7 @@ use thiserror::Error;
 pub const MAX_SVG_BYTES: usize = 2 * 1024 * 1024;
 const MAX_SVG_DEPTH: usize = 64;
 const MAX_SVG_ELEMENTS: usize = 10_000;
-const MAX_SVG_ATTRS: usize = 64;
+const MAX_SVG_ATTRS: usize = 32;
 
 const ALLOWED_ELEMENTS: &[&str] = &[
     "svg",
@@ -23,6 +23,57 @@ const ALLOWED_ELEMENTS: &[&str] = &[
     "stop",
     "title",
     "desc",
+];
+
+const ALLOWED_ATTRS: &[&str] = &[
+    "xmlns",
+    "xmlns:xlink",
+    "version",
+    "viewbox",
+    "width",
+    "height",
+    "x",
+    "y",
+    "x1",
+    "y1",
+    "x2",
+    "y2",
+    "cx",
+    "cy",
+    "r",
+    "rx",
+    "ry",
+    "fx",
+    "fy",
+    "dx",
+    "dy",
+    "d",
+    "points",
+    "fill",
+    "fill-opacity",
+    "fill-rule",
+    "clip-rule",
+    "stroke",
+    "stroke-width",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-miterlimit",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+    "stroke-opacity",
+    "opacity",
+    "stop-color",
+    "stop-opacity",
+    "offset",
+    "gradientunits",
+    "gradienttransform",
+    "spreadmethod",
+    "transform",
+    "preserveaspectratio",
+    "href",
+    "xlink:href",
+    "id",
+    "title",
 ];
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -89,11 +140,11 @@ pub fn validate_manifest(m: &StickerManifest) -> Result<(), StickerPackError> {
 
 fn validate_sticker_path(raw_path: &str) -> Result<(), StickerPackError> {
     if raw_path.is_empty()
-        || raw_path.contains('\0')
+        || raw_path.contains('\\')
         || raw_path.contains(':')
         || raw_path.contains("..")
         || raw_path.starts_with('/')
-        || raw_path.starts_with('\\')
+        || raw_path.bytes().any(|b| b < 0x20 || b == 0x7F)
     {
         return Err(StickerPackError::UnsafeSvg("unsafe sticker item.path"));
     }
@@ -170,13 +221,22 @@ impl<'a> XmlParser<'a> {
 
     fn read_name(&mut self) -> &'a str {
         let start = self.pos;
-        for (idx, ch) in self.rest().char_indices() {
-            if !(ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | ':' | '.')) {
-                self.pos = start + idx;
-                return &self.src[start..self.pos];
-            }
+        let bytes = self.rest().as_bytes();
+        let Some(&first) = bytes.first() else {
+            return "";
+        };
+        if !(first.is_ascii_alphabetic() || first == b'_') {
+            return "";
         }
-        self.pos = self.src.len();
+        let mut len = 1usize;
+        while len < bytes.len() {
+            let b = bytes[len];
+            if !(b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'-')) {
+                break;
+            }
+            len += 1;
+        }
+        self.pos = start + len;
         &self.src[start..self.pos]
     }
 
@@ -404,20 +464,7 @@ fn decode_safe_xml_entities(raw: &str) -> Result<String, StickerPackError> {
 }
 
 fn validate_and_decode_attr(lower_name: &str, raw_val: &str) -> Result<String, StickerPackError> {
-    let local_name = lower_name
-        .rsplit_once(':')
-        .map(|(_, local)| local)
-        .unwrap_or(lower_name);
-
-    if lower_name.starts_with("on") || local_name.starts_with("on") {
-        return Err(StickerPackError::UnsafeSvg(
-            "inline event handler attribute",
-        ));
-    }
-    if matches!(
-        local_name,
-        "style" | "src" | "action" | "formaction" | "background" | "poster" | "data"
-    ) {
+    if !ALLOWED_ATTRS.contains(&lower_name) {
         return Err(StickerPackError::UnsafeSvg("disallowed attribute"));
     }
 
@@ -435,11 +482,8 @@ fn validate_and_decode_attr(lower_name: &str, raw_val: &str) -> Result<String, S
         }
         return Ok(raw_val.to_owned());
     }
-    if lower_name.starts_with("xmlns:") {
-        return Err(StickerPackError::UnsafeSvg("disallowed XML namespace"));
-    }
 
-    if local_name == "href" {
+    if matches!(lower_name, "href" | "xlink:href") {
         if raw_val.contains('&') {
             return Err(StickerPackError::UnsafeSvg(
                 "XML entities are disallowed in href",
@@ -797,9 +841,14 @@ mod tests {
             ))
         );
 
-        // Attribute limit: 65 attrs rejected
-        let attrs_65: String = (0..65).map(|i| format!(" a{i}=\"1\"")).collect();
-        let bad_attrs = format!("<svg{attrs_65}/>");
+        // Attribute limit: > MAX_SVG_ATTRS allowed attributes rejected
+        let attrs_over: String = ALLOWED_ATTRS
+            .iter()
+            .filter(|a| !matches!(**a, "xmlns" | "xmlns:xlink" | "href" | "xlink:href"))
+            .take(MAX_SVG_ATTRS + 1)
+            .map(|a| format!(" {a}=\"1\""))
+            .collect();
+        let bad_attrs = format!("<svg{attrs_over}/>");
         assert_eq!(
             sanitize_svg(&bad_attrs),
             Err(StickerPackError::UnsafeSvg(
@@ -889,8 +938,71 @@ mod tests {
         // Positive normalization: BOM stripping, <svg/> -> <svg></svg>, single -> double quotes, href="#grad-1", entities
         assert_eq!(sanitize_svg("\u{FEFF}<svg/>").unwrap(), "<svg></svg>");
         assert_eq!(
-            sanitize_svg(r##"<svg viewBox='0 0 10 10'><path href='#grad-1' fill='url(#grad-1)'/><title data-q='&lt;&gt;&quot;&apos;'>&lt;&gt;&quot;&apos;</title></svg>"##).unwrap(),
-            r##"<svg viewBox="0 0 10 10"><path href="#grad-1" fill="url(#grad-1)"/><title data-q="&lt;&gt;&quot;'">&lt;&gt;"'</title></svg>"##
+            sanitize_svg(r##"<svg viewBox='0 0 10 10'><path href='#grad-1' fill="url('#ok')"/><title title='&lt;&gt;&quot;&apos;'>&lt;&gt;&quot;&apos;</title></svg>"##).unwrap(),
+            r##"<svg viewBox="0 0 10 10"><path href="#grad-1" fill="url('#ok')"/><title title="&lt;&gt;&quot;'">&lt;&gt;"'</title></svg>"##
         );
+    }
+
+    #[test]
+    fn svg_strict_allowlist_xml_names_and_path_hardening() {
+        // Strict allowlist blocks xml:base, class, style, src, action, formaction, background, poster, data, data-*, on*
+        for attr_svg in [
+            r#"<svg xml:base="//evil.test/"><path d="M0 0"/></svg>"#,
+            r#"<svg class="icon"><path d="M0 0"/></svg>"#,
+            r#"<svg data-foo="bar"/>"#,
+            r#"<svg action="https://evil.test"/>"#,
+            r#"<svg formaction="https://evil.test"/>"#,
+            r#"<svg background="x"/>"#,
+            r#"<svg poster="x"/>"#,
+            r#"<svg data="x"/>"#,
+            r#"<svg ONLOAD="alert(1)"/>"#,
+            r#"<svg xmlns:xlink="https://evil.test"/>"#,
+            r#"<svg><rect fill="url(foo.svg#a)"/></svg>"#,
+            r#"<svg 1attr="val"/>"#,
+            r#"<svg -attr="val"/>"#,
+            r#"<svg attr.name="val"/>"#,
+        ] {
+            assert!(
+                matches!(sanitize_svg(attr_svg), Err(StickerPackError::UnsafeSvg(_))),
+                "expected UnsafeSvg for: {attr_svg}"
+            );
+        }
+
+        // Digit-leading element name rejected
+        assert_eq!(sanitize_svg("<1svg/>"), Err(StickerPackError::NotSvg));
+
+        // Case-insensitive allowlisted attributes and quoted url('#ok') succeed
+        let ok_svg = r##"<svg VIEWBOX="0 0 24 24" Version="1.1"><rect x="0" y="0" width="24" height="24" fill="url('#ok')" stroke-width="2" opacity="0.9"/></svg>"##;
+        assert_eq!(sanitize_svg(ok_svg).unwrap(), ok_svg);
+
+        // Path validation rejects interior backslash and control characters
+        let base = StickerManifest {
+            manifest_version: 1,
+            id: "sys-arch".to_owned(),
+            name: "System Architecture".to_owned(),
+            version: "1.0.0".to_owned(),
+            author: "CAPDESIS".to_owned(),
+            license: "CC0-1.0".to_owned(),
+            tags: vec![],
+            items: vec![StickerItem {
+                id: "db".to_owned(),
+                title: "Database".to_owned(),
+                path: "icons/db.svg".to_owned(),
+                tags: vec![],
+            }],
+        };
+        for bad_path in [
+            r"icons\db.svg",
+            "icons/db\x07.svg",
+            "icons/db\n.svg",
+            "icons/db\x7F.svg",
+        ] {
+            let mut m = base.clone();
+            m.items[0].path = bad_path.to_owned();
+            assert!(
+                matches!(validate_manifest(&m), Err(StickerPackError::UnsafeSvg(_))),
+                "expected UnsafeSvg for path {bad_path:?}"
+            );
+        }
     }
 }

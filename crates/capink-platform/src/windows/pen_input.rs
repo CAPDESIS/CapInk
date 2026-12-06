@@ -5,9 +5,10 @@ use windows::Win32::Foundation::{FreeLibrary, HMODULE, HWND, LPARAM, POINT, WPAR
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+pub use windows::Win32::UI::Input::Pointer::POINTER_PEN_INFO;
 use windows::Win32::UI::Input::Pointer::{
     GetPointerInfo, GetPointerPenInfo, GetPointerPenInfoHistory, POINTER_FLAG_DOWN,
-    POINTER_FLAG_INCONTACT, POINTER_FLAG_UP, POINTER_INFO, POINTER_PEN_INFO,
+    POINTER_FLAG_INCONTACT, POINTER_FLAG_UP, POINTER_INFO,
 };
 use windows::Win32::UI::WindowsAndMessaging::{PT_MOUSE, PT_PEN, PT_TOUCH};
 use windows::core::{s, w};
@@ -109,6 +110,14 @@ type FnWtOpenW = unsafe extern "system" fn(HWND, *mut LogContextW, i32) -> Hctx;
 type FnWtPacket = unsafe extern "system" fn(Hctx, u32, *mut c_void) -> i32;
 type FnWtClose = unsafe extern "system" fn(Hctx) -> i32;
 type FnWtOverlap = unsafe extern "system" fn(Hctx, i32) -> i32;
+type FnWtSetW = unsafe extern "system" fn(Hctx, *mut LogContextW) -> i32;
+
+/// Returns `true` if a `WT_PROXIMITY` (`0x7FF5`) `lparam` indicates the stylus is entering proximity,
+/// or `false` when the stylus leaves proximity (`LOWORD(lParam) == 0`).
+#[inline]
+pub fn is_wintab_proximity_entering(lparam: LPARAM) -> bool {
+    (lparam.0 & 0xFFFF) != 0
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -220,6 +229,20 @@ struct WintabPacket {
     pk_orientation: WintabOrientation,
 }
 
+#[inline]
+fn apply_monitor_to_log_context(lc: &mut LogContextW, mon: MonitorRect) {
+    let pw = mon.physical_width().min(i32::MAX as u32) as i32;
+    let ph = mon.physical_height().min(i32::MAX as u32) as i32;
+    lc.lc_out_org_x = mon.phys_x;
+    lc.lc_out_org_y = mon.phys_y;
+    lc.lc_out_ext_x = pw;
+    lc.lc_out_ext_y = -ph;
+    lc.lc_sys_org_x = mon.phys_x;
+    lc.lc_sys_org_y = mon.phys_y;
+    lc.lc_sys_ext_x = pw;
+    lc.lc_sys_ext_y = ph;
+}
+
 /// Dynamic Wintab32 tablet context loaded at runtime via `LoadLibraryW` / `GetProcAddress` (zero static link).
 pub struct WintabContext {
     module: HMODULE,
@@ -227,6 +250,9 @@ pub struct WintabContext {
     wt_packet: FnWtPacket,
     wt_close: FnWtClose,
     wt_overlap: FnWtOverlap,
+    wt_set: Option<FnWtSetW>,
+    lc: LogContextW,
+    explicit_output_rect: bool,
     sys_mode: bool,
     out_org_x: i32,
     out_org_y: i32,
@@ -238,8 +264,17 @@ pub struct WintabContext {
 }
 
 impl WintabContext {
-    /// Opens a live Wintab32 context attached to `hwnd` if `Wintab32.dll` and a compatible tablet are present.
+    /// Opens a live Wintab32 context attached to `hwnd` using default Wintab output extents.
     pub fn open(hwnd: HWND) -> Option<Self> {
+        Self::open_internal(hwnd, None)
+    }
+
+    /// Opens a live Wintab32 context mapped cleanly to `mon`'s physical pixel origin and top-down bounds.
+    pub fn open_for_monitor(hwnd: HWND, mon: MonitorRect) -> Option<Self> {
+        Self::open_internal(hwnd, Some(mon))
+    }
+
+    fn open_internal(hwnd: HWND, target_mon: Option<MonitorRect>) -> Option<Self> {
         // SAFETY: Dynamically loading `Wintab32.dll` and resolving standard Wintab API symbols.
         unsafe {
             let module = LoadLibraryW(w!("Wintab32.dll")).ok()?;
@@ -289,6 +324,8 @@ impl WintabContext {
                     return None;
                 }
             };
+            let wt_set = GetProcAddress(module, s!("WTSetW"))
+                .map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, FnWtSetW>(f));
 
             let mut lc = LogContextW::default();
             let mut info_bytes = wt_info(WTI_DEFSYSCTX, 0, (&mut lc as *mut LogContextW).cast());
@@ -314,6 +351,14 @@ impl WintabContext {
             lc.lc_btn_dn_mask = !0;
             lc.lc_btn_up_mask = !0;
 
+            let explicit_output_rect = if let Some(mon) = target_mon {
+                lc.lc_sys_mode = 0;
+                apply_monitor_to_log_context(&mut lc, mon);
+                true
+            } else {
+                false
+            };
+
             let mut pressure_axis = WintabAxis::default();
             let p_bytes = wt_info(
                 WTI_DEVICES,
@@ -333,12 +378,20 @@ impl WintabContext {
                 return None;
             }
 
+            if let Some(mon) = target_mon {
+                // Re-anchor explicit monitor rect in case driver returned a modified struct.
+                apply_monitor_to_log_context(&mut lc, mon);
+            }
+
             Some(Self {
                 module,
                 hctx,
                 wt_packet,
                 wt_close,
                 wt_overlap,
+                wt_set,
+                lc,
+                explicit_output_rect,
                 sys_mode: lc.lc_sys_mode != 0,
                 out_org_x: lc.lc_out_org_x,
                 out_org_y: lc.lc_out_org_y,
@@ -348,6 +401,27 @@ impl WintabContext {
                 pressure_max,
                 prev_tip_down: false,
             })
+        }
+    }
+
+    /// Updates Wintab output extents via `WTSetW` when switching monitors or DPI.
+    pub fn update_output_rect(&mut self, mon: MonitorRect) {
+        apply_monitor_to_log_context(&mut self.lc, mon);
+        self.lc.lc_sys_mode = 0;
+        self.explicit_output_rect = true;
+        self.sys_mode = false;
+        self.out_org_x = self.lc.lc_out_org_x;
+        self.out_org_y = self.lc.lc_out_org_y;
+        self.out_ext_x = self.lc.lc_out_ext_x;
+        self.out_ext_y = self.lc.lc_out_ext_y;
+
+        if !self.hctx.is_null()
+            && let Some(wt_set) = self.wt_set
+        {
+            // SAFETY: Updating active Wintab context output rectangle via `WTSetW`.
+            unsafe {
+                let _ = wt_set(self.hctx, &mut self.lc);
+            }
         }
     }
 
@@ -383,7 +457,16 @@ impl WintabContext {
             return None;
         }
 
-        let (nx, ny) = if self.sys_mode {
+        let (nx, ny) = if self.explicit_output_rect || !self.sys_mode {
+            normalize_wintab_xy(
+                pkt.pk_x,
+                pkt.pk_y,
+                self.out_org_x,
+                self.out_org_y,
+                self.out_ext_x,
+                self.out_ext_y,
+            )
+        } else {
             let mut pt = POINT {
                 x: pkt.pk_x,
                 y: pkt.pk_y,
@@ -393,15 +476,6 @@ impl WintabContext {
             (
                 (pt.x as f32 / monitor.physical_width() as f32).clamp(0.0, 1.0),
                 (pt.y as f32 / monitor.physical_height() as f32).clamp(0.0, 1.0),
-            )
-        } else {
-            normalize_wintab_xy(
-                pkt.pk_x,
-                pkt.pk_y,
-                self.out_org_x,
-                self.out_org_y,
-                self.out_ext_x,
-                self.out_ext_y,
             )
         };
 
@@ -595,23 +669,25 @@ fn decode_single_pen_entry(
     }
 }
 
-/// Decodes `WM_POINTERDOWN`, `WM_POINTERUPDATE`, and `WM_POINTERUP` into one or more
-/// chronological (oldest -> newest) normalized `DecodedPointer` samples, including coalesced
-/// `GetPointerPenInfoHistory` points, hardware `PerformanceCount`, hover detection, and
-/// `PEN_MASK_PRESSURE` / `PEN_FLAG_ERASER | PEN_FLAG_INVERTED` handling.
-pub fn decode_wm_pointer(
+/// Decodes `WM_POINTERDOWN`, `WM_POINTERUPDATE`, and `WM_POINTERUP` into `out`
+/// (chronological oldest -> newest) using caller-owned scratch buffers for zero-allocation steady state.
+#[allow(clippy::too_many_arguments)]
+pub fn decode_wm_pointer_into(
     hwnd: HWND,
     monitor: MonitorRect,
     wparam: WPARAM,
     _lparam: LPARAM,
     fallback_timestamp_us: u64,
     fallback_phase: PointerPhase,
-) -> Vec<DecodedPointer> {
+    out: &mut Vec<DecodedPointer>,
+    hist_scratch: &mut Vec<POINTER_PEN_INFO>,
+) {
+    out.clear();
     let pointer_id = (wparam.0 & 0xFFFF) as u32;
     let mut info = POINTER_INFO::default();
     // SAFETY: Querying Win32 pointer info for a live `WM_POINTER*` message.
     if unsafe { GetPointerInfo(pointer_id, &mut info) }.is_err() {
-        return Vec::new();
+        return;
     }
 
     let source = match info.pointerType {
@@ -625,18 +701,17 @@ pub fn decode_wm_pointer(
         let hist_count = info.historyCount.max(1);
         if hist_count > 1 {
             let mut count = hist_count;
-            let mut history = vec![POINTER_PEN_INFO::default(); hist_count as usize];
+            hist_scratch.resize(hist_count as usize, POINTER_PEN_INFO::default());
             // SAFETY: Querying coalesced `PT_PEN` history buffer sized by `info.historyCount`.
             if unsafe {
-                GetPointerPenInfoHistory(pointer_id, &mut count, Some(history.as_mut_ptr()))
+                GetPointerPenInfoHistory(pointer_id, &mut count, Some(hist_scratch.as_mut_ptr()))
             }
             .is_ok()
                 && count > 0
             {
-                let valid = (count as usize).min(history.len());
-                let mut out = Vec::with_capacity(valid);
+                let valid = (count as usize).min(hist_scratch.len());
                 // Windows returns history newest-first `[0]`; reverse to emit oldest -> newest.
-                for (idx, pen) in history[..valid].iter().rev().enumerate() {
+                for (idx, pen) in hist_scratch[..valid].iter().rev().enumerate() {
                     let is_newest = idx + 1 == valid;
                     out.push(decode_single_pen_entry(
                         hwnd,
@@ -647,21 +722,22 @@ pub fn decode_wm_pointer(
                         is_newest,
                     ));
                 }
-                return out;
+                return;
             }
         }
 
         let mut pen = POINTER_PEN_INFO::default();
         // SAFETY: Querying pen-specific pressure/tilt/flags for `PT_PEN`.
         if unsafe { GetPointerPenInfo(pointer_id, &mut pen) }.is_ok() {
-            return vec![decode_single_pen_entry(
+            out.push(decode_single_pen_entry(
                 hwnd,
                 monitor,
                 &pen,
                 fallback_phase,
                 fallback_timestamp_us,
                 true,
-            )];
+            ));
+            return;
         }
     }
 
@@ -674,13 +750,40 @@ pub fn decode_wm_pointer(
     let (phase, is_hover) = resolve_phase_and_hover(info.pointerFlags.0, fallback_phase, true);
     let ts = pointer_timestamp_us(info.PerformanceCount, fallback_timestamp_us);
 
-    vec![DecodedPointer {
+    out.push(DecodedPointer {
         source,
         button: PenButton::Primary,
         phase,
         sample: PointSample::new(nx, ny, 0.5, ts),
         is_hover,
-    }]
+    });
+}
+
+/// Decodes `WM_POINTERDOWN`, `WM_POINTERUPDATE`, and `WM_POINTERUP` into one or more
+/// chronological (oldest -> newest) normalized `DecodedPointer` samples, including coalesced
+/// `GetPointerPenInfoHistory` points, hardware `PerformanceCount`, hover detection, and
+/// `PEN_MASK_PRESSURE` / `PEN_FLAG_ERASER | PEN_FLAG_INVERTED` handling.
+pub fn decode_wm_pointer(
+    hwnd: HWND,
+    monitor: MonitorRect,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    fallback_timestamp_us: u64,
+    fallback_phase: PointerPhase,
+) -> Vec<DecodedPointer> {
+    let mut out = Vec::new();
+    let mut hist_scratch = Vec::new();
+    decode_wm_pointer_into(
+        hwnd,
+        monitor,
+        wparam,
+        lparam,
+        fallback_timestamp_us,
+        fallback_phase,
+        &mut out,
+        &mut hist_scratch,
+    );
+    out
 }
 
 #[cfg(test)]
@@ -935,5 +1038,98 @@ mod tests {
         let t2 = qpc_now_us();
         assert!(t1 > 0);
         assert!(t2 >= t1);
+    }
+
+    #[test]
+    fn wintab_monitor_mapping_and_proximity_lparam_work_across_multi_monitor_spans() {
+        use capink_core::MonitorId;
+
+        // Primary 2880x1800 @ 175% DPI
+        let primary = MonitorRect::with_physical_bounds(
+            MonitorId(1),
+            0,
+            0,
+            1646,
+            1029,
+            0,
+            0,
+            2880,
+            1800,
+            1.75,
+        )
+        .unwrap();
+        let mut lc = LogContextW::default();
+        apply_monitor_to_log_context(&mut lc, primary);
+        assert_eq!(lc.lc_out_org_x, 0);
+        assert_eq!(lc.lc_out_org_y, 0);
+        assert_eq!(lc.lc_out_ext_x, 2880);
+        assert_eq!(lc.lc_out_ext_y, -1800);
+        let (nx0, ny0) = normalize_wintab_xy(
+            1440,
+            900,
+            lc.lc_out_org_x,
+            lc.lc_out_org_y,
+            lc.lc_out_ext_x,
+            lc.lc_out_ext_y,
+        );
+        assert!((nx0 - 0.5).abs() < 1e-6);
+        assert!((ny0 - 0.5).abs() < 1e-6);
+
+        // Secondary left monitor at negative origin (-2560, 120), 2560x1440
+        let sec = MonitorRect::with_physical_bounds(
+            MonitorId(2),
+            -2048,
+            96,
+            2048,
+            1152,
+            -2560,
+            120,
+            2560,
+            1440,
+            1.25,
+        )
+        .unwrap();
+        apply_monitor_to_log_context(&mut lc, sec);
+        assert_eq!(lc.lc_out_org_x, -2560);
+        assert_eq!(lc.lc_out_org_y, 120);
+        assert_eq!(lc.lc_out_ext_x, 2560);
+        assert_eq!(lc.lc_out_ext_y, -1440);
+        let (nx1, ny1) = normalize_wintab_xy(
+            -1280,
+            840,
+            lc.lc_out_org_x,
+            lc.lc_out_org_y,
+            lc.lc_out_ext_x,
+            lc.lc_out_ext_y,
+        );
+        assert!((nx1 - 0.5).abs() < 1e-6);
+        assert!((ny1 - 0.5).abs() < 1e-6);
+
+        // WT_PROXIMITY lParam low word 0 -> leaving, non-zero -> entering
+        assert!(!is_wintab_proximity_entering(LPARAM(0)));
+        assert!(!is_wintab_proximity_entering(LPARAM(0x0001_0000)));
+        assert!(is_wintab_proximity_entering(LPARAM(1)));
+        assert!(is_wintab_proximity_entering(LPARAM(0x0002_0001)));
+
+        // decode_wm_pointer_into clears pre-existing output buffer even on invalid pointer ID
+        let mut out = vec![DecodedPointer {
+            source: PointerSource::Mouse,
+            button: PenButton::Primary,
+            phase: PointerPhase::Down,
+            sample: PointSample::new(0.5, 0.5, 0.5, 1),
+            is_hover: false,
+        }];
+        let mut scratch = Vec::new();
+        decode_wm_pointer_into(
+            HWND::default(),
+            primary,
+            WPARAM(0),
+            LPARAM(0),
+            100,
+            PointerPhase::Move,
+            &mut out,
+            &mut scratch,
+        );
+        assert!(out.is_empty());
     }
 }

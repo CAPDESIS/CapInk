@@ -20,9 +20,9 @@ import "../styles/global.css";
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://capink.pro/" />
     <meta property="og:image" content="https://capink.pro/og-preview.svg" />
-    <meta property="og:image:alt" content="CapInk — Sub-10ms Native Rust Screen Annotation Overlay" />
+    <meta property="og:image:alt" content="CapInk — Sub-1ms p95 Native Rust Screen Annotation Overlay" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="CapInk — Sub-10ms Native Rust Screen Annotation Overlay" />
+    <meta name="twitter:title" content="CapInk — Sub-1ms p95 Native Rust Screen Annotation Overlay" />
     <meta
       name="twitter:description"
       content="Pure Rust + Direct2D/DirectComposition screen annotation overlay with strict palm rejection, 256px dirty-tile rendering, and OBS-invisible toolbar."
@@ -34,22 +34,22 @@ import "../styles/global.css";
     <a
       href="#main-content"
       data-i18n="skip_to_content"
-      class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-[#4F7CFF] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-white"
+      class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-[#2F5CE6] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-white"
     >
       Skip to content
     </a>
 
     <header class="sticky top-0 z-40 border-b border-white/10 bg-[#090d16]/90 backdrop-blur">
-      <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-4">
+      <div class="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-4 sm:gap-4 sm:px-6">
         <a
           href="#"
-          class="flex items-center gap-3 rounded-lg font-semibold tracking-tight text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF] focus-visible:ring-offset-2 focus-visible:ring-offset-[#090d16]"
+          class="flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-lg font-semibold tracking-tight text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF] focus-visible:ring-offset-2 focus-visible:ring-offset-[#090d16] sm:gap-3"
         >
-          <img src="/favicon.svg" alt="CapInk Logo" class="h-8 w-8" />
+          <img src="/favicon.svg" alt="CapInk Logo" class="h-8 w-8 shrink-0" />
           <span class="text-lg">CapInk</span>
           <span
             data-i18n="brand_badge"
-            class="rounded-full border border-[#4F7CFF]/40 bg-[#4F7CFF]/15 px-2 py-0.5 text-xs text-[#93B4FF]"
+            class="hidden whitespace-nowrap rounded-full border border-[#4F7CFF]/40 bg-[#4F7CFF]/15 px-2 py-0.5 text-xs text-[#93B4FF] sm:inline-flex"
           >
             Rust Native
           </span>
@@ -106,7 +106,7 @@ import "../styles/global.css";
               data-lang-btn="en"
               aria-pressed="true"
               aria-label="Switch language to English"
-              class="lang-btn rounded-md bg-[#4F7CFF] px-2.5 py-1 text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              class="lang-btn inline-flex min-h-10 min-w-10 items-center justify-center rounded-md bg-[#2F5CE6] px-2.5 py-1 text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:min-h-8 sm:min-w-8"
             >
               EN
             </button>
@@ -115,7 +115,7 @@ import "../styles/global.css";
               data-lang-btn="es"
               aria-pressed="false"
               aria-label="Cambiar idioma a Español"
-              class="lang-btn rounded-md px-2.5 py-1 text-slate-300 transition hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+              class="lang-btn inline-flex min-h-10 min-w-10 items-center justify-center rounded-md px-2.5 py-1 text-slate-300 transition hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:min-w-8"
             >
               ES
             </button>
@@ -127,7 +127,7 @@ import "../styles/global.css";
             aria-expanded="false"
             aria-controls="mobile-nav"
             aria-label="Open navigation menu"
-            class="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-slate-200 hover:border-[#4F7CFF] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF] md:hidden"
+            class="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-slate-200 hover:border-[#4F7CFF] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF] md:hidden"
           >
             <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path id="mobile-menu-icon-open" stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
@@ -141,34 +141,34 @@ import "../styles/global.css";
       <nav
         id="mobile-nav"
         aria-label="Mobile navigation"
-        class="hidden border-t border-white/10 bg-[#090d16] px-6 py-4 md:hidden"
+        class="hidden border-t border-white/10 bg-[#090d16] px-4 py-4 sm:px-6 md:hidden"
       >
-        <div class="flex flex-col gap-3 text-sm text-slate-300">
+        <div class="flex flex-col gap-2 text-sm text-slate-300">
           <a
             href="#demo"
             data-i18n="nav_demo"
-            class="mobile-nav-link rounded-lg px-3 py-2 hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+            class="mobile-nav-link flex min-h-11 items-center rounded-lg px-3 py-2 hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
           >
             Live Demo
           </a>
           <a
             href="#architecture"
             data-i18n="nav_perf"
-            class="mobile-nav-link rounded-lg px-3 py-2 hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+            class="mobile-nav-link flex min-h-11 items-center rounded-lg px-3 py-2 hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
           >
             Performance
           </a>
           <a
             href="#platforms"
             data-i18n="nav_platforms"
-            class="mobile-nav-link rounded-lg px-3 py-2 hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+            class="mobile-nav-link flex min-h-11 items-center rounded-lg px-3 py-2 hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
           >
             5 Platforms
           </a>
           <a
             href="#pricing"
             data-i18n="nav_pricing"
-            class="mobile-nav-link rounded-lg px-3 py-2 hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+            class="mobile-nav-link flex min-h-11 items-center rounded-lg px-3 py-2 hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
           >
             Pricing
           </a>
@@ -177,7 +177,7 @@ import "../styles/global.css";
             target="_blank"
             rel="noopener noreferrer"
             data-i18n="nav_github"
-            class="mobile-nav-link rounded-lg border border-white/15 px-3 py-2 text-center font-medium text-white hover:border-[#4F7CFF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+            class="mobile-nav-link flex min-h-11 items-center justify-center rounded-lg border border-white/15 px-3 py-2 text-center font-medium text-white hover:border-[#4F7CFF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
           >
             GitHub
           </a>
@@ -215,7 +215,7 @@ import "../styles/global.css";
                 target="_blank"
                 rel="noopener noreferrer"
                 data-i18n="hero_cta_download"
-                class="rounded-xl bg-[#4F7CFF] px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-[#4F7CFF]/30 transition duration-150 hover:bg-[#3e6bff] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#090d16]"
+                class="rounded-xl bg-[#2F5CE6] px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-[#4F7CFF]/30 transition duration-150 hover:bg-[#254CCB] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#090d16]"
               >
                 Download Preview (GitHub Releases)
               </a>
@@ -235,7 +235,7 @@ import "../styles/global.css";
                 data-i18n="hero_cta_sponsor"
                 class="rounded-xl border border-emerald-400/35 bg-emerald-500/10 px-4 py-3 text-sm font-semibold text-emerald-300 transition duration-150 hover:border-emerald-400/65 hover:bg-emerald-500/15 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#090d16]"
               >
-                Sponsor CAPDESIS
+                Sponsor CAPDESIS (@chochy2001)
               </a>
             </div>
 
@@ -249,12 +249,12 @@ import "../styles/global.css";
                 <div data-i18n="kpi_idle_label" class="mt-0.5 text-[11px] text-slate-300">0% Idle CPU</div>
               </div>
               <div class="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 text-center">
-                <div data-i18n="kpi_bin_val" class="text-lg font-bold tracking-tight text-cyan-300">1.5–1.9 MB</div>
-                <div data-i18n="kpi_bin_label" class="mt-0.5 text-[11px] text-slate-300">Native Binary</div>
+                <div data-i18n="kpi_bin_val" class="text-lg font-bold tracking-tight text-cyan-300">~1.5–2.0 MB</div>
+                <div data-i18n="kpi_bin_label" class="mt-0.5 text-[11px] text-slate-300">~3.4 MB macOS Univ.</div>
               </div>
               <div class="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 text-center">
-                <div data-i18n="kpi_cov_val" class="text-lg font-bold tracking-tight text-[#93B4FF]">94.3% Cov</div>
-                <div data-i18n="kpi_cov_label" class="mt-0.5 text-[11px] text-slate-300">142+ CI Tests</div>
+                <div data-i18n="kpi_cov_val" class="text-lg font-bold tracking-tight text-[#93B4FF]">~94.3% Core</div>
+                <div data-i18n="kpi_cov_label" class="mt-0.5 text-[11px] text-slate-300">145+ CI Tests</div>
               </div>
             </div>
           </div>
@@ -283,7 +283,7 @@ import "../styles/global.css";
 
                   <div
                     id="tool-pill-track"
-                    class="relative flex flex-wrap items-center gap-1 text-xs"
+                    class="tool-pill-track relative flex flex-nowrap items-center gap-1 overflow-x-auto whitespace-nowrap text-xs"
                     role="toolbar"
                     aria-label="Annotation tools"
                   >
@@ -294,13 +294,15 @@ import "../styles/global.css";
                       data-tool="pen"
                       aria-pressed="true"
                       title="Pen (Pressure-Sensitive Ink)"
-                      class="demo-tool inline-flex items-center gap-1.5 rounded-lg bg-[#4F7CFF] px-2.5 py-1.5 font-medium text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg bg-[#2F5CE6] px-2.5 py-1.5 font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:min-h-8"
                     >
-                      <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M12 20h9" />
-                        <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                      </svg>
-                      <span data-i18n="tool_pen">Pen</span>
+                      <span class="tool-inner inline-flex items-center gap-1.5 transition-transform duration-100 group-active:scale-95">
+                        <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M12 20h9" />
+                          <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                        </svg>
+                        <span data-i18n="tool_pen">Pen</span>
+                      </span>
                     </button>
 
                     <button
@@ -308,13 +310,15 @@ import "../styles/global.css";
                       data-tool="highlighter"
                       aria-pressed="false"
                       title="Highlighter"
-                      class="demo-tool inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium text-slate-200 hover:bg-white/10 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium text-slate-200 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF] sm:min-h-8"
                     >
-                      <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="m9 11-6 6v3h9l3-3" />
-                        <path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4" />
-                      </svg>
-                      <span data-i18n="tool_highlighter">Highlight</span>
+                      <span class="tool-inner inline-flex items-center gap-1.5 transition-transform duration-100 group-active:scale-95">
+                        <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="m9 11-6 6v3h9l3-3" />
+                          <path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4" />
+                        </svg>
+                        <span data-i18n="tool_highlighter">Highlight</span>
+                      </span>
                     </button>
 
                     <button
@@ -322,14 +326,16 @@ import "../styles/global.css";
                       data-tool="eraser"
                       aria-pressed="false"
                       title="Stroke Eraser"
-                      class="demo-tool inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium text-slate-200 hover:bg-white/10 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium text-slate-200 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF] sm:min-h-8"
                     >
-                      <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21" />
-                        <path d="M22 21H7" />
-                        <path d="m5 11 9 9" />
-                      </svg>
-                      <span data-i18n="tool_eraser">Eraser</span>
+                      <span class="tool-inner inline-flex items-center gap-1.5 transition-transform duration-100 group-active:scale-95">
+                        <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21" />
+                          <path d="M22 21H7" />
+                          <path d="m5 11 9 9" />
+                        </svg>
+                        <span data-i18n="tool_eraser">Eraser</span>
+                      </span>
                     </button>
 
                     <button
@@ -337,13 +343,15 @@ import "../styles/global.css";
                       data-tool="arrow"
                       aria-pressed="false"
                       title="Vector Arrow"
-                      class="demo-tool inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium text-slate-200 hover:bg-white/10 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium text-slate-200 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF] sm:min-h-8"
                     >
-                      <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M7 17 17 7" />
-                        <path d="M7 7h10v10" />
-                      </svg>
-                      <span data-i18n="tool_arrow">Arrow</span>
+                      <span class="tool-inner inline-flex items-center gap-1.5 transition-transform duration-100 group-active:scale-95">
+                        <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M7 17 17 7" />
+                          <path d="M7 7h10v10" />
+                        </svg>
+                        <span data-i18n="tool_arrow">Arrow</span>
+                      </span>
                     </button>
 
                     <button
@@ -351,12 +359,14 @@ import "../styles/global.css";
                       data-tool="rect"
                       aria-pressed="false"
                       title="Rectangle"
-                      class="demo-tool inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium text-slate-200 hover:bg-white/10 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium text-slate-200 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF] sm:min-h-8"
                     >
-                      <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <rect x="4" y="5" width="16" height="14" rx="2" />
-                      </svg>
-                      <span data-i18n="tool_rect">Rect</span>
+                      <span class="tool-inner inline-flex items-center gap-1.5 transition-transform duration-100 group-active:scale-95">
+                        <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <rect x="4" y="5" width="16" height="14" rx="2" />
+                        </svg>
+                        <span data-i18n="tool_rect">Rect</span>
+                      </span>
                     </button>
 
                     <button
@@ -364,14 +374,16 @@ import "../styles/global.css";
                       data-tool="text"
                       aria-pressed="false"
                       title="DirectWrite Text Note"
-                      class="demo-tool inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium text-slate-200 hover:bg-white/10 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium text-slate-200 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF] sm:min-h-8"
                     >
-                      <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M4 7V4h16v3" />
-                        <path d="M9 20h6" />
-                        <path d="M12 4v16" />
-                      </svg>
-                      <span data-i18n="tool_text">Text</span>
+                      <span class="tool-inner inline-flex items-center gap-1.5 transition-transform duration-100 group-active:scale-95">
+                        <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M4 7V4h16v3" />
+                          <path d="M9 20h6" />
+                          <path d="M12 4v16" />
+                        </svg>
+                        <span data-i18n="tool_text">Text</span>
+                      </span>
                     </button>
 
                     <button
@@ -379,13 +391,15 @@ import "../styles/global.css";
                       data-tool="step"
                       aria-pressed="false"
                       title="Numbered Step Callout (1, 2, 3)"
-                      class="demo-tool inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium text-slate-200 hover:bg-white/10 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium text-slate-200 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF] sm:min-h-8"
                     >
-                      <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <circle cx="12" cy="12" r="9" />
-                        <path d="M10.5 9.5 12 8v8" />
-                      </svg>
-                      <span data-i18n="tool_step">Step 123</span>
+                      <span class="tool-inner inline-flex items-center gap-1.5 transition-transform duration-100 group-active:scale-95">
+                        <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <circle cx="12" cy="12" r="9" />
+                          <path d="M10.5 9.5 12 8v8" />
+                        </svg>
+                        <span data-i18n="tool_step">Step 123</span>
+                      </span>
                     </button>
 
                     <button
@@ -393,18 +407,20 @@ import "../styles/global.css";
                       data-tool="laser"
                       aria-pressed="false"
                       title="Fade Laser Pointer"
-                      class="demo-tool inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium text-slate-200 hover:bg-white/10 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium text-slate-200 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF] sm:min-h-8"
                     >
-                      <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <circle cx="12" cy="12" r="3" />
-                        <path d="M12 2v4" />
-                        <path d="M12 18v4" />
-                        <path d="m4.93 4.93 2.83 2.83" />
-                        <path d="m16.24 16.24 2.83 2.83" />
-                        <path d="M2 12h4" />
-                        <path d="M18 12h4" />
-                      </svg>
-                      <span data-i18n="tool_laser">Laser</span>
+                      <span class="tool-inner inline-flex items-center gap-1.5 transition-transform duration-100 group-active:scale-95">
+                        <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <circle cx="12" cy="12" r="3" />
+                          <path d="M12 2v4" />
+                          <path d="M12 18v4" />
+                          <path d="m4.93 4.93 2.83 2.83" />
+                          <path d="m16.24 16.24 2.83 2.83" />
+                          <path d="M2 12h4" />
+                          <path d="M18 12h4" />
+                        </svg>
+                        <span data-i18n="tool_laser">Laser</span>
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -412,55 +428,67 @@ import "../styles/global.css";
 
               <!-- Row 2: Glowing Ink Palette, Board Modes, Dirty Tiles, Undo & Clear -->
               <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div class="flex items-center gap-2.5 pl-1" role="group" aria-label="Ink palette">
+                <div class="flex items-center gap-1 sm:gap-1.5" role="group" aria-label="Ink palette">
                   <button
                     type="button"
                     data-color="#4F7CFF"
                     aria-label="CapInk Blue"
                     aria-pressed="true"
                     style="--swatch-glow: rgba(79, 124, 255, 0.7);"
-                    class="color-swatch h-5 w-5 rounded-full bg-[#4F7CFF] hover:scale-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                  ></button>
+                    class="color-swatch-btn inline-flex h-10 w-10 items-center justify-center rounded-full sm:h-7 sm:w-7"
+                  >
+                    <span class="color-swatch h-5 w-5 rounded-full border border-white/20 bg-[#4F7CFF]"></span>
+                  </button>
                   <button
                     type="button"
                     data-color="#FF4B5C"
                     aria-label="Coral Red"
                     aria-pressed="false"
                     style="--swatch-glow: rgba(255, 75, 92, 0.7);"
-                    class="color-swatch h-5 w-5 rounded-full bg-[#FF4B5C] hover:scale-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                  ></button>
+                    class="color-swatch-btn inline-flex h-10 w-10 items-center justify-center rounded-full sm:h-7 sm:w-7"
+                  >
+                    <span class="color-swatch h-5 w-5 rounded-full border border-white/20 bg-[#FF4B5C]"></span>
+                  </button>
                   <button
                     type="button"
-                    data-color="#FACC15"
+                    data-color="#FBBF24"
                     aria-label="Amber Gold"
                     aria-pressed="false"
-                    style="--swatch-glow: rgba(250, 204, 21, 0.65);"
-                    class="color-swatch h-5 w-5 rounded-full bg-[#FACC15] hover:scale-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                  ></button>
+                    style="--swatch-glow: rgba(251, 191, 36, 0.65);"
+                    class="color-swatch-btn inline-flex h-10 w-10 items-center justify-center rounded-full sm:h-7 sm:w-7"
+                  >
+                    <span class="color-swatch h-5 w-5 rounded-full border border-white/20 bg-[#FBBF24]"></span>
+                  </button>
                   <button
                     type="button"
-                    data-color="#10B981"
+                    data-color="#22C55E"
                     aria-label="Emerald Green"
                     aria-pressed="false"
-                    style="--swatch-glow: rgba(16, 185, 129, 0.7);"
-                    class="color-swatch h-5 w-5 rounded-full bg-[#10B981] hover:scale-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                  ></button>
+                    style="--swatch-glow: rgba(34, 197, 94, 0.7);"
+                    class="color-swatch-btn inline-flex h-10 w-10 items-center justify-center rounded-full sm:h-7 sm:w-7"
+                  >
+                    <span class="color-swatch h-5 w-5 rounded-full border border-white/20 bg-[#22C55E]"></span>
+                  </button>
                   <button
                     type="button"
                     data-color="#A855F7"
                     aria-label="Violet Purple"
                     aria-pressed="false"
                     style="--swatch-glow: rgba(168, 85, 247, 0.7);"
-                    class="color-swatch h-5 w-5 rounded-full bg-[#A855F7] hover:scale-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                  ></button>
+                    class="color-swatch-btn inline-flex h-10 w-10 items-center justify-center rounded-full sm:h-7 sm:w-7"
+                  >
+                    <span class="color-swatch h-5 w-5 rounded-full border border-white/20 bg-[#A855F7]"></span>
+                  </button>
                   <button
                     type="button"
                     data-color="#06B6D4"
                     aria-label="Cyan"
                     aria-pressed="false"
                     style="--swatch-glow: rgba(6, 182, 212, 0.7);"
-                    class="color-swatch h-5 w-5 rounded-full bg-[#06B6D4] hover:scale-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                  ></button>
+                    class="color-swatch-btn inline-flex h-10 w-10 items-center justify-center rounded-full sm:h-7 sm:w-7"
+                  >
+                    <span class="color-swatch h-5 w-5 rounded-full border border-white/20 bg-[#06B6D4]"></span>
+                  </button>
                 </div>
 
                 <div class="flex flex-wrap items-center gap-1.5">
@@ -468,7 +496,7 @@ import "../styles/global.css";
                     id="demo-board"
                     type="button"
                     title="Cycle Board Mode (Code, Whiteboard, Blackboard, Dot-Grid)"
-                    class="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-2.5 py-1 text-slate-200 transition duration-150 hover:border-white/25 hover:bg-white/15 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+                    class="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-2.5 py-1.5 text-slate-200 transition duration-150 hover:border-white/25 hover:bg-white/15 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:py-1"
                   >
                     <svg class="h-3.5 w-3.5 shrink-0 text-[#93B4FF]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <rect x="3" y="4" width="18" height="14" rx="2" />
@@ -483,7 +511,7 @@ import "../styles/global.css";
                     type="button"
                     aria-pressed="false"
                     title="Visualize 256px Dirty-Tile Invalidation"
-                    class="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-2.5 py-1 text-slate-200 transition duration-150 hover:border-white/25 hover:bg-white/15 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+                    class="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-2.5 py-1.5 text-slate-200 transition duration-150 hover:border-white/25 hover:bg-white/15 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:py-1"
                   >
                     <svg class="h-3.5 w-3.5 shrink-0 text-emerald-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <rect x="3" y="3" width="7" height="7" rx="1" />
@@ -499,7 +527,7 @@ import "../styles/global.css";
                     type="button"
                     aria-label="Undo last annotation (Ctrl+Z)"
                     title="Undo (Ctrl+Z)"
-                    class="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-2.5 py-1 text-slate-200 transition duration-150 hover:border-white/25 hover:bg-white/15 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+                    class="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-2.5 py-1.5 text-slate-200 transition duration-150 hover:border-white/25 hover:bg-white/15 hover:text-white active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:py-1"
                   >
                     <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <path d="M9 14 4 9l5-5" />
@@ -512,7 +540,7 @@ import "../styles/global.css";
                     id="demo-clear"
                     type="button"
                     title="Clear Canvas"
-                    class="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/25 bg-rose-500/15 px-2.5 py-1 text-rose-200 transition duration-150 hover:border-rose-400/50 hover:bg-rose-500/25 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+                    class="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-rose-400/25 bg-rose-500/15 px-2.5 py-1.5 text-rose-200 transition duration-150 hover:border-rose-400/50 hover:bg-rose-500/25 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 sm:min-h-8 sm:py-1"
                   >
                     <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <path d="M3 6h18" />
@@ -561,7 +589,7 @@ import "../styles/global.css";
             >
               <pre
                 id="code-backdrop"
-                class="pointer-events-none select-none p-5 font-mono text-xs leading-6 text-slate-300"
+                class="pointer-events-none select-none overflow-x-auto p-3.5 font-mono text-[11px] leading-6 text-slate-300 sm:p-5 sm:text-xs"
               ><code>fn render_dirty_tiles(grid: &amp;mut TileGrid) -&gt; usize &#123;
     let dirty = grid.take_dirty_tiles();
     if dirty.is_empty() &#123;
@@ -581,15 +609,17 @@ import "../styles/global.css";
               <canvas
                 id="ink-canvas"
                 aria-label="Interactive vector annotation canvas"
-                class="absolute inset-0 h-full w-full cursor-crosshair touch-none"
+                style="-webkit-touch-callout: none;"
+                class="absolute inset-0 h-full w-full cursor-crosshair select-none touch-none"
               ></canvas>
 
               <!-- Live Text Tool Input -->
               <input
                 id="canvas-text-input"
                 type="text"
+                placeholder="Type note, Enter commits..."
                 aria-label="Live canvas text annotation"
-                class="hidden absolute z-10 min-w-[160px] rounded border border-[#4F7CFF] bg-[#090d16]/90 px-2 py-0.5 font-sans text-sm font-semibold text-white shadow-lg focus:outline-none"
+                class="hidden absolute z-10 min-w-[160px] rounded border border-[#4F7CFF] bg-[#090d16]/90 px-2 py-0.5 font-sans text-base font-semibold text-white shadow-lg focus:outline-none sm:text-sm"
               />
             </div>
 
@@ -610,29 +640,29 @@ import "../styles/global.css";
             Every OS integration bug that plagues screen annotation tools is solved at the architecture level.
           </p>
           <div class="mt-8 grid gap-6 md:grid-cols-3">
-            <div class="capink-glass-card rounded-2xl p-6">
+            <div class="capink-glass-card capink-card-hover rounded-2xl p-6">
               <h3 data-i18n="pillar1_title" class="font-semibold text-white">Direct2D + DirectComposition</h3>
               <p class="mt-2 text-sm text-slate-300">
                 <span data-i18n="pillar1_p1">Uses </span><code class="text-[#93B4FF]">WS_EX_NOREDIRECTIONBITMAP</code><span data-i18n="pillar1_p2">, </span><code class="text-[#93B4FF]">DXGI_ALPHA_MODE_PREMULTIPLIED</code><span data-i18n="pillar1_p3">, and </span><code class="text-[#93B4FF]">DWMWA_CLOAK</code><span data-i18n="pillar1_p4">—zero white flashes, zero Chromium multi-process bloat.</span>
               </p>
             </div>
-            <div class="capink-glass-card rounded-2xl p-6">
+            <div class="capink-glass-card capink-card-hover rounded-2xl p-6">
               <h3 data-i18n="pillar2_title" class="font-semibold text-white">ELAN MPP + Wacom + Palm Rejection</h3>
               <p class="mt-2 text-sm text-slate-300">
                 <span data-i18n="pillar2_p1">Dual </span><code class="text-[#93B4FF]">WM_POINTER</code><span data-i18n="pillar2_p2"> and dynamic </span><code class="text-[#93B4FF]">Wintab32</code><span data-i18n="pillar2_p3"> capture with strict </span><code class="text-[#93B4FF]">PT_PEN</code><span data-i18n="pillar2_p4"> isolation, 350ms post-lift guard, and automatic eraser-tip routing.</span>
               </p>
             </div>
-            <div class="capink-glass-card rounded-2xl p-6">
+            <div class="capink-glass-card capink-card-hover rounded-2xl p-6">
               <h3 data-i18n="pillar3_title" class="font-semibold text-white">OBS-Invisible Toolbar &amp; AltGr Safe</h3>
               <p class="mt-2 text-sm text-slate-300">
-                <span data-i18n="pillar3_p1">Hide the floating </span><code class="text-[#93B4FF]">WS_EX_NOACTIVATE</code><span data-i18n="pillar3_p2"> toolbar from OBS/Zoom with one toggle while annotations stay visible. LATAM </span><code class="text-[#93B4FF]">AltGr</code><span data-i18n="pillar3_p3"> braces </span><code class="text-[#93B4FF]">&#123; &#125; [ ]</code><span data-i18n="pillar3_p4"> never break.</span>
+                <span data-i18n="pillar3_p1">Hide the floating </span><code class="text-[#93B4FF]">WS_EX_NOACTIVATE</code><span data-i18n="pillar3_p2"> toolbar from OBS/Zoom with one toggle while annotations stay visible. With </span><code class="text-[#93B4FF]">AltGr</code><span data-i18n="pillar3_p3">, LATAM braces </span><code class="text-[#93B4FF]">&#123; &#125; [ ]</code><span data-i18n="pillar3_p4"> never break.</span>
               </p>
             </div>
           </div>
 
           <!-- Verified CI Benchmarks & Quality Telemetry -->
           <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div class="capink-glass-card rounded-xl p-5">
+            <div class="capink-glass-card capink-card-hover rounded-xl p-5">
               <div data-i18n="bench1_eyebrow" class="font-mono text-[11px] font-semibold uppercase tracking-wider text-cyan-300">
                 10k-Segment Ink Bench
               </div>
@@ -642,7 +672,7 @@ import "../styles/global.css";
               </p>
             </div>
 
-            <div class="capink-glass-card rounded-xl p-5">
+            <div class="capink-glass-card capink-card-hover rounded-xl p-5">
               <div data-i18n="bench2_eyebrow" class="font-mono text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
                 256px Dirty-Tile Engine
               </div>
@@ -652,23 +682,23 @@ import "../styles/global.css";
               </p>
             </div>
 
-            <div class="capink-glass-card rounded-xl p-5">
+            <div class="capink-glass-card capink-card-hover rounded-xl p-5">
               <div data-i18n="bench3_eyebrow" class="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#93B4FF]">
                 6-Target Release Matrix
               </div>
-              <div data-i18n="bench3_val" class="mt-1.5 text-2xl font-bold text-white">1.5–1.9 MB</div>
+              <div data-i18n="bench3_val" class="mt-1.5 text-2xl font-bold text-white">~1.5–2.0 MB</div>
               <p data-i18n="bench3_desc" class="mt-1.5 text-xs leading-relaxed text-slate-300">
-                Native release binary across Windows, macOS, and Linux (x86_64 &amp; ARM64 + macOS Universal).
+                Single-arch native release binary (~3.4 MB macOS Universal) across Windows, macOS, and Linux (x86_64 &amp; ARM64).
               </p>
             </div>
 
-            <div class="capink-glass-card rounded-xl p-5">
+            <div class="capink-glass-card capink-card-hover rounded-xl p-5">
               <div data-i18n="bench4_eyebrow" class="font-mono text-[11px] font-semibold uppercase tracking-wider text-amber-300">
                 Deterministic Quality
               </div>
-              <div data-i18n="bench4_val" class="mt-1.5 text-2xl font-bold text-white">94.3% Coverage</div>
+              <div data-i18n="bench4_val" class="mt-1.5 text-2xl font-bold text-white">~94.3% Core Coverage</div>
               <p data-i18n="bench4_desc" class="mt-1.5 text-xs leading-relaxed text-slate-300">
-                Core line coverage via cargo-llvm-cov backed by 142+ automated workspace tests.
+                Core line coverage via cargo-llvm-cov backed by 145+ CI tests (145 Win / 112 Unix).
               </p>
             </div>
           </div>
@@ -684,7 +714,7 @@ import "../styles/global.css";
           Transparent maturity status across desktop and mobile targets.
         </p>
         <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          <div class="capink-glass-card flex flex-col rounded-xl border-emerald-400/30 p-5">
+          <div class="capink-glass-card capink-card-hover flex flex-col rounded-xl border-emerald-400/30 p-5">
             <div data-i18n="plat_win_name" class="text-sm font-semibold text-white">Windows 10/11</div>
             <span
               data-i18n="plat_win_badge"
@@ -697,7 +727,7 @@ import "../styles/global.css";
             </p>
           </div>
 
-          <div class="capink-glass-card flex flex-col rounded-xl border-amber-400/25 p-5">
+          <div class="capink-glass-card capink-card-hover flex flex-col rounded-xl border-amber-400/25 p-5">
             <div data-i18n="plat_mac_name" class="text-sm font-semibold text-white">macOS</div>
             <span
               data-i18n="plat_mac_badge"
@@ -710,7 +740,7 @@ import "../styles/global.css";
             </p>
           </div>
 
-          <div class="capink-glass-card flex flex-col rounded-xl border-amber-400/25 p-5">
+          <div class="capink-glass-card capink-card-hover flex flex-col rounded-xl border-amber-400/25 p-5">
             <div data-i18n="plat_lin_name" class="text-sm font-semibold text-white">Linux</div>
             <span
               data-i18n="plat_lin_badge"
@@ -723,7 +753,7 @@ import "../styles/global.css";
             </p>
           </div>
 
-          <div class="capink-glass-card flex flex-col rounded-xl border-[#4F7CFF]/25 p-5">
+          <div class="capink-glass-card capink-card-hover flex flex-col rounded-xl border-[#4F7CFF]/25 p-5">
             <div data-i18n="plat_and_name" class="text-sm font-semibold text-white">Android</div>
             <span
               data-i18n="plat_and_badge"
@@ -736,7 +766,7 @@ import "../styles/global.css";
             </p>
           </div>
 
-          <div class="capink-glass-card flex flex-col rounded-xl border-[#4F7CFF]/25 p-5">
+          <div class="capink-glass-card capink-card-hover flex flex-col rounded-xl border-[#4F7CFF]/25 p-5">
             <div data-i18n="plat_ios_name" class="text-sm font-semibold text-white">iOS / iPadOS</div>
             <span
               data-i18n="plat_ios_badge"
@@ -767,11 +797,11 @@ import "../styles/global.css";
             No subscriptions. Build free from source anytime, or support development for upcoming signed builds and offline-first Ed25519 license keys.
           </p>
           <div class="mt-8 grid gap-6 md:grid-cols-3">
-            <div class="capink-glass-card flex flex-col rounded-2xl p-6">
+            <div class="capink-glass-card capink-card-hover flex flex-col rounded-2xl p-6">
               <div data-i18n="tier1_name" class="text-sm font-semibold text-slate-200">Open-Source &amp; CI Binaries</div>
               <div data-i18n="tier1_price" class="mt-2 text-3xl font-bold text-white">$0</div>
               <p data-i18n="tier1_desc" class="mt-2 flex-1 text-xs leading-relaxed text-slate-300">
-                Dual MIT / Apache-2.0. 94.3% core coverage (142+ tests) and 1.5–1.9 MB binaries for Win/macOS/Linux (x86_64, ARM64 &amp; Universal).
+                Dual MIT / Apache-2.0. ~94.3% core coverage via cargo-llvm-cov (145+ CI tests: 145 Win / 112 Unix) and ~1.5–2.0 MB single-arch binaries (~3.4 MB macOS Universal).
               </p>
               <a
                 href="https://github.com/CAPDESIS/CapInk/releases"
@@ -784,7 +814,7 @@ import "../styles/global.css";
               </a>
             </div>
 
-            <div class="capink-glass-card flex flex-col rounded-2xl border-[#4F7CFF] bg-[#0f172a] p-6 shadow-xl shadow-[#4F7CFF]/15">
+            <div class="capink-glass-card capink-card-hover flex flex-col rounded-2xl border-[#4F7CFF] bg-[#0f172a] p-6 shadow-xl shadow-[#4F7CFF]/15">
               <div class="flex items-center justify-between gap-2">
                 <div data-i18n="tier2_name" class="text-sm font-semibold text-[#93B4FF]">All-Platforms Pro (Planned)</div>
                 <span
@@ -798,20 +828,20 @@ import "../styles/global.css";
                 $19 <span data-i18n="tier2_price_unit" class="text-xs font-normal text-slate-300">one-time (planned)</span>
               </div>
               <p data-i18n="tier2_desc" class="mt-2 flex-1 text-xs leading-relaxed text-slate-300">
-                Upcoming signed Win/Mac/Linux installers + Stream Deck plugin + offline Ed25519 key. Back the roadmap via GitHub Sponsors.
+                Upcoming signed Win/Mac/Linux convenience installers, updates, offline Ed25519 key &amp; priority support. Stream Deck plugin is included free in the MIT/Apache-2.0 repo.
               </p>
               <a
                 href="https://github.com/sponsors/chochy2001"
                 target="_blank"
                 rel="noopener noreferrer"
                 data-i18n="tier2_cta"
-                class="mt-6 block rounded-lg bg-[#4F7CFF] py-2.5 text-center text-sm font-semibold text-white transition duration-150 hover:bg-[#3e6bff] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                class="mt-6 block rounded-lg bg-[#2F5CE6] py-2.5 text-center text-sm font-semibold text-white transition duration-150 hover:bg-[#254CCB] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               >
                 Sponsor &amp; Get Early Access
               </a>
             </div>
 
-            <div class="capink-glass-card flex flex-col rounded-2xl p-6">
+            <div class="capink-glass-card capink-card-hover flex flex-col rounded-2xl p-6">
               <div class="flex items-center justify-between gap-2">
                 <div data-i18n="tier3_name" class="text-sm font-semibold text-slate-200">App Stores &amp; Teams (Planned)</div>
                 <span
@@ -873,15 +903,15 @@ import "../styles/global.css";
             "Pure Rust + Direct2D/DirectComposition overlay built for live coding, systems architecture classes, and technical talks. Strict stylus palm rejection, AltGr-safe LATAM/US hotkeys, and an OBS-invisible mini-toolbar.",
           hero_cta_download: "Download Preview (GitHub Releases)",
           hero_cta_source: "Build Free from Source",
-          hero_cta_sponsor: "Sponsor CAPDESIS",
+          hero_cta_sponsor: "Sponsor CAPDESIS (@chochy2001)",
           kpi_ink_val: "< 1 ms p95",
           kpi_ink_label: "848 µs Win x64",
           kpi_idle_val: "0 Repaints",
           kpi_idle_label: "0% Idle CPU",
-          kpi_bin_val: "1.5–1.9 MB",
-          kpi_bin_label: "Native Binary",
-          kpi_cov_val: "94.3% Cov",
-          kpi_cov_label: "142+ CI Tests",
+          kpi_bin_val: "~1.5–2.0 MB",
+          kpi_bin_label: "~3.4 MB macOS Univ.",
+          kpi_cov_val: "~94.3% Core",
+          kpi_cov_label: "145+ CI Tests",
           tool_pen: "Pen",
           tool_highlighter: "Highlight",
           tool_eraser: "Eraser",
@@ -921,8 +951,8 @@ import "../styles/global.css";
           pillar2_p4: " isolation, 350ms post-lift guard, and automatic eraser-tip routing.",
           pillar3_title: "OBS-Invisible Toolbar & AltGr Safe",
           pillar3_p1: "Hide the floating ",
-          pillar3_p2: " toolbar from OBS/Zoom with one toggle while annotations stay visible. LATAM ",
-          pillar3_p3: " braces ",
+          pillar3_p2: " toolbar from OBS/Zoom with one toggle while annotations stay visible. With ",
+          pillar3_p3: ", LATAM braces ",
           pillar3_p4: " never break.",
           bench1_eyebrow: "10k-Segment Ink Bench",
           bench1_val: "< 1 ms p95",
@@ -931,11 +961,11 @@ import "../styles/global.css";
           bench2_val: "0 Idle Repaints",
           bench2_desc: "Demand-driven 256×256 dirty-tile invalidation keeps idle CPU and GPU usage at 0%.",
           bench3_eyebrow: "6-Target Release Matrix",
-          bench3_val: "1.5–1.9 MB",
-          bench3_desc: "Native release binary across Windows, macOS, and Linux (x86_64 & ARM64 + macOS Universal).",
+          bench3_val: "~1.5–2.0 MB",
+          bench3_desc: "Single-arch native release binary (~3.4 MB macOS Universal) across Windows, macOS, and Linux (x86_64 & ARM64).",
           bench4_eyebrow: "Deterministic Quality",
-          bench4_val: "94.3% Coverage",
-          bench4_desc: "Core line coverage via cargo-llvm-cov backed by 142+ automated workspace tests.",
+          bench4_val: "~94.3% Core Coverage",
+          bench4_desc: "Core line coverage via cargo-llvm-cov backed by 145+ CI tests (145 Win / 112 Unix).",
           platforms_title: "One Rust Core. Five Platforms.",
           platforms_subtitle: "Transparent maturity status across desktop and mobile targets.",
           plat_win_name: "Windows 10/11",
@@ -968,13 +998,13 @@ import "../styles/global.css";
           tier1_name: "Open-Source & CI Binaries",
           tier1_price: "$0",
           tier1_desc:
-            "Dual MIT / Apache-2.0. 94.3% core coverage (142+ tests) and 1.5–1.9 MB binaries for Win/macOS/Linux (x86_64, ARM64 & Universal).",
+            "Dual MIT / Apache-2.0. ~94.3% core coverage via cargo-llvm-cov (145+ CI tests: 145 Win / 112 Unix) and ~1.5–2.0 MB single-arch binaries (~3.4 MB macOS Universal).",
           tier1_cta: "Download on GitHub Releases",
           tier2_name: "All-Platforms Pro (Planned)",
           tier2_badge: "Early Access / Planned",
           tier2_price_unit: "one-time (planned)",
           tier2_desc:
-            "Upcoming signed Win/Mac/Linux installers + Stream Deck plugin + offline Ed25519 key. Back the roadmap via GitHub Sponsors.",
+            "Upcoming signed Win/Mac/Linux convenience installers, updates, offline Ed25519 key & priority support. Stream Deck plugin is included free in the MIT/Apache-2.0 repo.",
           tier2_cta: "Sponsor & Get Early Access",
           tier3_name: "App Stores & Teams (Planned)",
           tier3_badge: "Planned",
@@ -1000,15 +1030,15 @@ import "../styles/global.css";
             "Overlay nativo en Rust + Direct2D/DirectComposition diseñado para live coding, clases de arquitectura y charlas técnicas. Palm rejection estricto, atajos seguros para teclado LATAM/US y mini-toolbar invisible en OBS.",
           hero_cta_download: "Descargar Preview (GitHub Releases)",
           hero_cta_source: "Compilar Gratis desde Código",
-          hero_cta_sponsor: "Patrocinar a CAPDESIS",
+          hero_cta_sponsor: "Patrocinar a CAPDESIS (@chochy2001)",
           kpi_ink_val: "< 1 ms p95",
           kpi_ink_label: "848 µs Win x64",
           kpi_idle_val: "0 Repintados",
           kpi_idle_label: "0% CPU Reposo",
-          kpi_bin_val: "1.5–1.9 MB",
-          kpi_bin_label: "Binario Nativo",
-          kpi_cov_val: "94.3% Cob.",
-          kpi_cov_label: "142+ Tests CI",
+          kpi_bin_val: "~1.5–2.0 MB",
+          kpi_bin_label: "~3.4 MB macOS Univ.",
+          kpi_cov_val: "~94.3% Core",
+          kpi_cov_label: "145+ Tests CI",
           tool_pen: "Lápiz",
           tool_highlighter: "Resaltador",
           tool_eraser: "Borrador",
@@ -1048,8 +1078,8 @@ import "../styles/global.css";
           pillar2_p4: ", guarda post-levantamiento de 350ms y detección automática de borrador.",
           pillar3_title: "Toolbar Invisible en OBS y Seguro para AltGr",
           pillar3_p1: "Oculta la barra flotante ",
-          pillar3_p2: " de OBS/Zoom con un toque mientras tus anotaciones siguen visibles. Las llaves ",
-          pillar3_p3: " con ",
+          pillar3_p2: " de OBS/Zoom con un toque mientras tus anotaciones siguen visibles. Con ",
+          pillar3_p3: " las llaves ",
           pillar3_p4: " nunca se bloquean.",
           bench1_eyebrow: "Bench Tinta 10k Segmentos",
           bench1_val: "< 1 ms p95",
@@ -1058,11 +1088,11 @@ import "../styles/global.css";
           bench2_val: "0 Repintados en Reposo",
           bench2_desc: "La invalidación bajo demanda por tiles de 256×256 mantiene el uso de CPU y GPU en 0%.",
           bench3_eyebrow: "Matriz Release 6 Targets",
-          bench3_val: "1.5–1.9 MB",
-          bench3_desc: "Binario nativo en Windows, macOS y Linux (x86_64, ARM64 y macOS Universal).",
+          bench3_val: "~1.5–2.0 MB",
+          bench3_desc: "Binario nativo single-arch (~3.4 MB macOS Universal) en Windows, macOS y Linux (x86_64 y ARM64).",
           bench4_eyebrow: "Calidad Determinista",
-          bench4_val: "94.3% Cobertura",
-          bench4_desc: "Cobertura de líneas en core vía cargo-llvm-cov con más de 142 pruebas automatizadas.",
+          bench4_val: "~94.3% Cobertura Core",
+          bench4_desc: "Cobertura de líneas en core vía cargo-llvm-cov respaldada por 145+ tests CI (145 Win / 112 Unix).",
           platforms_title: "Un Núcleo Rust. Cinco Plataformas.",
           platforms_subtitle: "Estado transparente de madurez en escritorio y dispositivos móviles.",
           plat_win_name: "Windows 10/11",
@@ -1095,13 +1125,13 @@ import "../styles/global.css";
           tier1_name: "Open Source y Binarios CI",
           tier1_price: "$0",
           tier1_desc:
-            "Licencia dual MIT / Apache-2.0. 94.3% cobertura en core (142+ tests) y binarios de 1.5–1.9 MB para Win/macOS/Linux (x86_64, ARM64 y Universal).",
+            "Licencia dual MIT / Apache-2.0. ~94.3% cobertura en core vía cargo-llvm-cov (145+ tests CI: 145 Win / 112 Unix) y binarios single-arch de ~1.5–2.0 MB (~3.4 MB macOS Universal).",
           tier1_cta: "Descargar en GitHub Releases",
           tier2_name: "All-Platforms Pro (Planificado)",
           tier2_badge: "Acceso Anticipado / Planificado",
           tier2_price_unit: "pago único (planificado)",
           tier2_desc:
-            "Próximos instaladores firmados Win/Mac/Linux + plugin Stream Deck + llave Ed25519 offline. Apoya el roadmap en GitHub Sponsors.",
+            "Próximos instaladores firmados Win/Mac/Linux, actualizaciones, llave Ed25519 offline y soporte prioritario. El plugin Stream Deck viene gratis en el repo MIT/Apache-2.0.",
           tier2_cta: "Patrocinar y Acceso Anticipado",
           tier3_name: "Tiendas y Equipos (Planificado)",
           tier3_badge: "Planificado",
@@ -1290,7 +1320,7 @@ import "../styles/global.css";
         document.querySelectorAll<HTMLButtonElement>("[data-lang-btn]").forEach((btn) => {
           const isActive = btn.dataset.langBtn === lang;
           btn.setAttribute("aria-pressed", String(isActive));
-          btn.classList.toggle("bg-[#4F7CFF]", isActive);
+          btn.classList.toggle("bg-[#2F5CE6]", isActive);
           btn.classList.toggle("text-white", isActive);
           btn.classList.toggle("text-slate-300", !isActive);
         });
@@ -1302,7 +1332,7 @@ import "../styles/global.css";
         }
 
         applyBoardMode();
-        requestAnimationFrame(updateToolSlider);
+        requestAnimationFrame(() => updateToolSlider(true));
 
         try {
           localStorage.setItem(STORAGE_KEY, lang);
@@ -1613,7 +1643,7 @@ import "../styles/global.css";
 
       window.addEventListener("resize", () => {
         fitCanvas();
-        updateToolSlider();
+        updateToolSlider(true);
       });
 
       // ---- Hit Testing for Eraser ----
@@ -1671,7 +1701,17 @@ import "../styles/global.css";
           return true;
         });
         if (removed.length > 0) {
-          updateDirtyTilesForBBox(computeItemBBox(removed[0]));
+          let union = computeItemBBox(removed[0]);
+          for (let i = 1; i < removed.length; i++) {
+            const b = computeItemBBox(removed[i]);
+            union = {
+              minX: Math.min(union.minX, b.minX),
+              minY: Math.min(union.minY, b.minY),
+              maxX: Math.max(union.maxX, b.maxX),
+              maxY: Math.max(union.maxY, b.maxY),
+            };
+          }
+          updateDirtyTilesForBBox(union);
           return true;
         }
         return false;
@@ -1735,39 +1775,77 @@ import "../styles/global.css";
       });
 
       // ---- Tool & Swatch Controls ----
-      function updateToolSlider() {
+      function updateToolSlider(immediate = false) {
         if (!toolTrack || !toolSliderPill) return;
         const activeBtn = toolTrack.querySelector<HTMLButtonElement>('.demo-tool[aria-pressed="true"]');
         if (!activeBtn) return;
         toolTrack.querySelectorAll<HTMLButtonElement>(".demo-tool").forEach((b) => {
-          b.classList.remove("bg-[#4F7CFF]");
+          b.classList.remove("bg-[#2F5CE6]");
         });
+        if (immediate) {
+          toolSliderPill.style.transition = "none";
+        }
         toolSliderPill.style.width = `${activeBtn.offsetWidth}px`;
         toolSliderPill.style.height = `${activeBtn.offsetHeight}px`;
         toolSliderPill.style.transform = `translate3d(${activeBtn.offsetLeft}px, ${activeBtn.offsetTop}px, 0)`;
         toolSliderPill.classList.remove("opacity-0");
         toolSliderPill.classList.add("opacity-100");
+        if (immediate) {
+          void toolSliderPill.offsetWidth;
+          toolSliderPill.style.transition = "";
+        }
+      }
+
+      function selectToolButton(btn: HTMLButtonElement) {
+        commitPendingText();
+        activeTool = (btn.dataset.tool as Tool) || "pen";
+        document.querySelectorAll<HTMLButtonElement>(".demo-tool").forEach((b) => {
+          const active = b === btn;
+          b.setAttribute("aria-pressed", String(active));
+          b.classList.remove("bg-[#2F5CE6]");
+          b.classList.toggle("text-white", active);
+          b.classList.toggle("text-slate-200", !active);
+        });
+        updateToolSlider(false);
+        btn.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" });
       }
 
       document.querySelectorAll<HTMLButtonElement>(".demo-tool").forEach((btn) => {
         btn.addEventListener("click", () => {
-          commitPendingText();
-          activeTool = (btn.dataset.tool as Tool) || "pen";
-          document.querySelectorAll<HTMLButtonElement>(".demo-tool").forEach((b) => {
-            const active = b === btn;
-            b.setAttribute("aria-pressed", String(active));
-            b.classList.remove("bg-[#4F7CFF]");
-            b.classList.toggle("text-white", active);
-            b.classList.toggle("text-slate-200", !active);
-          });
-          updateToolSlider();
+          selectToolButton(btn);
         });
       });
 
-      document.querySelectorAll<HTMLButtonElement>(".color-swatch").forEach((btn) => {
+      toolTrack?.addEventListener("keydown", (e) => {
+        if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "Home" && e.key !== "End") {
+          return;
+        }
+        const toolButtons = Array.from(toolTrack.querySelectorAll<HTMLButtonElement>(".demo-tool"));
+        if (toolButtons.length === 0) return;
+        const currentIdx = toolButtons.indexOf(document.activeElement as HTMLButtonElement);
+        let nextIdx = currentIdx >= 0 ? currentIdx : toolButtons.findIndex((b) => b.getAttribute("aria-pressed") === "true");
+        if (nextIdx < 0) nextIdx = 0;
+
+        if (e.key === "ArrowRight") {
+          nextIdx = (nextIdx + 1) % toolButtons.length;
+        } else if (e.key === "ArrowLeft") {
+          nextIdx = (nextIdx - 1 + toolButtons.length) % toolButtons.length;
+        } else if (e.key === "Home") {
+          nextIdx = 0;
+        } else if (e.key === "End") {
+          nextIdx = toolButtons.length - 1;
+        }
+
+        e.preventDefault();
+        const targetBtn = toolButtons[nextIdx];
+        targetBtn.focus();
+        selectToolButton(targetBtn);
+      });
+
+      document.querySelectorAll<HTMLButtonElement>(".color-swatch-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
           activeColor = btn.dataset.color || "#4F7CFF";
-          document.querySelectorAll<HTMLButtonElement>(".color-swatch").forEach((b) => {
+          document.querySelectorAll<HTMLButtonElement>(".color-swatch-btn").forEach((b) => {
             const active = b === btn;
             b.setAttribute("aria-pressed", String(active));
           });
@@ -1819,6 +1897,12 @@ import "../styles/global.css";
       });
 
       window.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && mobileMenuOpen) {
+          e.preventDefault();
+          setMobileMenu(false);
+          mobileToggle?.focus();
+          return;
+        }
         if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
           if (document.activeElement === textInput && textInput?.value) return;
           e.preventDefault();
@@ -1845,6 +1929,7 @@ import "../styles/global.css";
       }
 
       canvas?.addEventListener("pointerdown", (e) => {
+        if (!e.isPrimary) return;
         if (e.button !== 0 && e.pointerType === "mouse") return;
         const pos = relPos(e);
 
@@ -1901,6 +1986,7 @@ import "../styles/global.css";
       });
 
       canvas?.addEventListener("pointermove", (e) => {
+        if (!e.isPrimary) return;
         if (!drawing) return;
         const t0 = performance.now();
         const pos = relPos(e);
@@ -1948,7 +2034,7 @@ import "../styles/global.css";
       });
 
       function finishStroke(e: PointerEvent) {
-        if (!drawing) return;
+        if (!e.isPrimary || !drawing) return;
         drawing = false;
         const pos = relPos(e);
         const t0 = performance.now();
@@ -2001,13 +2087,32 @@ import "../styles/global.css";
         }
       }
 
+      function cancelStroke(e: PointerEvent) {
+        if (!e.isPrimary || !drawing) return;
+        drawing = false;
+        currentStrokePts = [];
+        if (activeTool === "laser" && activeLaserStroke) {
+          laserStrokes = laserStrokes.filter((ls) => ls !== activeLaserStroke);
+          activeLaserStroke = null;
+        }
+        renderAll();
+        if (laserStrokes.length === 0) {
+          setIdleStatus();
+        }
+      }
+
       canvas?.addEventListener("pointerup", finishStroke);
-      canvas?.addEventListener("pointercancel", finishStroke);
+      canvas?.addEventListener("pointercancel", cancelStroke);
 
       // Initialize i18n, tool slider, and canvas
       applyLanguage(detectInitialLang());
       fitCanvas();
-      requestAnimationFrame(updateToolSlider);
+      requestAnimationFrame(() => updateToolSlider(true));
+
+      if (toolTrack && typeof ResizeObserver !== "undefined") {
+        new ResizeObserver(() => updateToolSlider(true)).observe(toolTrack);
+      }
+      document.fonts?.ready.then(() => updateToolSlider(true));
     </script>
   </body>
 </html>

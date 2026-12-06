@@ -18,8 +18,8 @@ pub mod tiles;
 pub use config::{
     AppConfig, CanvasConfig, ConfigError, FadingInkConfig, HotkeysConfig, InputConfig,
     NetworkControlConfig, PaletteConfig, PerformanceConfig, RendererBackend, SpotlightConfig,
-    SystemConfig, TabletBackend, ToolbarConfig, ToolbarOrientation, ToolbarPosition, ToolbarTheme,
-    ToolsConfig,
+    SystemConfig, TabletBackend, ToolbarConfig, ToolbarItem, ToolbarOrientation, ToolbarPosition,
+    ToolbarTheme, ToolsConfig,
 };
 pub use engine::{
     BoardPageState, CapInkEngine, EngineConfig, PointerPhase, PointerResolution, PointerStats,

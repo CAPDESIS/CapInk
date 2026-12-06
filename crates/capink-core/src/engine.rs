@@ -2,9 +2,9 @@ use crate::config::AppConfig;
 use crate::filter::OneEuroFilter2D;
 use crate::history::{HistoryOp, HistoryStack};
 use crate::model::{
-    Aabb2D, ActiveTextSession, BoardDeck, BoardDocument, BoardMode, ColorRgba, FrozenFrame,
-    GridStyle, MonitorRect, PointSample, ShapeItem, ShapeKind, StepBadgeItem, Stroke,
-    StrokeStyleKind, TextItem, ToolKind,
+    Aabb2D, ActiveTextSession, BoardDeck, BoardDocument, BoardMode, CHUNK_SIZE, ColorRgba,
+    FrozenFrame, GridStyle, MonitorRect, PointSample, SegmentChunk, ShapeItem, ShapeKind,
+    StepBadgeItem, Stroke, StrokeStyleKind, TextItem, ToolKind,
 };
 use crate::palm::{
     PalmDecision, PalmRejectionConfig, PalmRejectionState, PenButton, PointerSource,
@@ -222,6 +222,24 @@ impl CapInkEngine {
         self.tiles.mark_all_dirty();
     }
 
+    #[inline]
+    pub fn spotlight_radius_norm(&self) -> f32 {
+        self.spotlight_radius_norm
+    }
+
+    #[inline]
+    pub fn screen_norm_to_doc_norm(&self, nx: f32, ny: f32) -> (f32, f32) {
+        if self.zoom_scale > 1.001 {
+            let (cx, cy) = self.zoom_center;
+            (
+                cx + (nx - cx) / self.zoom_scale,
+                cy + (ny - cy) / self.zoom_scale,
+            )
+        } else {
+            (nx, ny)
+        }
+    }
+
     pub fn set_zoom(&mut self, scale: f32, center_norm: (f32, f32)) {
         self.zoom_scale = scale.clamp(1.0, 8.0);
         self.zoom_center = (center_norm.0.clamp(0.0, 1.0), center_norm.1.clamp(0.0, 1.0));
@@ -410,7 +428,7 @@ impl CapInkEngine {
         source: PointerSource,
         button: PenButton,
         phase: PointerPhase,
-        sample: PointSample,
+        mut sample: PointSample,
         shift_held: bool,
         _ctrl_held: bool,
     ) -> PointerResolution {
@@ -430,6 +448,12 @@ impl CapInkEngine {
             PalmDecision::AllowErase => ToolKind::EraserStroke,
             PalmDecision::AllowDraw => self.active_tool,
         };
+
+        if !(self.active_tool == ToolKind::Spotlight && button != PenButton::EraserTip) {
+            let (dx, dy) = self.screen_norm_to_doc_norm(sample.x, sample.y);
+            sample.x = dx;
+            sample.y = dy;
+        }
 
         self.stats.accepted_events += 1;
 
@@ -503,6 +527,9 @@ impl CapInkEngine {
                 };
                 let (px, py) = self.doc.monitor.normalized_to_physical(fx, fy);
                 self.tiles.mark_segment_px(px, py, px, py, pad_px);
+                if self.zoom_scale > 1.001 {
+                    self.tiles.mark_all_dirty();
+                }
 
                 let id = self.alloc_id();
                 let mut points = Vec::with_capacity(64);
@@ -520,7 +547,11 @@ impl CapInkEngine {
                     created_at_us: sample.timestamp_us,
                     style: self.stroke_style,
                     bounds,
-                    chunks: Vec::new(),
+                    chunks: vec![SegmentChunk {
+                        start_idx: 0,
+                        end_idx: 1,
+                        bounds,
+                    }],
                 });
             }
             PointerPhase::Move => {
@@ -537,6 +568,9 @@ impl CapInkEngine {
                         }
                         self.tiles.mark_segment_px(x0, y0, x1, y1, pad_px);
                     }
+                    if self.zoom_scale > 1.001 {
+                        self.tiles.mark_all_dirty();
+                    }
                     let filtered = PointSample {
                         x: fx,
                         y: fy,
@@ -544,6 +578,26 @@ impl CapInkEngine {
                     };
                     stroke.bounds.expand_point(fx, fy);
                     stroke.points.push(filtered);
+                    let new_len = stroke.points.len();
+                    if let Some(last) = stroke.chunks.last_mut() {
+                        if (last.end_idx - last.start_idx) < CHUNK_SIZE as u32 {
+                            last.end_idx = new_len as u32;
+                            last.bounds.expand_point(fx, fy);
+                        } else {
+                            let new_start = (last.end_idx as usize).saturating_sub(1);
+                            let mut chunk_bounds = Aabb2D::EMPTY;
+                            let prev_p = &stroke.points[new_start];
+                            chunk_bounds.expand_point(prev_p.x, prev_p.y);
+                            chunk_bounds.expand_point(fx, fy);
+                            stroke.chunks.push(SegmentChunk {
+                                start_idx: new_start as u32,
+                                end_idx: new_len as u32,
+                                bounds: chunk_bounds,
+                            });
+                        }
+                    } else {
+                        stroke.recompute_bounds();
+                    }
                 }
             }
             PointerPhase::Up => {
@@ -558,6 +612,9 @@ impl CapInkEngine {
                         let (x0, y0) = self.doc.monitor.normalized_to_physical(prev.x, prev.y);
                         let (x1, y1) = self.doc.monitor.normalized_to_physical(fx, fy);
                         self.tiles.mark_segment_px(x0, y0, x1, y1, pad_px);
+                    }
+                    if self.zoom_scale > 1.001 {
+                        self.tiles.mark_all_dirty();
                     }
                     stroke.points.push(filtered);
                     stroke.recompute_bounds();
@@ -682,6 +739,9 @@ impl CapInkEngine {
         }
 
         if erased_any {
+            if self.zoom_scale > 1.001 {
+                self.tiles.mark_all_dirty();
+            }
             self.committed_revision += 1;
         }
     }
@@ -756,6 +816,9 @@ impl CapInkEngine {
                 };
                 shape.recompute_bounds();
                 mark_shape_dirty_in(&self.doc.monitor, &mut self.tiles, &shape);
+                if self.zoom_scale > 1.001 {
+                    self.tiles.mark_all_dirty();
+                }
                 self.active_shape_preview = Some(shape);
             }
             PointerPhase::Move => {
@@ -769,6 +832,9 @@ impl CapInkEngine {
                     );
                     preview.recompute_bounds();
                     mark_shape_dirty_in(&self.doc.monitor, &mut self.tiles, &preview);
+                    if self.zoom_scale > 1.001 {
+                        self.tiles.mark_all_dirty();
+                    }
                     self.active_shape_preview = Some(preview);
                 }
             }
@@ -784,6 +850,9 @@ impl CapInkEngine {
                     );
                     shape.recompute_bounds();
                     mark_shape_dirty_in(&self.doc.monitor, &mut self.tiles, &shape);
+                    if self.zoom_scale > 1.001 {
+                        self.tiles.mark_all_dirty();
+                    }
                     self.history.push(HistoryOp::AddShape(shape.clone()));
                     self.doc.shapes.push(shape);
                     self.committed_revision += 1;
@@ -841,6 +910,9 @@ impl CapInkEngine {
             radius_dip: self.step_badge_radius_dip,
         };
         mark_step_dirty_in(&self.doc.monitor, &mut self.tiles, &item);
+        if self.zoom_scale > 1.001 {
+            self.tiles.mark_all_dirty();
+        }
         self.history.push(HistoryOp::AddStep(item.clone()));
         self.doc.steps.push(item);
         self.committed_revision += 1;
@@ -954,6 +1026,9 @@ impl CapInkEngine {
             self.doc.monitor.height as f32,
         );
         mark_aabb_dirty_in(&self.doc.monitor, &mut self.tiles, bounds, 8.0);
+        if self.zoom_scale > 1.001 {
+            self.tiles.mark_all_dirty();
+        }
     }
 
     pub fn add_text_block(&mut self, pos_norm: (f32, f32), font_size_dip: f32, markdown: String) {
@@ -971,6 +1046,9 @@ impl CapInkEngine {
             self.doc.monitor.height as f32,
         );
         mark_text_dirty_in(&self.doc.monitor, &mut self.tiles, &item);
+        if self.zoom_scale > 1.001 {
+            self.tiles.mark_all_dirty();
+        }
         self.history.push(HistoryOp::AddText(item.clone()));
         self.doc.texts.push(item);
         self.committed_revision += 1;
@@ -1007,6 +1085,9 @@ impl CapInkEngine {
                 }
             }
             i += 1;
+        }
+        if changed && self.zoom_scale > 1.001 {
+            self.tiles.mark_all_dirty();
         }
         changed
     }
@@ -1101,6 +1182,9 @@ impl CapInkEngine {
             }
         }
         self.history.push_redo(op);
+        if self.zoom_scale > 1.001 {
+            self.tiles.mark_all_dirty();
+        }
         self.committed_revision += 1;
         true
     }
@@ -1166,6 +1250,9 @@ impl CapInkEngine {
             }
         }
         self.history.push_undo_direct(op);
+        if self.zoom_scale > 1.001 {
+            self.tiles.mark_all_dirty();
+        }
         self.committed_revision += 1;
         true
     }
@@ -1236,6 +1323,12 @@ fn mark_stroke_dirty_in(monitor: &MonitorRect, tiles: &mut TileGrid, stroke: &St
         } else {
             1.0
         };
+    if !stroke.chunks.is_empty() {
+        for chunk in &stroke.chunks {
+            mark_aabb_dirty_in(monitor, tiles, chunk.bounds, pad_px);
+        }
+        return;
+    }
     if stroke.points.len() == 1 {
         let (px, py) = monitor.normalized_to_physical(stroke.points[0].x, stroke.points[0].y);
         tiles.mark_segment_px(px, py, px, py, pad_px);
@@ -2425,5 +2518,168 @@ mod tests {
         assert_eq!(engine.doc.shapes.len(), 1);
         assert_eq!(engine.doc.texts.len(), 1);
         assert_eq!(engine.doc.steps.len(), 1);
+    }
+
+    #[test]
+    fn zoom_screen_to_doc_norm_and_spotlight_viewport_space() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        let mut cfg = AppConfig::default();
+        cfg.input.smoothing_enabled = false;
+        engine.apply_app_config(&cfg);
+
+        // At 1.0x zoom, screen_norm_to_doc_norm is identity
+        assert_eq!(engine.screen_norm_to_doc_norm(0.25, 0.75), (0.25, 0.75));
+        assert!((engine.spotlight_radius_norm() - 0.14).abs() < 1e-6);
+
+        // At 2.0x zoom centered at (0.5, 0.5), screen [0.0..1.0] maps to doc [0.25..0.75]
+        engine.set_zoom(2.0, (0.5, 0.5));
+        let (dx0, dy0) = engine.screen_norm_to_doc_norm(0.0, 0.0);
+        let (dx1, dy1) = engine.screen_norm_to_doc_norm(1.0, 1.0);
+        assert!((dx0 - 0.25).abs() < 1e-6);
+        assert!((dy0 - 0.25).abs() < 1e-6);
+        assert!((dx1 - 0.75).abs() < 1e-6);
+        assert!((dy1 - 0.75).abs() < 1e-6);
+
+        // Drawing while zoomed 2.0x writes doc-space coordinates in 0.25..=0.75 and marks all tiles dirty
+        let _ = engine.take_dirty_tiles();
+        engine.active_tool = ToolKind::Pen;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.0, 0.0, 0.5, 1_000),
+        );
+        let total_tiles = crate::tiles::TileGrid::new(1920, 1080).total_tiles() as usize;
+        assert_eq!(engine.take_dirty_tiles().len(), total_tiles);
+
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Move,
+            PointSample::new(0.5, 0.5, 0.5, 2_000),
+        );
+        assert_eq!(engine.take_dirty_tiles().len(), total_tiles);
+
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(1.0, 1.0, 0.5, 3_000),
+        );
+        assert_eq!(engine.take_dirty_tiles().len(), total_tiles);
+
+        let pts = &engine.doc.strokes[0].points;
+        assert!((pts[0].x - 0.25).abs() < 1e-6 && (pts[0].y - 0.25).abs() < 1e-6);
+        assert!((pts[1].x - 0.50).abs() < 1e-6 && (pts[1].y - 0.50).abs() < 1e-6);
+        assert!((pts[2].x - 0.75).abs() < 1e-6 && (pts[2].y - 0.75).abs() < 1e-6);
+
+        // Spotlight operates in viewport space (not transformed by screen_norm_to_doc_norm)
+        engine.active_tool = ToolKind::Spotlight;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.1, 0.9, 0.5, 4_000),
+        );
+        let spos = engine.spotlight_pos.unwrap();
+        assert!((spos.0 - 0.1).abs() < 1e-6 && (spos.1 - 0.9).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rolling_active_stroke_chunks_during_move_and_mark_stroke_dirty() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        let mut cfg = AppConfig::default();
+        cfg.input.smoothing_enabled = false;
+        engine.apply_app_config(&cfg);
+
+        engine.active_tool = ToolKind::Pen;
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.01, 0.1, 0.5, 1_000),
+        );
+        assert_eq!(engine.active_stroke().unwrap().chunks.len(), 1);
+
+        // Feed points 1..=63 (total 64 points) -> still 1 chunk (0..64)
+        for i in 1..64usize {
+            let x = 0.01 + (i as f32) * 0.005;
+            engine.handle_pointer(
+                PointerSource::Pen,
+                PenButton::Primary,
+                PointerPhase::Move,
+                PointSample::new(x, 0.1 + (i as f32) * 0.001, 0.5, (i as u64 + 1) * 1_000),
+            );
+        }
+        {
+            let active = engine.active_stroke().unwrap();
+            assert_eq!(active.points.len(), 64);
+            assert_eq!(active.chunks.len(), 1);
+            assert_eq!(
+                (active.chunks[0].start_idx, active.chunks[0].end_idx),
+                (0, 64)
+            );
+        }
+
+        // 65th point opens second chunk (63..65), and 130 points produces 3 chunks matching recompute_bounds
+        for i in 64..129usize {
+            let x = 0.01 + (i as f32) * 0.005;
+            engine.handle_pointer(
+                PointerSource::Pen,
+                PenButton::Primary,
+                PointerPhase::Move,
+                PointSample::new(x, 0.1 + (i as f32) * 0.001, 0.5, (i as u64 + 1) * 1_000),
+            );
+        }
+        {
+            let active = engine.active_stroke().unwrap();
+            assert_eq!(active.points.len(), 129);
+            assert_eq!(active.chunks.len(), 3);
+            assert_eq!(
+                (active.chunks[0].start_idx, active.chunks[0].end_idx),
+                (0, 64)
+            );
+            assert_eq!(
+                (active.chunks[1].start_idx, active.chunks[1].end_idx),
+                (63, 127)
+            );
+            assert_eq!(
+                (active.chunks[2].start_idx, active.chunks[2].end_idx),
+                (126, 129)
+            );
+            assert!(active.chunks[2].bounds.is_valid());
+        }
+
+        // Up adds 130th point and finalizes chunks identically
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.01 + 129.0 * 0.005, 0.229, 0.5, 130_000),
+        );
+        let committed = &engine.doc.strokes[0];
+        assert_eq!(committed.points.len(), 130);
+        assert_eq!(committed.chunks.len(), 3);
+        assert_eq!(
+            (committed.chunks[2].start_idx, committed.chunks[2].end_idx),
+            (126, 130)
+        );
+
+        // Erasing the chunked stroke marks dirty tiles via chunk AABBs
+        let _ = engine.take_dirty_tiles();
+        engine.active_tool = ToolKind::EraserStroke;
+        assert_eq!(
+            engine.handle_pointer(
+                PointerSource::Pen,
+                PenButton::Primary,
+                PointerPhase::Down,
+                PointSample::new(0.01, 0.1, 0.5, 200_000),
+            ),
+            PointerResolution::Applied
+        );
+        assert!(engine.doc.strokes.is_empty());
+        assert!(!engine.take_dirty_tiles().is_empty());
     }
 }

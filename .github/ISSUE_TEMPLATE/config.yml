@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Private Security Vulnerability Report
+    url: https://github.com/CAPDESIS/CapInk/security/advisories/new
+    about: Report security issues privately (see SECURITY.md) instead of opening a public issue.
+  - name: CapInk Website & Documentation
+    url: https://capink.pro/
+    about: Official documentation, demo canvas, and product updates for CapInk.

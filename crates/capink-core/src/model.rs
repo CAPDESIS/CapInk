@@ -223,6 +223,12 @@ pub struct MonitorRect {
     /// Exact virtual-desktop physical pixel Y origin (avoids 1px rounding drift on mixed DPI).
     #[serde(default)]
     pub phys_y: i32,
+    /// Exact physical pixel width (`0` falls back to `(width * dpi_scale).round()`).
+    #[serde(default)]
+    pub phys_width: u32,
+    /// Exact physical pixel height (`0` falls back to `(height * dpi_scale).round()`).
+    #[serde(default)]
+    pub phys_height: u32,
     /// Logical width in DIPs (`1..=16384`).
     pub width: u32,
     /// Logical height in DIPs (`1..=16384`).
@@ -275,20 +281,77 @@ impl MonitorRect {
             y,
             phys_x,
             phys_y,
+            phys_width: 0,
+            phys_height: 0,
             width,
             height,
             dpi_scale,
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_physical_bounds(
+        id: MonitorId,
+        x_dip: i32,
+        y_dip: i32,
+        width_dip: u32,
+        height_dip: u32,
+        phys_x: i32,
+        phys_y: i32,
+        phys_width: u32,
+        phys_height: u32,
+        dpi_scale: f32,
+    ) -> Result<Self, ModelError> {
+        if width_dip == 0
+            || height_dip == 0
+            || width_dip > 16_384
+            || height_dip > 16_384
+            || !dpi_scale.is_finite()
+            || !(0.25..=8.0).contains(&dpi_scale)
+        {
+            return Err(ModelError::InvalidMonitor {
+                width: width_dip,
+                height: height_dip,
+                dpi_scale,
+            });
+        }
+        if phys_width == 0 || phys_height == 0 || phys_width > 16_384 || phys_height > 16_384 {
+            return Err(ModelError::InvalidMonitor {
+                width: phys_width,
+                height: phys_height,
+                dpi_scale,
+            });
+        }
+        Ok(Self {
+            id,
+            x: x_dip,
+            y: y_dip,
+            phys_x,
+            phys_y,
+            phys_width,
+            phys_height,
+            width: width_dip,
+            height: height_dip,
+            dpi_scale,
+        })
+    }
+
     /// Physical pixel width.
     pub fn physical_width(self) -> u32 {
-        ((self.width as f32) * self.dpi_scale).round().max(1.0) as u32
+        if self.phys_width > 0 {
+            self.phys_width
+        } else {
+            ((self.width as f32) * self.dpi_scale).round().max(1.0) as u32
+        }
     }
 
     /// Physical pixel height.
     pub fn physical_height(self) -> u32 {
-        ((self.height as f32) * self.dpi_scale).round().max(1.0) as u32
+        if self.phys_height > 0 {
+            self.phys_height
+        } else {
+            ((self.height as f32) * self.dpi_scale).round().max(1.0) as u32
+        }
     }
 
     /// Converts local monitor DIP coordinates `(lx, ly)` to normalized `[0.0..1.0]` coordinates.
@@ -766,6 +829,52 @@ mod tests {
             .unwrap();
         assert_eq!(m.phys_x, 1920);
         assert_eq!(m.phys_y, 0);
+        assert_eq!(m.phys_width, 0);
+        assert_eq!(m.phys_height, 0);
+        assert_eq!(m.physical_width(), 2880);
+        assert_eq!(m.physical_height(), 1620);
+
+        // ASUS Zenbook S 14: 2880x1800 @ 1.75x (1646x1029 DIP) without phys bounds would round to 2881x1801
+        let fallback_zenbook =
+            MonitorRect::with_physical_origin(MonitorId(3), 0, 0, 0, 0, 1646, 1029, 1.75).unwrap();
+        assert_eq!(fallback_zenbook.physical_width(), 2881);
+        assert_eq!(fallback_zenbook.physical_height(), 1801);
+
+        let exact_zenbook = MonitorRect::with_physical_bounds(
+            MonitorId(3),
+            0,
+            0,
+            1646,
+            1029,
+            0,
+            0,
+            2880,
+            1800,
+            1.75,
+        )
+        .unwrap();
+        assert_eq!(exact_zenbook.physical_width(), 2880);
+        assert_eq!(exact_zenbook.physical_height(), 1800);
+
+        assert!(
+            MonitorRect::with_physical_bounds(MonitorId(3), 0, 0, 1646, 1029, 0, 0, 0, 1800, 1.75)
+                .is_err()
+        );
+        assert!(
+            MonitorRect::with_physical_bounds(
+                MonitorId(3),
+                0,
+                0,
+                1646,
+                1029,
+                0,
+                0,
+                2880,
+                16_385,
+                1.75
+            )
+            .is_err()
+        );
     }
 
     #[test]

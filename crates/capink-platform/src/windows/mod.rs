@@ -7,6 +7,7 @@ pub mod tray;
 
 pub use overlay::{
     notify_overlay_wakeup, run_overlay_event_loop, run_overlay_event_loop_with_config,
+    run_overlay_event_loop_with_config_path,
 };
 
 use crate::PlatformCapabilities;

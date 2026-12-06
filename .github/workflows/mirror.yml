@@ -10,8 +10,9 @@ permissions:
 
 jobs:
   mirror:
+    timeout-minutes: 10
     runs-on: ubuntu-latest
-    if: ${{ vars.ENABLE_BITBUCKET_MIRROR == 'true' }}
+    if: github.repository == 'CAPDESIS/CapInk' && vars.ENABLE_BITBUCKET_MIRROR == 'true'
     steps:
       - uses: actions/checkout@v5
         with:
@@ -20,6 +21,7 @@ jobs:
         env:
           BB_MIRROR_URL: ${{ secrets.BB_MIRROR_URL }}
         run: |
+          set -euo pipefail
           if [ -n "$BB_MIRROR_URL" ]; then
             git push --mirror "$BB_MIRROR_URL"
           else

@@ -3,6 +3,7 @@ use capink_core::{ColorRgba, ToolKind};
 use thiserror::Error;
 
 pub const MAX_OSC_ARGS: usize = 32;
+pub const MAX_OSC_PACKET_BYTES: usize = 8_192;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum OscError {
@@ -65,6 +66,9 @@ fn push_osc_str(out: &mut Vec<u8>, s: &str) {
 
 impl OscMessage {
     pub fn parse(buf: &[u8]) -> Result<Self, OscError> {
+        if buf.len() > MAX_OSC_PACKET_BYTES {
+            return Err(OscError::InvalidAddress);
+        }
         let mut cursor = 0;
         let address = read_osc_str(buf, &mut cursor)?;
         if !address.starts_with('/') {
@@ -512,5 +516,26 @@ mod tests {
             };
             assert_eq!(msg.to_remote_command(), None, "addr={addr}");
         }
+    }
+
+    #[test]
+    fn osc_rejects_oversized_packets_above_max_bytes() {
+        // Construct an exact MAX_OSC_PACKET_BYTES packet: '/' + 'a's + '\0' + ",\0\0\0"
+        let mut exact_ok = Vec::with_capacity(MAX_OSC_PACKET_BYTES);
+        let addr_len = MAX_OSC_PACKET_BYTES - 4 - 1; // +1 NUL = MAX_OSC_PACKET_BYTES - 4
+        exact_ok.push(b'/');
+        exact_ok.extend(std::iter::repeat_n(b'a', addr_len - 1));
+        exact_ok.push(0);
+        exact_ok.extend_from_slice(b",\0\0\0");
+        assert_eq!(exact_ok.len(), MAX_OSC_PACKET_BYTES);
+        assert!(OscMessage::parse(&exact_ok).is_ok());
+
+        let mut oversized = exact_ok;
+        oversized.extend_from_slice(&[0u8; 4]);
+        assert_eq!(oversized.len(), MAX_OSC_PACKET_BYTES + 4);
+        assert_eq!(OscMessage::parse(&oversized), Err(OscError::InvalidAddress));
+
+        let just_over = vec![b'/'; MAX_OSC_PACKET_BYTES + 1];
+        assert_eq!(OscMessage::parse(&just_over), Err(OscError::InvalidAddress));
     }
 }

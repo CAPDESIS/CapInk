@@ -3,14 +3,27 @@ title = "CapInk Gitleaks Configuration"
 [extend]
 useDefault = true
 
-[allowlist]
-description = "Allowlist deterministic test fixtures and public RFC 8032 Ed25519 test vectors"
+[[allowlists]]
+description = "Public RFC 8032 Ed25519 hex test vectors and curve constants strictly in ed25519.rs"
+condition = "AND"
 paths = [
   '''^crates/capink-license/src/ed25519\.rs$''',
+]
+regexes = [
+  '''[0-9a-f]{64,128}''',
+]
+
+[[allowlists]]
+description = "Deterministic privacy-scrubber and license unit-test fixtures"
+condition = "AND"
+paths = [
+  '''^crates/capink-diag/src/lib\.rs$''',
+  '''^apps/desktop/src/main\.rs$''',
   '''^\.gitleaks\.toml$''',
 ]
 regexes = [
   '''CAPINK1\.secret\.sig''',
-  '''teacher@capdesis\.com''',
   '''jorge\.perez@capdesis\.com''',
+  '''teacher@capdesis\.com''',
+  '''teacher@school\.edu\.mx''',
 ]

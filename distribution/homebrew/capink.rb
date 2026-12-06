@@ -4,19 +4,29 @@ class Capink < Formula
   license "MIT OR Apache-2.0"
   version "0.1.0"
 
+  # NOTE: Populate `sha256` on each platform block from `SHA256SUMS.txt`
+  # published with the `v0.1.0` GitHub Release tag before submitting to a tap.
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/CAPDESIS/CapInk/releases/download/v#{version}/capink-macos-arm64"
+      url "https://github.com/CAPDESIS/CapInk/releases/download/v#{version}/capink-macos-arm64",
+          using: :nounzip
+      # sha256 "<POPULATE_FROM_v0.1.0_SHA256SUMS>"
     else
-      url "https://github.com/CAPDESIS/CapInk/releases/download/v#{version}/capink-macos-x86_64"
+      url "https://github.com/CAPDESIS/CapInk/releases/download/v#{version}/capink-macos-x86_64",
+          using: :nounzip
+      # sha256 "<POPULATE_FROM_v0.1.0_SHA256SUMS>"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm?
-      url "https://github.com/CAPDESIS/CapInk/releases/download/v#{version}/capink-linux-arm64"
+      url "https://github.com/CAPDESIS/CapInk/releases/download/v#{version}/capink-linux-arm64",
+          using: :nounzip
+      # sha256 "<POPULATE_FROM_v0.1.0_SHA256SUMS>"
     else
-      url "https://github.com/CAPDESIS/CapInk/releases/download/v#{version}/capink-linux-x86_64"
+      url "https://github.com/CAPDESIS/CapInk/releases/download/v#{version}/capink-linux-x86_64",
+          using: :nounzip
+      # sha256 "<POPULATE_FROM_v0.1.0_SHA256SUMS>"
     end
   end
 

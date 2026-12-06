@@ -18,17 +18,23 @@ concurrency:
 jobs:
   build-and-deploy:
     name: Build & Deploy Landing to Hostinger
+    timeout-minutes: 15
     if: github.repository == 'CAPDESIS/CapInk' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/site/package-lock.json
       - working-directory: web/site
         run: |
-          npm ci || bun install
-          bun run build
+          npm ci
+          npm run build
       - name: Verify generated static output for capink.pro
         run: |
+          set -euo pipefail
           test -f web/site/dist/index.html
           test -f web/site/dist/robots.txt
           test -f web/site/dist/sitemap-index.xml
@@ -38,7 +44,7 @@ jobs:
           grep -Fq "https://capink.pro/" web/site/dist/index.html
           grep -Fq "https://capink.pro/sitemap-index.xml" web/site/dist/robots.txt
           grep -Fq "https://capink.pro/sitemap-0.xml" web/site/dist/sitemap-index.xml
-          ! grep -rn "capink\.com" web/site/dist
+          ! grep -rnE "capink[.]com" web/site/dist
       - name: Install lftp
         run: |
           sudo apt-get update
@@ -53,31 +59,43 @@ jobs:
           set -euo pipefail
           set +x
 
-          escape_lftp() {
-            local s="$1"
-            s="${s//\\/\\\\}"
-            s="${s//\"/\\\"}"
-            printf '%s' "$s"
-          }
-
-          ESC_HOST="$(escape_lftp "$FTP_SERVER")"
-          ESC_USER="$(escape_lftp "$FTP_USERNAME")"
-          ESC_PASS="$(escape_lftp "$FTP_PASSWORD")"
           PORT="${FTP_PORT:-21}"
+          if ! [[ "$PORT" =~ ^[0-9]+$ ]]; then
+            echo "ERROR: FTP_PORT must be numeric" >&2
+            exit 1
+          fi
+
+          for var_name in FTP_SERVER FTP_USERNAME FTP_PASSWORD PORT; do
+            val="${!var_name:-}"
+            if [ -z "$val" ]; then
+              echo "ERROR: ${var_name} must not be empty" >&2
+              exit 1
+            fi
+            if [[ "$val" == *$'\n'* || "$val" == *$'\r'* ]]; then
+              echo "ERROR: ${var_name} contains illegal newline characters" >&2
+              exit 1
+            fi
+          done
+
+          if [[ "$FTP_SERVER" =~ [[:space:]\;\"\'] ]]; then
+            echo "ERROR: FTP_SERVER contains illegal characters" >&2
+            exit 1
+          fi
+
+          TMP_HOME="$(mktemp -d)"
+          trap 'rm -rf "$TMP_HOME"' EXIT
+          umask 077
+          NETRC_FILE="${TMP_HOME}/.netrc"
+          {
+            printf 'machine %s\n' "$FTP_SERVER"
+            printf 'login %s\n' "$FTP_USERNAME"
+            printf 'password %s\n' "$FTP_PASSWORD"
+          } > "$NETRC_FILE"
+          chmod 600 "$NETRC_FILE"
+          export HOME="$TMP_HOME"
 
           ROOT_LISTING="$(
-            lftp <<EOF 2>/dev/null || true
-          set ftp:ssl-allow true
-          set ftp:ssl-protect-data true
-          set ftp:passive-mode true
-          set ssl:verify-certificate no
-          set net:max-retries 3
-          set net:timeout 20
-          open -p "$PORT" "$ESC_HOST"
-          user "$ESC_USER" "$ESC_PASS"
-          cls -1
-          bye
-          EOF
+            lftp -e "set ftp:ssl-allow true; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ftp:passive-mode true; set ssl:verify-certificate no; set net:max-retries 3; set net:timeout 20; open -p ${PORT} ${FTP_SERVER}; cls -1; bye" 2>/dev/null || true
           )"
 
           if printf '%s\n' "$ROOT_LISTING" | grep -Eqx 'public_html/?'; then
@@ -87,24 +105,7 @@ jobs:
           fi
           echo "Resolved FTP target directory: ${TARGET_DIR}"
 
-          lftp <<EOF
-          set cmd:fail-exit true
-          set ftp:ssl-allow true
-          set ftp:ssl-protect-data true
-          set ftp:passive-mode true
-          set ssl:verify-certificate no
-          set net:max-retries 3
-          set net:timeout 20
-          open -p "$PORT" "$ESC_HOST"
-          user "$ESC_USER" "$ESC_PASS"
-          mirror --reverse --delete --verbose --parallel=4 \
-            --exclude-glob .htaccess \
-            --exclude-glob .well-known/ \
-            --exclude-glob .well-known/** \
-            --exclude-glob cgi-bin/ \
-            web/site/dist "${TARGET_DIR}"
-          bye
-          EOF
+          lftp -e "set cmd:fail-exit true; set ftp:ssl-allow true; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ftp:passive-mode true; set ssl:verify-certificate no; set net:max-retries 3; set net:timeout 20; open -p ${PORT} ${FTP_SERVER}; mirror --reverse --delete --verbose --parallel=4 --exclude-glob .htaccess --exclude-glob .well-known/ --exclude-glob .well-known/** --exclude-glob cgi-bin/ web/site/dist ${TARGET_DIR}; bye"
       - name: Verify live site
         run: |
           set -euo pipefail

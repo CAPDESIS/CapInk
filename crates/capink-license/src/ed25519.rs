@@ -375,27 +375,35 @@ fn unpack_valid_pubkey(pubkey: &[u8; 32]) -> Option<Point> {
     Some(p)
 }
 
-pub fn is_valid_public_key(pubkey: &[u8; 32]) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VerifyError {
+    InvalidKey,
+    InvalidSignature,
+}
+
+#[cfg(test)]
+pub(crate) fn is_valid_public_key(pubkey: &[u8; 32]) -> bool {
     unpack_valid_pubkey(pubkey).is_some()
 }
 
-pub fn verify(pubkey: &[u8; 32], message: &[u8], sig: &[u8; 64]) -> bool {
-    let p = match unpack_valid_pubkey(pubkey) {
-        Some(p) => p,
-        None => return false,
-    };
+pub(crate) fn verify_checked(
+    pubkey: &[u8; 32],
+    message: &[u8],
+    sig: &[u8; 64],
+) -> Result<(), VerifyError> {
+    let p = unpack_valid_pubkey(pubkey).ok_or(VerifyError::InvalidKey)?;
 
     // Enforce canonical S < L (anti-malleability per RFC 8032 §5.1.7)
     let mut s = [0u8; 32];
     s.copy_from_slice(&sig[32..64]);
     if !is_canonical_scalar(&s) {
-        return false;
+        return Err(VerifyError::InvalidSignature);
     }
 
     let mut r_bytes = [0u8; 32];
     r_bytes.copy_from_slice(&sig[0..32]);
     if pt_unpack_neg(&r_bytes).is_none() {
-        return false;
+        return Err(VerifyError::InvalidSignature);
     }
 
     let mut h = Sha512::new();
@@ -410,7 +418,16 @@ pub fn verify(pubkey: &[u8; 32], message: &[u8], sig: &[u8; 64]) -> bool {
     pt_add(&mut q, &sb);
     let check_r = pt_pack(&q);
 
-    bool::from(check_r.ct_eq(&r_bytes))
+    if bool::from(check_r.ct_eq(&r_bytes)) {
+        Ok(())
+    } else {
+        Err(VerifyError::InvalidSignature)
+    }
+}
+
+#[cfg(test)]
+pub fn verify(pubkey: &[u8; 32], message: &[u8], sig: &[u8; 64]) -> bool {
+    verify_checked(pubkey, message, sig).is_ok()
 }
 
 fn is_canonical_scalar(s: &[u8; 32]) -> bool {
@@ -704,5 +721,38 @@ mod tests {
         assert_eq!(v5_pk, v5_expected_pk);
         assert_eq!(sign(&v5_seed, &v5_msg), v5_expected_sig);
         assert!(verify(&v5_pk, &v5_msg, &v5_expected_sig));
+    }
+
+    #[test]
+    fn verify_checked_distinguishes_invalid_key_and_invalid_signature() {
+        let seed = [41u8; 32];
+        let pk = public_key_from_seed(&seed);
+        let msg = b"verify-checked-msg";
+        let sig = sign(&seed, msg);
+
+        assert_eq!(verify_checked(&pk, msg, &sig), Ok(()));
+
+        let mut bad_sig = sig;
+        bad_sig[0] ^= 0x01;
+        assert_eq!(
+            verify_checked(&pk, msg, &bad_sig),
+            Err(VerifyError::InvalidSignature)
+        );
+        assert_eq!(
+            verify_checked(&pk, b"wrong-msg", &sig),
+            Err(VerifyError::InvalidSignature)
+        );
+
+        // Torsion key (identity) and non-canonical y >= p return InvalidKey
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        assert_eq!(
+            verify_checked(&identity, msg, &sig),
+            Err(VerifyError::InvalidKey)
+        );
+        assert_eq!(
+            verify_checked(&[0xffu8; 32], msg, &sig),
+            Err(VerifyError::InvalidKey)
+        );
     }
 }

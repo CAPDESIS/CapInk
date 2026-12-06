@@ -2,8 +2,9 @@
 //! and iOS/iPadOS (Swift/PencilKit).
 
 use capink_core::{
-    CapInkEngine, EngineConfig, MonitorId, MonitorRect, PenButton, PointSample, PointerPhase,
-    PointerResolution, PointerSource,
+    BoardMode, CapInkEngine, ColorRgba, EngineConfig, GridStyle, MonitorId, MonitorRect, PenButton,
+    PointSample, PointerPhase, PointerResolution, PointerSource, StrokeStyleKind, ToolKind,
+    export_deck_to_pdf,
 };
 use capink_license::verify_token;
 use parking_lot::Mutex;
@@ -12,11 +13,39 @@ use std::os::raw::c_char;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 const MAX_LICENSE_TOKEN_BYTES: usize = 16_384;
+const MAX_LOAD_JSON_BYTES: usize = 16 * 1024 * 1024;
 const VERSION_CSTR: &CStr =
     match CStr::from_bytes_with_nul(concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes()) {
         Ok(s) => s,
         Err(_) => panic!("CARGO_PKG_VERSION contains interior NUL byte"),
     };
+
+fn is_valid_monitor_params(width_dip: u32, height_dip: u32, dpi_scale: f32) -> bool {
+    (1..=16_384).contains(&width_dip)
+        && (1..=16_384).contains(&height_dip)
+        && dpi_scale.is_finite()
+        && (0.25..=8.0).contains(&dpi_scale)
+}
+
+/// # Safety
+/// `ptr` must be non-null and readable up to the first NUL byte or `max_bytes + 1` bytes.
+unsafe fn read_bounded_cstr<'a>(ptr: *const c_char, max_bytes: usize) -> Option<&'a str> {
+    let mut len = 0usize;
+    loop {
+        // SAFETY: Caller guarantees `ptr` is readable up to the NUL terminator or `max_bytes + 1`.
+        let byte = unsafe { *ptr.cast::<u8>().add(len) };
+        if byte == 0 {
+            break;
+        }
+        len += 1;
+        if len > max_bytes {
+            return None;
+        }
+    }
+    // SAFETY: `0..len` contains non-NUL bytes within the caller-supplied buffer.
+    let bytes = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), len) };
+    std::str::from_utf8(bytes).ok()
+}
 
 /// Opaque thread-safe handle to a `CapInkEngine` instance.
 pub struct CapInkHandle {
@@ -41,11 +70,7 @@ pub unsafe extern "C" fn capink_engine_new(
     dpi_scale: f32,
 ) -> *mut CapInkHandle {
     catch_unwind(AssertUnwindSafe(|| {
-        if !(1..=16_384).contains(&width_dip)
-            || !(1..=16_384).contains(&height_dip)
-            || !dpi_scale.is_finite()
-            || !(0.25..=8.0).contains(&dpi_scale)
-        {
+        if !is_valid_monitor_params(width_dip, height_dip, dpi_scale) {
             return std::ptr::null_mut();
         }
         let Ok(mon) = MonitorRect::new(MonitorId(1), 0, 0, width_dip, height_dip, dpi_scale) else {
@@ -160,6 +185,291 @@ pub unsafe extern "C" fn capink_engine_undo(handle: *mut CapInkHandle) -> bool {
     .unwrap_or(false)
 }
 
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_redo(handle: *mut CapInkHandle) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return false;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        unsafe { &(*handle).engine }.lock().redo()
+    }))
+    .unwrap_or(false)
+}
+
+/// Sets the active tool (`0=Pen`, `1=Highlighter`, `2=EraserStroke`, `3=EraserArea`,
+/// `4=Arrow`, `5=Rect`, `6=Ellipse`, `7=Line`, `8=TextBlock`, `9=StepBadge`,
+/// `10=Laser`, `11=Spotlight`). Returns `0` on success, `-1` on null/panic, `-2` on invalid `tool_id`.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_set_tool(handle: *mut CapInkHandle, tool_id: u8) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return -1;
+        }
+        let tool = match tool_id {
+            0 => ToolKind::Pen,
+            1 => ToolKind::Highlighter,
+            2 => ToolKind::EraserStroke,
+            3 => ToolKind::EraserArea,
+            4 => ToolKind::Arrow,
+            5 => ToolKind::Rect,
+            6 => ToolKind::Ellipse,
+            7 => ToolKind::Line,
+            8 => ToolKind::TextBlock,
+            9 => ToolKind::StepBadge,
+            10 => ToolKind::Laser,
+            11 => ToolKind::Spotlight,
+            _ => return -2,
+        };
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        unsafe { &(*handle).engine }.lock().active_tool = tool;
+        0
+    }))
+    .unwrap_or(-1)
+}
+
+/// Sets the active RGBA color. Returns `0` on success, `-1` on null/panic.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_set_color(
+    handle: *mut CapInkHandle,
+    r: u8,
+    g: u8,
+    b: u8,
+    a: u8,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return -1;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        unsafe { &(*handle).engine }.lock().active_color = ColorRgba::new(r, g, b, a);
+        0
+    }))
+    .unwrap_or(-1)
+}
+
+/// Sets base pen width (`0.5..=64.0` DIP) and highlighter width (`2.0..=128.0` DIP).
+/// Returns `0` on success, `-1` on null/panic, `-2` on non-finite or out-of-range widths.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_set_pen_width(
+    handle: *mut CapInkHandle,
+    base_dip: f32,
+    highlighter_dip: f32,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return -1;
+        }
+        if !base_dip.is_finite()
+            || !highlighter_dip.is_finite()
+            || !(0.5..=64.0).contains(&base_dip)
+            || !(2.0..=128.0).contains(&highlighter_dip)
+        {
+            return -2;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        let mut engine = unsafe { &(*handle).engine }.lock();
+        engine.config.base_pen_width_dip = base_dip;
+        engine.config.highlighter_width_dip = highlighter_dip;
+        0
+    }))
+    .unwrap_or(-1)
+}
+
+/// Sets stroke dash style (`0=Solid`, `1=Dashed`, `2=Dotted`) and whether closed shapes are filled.
+/// Returns `0` on success, `-1` on null/panic, `-2` on invalid `style`.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_set_stroke_style(
+    handle: *mut CapInkHandle,
+    style: u8,
+    shape_filled: bool,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return -1;
+        }
+        let kind = match style {
+            0 => StrokeStyleKind::Solid,
+            1 => StrokeStyleKind::Dashed,
+            2 => StrokeStyleKind::Dotted,
+            _ => return -2,
+        };
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        let mut engine = unsafe { &(*handle).engine }.lock();
+        engine.stroke_style = kind;
+        engine.shape_filled = shape_filled;
+        0
+    }))
+    .unwrap_or(-1)
+}
+
+/// Sets board mode (`0=Transparent`, `1=Whiteboard`, `2=Blackboard`, `3=FrozenScreen`).
+/// Returns `0` on success, `-1` on null/panic, `-2` on invalid `mode`.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_set_board_mode(handle: *mut CapInkHandle, mode: u8) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return -1;
+        }
+        let board_mode = match mode {
+            0 => BoardMode::Transparent,
+            1 => BoardMode::Whiteboard,
+            2 => BoardMode::Blackboard,
+            3 => BoardMode::FrozenScreen,
+            _ => return -2,
+        };
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        unsafe { &(*handle).engine }
+            .lock()
+            .set_board_mode(board_mode);
+        0
+    }))
+    .unwrap_or(-1)
+}
+
+/// Sets background grid style (`0=Blank`, `1=Dots`, `2=Ruled`, `3=Grid`).
+/// Returns `0` on success, `-1` on null/panic, `-2` on invalid `grid`.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_set_grid_style(handle: *mut CapInkHandle, grid: u8) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return -1;
+        }
+        let grid_style = match grid {
+            0 => GridStyle::Blank,
+            1 => GridStyle::Dots,
+            2 => GridStyle::Ruled,
+            3 => GridStyle::Grid,
+            _ => return -2,
+        };
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        unsafe { &(*handle).engine }
+            .lock()
+            .set_grid_style(grid_style);
+        0
+    }))
+    .unwrap_or(-1)
+}
+
+/// Adds a new page and switches to it, returning its index (or `SIZE_MAX` on null/error).
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_add_page(handle: *mut CapInkHandle) -> usize {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return usize::MAX;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        unsafe { &(*handle).engine }.lock().add_page()
+    }))
+    .unwrap_or(usize::MAX)
+}
+
+/// Switches to page `index`. Returns `false` if `handle` is null or `index` is out of bounds.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_switch_page(
+    handle: *mut CapInkHandle,
+    index: usize,
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return false;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        unsafe { &(*handle).engine }.lock().switch_page(index)
+    }))
+    .unwrap_or(false)
+}
+
+/// Advances to the next page if one exists.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_next_page(handle: *mut CapInkHandle) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return false;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        unsafe { &(*handle).engine }.lock().next_page()
+    }))
+    .unwrap_or(false)
+}
+
+/// Moves to the previous page if not already on page 0.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_prev_page(handle: *mut CapInkHandle) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return false;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        unsafe { &(*handle).engine }.lock().prev_page()
+    }))
+    .unwrap_or(false)
+}
+
+/// Returns the number of pages in the deck (or `0` on null/panic).
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_page_count(handle: *const CapInkHandle) -> usize {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return 0;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        unsafe { &(*handle).engine }.lock().page_count()
+    }))
+    .unwrap_or(0)
+}
+
+/// Returns the active page index (or `SIZE_MAX` on null/panic).
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_active_page_index(handle: *const CapInkHandle) -> usize {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return usize::MAX;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        unsafe { &(*handle).engine }.lock().active_page_index()
+    }))
+    .unwrap_or(usize::MAX)
+}
+
 /// Exports the board document as a newly allocated C string (free via `capink_string_free`).
 ///
 /// # Safety
@@ -181,6 +491,89 @@ pub unsafe extern "C" fn capink_engine_export_json(handle: *const CapInkHandle) 
     .unwrap_or(std::ptr::null_mut())
 }
 
+/// Loads a serialized `BoardDocument` JSON string into the active page.
+/// Returns `0` on success, `-1` on null/panic, `-2` on invalid UTF-8, oversized input, or JSON error.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`, and `json_utf8` must be
+/// null or a NUL-terminated UTF-8 C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_load_json(
+    handle: *mut CapInkHandle,
+    json_utf8: *const c_char,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() || json_utf8.is_null() {
+            return -1;
+        }
+        // SAFETY: Caller guarantees `json_utf8` is a NUL-terminated string.
+        let Some(json) = (unsafe { read_bounded_cstr(json_utf8, MAX_LOAD_JSON_BYTES) }) else {
+            return -2;
+        };
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        match unsafe { &(*handle).engine }.lock().load_json(json) {
+            Ok(()) => 0,
+            Err(_) => -2,
+        }
+    }))
+    .unwrap_or(-1)
+}
+
+/// Exports the entire multi-page `BoardDeck` as PDF 1.4 bytes using the engine's monitor dimensions.
+/// Writes the byte length to `*out_len` and returns a heap buffer freed with `capink_bytes_free`.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`; `out_len` must be null or
+/// a valid writable `usize` pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_export_pdf(
+    handle: *const CapInkHandle,
+    out_len: *mut usize,
+) -> *mut u8 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if out_len.is_null() {
+            return std::ptr::null_mut();
+        }
+        if handle.is_null() {
+            // SAFETY: `out_len` is verified non-null and caller guarantees it is writable.
+            unsafe { *out_len = 0 };
+            return std::ptr::null_mut();
+        }
+        let (pages, w, h) = {
+            // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+            let engine = unsafe { &(*handle).engine }.lock();
+            (
+                engine.export_deck_pages(),
+                engine.doc.monitor.width as f32,
+                engine.doc.monitor.height as f32,
+            )
+        };
+        let pdf = export_deck_to_pdf(&pages, w, h);
+        let boxed: Box<[u8]> = pdf.into_boxed_slice();
+        let len = boxed.len();
+        let raw_slice = Box::into_raw(boxed);
+        // SAFETY: `out_len` is verified non-null and caller guarantees it is writable.
+        unsafe { *out_len = len };
+        raw_slice.cast::<u8>()
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Frees a byte buffer previously returned by `capink_engine_export_pdf`.
+///
+/// # Safety
+/// `ptr` must be null or a pointer returned by `capink_engine_export_pdf` with its matching `len`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_bytes_free(ptr: *mut u8, len: usize) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if !ptr.is_null() {
+            let raw_slice = std::ptr::slice_from_raw_parts_mut(ptr, len);
+            // SAFETY: Pointer and `len` came from `Box::into_raw` on `Box<[u8]>` in `capink_engine_export_pdf`.
+            drop(unsafe { Box::from_raw(raw_slice) });
+        }
+    }));
+}
+
 /// # Safety
 /// `ptr` must be null or created by `capink_engine_export_json`.
 #[unsafe(no_mangle)]
@@ -191,6 +584,146 @@ pub unsafe extern "C" fn capink_string_free(ptr: *mut c_char) {
             drop(unsafe { CString::from_raw(ptr) });
         }
     }));
+}
+
+/// Enables or disables click-through passthrough mode. Returns `0` on success, `-1` on null/panic.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_set_click_through(
+    handle: *mut CapInkHandle,
+    enabled: bool,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return -1;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        unsafe { &(*handle).engine }.lock().click_through = enabled;
+        0
+    }))
+    .unwrap_or(-1)
+}
+
+/// Enables or disables fading ink mode. Returns `0` on success, `-1` on null/panic.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_set_fading_ink(
+    handle: *mut CapInkHandle,
+    enabled: bool,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return -1;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        unsafe { &(*handle).engine }.lock().fading_ink_enabled = enabled;
+        0
+    }))
+    .unwrap_or(-1)
+}
+
+/// Advances fading ink / laser animations. Returns `true` only if visual pixels changed.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_tick(handle: *mut CapInkHandle, now_us: u64) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return false;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        unsafe { &(*handle).engine }.lock().tick(now_us)
+    }))
+    .unwrap_or(false)
+}
+
+/// Updates stylus hover/proximity state for strict palm rejection.
+/// Returns `0` on success, `-1` on null/panic.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_set_pen_proximity(
+    handle: *mut CapInkHandle,
+    in_proximity: bool,
+    timestamp_us: u64,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return -1;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        unsafe { &(*handle).engine }
+            .lock()
+            .set_pen_proximity(in_proximity, timestamp_us);
+        0
+    }))
+    .unwrap_or(-1)
+}
+
+/// Resizes the engine surface dimensions (`1..=16384` DIP) and DPI scale (`0.25..=8.0`).
+/// Returns `0` on success, `-1` on null/panic, `-2` on invalid dimensions or DPI scale.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_resize(
+    handle: *mut CapInkHandle,
+    width_dip: u32,
+    height_dip: u32,
+    dpi_scale: f32,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return -1;
+        }
+        if !is_valid_monitor_params(width_dip, height_dip, dpi_scale) {
+            return -2;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        let mut engine = unsafe { &(*handle).engine }.lock();
+        let mon_id = engine.doc.monitor.id;
+        let (x, y) = (engine.doc.monitor.x, engine.doc.monitor.y);
+        let Ok(mon) = MonitorRect::new(mon_id, x, y, width_dip, height_dip, dpi_scale) else {
+            return -2;
+        };
+        engine.set_monitor(mon);
+        0
+    }))
+    .unwrap_or(-1)
+}
+
+/// Sets zoom scale (`> 0.0`, clamped to `1.0..=8.0`) and normalized zoom center `(cx, cy)`.
+/// Returns `0` on success, `-1` on null/panic, `-2` on non-finite floats or `scale <= 0.0`.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_set_zoom(
+    handle: *mut CapInkHandle,
+    scale: f32,
+    cx: f32,
+    cy: f32,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return -1;
+        }
+        if !scale.is_finite() || !cx.is_finite() || !cy.is_finite() || scale <= 0.0 {
+            return -2;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        unsafe { &(*handle).engine }
+            .lock()
+            .set_zoom(scale, (cx, cy));
+        0
+    }))
+    .unwrap_or(-1)
 }
 
 /// Verifies an offline `CAPINK1.*` token against a 32-byte Ed25519 public key.
@@ -209,22 +742,9 @@ pub unsafe extern "C" fn capink_verify_license(
         if token_utf8.is_null() || pubkey_32.is_null() {
             return false;
         }
-        let mut len = 0usize;
-        loop {
-            // SAFETY: Caller guarantees `token_utf8` is readable up to the NUL terminator;
-            // scan stops immediately on NUL or after `MAX_LICENSE_TOKEN_BYTES + 1` bytes.
-            let byte = unsafe { *token_utf8.cast::<u8>().add(len) };
-            if byte == 0 {
-                break;
-            }
-            len += 1;
-            if len > MAX_LICENSE_TOKEN_BYTES {
-                return false;
-            }
-        }
-        // SAFETY: `0..len` contains non-NUL bytes within the caller-supplied token buffer.
-        let token_bytes = unsafe { std::slice::from_raw_parts(token_utf8.cast::<u8>(), len) };
-        let Ok(token) = std::str::from_utf8(token_bytes) else {
+        // SAFETY: Caller guarantees `token_utf8` is readable up to NUL or `MAX_LICENSE_TOKEN_BYTES + 1`.
+        let Some(token) = (unsafe { read_bounded_cstr(token_utf8, MAX_LICENSE_TOKEN_BYTES) })
+        else {
             return false;
         };
 
@@ -714,6 +1234,251 @@ mod tests {
                 pk.as_ptr(),
                 1_740_000_000
             ));
+        }
+    }
+
+    #[test]
+    fn expanded_ffi_surface_validates_nulls_invalid_args_and_state() {
+        // SAFETY: Exercising all expanded C-ABI entrypoints in single-threaded unit tests.
+        unsafe {
+            // Null-pointer safety across all new entrypoints
+            assert!(!capink_engine_redo(std::ptr::null_mut()));
+            assert_eq!(capink_engine_set_tool(std::ptr::null_mut(), 0), -1);
+            assert_eq!(
+                capink_engine_set_color(std::ptr::null_mut(), 255, 0, 0, 255),
+                -1
+            );
+            assert_eq!(
+                capink_engine_set_pen_width(std::ptr::null_mut(), 4.0, 18.0),
+                -1
+            );
+            assert_eq!(
+                capink_engine_set_stroke_style(std::ptr::null_mut(), 0, false),
+                -1
+            );
+            assert_eq!(capink_engine_set_board_mode(std::ptr::null_mut(), 0), -1);
+            assert_eq!(capink_engine_set_grid_style(std::ptr::null_mut(), 0), -1);
+            assert_eq!(capink_engine_add_page(std::ptr::null_mut()), usize::MAX);
+            assert!(!capink_engine_switch_page(std::ptr::null_mut(), 0));
+            assert!(!capink_engine_next_page(std::ptr::null_mut()));
+            assert!(!capink_engine_prev_page(std::ptr::null_mut()));
+            assert_eq!(capink_engine_page_count(std::ptr::null()), 0);
+            assert_eq!(
+                capink_engine_active_page_index(std::ptr::null()),
+                usize::MAX
+            );
+            assert_eq!(
+                capink_engine_load_json(std::ptr::null_mut(), c"{}".as_ptr()),
+                -1
+            );
+            let mut out_len = 999usize;
+            assert!(capink_engine_export_pdf(std::ptr::null(), &mut out_len).is_null());
+            assert_eq!(out_len, 0);
+            assert!(capink_engine_export_pdf(std::ptr::null(), std::ptr::null_mut()).is_null());
+            capink_bytes_free(std::ptr::null_mut(), 0);
+            assert_eq!(
+                capink_engine_set_click_through(std::ptr::null_mut(), true),
+                -1
+            );
+            assert_eq!(capink_engine_set_fading_ink(std::ptr::null_mut(), true), -1);
+            assert!(!capink_engine_tick(std::ptr::null_mut(), 0));
+            assert_eq!(
+                capink_engine_set_pen_proximity(std::ptr::null_mut(), true, 0),
+                -1
+            );
+            assert_eq!(
+                capink_engine_resize(std::ptr::null_mut(), 1920, 1080, 1.0),
+                -1
+            );
+            assert_eq!(
+                capink_engine_set_zoom(std::ptr::null_mut(), 1.0, 0.5, 0.5),
+                -1
+            );
+
+            let h = capink_engine_new(1920, 1080, 1.0);
+            assert!(!h.is_null());
+            assert_eq!(capink_engine_load_json(h, std::ptr::null()), -1);
+            assert!(capink_engine_export_pdf(h, std::ptr::null_mut()).is_null());
+
+            // Tool mapping 0..=11 and invalid 12
+            let expected_tools = [
+                ToolKind::Pen,
+                ToolKind::Highlighter,
+                ToolKind::EraserStroke,
+                ToolKind::EraserArea,
+                ToolKind::Arrow,
+                ToolKind::Rect,
+                ToolKind::Ellipse,
+                ToolKind::Line,
+                ToolKind::TextBlock,
+                ToolKind::StepBadge,
+                ToolKind::Laser,
+                ToolKind::Spotlight,
+            ];
+            for (id, expected) in expected_tools.iter().enumerate() {
+                assert_eq!(capink_engine_set_tool(h, id as u8), 0);
+                assert_eq!((*h).engine.lock().active_tool, *expected);
+            }
+            assert_eq!(capink_engine_set_tool(h, 12), -2);
+            assert_eq!(capink_engine_set_tool(h, 255), -2);
+            assert_eq!(capink_engine_set_tool(h, 0), 0);
+
+            // Color, pen width, stroke style
+            assert_eq!(capink_engine_set_color(h, 10, 20, 30, 200), 0);
+            assert_eq!(
+                (*h).engine.lock().active_color,
+                ColorRgba::new(10, 20, 30, 200)
+            );
+            assert_eq!(capink_engine_set_pen_width(h, 6.5, 24.0), 0);
+            assert_eq!((*h).engine.lock().config.base_pen_width_dip, 6.5);
+            assert_eq!((*h).engine.lock().config.highlighter_width_dip, 24.0);
+            for (b, hl) in [
+                (f32::NAN, 18.0),
+                (4.0, f32::INFINITY),
+                (0.0, 18.0),
+                (65.0, 18.0),
+                (4.0, 1.5),
+                (4.0, 129.0),
+            ] {
+                assert_eq!(capink_engine_set_pen_width(h, b, hl), -2);
+            }
+
+            for (style_id, expected_style) in [
+                (0u8, StrokeStyleKind::Solid),
+                (1u8, StrokeStyleKind::Dashed),
+                (2u8, StrokeStyleKind::Dotted),
+            ] {
+                assert_eq!(capink_engine_set_stroke_style(h, style_id, true), 0);
+                let eng = (*h).engine.lock();
+                assert_eq!(eng.stroke_style, expected_style);
+                assert!(eng.shape_filled);
+            }
+            assert_eq!(capink_engine_set_stroke_style(h, 3, false), -2);
+            assert_eq!(capink_engine_set_stroke_style(h, 0, false), 0);
+
+            // Board mode & grid style
+            for (m_id, expected_mode) in [
+                (0u8, BoardMode::Transparent),
+                (1u8, BoardMode::Whiteboard),
+                (2u8, BoardMode::Blackboard),
+                (3u8, BoardMode::FrozenScreen),
+            ] {
+                assert_eq!(capink_engine_set_board_mode(h, m_id), 0);
+                assert_eq!((*h).engine.lock().doc.mode, expected_mode);
+            }
+            assert_eq!(capink_engine_set_board_mode(h, 4), -2);
+
+            for (g_id, expected_grid) in [
+                (0u8, GridStyle::Blank),
+                (1u8, GridStyle::Dots),
+                (2u8, GridStyle::Ruled),
+                (3u8, GridStyle::Grid),
+            ] {
+                assert_eq!(capink_engine_set_grid_style(h, g_id), 0);
+                assert_eq!((*h).engine.lock().doc.grid, expected_grid);
+            }
+            assert_eq!(capink_engine_set_grid_style(h, 4), -2);
+
+            // Draw stroke on page 0 -> undo -> redo
+            assert_eq!(
+                capink_engine_pointer_event(h, 0, 0, 0, 0.2, 0.2, 0.8, 0.0, 0.0, 1_000),
+                1
+            );
+            assert_eq!(
+                capink_engine_pointer_event(h, 0, 0, 2, 0.4, 0.4, 0.8, 0.0, 0.0, 2_000),
+                1
+            );
+            assert!(capink_engine_undo(h));
+            assert_eq!((*h).engine.lock().doc.strokes.len(), 0);
+            assert!(capink_engine_redo(h));
+            assert!(!capink_engine_redo(h));
+            assert_eq!((*h).engine.lock().doc.strokes.len(), 1);
+
+            // Export JSON -> clear -> load_json restores stroke; invalid JSON -> -2
+            let exported_ptr = capink_engine_export_json(h);
+            assert!(!exported_ptr.is_null());
+            let bad_utf8: [u8; 3] = [0xff, 0xfe, 0x00];
+            assert_eq!(capink_engine_load_json(h, bad_utf8.as_ptr().cast()), -2);
+            assert_eq!(capink_engine_load_json(h, c"{invalid".as_ptr()), -2);
+
+            // Multi-page navigation
+            assert_eq!(capink_engine_page_count(h), 1);
+            assert_eq!(capink_engine_active_page_index(h), 0);
+            assert!(!capink_engine_prev_page(h));
+            assert!(!capink_engine_next_page(h));
+            assert_eq!(capink_engine_add_page(h), 1);
+            assert_eq!(capink_engine_page_count(h), 2);
+            assert_eq!(capink_engine_active_page_index(h), 1);
+            assert_eq!((*h).engine.lock().doc.strokes.len(), 0);
+            assert_eq!(capink_engine_load_json(h, exported_ptr), 0);
+            capink_string_free(exported_ptr);
+            assert_eq!((*h).engine.lock().doc.strokes.len(), 1);
+            assert!(capink_engine_prev_page(h));
+            assert_eq!(capink_engine_active_page_index(h), 0);
+            assert!(capink_engine_next_page(h));
+            assert_eq!(capink_engine_active_page_index(h), 1);
+            assert!(capink_engine_switch_page(h, 0));
+            assert!(!capink_engine_switch_page(h, 99));
+
+            // Multi-page PDF export + capink_bytes_free
+            let mut pdf_len = 0usize;
+            let pdf_ptr = capink_engine_export_pdf(h, &mut pdf_len);
+            assert!(!pdf_ptr.is_null());
+            assert!(pdf_len > 100);
+            let pdf_slice = std::slice::from_raw_parts(pdf_ptr, pdf_len);
+            assert!(pdf_slice.starts_with(b"%PDF-1.4"));
+            assert!(pdf_slice.windows(6).any(|w| w == b"/Count"));
+            capink_bytes_free(pdf_ptr, pdf_len);
+
+            // Click-through + pen proximity
+            assert_eq!(capink_engine_set_click_through(h, true), 0);
+            assert_eq!(
+                capink_engine_pointer_event(h, 2, 0, 0, 0.5, 0.5, 0.5, 0.0, 0.0, 10_000),
+                0
+            );
+            assert_eq!(capink_engine_set_click_through(h, false), 0);
+            assert_eq!(capink_engine_set_pen_proximity(h, true, 15_000), 0);
+            // Touch blocked while pen is in proximity
+            assert_eq!(
+                capink_engine_pointer_event(h, 1, 0, 0, 0.5, 0.5, 0.5, 0.0, 0.0, 16_000),
+                0
+            );
+            assert_eq!(capink_engine_set_pen_proximity(h, false, 17_000), 0);
+
+            // Fading ink + tick
+            assert_eq!(capink_engine_set_fading_ink(h, true), 0);
+            assert_eq!(
+                capink_engine_pointer_event(h, 0, 0, 0, 0.6, 0.6, 0.7, 0.0, 0.0, 20_000),
+                1
+            );
+            assert_eq!(
+                capink_engine_pointer_event(h, 0, 0, 2, 0.7, 0.7, 0.7, 0.0, 0.0, 25_000),
+                1
+            );
+            assert!(capink_engine_tick(h, 1_000_000));
+            assert!(capink_engine_tick(h, 3_000_000));
+            assert!(!capink_engine_tick(h, 4_000_000));
+            assert_eq!(capink_engine_set_fading_ink(h, false), 0);
+
+            // Resize & Zoom
+            assert_eq!(capink_engine_resize(h, 2560, 1440, 2.0), 0);
+            assert_eq!((*h).engine.lock().doc.monitor.width, 2560);
+            assert_eq!((*h).engine.lock().doc.monitor.height, 1440);
+            assert_eq!((*h).engine.lock().doc.monitor.dpi_scale, 2.0);
+            assert_eq!(capink_engine_resize(h, 0, 1080, 1.0), -2);
+            assert_eq!(capink_engine_resize(h, 1920, 1080, f32::NAN), -2);
+            assert_eq!(capink_engine_resize(h, 1920, 1080, 9.0), -2);
+
+            assert_eq!(capink_engine_set_zoom(h, 2.5, 0.25, 0.75), 0);
+            assert_eq!((*h).engine.lock().zoom_scale, 2.5);
+            assert_eq!((*h).engine.lock().zoom_center, (0.25, 0.75));
+            assert_eq!(capink_engine_set_zoom(h, 0.0, 0.5, 0.5), -2);
+            assert_eq!(capink_engine_set_zoom(h, -1.0, 0.5, 0.5), -2);
+            assert_eq!(capink_engine_set_zoom(h, f32::NAN, 0.5, 0.5), -2);
+            assert_eq!(capink_engine_set_zoom(h, 2.0, f32::INFINITY, 0.5), -2);
+            assert_eq!(capink_engine_set_zoom(h, 2.0, 0.5, f32::NEG_INFINITY), -2);
+
+            capink_engine_free(h);
         }
     }
 }

@@ -9,7 +9,7 @@ use capink_license::{
     LicenseChannel, LicenseError, LicensePayload, LicenseTier, public_key_from_seed, sign_token,
     verify_token,
 };
-use capink_platform::probe_platform_capabilities;
+use capink_platform::{current_process_rss_kb, probe_platform_capabilities};
 use capink_protocol::{
     ControlRequest, ControlResponse, OscArg, OscError, OscMessage, RemoteCommand, sanitize_svg,
 };
@@ -69,12 +69,12 @@ struct SmokeReport {
     bench_p95_us: u64,
     bench_p99_us: u64,
     bench_segments_per_sec: u64,
+    startup_rss_kb: u64,
+    post_engine_rss_kb: u64,
 }
 
 fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_max_level(tracing_subscriber::filter::LevelFilter::INFO)
-        .init();
+    let startup_rss_kb = current_process_rss_kb().unwrap_or(0);
 
     let cli = Cli::parse();
     let config_path = cli.config.clone().unwrap_or_else(AppConfig::default_path);
@@ -144,7 +144,7 @@ fn main() -> Result<()> {
     }
 
     if cli.smoke || cli.bench {
-        let report = run_smoke_and_bench(cli.smoke, cli.bench)?;
+        let report = run_smoke_and_bench_with_rss(cli.smoke, cli.bench, startup_rss_kb)?;
         if cli.json {
             println!("{}", serde_json::to_string_pretty(&report)?);
         } else {
@@ -207,11 +207,47 @@ fn inflate_zip_entries(zip: &[u8]) -> Result<BTreeMap<String, String>> {
     Ok(entries)
 }
 
+#[cfg(test)]
 fn run_smoke_and_bench(run_smoke: bool, run_bench: bool) -> Result<SmokeReport> {
+    let startup_rss_kb = current_process_rss_kb().unwrap_or(0);
+    run_smoke_and_bench_with_rss(run_smoke, run_bench, startup_rss_kb)
+}
+
+fn run_smoke_and_bench_with_rss(
+    run_smoke: bool,
+    run_bench: bool,
+    startup_rss_kb: u64,
+) -> Result<SmokeReport> {
     let mut checks: Vec<(&'static str, bool, String)> = Vec::new();
     let mut all_ok = true;
+    let mut post_engine_rss_kb = startup_rss_kb;
 
     if run_smoke {
+        // P09: Startup & post-engine RSS footprint guardrail (checked before 1080p software buffers)
+        let rss_mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0)?;
+        let rss_engine = CapInkEngine::new(rss_mon, EngineConfig::default());
+        std::hint::black_box(&rss_engine);
+        post_engine_rss_kb = current_process_rss_kb().unwrap_or(0);
+        drop(rss_engine);
+        let startup_budget_kb: u64 = if cfg!(target_os = "windows") {
+            24_576
+        } else {
+            16_384
+        };
+        let delta_rss_kb = post_engine_rss_kb.saturating_sub(startup_rss_kb);
+        let p09_startup_ok = startup_rss_kb == 0 || startup_rss_kb <= startup_budget_kb;
+        let p09_delta_ok = delta_rss_kb <= 4_096;
+        let p09 = p09_startup_ok && p09_delta_ok;
+        all_ok &= p09;
+        checks.push((
+            "P09_memory_footprint_rss",
+            p09,
+            format!(
+                "startup={}KiB (<={startup_budget_kb}KiB), post_engine={}KiB, delta={}KiB (<=4096KiB)",
+                startup_rss_kb, post_engine_rss_kb, delta_rss_kb
+            ),
+        ));
+
         // P01: Idle zero repaints
         let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0)?;
         let mut engine = CapInkEngine::new(mon, EngineConfig::default());
@@ -448,14 +484,15 @@ fn run_smoke_and_bench(run_smoke: bool, run_bench: bool) -> Result<SmokeReport> 
         };
         let p07 = inc_summary.sample_count == 60
             && repainted_frames >= 50
-            && inc_summary.p50_us < p07_budget_us;
+            && inc_summary.p50_us < p07_budget_us
+            && inc_summary.p95_us < p07_budget_us;
         all_ok &= p07;
         checks.push((
             "P07_120hz_incremental_frame_budget",
             p07,
             format!(
-                "p50={}µs (<{p07_budget_us}µs), repainted_frames={repainted_frames}/60, samples={}",
-                inc_summary.p50_us, inc_summary.sample_count
+                "p50={}µs p95={}µs (<{p07_budget_us}µs), repainted_frames={repainted_frames}/60, samples={}",
+                inc_summary.p50_us, inc_summary.p95_us, inc_summary.sample_count
             ),
         ));
 
@@ -802,6 +839,8 @@ fn run_smoke_and_bench(run_smoke: bool, run_bench: bool) -> Result<SmokeReport> 
         bench_p95_us: p95,
         bench_p99_us: p99,
         bench_segments_per_sec: throughput,
+        startup_rss_kb,
+        post_engine_rss_kb,
     })
 }
 
@@ -1050,7 +1089,59 @@ fn apply_remote_command(
     engine: &Arc<Mutex<CapInkEngine>>,
     cmd: RemoteCommand,
 ) -> Result<String, String> {
-    let result = {
+    let result = if matches!(cmd, RemoteCommand::ScreenshotClipboard) {
+        let (mon, doc_snapshot) = {
+            let eng = engine.lock();
+            (eng.doc.monitor, eng.doc.clone())
+        };
+        #[cfg(target_os = "windows")]
+        {
+            let _ = doc_snapshot;
+            capink_platform::windows::capture::capture_screen_region(
+                mon.phys_x,
+                mon.phys_y,
+                mon.physical_width(),
+                mon.physical_height(),
+            )
+            .and_then(|snap| {
+                capink_platform::windows::capture::copy_rgba_to_clipboard(
+                    snap.width,
+                    snap.height,
+                    &snap.rgba,
+                )
+                .map(|()| {
+                    format!(
+                        "copied {}x{} screenshot to clipboard",
+                        snap.width, snap.height
+                    )
+                })
+            })
+            .map_err(|e| format!("clipboard copy failed: {e}"))
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let mut snap_engine = CapInkEngine::new(mon, EngineConfig::default());
+            snap_engine.doc = doc_snapshot;
+            snap_engine.mark_all_dirty();
+            let mut renderer =
+                SoftwareTiledRenderer::new(mon.physical_width(), mon.physical_height());
+            let _ = renderer.render_incremental(&mut snap_engine);
+            let (w, h) = renderer.dimensions();
+            let png = renderer
+                .export_png_bytes()
+                .map_err(|e| format!("screenshot encode failed: {e}"))?;
+            let out_path = unique_temp_path("capink-screenshot", "png");
+            std::fs::write(&out_path, &png)
+                .map(|()| {
+                    format!(
+                        "rendered {w}x{h} screenshot ({} PNG bytes) to {}",
+                        png.len(),
+                        out_path.display()
+                    )
+                })
+                .map_err(|e| format!("screenshot export failed: {e}"))
+        }
+    } else {
         let mut eng = engine.lock();
         match cmd {
             RemoteCommand::ClearBoard => {
@@ -1124,42 +1215,7 @@ fn apply_remote_command(
                 eng.fading_ink_enabled = !eng.fading_ink_enabled;
                 Ok(format!("fading_ink_enabled={}", eng.fading_ink_enabled))
             }
-            RemoteCommand::ScreenshotClipboard => {
-                let mut renderer = SoftwareTiledRenderer::new(
-                    eng.doc.monitor.physical_width(),
-                    eng.doc.monitor.physical_height(),
-                );
-                eng.mark_all_dirty();
-                let _ = renderer.render_incremental(&mut eng);
-                eng.mark_all_dirty();
-                let (w, h) = renderer.dimensions();
-                #[cfg(target_os = "windows")]
-                {
-                    capink_platform::windows::capture::copy_rgba_to_clipboard(
-                        w,
-                        h,
-                        &renderer.rgba_buf,
-                    )
-                    .map(|()| format!("copied {w}x{h} screenshot to clipboard"))
-                    .map_err(|e| format!("clipboard copy failed: {e}"))
-                }
-                #[cfg(not(target_os = "windows"))]
-                {
-                    let png = renderer
-                        .export_png_bytes()
-                        .map_err(|e| format!("screenshot encode failed: {e}"))?;
-                    let out_path = unique_temp_path("capink-screenshot", "png");
-                    std::fs::write(&out_path, &png)
-                        .map(|()| {
-                            format!(
-                                "rendered {w}x{h} screenshot ({} PNG bytes) to {}",
-                                png.len(),
-                                out_path.display()
-                            )
-                        })
-                        .map_err(|e| format!("screenshot export failed: {e}"))
-                }
-            }
+            RemoteCommand::ScreenshotClipboard => unreachable!(),
             RemoteCommand::ExportPdf => {
                 let pages = eng.export_deck_pages();
                 let pdf_bytes = export_deck_to_pdf(
@@ -1208,15 +1264,27 @@ fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()>
         );
     }
 
-    let caps = probe_platform_capabilities();
-    let mon = caps.monitors.first().copied().unwrap_or(MonitorRect::new(
-        MonitorId(1),
-        0,
-        0,
-        1920,
-        1080,
-        1.0,
-    )?);
+    #[cfg(target_os = "windows")]
+    let mon = {
+        let _ = capink_platform::windows::monitors::enable_per_monitor_dpi_v2();
+        let mons = capink_platform::windows::monitors::enumerate_monitors();
+        mons.first()
+            .copied()
+            .unwrap_or(MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0)?)
+    };
+    #[cfg(not(target_os = "windows"))]
+    let (caps, mon) = {
+        let caps = probe_platform_capabilities();
+        let mon = caps.monitors.first().copied().unwrap_or(MonitorRect::new(
+            MonitorId(1),
+            0,
+            0,
+            1920,
+            1080,
+            1.0,
+        )?);
+        (caps, mon)
+    };
 
     let mut engine_val = CapInkEngine::new(mon, EngineConfig::default());
     engine_val.apply_app_config(app_config);
@@ -1233,14 +1301,36 @@ fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()>
 
     #[cfg(target_os = "windows")]
     {
-        capink_platform::windows::overlay::run_overlay_event_loop_with_config(engine, app_config)?;
+        capink_platform::windows::overlay::run_overlay_event_loop_with_config_path(
+            engine,
+            app_config,
+            Some(config_path.to_path_buf()),
+        )?;
         Ok(())
     }
     #[cfg(not(target_os = "windows"))]
     {
+        let osc_status = if app_config.network.osc_enabled {
+            format!(
+                "{}:{}",
+                app_config.network.osc_bind_addr, app_config.network.osc_port
+            )
+        } else {
+            "disabled".to_owned()
+        };
+        let tcp_status = if app_config.network.tcp_enabled {
+            format!(
+                "{}:{}",
+                app_config.network.tcp_bind_addr, app_config.network.tcp_port
+            )
+        } else {
+            "disabled".to_owned()
+        };
         println!(
-            "CapInk headless/control bridge running on {} ({}). Press Ctrl+C to exit.",
-            caps.os, caps.session_type
+            "CapInk headless/control bridge running on {} ({}).\n  Config: {}\n  Listeners: OSC={osc_status}, TCP={tcp_status}\n  Hint: run `capink --smoke --bench` or `capink --check-env` for diagnostics. Press Ctrl+C to exit.",
+            caps.os,
+            caps.session_type,
+            config_path.display()
         );
         loop {
             std::thread::park();

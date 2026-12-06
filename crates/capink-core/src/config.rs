@@ -276,7 +276,34 @@ pub enum ToolbarTheme {
     System,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ToolbarItem {
+    Pen,
+    Highlighter,
+    Eraser,
+    Arrow,
+    Rect,
+    Ellipse,
+    Line,
+    Text,
+    StepBadge,
+    Laser,
+    Spotlight,
+    BoardMode,
+    GridStyle,
+    FreezeZoom,
+    ColorCycle,
+    Undo,
+    Redo,
+    ClearBoard,
+    PrevPage,
+    NextPage,
+    StealthCapture,
+    ClickThrough,
+    HideOrQuit,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ToolbarConfig {
     pub visible: bool,
@@ -287,6 +314,9 @@ pub struct ToolbarConfig {
     pub scale: f32,
     pub excluded_from_capture: bool,
     pub auto_hide_while_drawing: bool,
+    pub compact: bool,
+    pub compact_items: Vec<ToolbarItem>,
+    pub full_items: Vec<ToolbarItem>,
 }
 
 impl Default for ToolbarConfig {
@@ -300,11 +330,59 @@ impl Default for ToolbarConfig {
             scale: 1.0,
             excluded_from_capture: true,
             auto_hide_while_drawing: false,
+            compact: true,
+            compact_items: Self::default_compact_items(),
+            full_items: Self::default_full_items(),
         }
     }
 }
 
+fn dedup_toolbar_items(items: &mut Vec<ToolbarItem>) {
+    let mut seen = Vec::with_capacity(items.len());
+    items.retain(|item| {
+        if seen.contains(item) {
+            false
+        } else {
+            seen.push(*item);
+            true
+        }
+    });
+}
+
 impl ToolbarConfig {
+    pub fn default_compact_items() -> Vec<ToolbarItem> {
+        vec![
+            ToolbarItem::Pen,
+            ToolbarItem::Highlighter,
+            ToolbarItem::Eraser,
+            ToolbarItem::ColorCycle,
+            ToolbarItem::Undo,
+            ToolbarItem::ClickThrough,
+            ToolbarItem::HideOrQuit,
+        ]
+    }
+
+    pub fn default_full_items() -> Vec<ToolbarItem> {
+        vec![
+            ToolbarItem::Pen,
+            ToolbarItem::Highlighter,
+            ToolbarItem::Eraser,
+            ToolbarItem::Arrow,
+            ToolbarItem::Rect,
+            ToolbarItem::Text,
+            ToolbarItem::StepBadge,
+            ToolbarItem::Laser,
+            ToolbarItem::BoardMode,
+            ToolbarItem::FreezeZoom,
+            ToolbarItem::ColorCycle,
+            ToolbarItem::Undo,
+            ToolbarItem::ClearBoard,
+            ToolbarItem::StealthCapture,
+            ToolbarItem::ClickThrough,
+            ToolbarItem::HideOrQuit,
+        ]
+    }
+
     pub fn sanitize(&mut self) {
         self.opacity = clamp_finite(self.opacity, 0.94, 0.25, 1.0);
         self.scale = clamp_finite(self.scale, 1.0, 0.6, 2.5);
@@ -312,6 +390,45 @@ impl ToolbarConfig {
             *x_norm = clamp_finite(*x_norm, 0.5, 0.0, 1.0);
             *y_norm = clamp_finite(*y_norm, 0.9, 0.0, 1.0);
         }
+
+        dedup_toolbar_items(&mut self.compact_items);
+        if self.compact_items.len() < 3 {
+            self.compact_items = Self::default_compact_items();
+        }
+        self.compact_items.truncate(10);
+        if !self.compact_items.contains(&ToolbarItem::ClickThrough) {
+            if self.compact_items.len() >= 10 {
+                if let Some(hide_pos) = self
+                    .compact_items
+                    .iter()
+                    .position(|&x| x == ToolbarItem::HideOrQuit)
+                {
+                    if hide_pos > 0 {
+                        self.compact_items.remove(hide_pos - 1);
+                    } else {
+                        self.compact_items.pop();
+                    }
+                } else {
+                    self.compact_items.pop();
+                }
+            }
+            if let Some(hide_pos) = self
+                .compact_items
+                .iter()
+                .position(|&x| x == ToolbarItem::HideOrQuit)
+            {
+                self.compact_items
+                    .insert(hide_pos, ToolbarItem::ClickThrough);
+            } else {
+                self.compact_items.push(ToolbarItem::ClickThrough);
+            }
+        }
+
+        dedup_toolbar_items(&mut self.full_items);
+        if self.full_items.len() < 4 {
+            self.full_items = Self::default_full_items();
+        }
+        self.full_items.truncate(24);
     }
 }
 
@@ -838,5 +955,95 @@ mod tests {
         assert_eq!(AppConfig::load_or_default(&missing), AppConfig::default());
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn toolbar_config_items_sanitize_dedup_defaults_safety_and_legacy_json() {
+        let def = ToolbarConfig::default();
+        assert!(def.compact);
+        assert_eq!(def.compact_items, ToolbarConfig::default_compact_items());
+        assert_eq!(def.full_items, ToolbarConfig::default_full_items());
+        assert!(def.compact_items.contains(&ToolbarItem::ClickThrough));
+
+        // Legacy JSON without compact / compact_items / full_items deserializes cleanly
+        let legacy_json = r#"{
+            "visible": true,
+            "position": "TopRight",
+            "orientation": "Vertical",
+            "theme": "Light",
+            "opacity": 0.8,
+            "scale": 1.25,
+            "excluded_from_capture": false,
+            "auto_hide_while_drawing": true
+        }"#;
+        let mut legacy: ToolbarConfig = serde_json::from_str(legacy_json).unwrap();
+        legacy.sanitize();
+        assert!(legacy.compact);
+        assert_eq!(legacy.compact_items, ToolbarConfig::default_compact_items());
+        assert_eq!(legacy.full_items, ToolbarConfig::default_full_items());
+
+        // Deduplication + ClickThrough safety insertion before HideOrQuit
+        let mut cfg = ToolbarConfig {
+            compact_items: vec![
+                ToolbarItem::Pen,
+                ToolbarItem::Pen,
+                ToolbarItem::Eraser,
+                ToolbarItem::HideOrQuit,
+                ToolbarItem::Eraser,
+            ],
+            full_items: vec![
+                ToolbarItem::Pen,
+                ToolbarItem::Pen,
+                ToolbarItem::Highlighter,
+                ToolbarItem::Eraser,
+                ToolbarItem::Undo,
+            ],
+            ..Default::default()
+        };
+        cfg.sanitize();
+        assert_eq!(
+            cfg.compact_items,
+            vec![
+                ToolbarItem::Pen,
+                ToolbarItem::Eraser,
+                ToolbarItem::ClickThrough,
+                ToolbarItem::HideOrQuit,
+            ]
+        );
+        assert_eq!(
+            cfg.full_items,
+            vec![
+                ToolbarItem::Pen,
+                ToolbarItem::Highlighter,
+                ToolbarItem::Eraser,
+                ToolbarItem::Undo,
+            ]
+        );
+
+        // Empty / too-short lists restore defaults
+        cfg.compact_items = vec![ToolbarItem::Pen, ToolbarItem::Pen];
+        cfg.full_items = vec![ToolbarItem::Pen, ToolbarItem::Eraser];
+        cfg.sanitize();
+        assert_eq!(cfg.compact_items, ToolbarConfig::default_compact_items());
+        assert_eq!(cfg.full_items, ToolbarConfig::default_full_items());
+
+        // Over-limit compact list (10+ without ClickThrough) clamps to 10 and keeps ClickThrough
+        cfg.compact_items = vec![
+            ToolbarItem::Pen,
+            ToolbarItem::Highlighter,
+            ToolbarItem::Eraser,
+            ToolbarItem::Arrow,
+            ToolbarItem::Rect,
+            ToolbarItem::Ellipse,
+            ToolbarItem::Line,
+            ToolbarItem::Text,
+            ToolbarItem::StepBadge,
+            ToolbarItem::HideOrQuit,
+            ToolbarItem::Laser,
+        ];
+        cfg.sanitize();
+        assert_eq!(cfg.compact_items.len(), 10);
+        assert!(cfg.compact_items.contains(&ToolbarItem::ClickThrough));
+        assert!(cfg.compact_items.contains(&ToolbarItem::HideOrQuit));
     }
 }
