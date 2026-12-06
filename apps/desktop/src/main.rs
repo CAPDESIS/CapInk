@@ -273,6 +273,7 @@ struct SmokeReport {
     post_engine_rss_kb: u64,
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn should_attach_cli_console<I, S>(args: I) -> bool
 where
     I: IntoIterator<Item = S>,
