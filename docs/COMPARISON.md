@@ -2,7 +2,7 @@
 
 This document provides an engineering and feature comparison between **CapInk (`v0.1.0`)** and widely used desktop screen annotation tools: **Epic Pen Pro**, **Microsoft Sysinternals ZoomIt**, **Presentify**, **ScreenBrush**, and **Gromit-MPX**.
 
-> **Honest Scope Note:** CapInk's **Windows 10/11 (`x86_64` & `arm64`)** desktop GPU overlay is **live** today. **macOS** (`arm64`, `x86_64`, `universal`) and **Linux** (`x86_64`, `arm64`) have full **Core / CLI / `SoftwareTiledRenderer` / PDF+PNG Export / Headless OSC+TCP Bridge** parity verified in CI (`P01–P09`), with native OS overlay shells (`NSWindow` / `XShape` / `zwlr_layer_shell_v1`) in progress, and **Android / iOS** supported downstream via the 31-function C-ABI `capink-ffi` crate.
+> **Honest Scope Note:** CapInk's **Windows 10/11 (`x86_64` & `arm64`)** desktop GPU overlay is **live** today. **macOS** (`arm64`, `x86_64`, `universal`) and **Linux** (`x86_64`, `arm64`) have full **Core / CLI / `SoftwareTiledRenderer` / PDF+PNG Export / Headless OSC+TCP Bridge** parity verified in CI (`P01–P09`), with native OS overlay shells (`NSWindow` / `XShape` / `zwlr_layer_shell_v1`) in progress, and **Android / iOS** supported downstream via the 33-function C-ABI `capink-ffi` crate.
 
 ---
 
@@ -15,7 +15,7 @@ This document provides an engineering and feature comparison between **CapInk (`
 | **Windows Support** | **Live GPU (`x86_64` & `arm64`)** | Yes (`x86_64`) | Yes (`x86_64` / `arm64`) | No | No | No |
 | **macOS Support** | Core/CLI/FFI Ready (Native overlay in progress) | Yes | No | Yes | Yes | No |
 | **Linux Support** | Core/CLI/FFI Ready (Native overlay in progress) | No | No | No | No | Yes (X11 / XWayland) |
-| **Mobile FFI** | **Yes (`capink-ffi` C-ABI, 31 exports)** | No | No | No | No | No |
+| **Mobile FFI** | **Yes (`capink-ffi` C-ABI, 33 exports)** | No | No | No | No | No |
 | **Binary Size** | **`< 2.5 MiB`** (`~1.5–2.0 MB` single-arch) | ~40–100+ MB runtime/installer | ~1–2 MB | ~15–25 MB | ~15–25 MB | < 1 MB (+ GTK deps) |
 | **Startup RSS** | **`<= 24 MiB` Win / `<= 16 MiB` Unix** | ~100–250+ MB | ~10–25 MB | ~40–90 MB | ~40–90 MB | ~25–60 MB |
 | **Idle Repaints** | **`0` repaints (`256×256` dirty-tile bitset)** | Event/timer driven | Snapshot-based | Cocoa layer redraw | Cocoa layer redraw | XShape/Cairo |

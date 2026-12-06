@@ -35,6 +35,7 @@ impl Default for QualityPolicy {
 pub struct QualityController {
     policy: QualityPolicy,
     tier: QualityTier,
+    max_tier: QualityTier,
     on_battery: bool,
     consecutive_over_budget: u8,
     consecutive_under_budget: u8,
@@ -46,22 +47,50 @@ impl Default for QualityController {
     }
 }
 
+const fn clamp_quality_tier(tier: QualityTier, max_tier: QualityTier) -> QualityTier {
+    match (tier, max_tier) {
+        (QualityTier::Q0LowLatency, _) | (_, QualityTier::Q0LowLatency) => {
+            QualityTier::Q0LowLatency
+        }
+        (QualityTier::Q1Balanced, _) | (_, QualityTier::Q1Balanced) => QualityTier::Q1Balanced,
+        (QualityTier::Q2High, _) | (_, QualityTier::Q2High) => QualityTier::Q2High,
+        (QualityTier::Q3Ultra, QualityTier::Q3Ultra) => QualityTier::Q3Ultra,
+    }
+}
+
 impl QualityController {
     pub const fn new(policy: QualityPolicy) -> Self {
+        Self::with_max_tier(policy, QualityTier::Q3Ultra)
+    }
+
+    pub const fn with_max_tier(policy: QualityPolicy, max_tier: QualityTier) -> Self {
         Self {
             policy,
-            tier: QualityTier::Q3Ultra,
+            tier: max_tier,
+            max_tier,
             on_battery: false,
             consecutive_over_budget: 0,
             consecutive_under_budget: 0,
         }
     }
 
+    pub const fn max_tier(&self) -> QualityTier {
+        self.max_tier
+    }
+
+    pub fn set_policy_and_max_tier(&mut self, policy: QualityPolicy, max_tier: QualityTier) {
+        self.policy = policy;
+        self.max_tier = max_tier;
+        self.tier = clamp_quality_tier(self.tier, max_tier);
+        self.consecutive_over_budget = 0;
+        self.consecutive_under_budget = 0;
+    }
+
     pub const fn current_tier(&self) -> QualityTier {
         if self.on_battery && self.policy.force_q0_on_battery {
             QualityTier::Q0LowLatency
         } else {
-            self.tier
+            clamp_quality_tier(self.tier, self.max_tier)
         }
     }
 
@@ -95,11 +124,12 @@ impl QualityController {
             self.consecutive_over_budget = 0;
             if self.consecutive_under_budget >= 12 {
                 self.consecutive_under_budget = 0;
-                self.tier = match self.tier {
+                let next = match self.tier {
                     QualityTier::Q0LowLatency => QualityTier::Q1Balanced,
                     QualityTier::Q1Balanced => QualityTier::Q2High,
                     QualityTier::Q2High | QualityTier::Q3Ultra => QualityTier::Q3Ultra,
                 };
+                self.tier = clamp_quality_tier(next, self.max_tier);
             }
         } else {
             self.consecutive_over_budget = 0;
@@ -170,5 +200,25 @@ mod tests {
         }
         // 12th consecutive under-budget frame upgrades back to Q3Ultra
         assert_eq!(ctrl.record_frame_time_us(5_000), QualityTier::Q3Ultra);
+    }
+
+    #[test]
+    fn max_tier_caps_upgrades_and_clamps_on_profile_change() {
+        let mut ctrl =
+            QualityController::with_max_tier(QualityPolicy::default(), QualityTier::Q1Balanced);
+        assert_eq!(ctrl.current_tier(), QualityTier::Q1Balanced);
+        // Even with 100 fast frames, tier stays capped at Q1Balanced
+        for _ in 0..100 {
+            assert_eq!(ctrl.record_frame_time_us(500), QualityTier::Q1Balanced);
+        }
+        // Dropping max_tier to Q2High from Q3Ultra clamps immediately
+        ctrl.set_policy_and_max_tier(QualityPolicy::default(), QualityTier::Q3Ultra);
+        assert_eq!(ctrl.current_tier(), QualityTier::Q1Balanced);
+        for _ in 0..24 {
+            ctrl.record_frame_time_us(500);
+        }
+        assert_eq!(ctrl.current_tier(), QualityTier::Q3Ultra);
+        ctrl.set_policy_and_max_tier(QualityPolicy::default(), QualityTier::Q2High);
+        assert_eq!(ctrl.current_tier(), QualityTier::Q2High);
     }
 }

@@ -18,13 +18,20 @@ pub struct ScreenSnapshot {
     pub rgba: Vec<u8>,
 }
 
-/// Captures a desktop region `(x, y, width, height)` in physical pixels for Freeze+Zoom or PNG export.
-pub fn capture_screen_region(
+/// Top-down 32bpp BGRA8 desktop snapshot with opaque alpha (`255`), matching Direct2D memory layout.
+pub struct BgraScreenSnapshot {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
+/// Captures a desktop region `(x, y, width, height)` in physical pixels as top-down opaque BGRA8.
+pub fn capture_screen_region_bgra(
     x: i32,
     y: i32,
     width: u32,
     height: u32,
-) -> Result<ScreenSnapshot, PlatformError> {
+) -> Result<BgraScreenSnapshot, PlatformError> {
     if width == 0 || height == 0 || width > i32::MAX as u32 || height > i32::MAX as u32 {
         return Err(PlatformError::Os(
             "capture dimensions must be in 1..=i32::MAX".into(),
@@ -110,17 +117,34 @@ pub fn capture_screen_region(
             return Err(PlatformError::Os("BitBlt/GetDIBits capture failed".into()));
         }
 
-        // Convert BGRA -> opaque RGBA
+        // Ensure opaque alpha (GDI screen BitBlt can leave alpha byte undefined on 32bpp desktops).
         for px in bgra.as_chunks_mut::<4>().0 {
-            px.swap(0, 2);
             px[3] = 255;
         }
-        Ok(ScreenSnapshot {
+        Ok(BgraScreenSnapshot {
             width: w,
             height: h,
-            rgba: bgra,
+            bgra,
         })
     }
+}
+
+/// Captures a desktop region `(x, y, width, height)` in physical pixels for Freeze+Zoom or PNG export.
+pub fn capture_screen_region(
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+) -> Result<ScreenSnapshot, PlatformError> {
+    let mut snap = capture_screen_region_bgra(x, y, width, height)?;
+    for px in snap.bgra.as_chunks_mut::<4>().0 {
+        px.swap(0, 2);
+    }
+    Ok(ScreenSnapshot {
+        width: snap.width,
+        height: snap.height,
+        rgba: snap.bgra,
+    })
 }
 
 pub fn save_snapshot_png(snapshot: &ScreenSnapshot, path: &Path) -> Result<(), PlatformError> {
@@ -666,6 +690,21 @@ mod tests {
         assert!(capture_screen_region(0, 0, 100, 0).is_err());
         assert!(capture_screen_region(0, 0, (i32::MAX as u32) + 1, 10).is_err());
         assert!(capture_screen_region(0, 0, 10, u32::MAX).is_err());
+        assert!(capture_screen_region_bgra(0, 0, 0, 100).is_err());
+        assert!(capture_screen_region_bgra(0, 0, 100, 0).is_err());
+    }
+
+    #[test]
+    fn live_capture_screen_region_bgra_16x16_sets_opaque_alpha() {
+        match capture_screen_region_bgra(0, 0, 16, 16) {
+            Ok(snap) => {
+                assert_eq!((snap.width, snap.height), (16, 16));
+                assert_eq!(snap.bgra.len(), 1024);
+                assert!(snap.bgra.as_chunks::<4>().0.iter().all(|px| px[3] == 255));
+            }
+            Err(PlatformError::Os(msg)) if msg.contains("BitBlt/GetDIBits") => {}
+            Err(other) => panic!("unexpected capture_screen_region_bgra error: {other}"),
+        }
     }
 
     #[test]

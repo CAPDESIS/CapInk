@@ -14,7 +14,7 @@ const softwareSchema = JSON.stringify({
   downloadUrl: "https://github.com/CAPDESIS/CapInk/releases",
   codeRepository: "https://github.com/CAPDESIS/CapInk",
   description:
-    "Free open-source (MIT OR Apache-2.0) native Rust screen annotation software featuring a live Windows Direct2D/DirectComposition GPU overlay, cross-platform Rust core and headless CLI bridge for Linux and macOS, 240Hz+ stylus palm rejection, 256px dirty-tile rendering, hardware-adaptive profiles (Auto to Ultra across 32+ threads and NVIDIA/AMD/Intel DXGI GPUs), and 31-export C-ABI FFI.",
+    "Free open-source (MIT OR Apache-2.0) native Rust screen annotation software featuring a live Windows Direct2D/DirectComposition GPU overlay, cross-platform Rust core and headless CLI bridge for Linux and macOS, 240Hz+ stylus palm rejection, 256px dirty-tile rendering, hardware-adaptive profiles (Auto to Ultra across 32+ threads and NVIDIA/AMD/Intel DXGI GPUs), and 33-export C-ABI FFI.",
   author: {
     "@type": "Organization",
     name: "CAPDESIS",
@@ -59,7 +59,9 @@ const softwareSchema = JSON.stringify({
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://capink.pro/" />
-    <meta property="og:image" content="https://capink.pro/og-preview.svg" />
+    <meta property="og:image" content="https://capink.pro/og-preview.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="CapInk — Native Rust Screen Annotation Overlay" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="CapInk — Native Rust Screen Annotation Overlay (&lt;10 ms Live / &lt;1 ms Bench)" />
@@ -67,15 +69,17 @@ const softwareSchema = JSON.stringify({
       name="twitter:description"
       content="Pure Rust + Direct2D/DirectComposition screen annotation overlay with strict palm rejection, 256px dirty-tile rendering, hardware-adaptive scaling, and OBS-invisible toolbar."
     />
-    <meta name="twitter:image" content="https://capink.pro/og-preview.svg" />
+    <meta name="twitter:image" content="https://capink.pro/og-preview.png" />
+    <link rel="icon" sizes="any" href="/favicon.ico" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <script type="application/ld+json" set:html={softwareSchema} />
   </head>
   <body class="bg-slate-50 text-slate-900 antialiased selection:bg-[#4F7CFF]/25 selection:text-slate-900 dark:bg-[#090d16] dark:text-slate-100 dark:selection:bg-[#4F7CFF]/30 dark:selection:text-white">
     <a
       href="#main-content"
       data-i18n="skip_to_content"
-      class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-[#2F5CE6] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-slate-900 dark:focus:ring-white"
+      class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-[#2454D8] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-slate-900 dark:focus:ring-white"
     >
       Skip to content
     </a>
@@ -84,7 +88,7 @@ const softwareSchema = JSON.stringify({
       <div class="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-3.5 sm:gap-4 sm:px-6 sm:py-4 2xl:max-w-[90rem] min-[1920px]:max-w-[96rem]">
         <a
           href="#"
-          class="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg font-semibold tracking-tight text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50 dark:text-white dark:focus-visible:ring-[#4F7CFF] dark:focus-visible:ring-offset-[#090d16] sm:gap-3"
+          class="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg font-semibold tracking-tight text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50 dark:text-white dark:focus-visible:ring-[#4F7CFF] dark:focus-visible:ring-offset-[#090d16] sm:gap-3"
         >
           <img
             src="/favicon.svg"
@@ -95,7 +99,7 @@ const softwareSchema = JSON.stringify({
           <span class="text-base sm:text-lg">CapInk</span>
           <span
             data-i18n="brand_badge"
-            class="hidden whitespace-nowrap rounded-full border border-[#2F5CE6]/30 bg-[#2F5CE6]/10 px-2 py-0.5 text-xs font-medium text-[#254CCB] dark:border-[#4F7CFF]/40 dark:bg-[#4F7CFF]/15 dark:text-[#93B4FF] sm:inline-flex"
+            class="hidden whitespace-nowrap rounded-full border border-[#2454D8]/30 bg-[#2454D8]/10 px-2 py-0.5 text-xs font-medium text-[#254CCB] dark:border-[#4F7CFF]/40 dark:bg-[#4F7CFF]/15 dark:text-[#93B4FF] sm:inline-flex"
           >
             Rust Native
           </span>
@@ -109,35 +113,35 @@ const softwareSchema = JSON.stringify({
           <a
             href="#demo"
             data-i18n="nav_demo"
-            class="rounded px-1 py-0.5 transition-colors hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:hover:text-white dark:focus-visible:ring-[#4F7CFF]"
+            class="rounded px-1 py-0.5 transition-colors hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:hover:text-white dark:focus-visible:ring-[#4F7CFF]"
           >
             Live Demo
           </a>
           <a
             href="#architecture"
             data-i18n="nav_perf"
-            class="rounded px-1 py-0.5 transition-colors hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:hover:text-white dark:focus-visible:ring-[#4F7CFF]"
+            class="rounded px-1 py-0.5 transition-colors hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:hover:text-white dark:focus-visible:ring-[#4F7CFF]"
           >
             Performance
           </a>
           <a
             href="#platforms"
             data-i18n="nav_platforms"
-            class="rounded px-1 py-0.5 transition-colors hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:hover:text-white dark:focus-visible:ring-[#4F7CFF]"
+            class="rounded px-1 py-0.5 transition-colors hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:hover:text-white dark:focus-visible:ring-[#4F7CFF]"
           >
             5 Platforms
           </a>
           <a
             href="#compare"
             data-i18n="nav_compare"
-            class="rounded px-1 py-0.5 transition-colors hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:hover:text-white dark:focus-visible:ring-[#4F7CFF]"
+            class="rounded px-1 py-0.5 transition-colors hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:hover:text-white dark:focus-visible:ring-[#4F7CFF]"
           >
             Compare
           </a>
           <a
             href="#pricing"
             data-i18n="nav_pricing"
-            class="rounded px-1 py-0.5 transition-colors hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:hover:text-white dark:focus-visible:ring-[#4F7CFF]"
+            class="rounded px-1 py-0.5 transition-colors hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:hover:text-white dark:focus-visible:ring-[#4F7CFF]"
           >
             Pricing
           </a>
@@ -146,7 +150,7 @@ const softwareSchema = JSON.stringify({
             target="_blank"
             rel="noopener noreferrer"
             data-i18n="nav_github"
-            class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-900 transition-colors hover:border-[#2F5CE6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:border-white/15 dark:bg-transparent dark:text-white dark:hover:border-[#4F7CFF] dark:focus-visible:ring-[#4F7CFF]"
+            class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-900 transition-colors hover:border-[#2454D8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:border-white/15 dark:bg-transparent dark:text-white dark:hover:border-[#4F7CFF] dark:focus-visible:ring-[#4F7CFF]"
           >
             GitHub
           </a>
@@ -168,7 +172,7 @@ const softwareSchema = JSON.stringify({
               title="Use system theme"
               data-i18n-aria-label="theme_system_label"
               data-i18n-title="theme_system_label"
-              class="theme-btn inline-flex h-8 w-8 items-center justify-center rounded-md bg-[#2F5CE6] text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:focus-visible:ring-white sm:h-8 sm:w-8"
+              class="theme-btn inline-flex h-8 w-8 items-center justify-center rounded-md bg-[#2454D8] text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:focus-visible:ring-white sm:h-8 sm:w-8"
             >
               <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <rect x="2" y="3" width="20" height="14" rx="2" />
@@ -184,7 +188,7 @@ const softwareSchema = JSON.stringify({
               title="Use light theme"
               data-i18n-aria-label="theme_light_label"
               data-i18n-title="theme_light_label"
-              class="theme-btn inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 transition hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:text-slate-300 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:h-8 sm:w-8"
+              class="theme-btn inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 transition hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:text-slate-300 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:h-8 sm:w-8"
             >
               <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="4" />
@@ -206,7 +210,7 @@ const softwareSchema = JSON.stringify({
               title="Use dark theme"
               data-i18n-aria-label="theme_dark_label"
               data-i18n-title="theme_dark_label"
-              class="theme-btn inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 transition hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:text-slate-300 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:h-8 sm:w-8"
+              class="theme-btn inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 transition hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:text-slate-300 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:h-8 sm:w-8"
             >
               <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
@@ -227,7 +231,7 @@ const softwareSchema = JSON.stringify({
               aria-pressed="true"
               aria-label="Switch language to English"
               data-i18n-aria-label="lang_en_label"
-              class="lang-btn inline-flex h-8 min-w-8 items-center justify-center rounded-md bg-[#2F5CE6] px-2 py-1 text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:focus-visible:ring-white sm:px-2.5"
+              class="lang-btn inline-flex h-8 min-w-8 items-center justify-center rounded-md bg-[#2454D8] px-2 py-1 text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:focus-visible:ring-white sm:px-2.5"
             >
               EN
             </button>
@@ -237,7 +241,7 @@ const softwareSchema = JSON.stringify({
               aria-pressed="false"
               aria-label="Switch language to Spanish"
               data-i18n-aria-label="lang_es_label"
-              class="lang-btn inline-flex h-8 min-w-8 items-center justify-center rounded-md px-2 py-1 text-slate-600 transition hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:text-slate-300 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:px-2.5"
+              class="lang-btn inline-flex h-8 min-w-8 items-center justify-center rounded-md px-2 py-1 text-slate-600 transition hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:text-slate-300 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:px-2.5"
             >
               ES
             </button>
@@ -249,7 +253,7 @@ const softwareSchema = JSON.stringify({
             aria-expanded="false"
             aria-controls="mobile-nav"
             aria-label="Open navigation menu"
-            class="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-300/80 bg-white/80 text-slate-700 hover:border-[#2F5CE6] hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:border-white/15 dark:bg-white/5 dark:text-slate-200 dark:hover:border-[#4F7CFF] dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] md:hidden"
+            class="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-300/80 bg-white/80 text-slate-700 hover:border-[#2454D8] hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:border-white/15 dark:bg-white/5 dark:text-slate-200 dark:hover:border-[#4F7CFF] dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] md:hidden"
           >
             <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path id="mobile-menu-icon-open" stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
@@ -270,35 +274,35 @@ const softwareSchema = JSON.stringify({
           <a
             href="#demo"
             data-i18n="nav_demo"
-            class="mobile-nav-link flex min-h-11 items-center rounded-lg px-3 py-2 hover:bg-slate-900/5 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:hover:bg-white/5 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF]"
+            class="mobile-nav-link flex min-h-11 items-center rounded-lg px-3 py-2 hover:bg-slate-900/5 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:hover:bg-white/5 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF]"
           >
             Live Demo
           </a>
           <a
             href="#architecture"
             data-i18n="nav_perf"
-            class="mobile-nav-link flex min-h-11 items-center rounded-lg px-3 py-2 hover:bg-slate-900/5 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:hover:bg-white/5 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF]"
+            class="mobile-nav-link flex min-h-11 items-center rounded-lg px-3 py-2 hover:bg-slate-900/5 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:hover:bg-white/5 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF]"
           >
             Performance
           </a>
           <a
             href="#platforms"
             data-i18n="nav_platforms"
-            class="mobile-nav-link flex min-h-11 items-center rounded-lg px-3 py-2 hover:bg-slate-900/5 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:hover:bg-white/5 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF]"
+            class="mobile-nav-link flex min-h-11 items-center rounded-lg px-3 py-2 hover:bg-slate-900/5 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:hover:bg-white/5 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF]"
           >
             5 Platforms
           </a>
           <a
             href="#compare"
             data-i18n="nav_compare"
-            class="mobile-nav-link flex min-h-11 items-center rounded-lg px-3 py-2 hover:bg-slate-900/5 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:hover:bg-white/5 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF]"
+            class="mobile-nav-link flex min-h-11 items-center rounded-lg px-3 py-2 hover:bg-slate-900/5 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:hover:bg-white/5 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF]"
           >
             Compare
           </a>
           <a
             href="#pricing"
             data-i18n="nav_pricing"
-            class="mobile-nav-link flex min-h-11 items-center rounded-lg px-3 py-2 hover:bg-slate-900/5 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:hover:bg-white/5 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF]"
+            class="mobile-nav-link flex min-h-11 items-center rounded-lg px-3 py-2 hover:bg-slate-900/5 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:hover:bg-white/5 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF]"
           >
             Pricing
           </a>
@@ -307,7 +311,7 @@ const softwareSchema = JSON.stringify({
             target="_blank"
             rel="noopener noreferrer"
             data-i18n="nav_github"
-            class="mobile-nav-link mt-1 flex min-h-11 items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-center font-medium text-slate-900 hover:border-[#2F5CE6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:border-white/15 dark:bg-transparent dark:text-white dark:hover:border-[#4F7CFF] dark:focus-visible:ring-[#4F7CFF]"
+            class="mobile-nav-link mt-1 flex min-h-11 items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-center font-medium text-slate-900 hover:border-[#2454D8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:border-white/15 dark:bg-transparent dark:text-white dark:hover:border-[#4F7CFF] dark:focus-visible:ring-[#4F7CFF]"
           >
             GitHub
           </a>
@@ -366,7 +370,7 @@ const softwareSchema = JSON.stringify({
                 target="_blank"
                 rel="noopener noreferrer"
                 data-i18n="hero_cta_download"
-                class="rounded-xl bg-[#2F5CE6] px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-[#2F5CE6]/25 transition duration-150 hover:bg-[#254CCB] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50 dark:shadow-[#4F7CFF]/30 dark:focus-visible:ring-white dark:focus-visible:ring-offset-[#090d16]"
+                class="rounded-xl bg-[#2454D8] px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-[#2454D8]/25 transition duration-150 hover:bg-[#254CCB] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50 dark:shadow-[#4F7CFF]/30 dark:focus-visible:ring-white dark:focus-visible:ring-offset-[#090d16]"
               >
                 Download Preview (GitHub Releases)
               </a>
@@ -375,7 +379,7 @@ const softwareSchema = JSON.stringify({
                 target="_blank"
                 rel="noopener noreferrer"
                 data-i18n="hero_cta_source"
-                class="rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-900 transition duration-150 hover:border-slate-400 hover:bg-slate-100 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50 dark:border-white/15 dark:bg-white/5 dark:text-white dark:hover:border-white/30 dark:hover:bg-white/10 dark:focus-visible:ring-[#4F7CFF] dark:focus-visible:ring-offset-[#090d16]"
+                class="rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-900 transition duration-150 hover:border-slate-400 hover:bg-slate-100 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50 dark:border-white/15 dark:bg-white/5 dark:text-white dark:hover:border-white/30 dark:hover:bg-white/10 dark:focus-visible:ring-[#4F7CFF] dark:focus-visible:ring-offset-[#090d16]"
               >
                 Build Free from Source
               </a>
@@ -448,7 +452,7 @@ const softwareSchema = JSON.stringify({
                       aria-pressed="true"
                       title="Pen (Pressure-Sensitive Ink)"
                       data-i18n-title="tool_pen_title"
-                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg bg-[#2F5CE6] px-2.5 py-1.5 font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 dark:focus-visible:ring-white sm:min-h-8 sm:px-2"
+                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg bg-[#2454D8] px-2.5 py-1.5 font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 dark:focus-visible:ring-white sm:min-h-8 sm:px-2"
                     >
                       <span class="tool-inner inline-flex items-center gap-1.5 transition-transform duration-100 group-active:scale-95 sm:gap-1">
                         <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -465,7 +469,7 @@ const softwareSchema = JSON.stringify({
                       aria-pressed="false"
                       title="Highlighter"
                       data-i18n-title="tool_highlighter_title"
-                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-900/10 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:px-2"
+                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-900/10 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:px-2"
                     >
                       <span class="tool-inner inline-flex items-center gap-1.5 transition-transform duration-100 group-active:scale-95 sm:gap-1">
                         <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -482,7 +486,7 @@ const softwareSchema = JSON.stringify({
                       aria-pressed="false"
                       title="Stroke Eraser"
                       data-i18n-title="tool_eraser_title"
-                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-900/10 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:px-2"
+                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-900/10 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:px-2"
                     >
                       <span class="tool-inner inline-flex items-center gap-1.5 transition-transform duration-100 group-active:scale-95 sm:gap-1">
                         <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -500,7 +504,7 @@ const softwareSchema = JSON.stringify({
                       aria-pressed="false"
                       title="Vector Arrow"
                       data-i18n-title="tool_arrow_title"
-                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-900/10 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:px-2"
+                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-900/10 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:px-2"
                     >
                       <span class="tool-inner inline-flex items-center gap-1.5 transition-transform duration-100 group-active:scale-95 sm:gap-1">
                         <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -517,7 +521,7 @@ const softwareSchema = JSON.stringify({
                       aria-pressed="false"
                       title="Rectangle"
                       data-i18n-title="tool_rect_title"
-                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-900/10 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:px-2"
+                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-900/10 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:px-2"
                     >
                       <span class="tool-inner inline-flex items-center gap-1.5 transition-transform duration-100 group-active:scale-95 sm:gap-1">
                         <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -533,7 +537,7 @@ const softwareSchema = JSON.stringify({
                       aria-pressed="false"
                       title="DirectWrite Text Note"
                       data-i18n-title="tool_text_title"
-                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-900/10 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:px-2"
+                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-900/10 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:px-2"
                     >
                       <span class="tool-inner inline-flex items-center gap-1.5 transition-transform duration-100 group-active:scale-95 sm:gap-1">
                         <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -551,7 +555,7 @@ const softwareSchema = JSON.stringify({
                       aria-pressed="false"
                       title="Numbered Step Callout (1, 2, 3)"
                       data-i18n-title="tool_step_title"
-                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-900/10 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:px-2"
+                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-900/10 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:px-2"
                     >
                       <span class="tool-inner inline-flex items-center gap-1.5 transition-transform duration-100 group-active:scale-95 sm:gap-1">
                         <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -568,7 +572,7 @@ const softwareSchema = JSON.stringify({
                       aria-pressed="false"
                       title="Fade Laser Pointer"
                       data-i18n-title="tool_laser_title"
-                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-900/10 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:px-2"
+                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-900/10 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:px-2"
                     >
                       <span class="tool-inner inline-flex items-center gap-1.5 transition-transform duration-100 group-active:scale-95 sm:gap-1">
                         <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -577,6 +581,8 @@ const softwareSchema = JSON.stringify({
                           <path d="M12 18v4" />
                           <path d="m4.93 4.93 2.83 2.83" />
                           <path d="m16.24 16.24 2.83 2.83" />
+                          <path d="m19.07 4.93-2.83 2.83" />
+                          <path d="m7.76 16.24-2.83 2.83" />
                           <path d="M2 12h4" />
                           <path d="M18 12h4" />
                         </svg>
@@ -669,7 +675,7 @@ const softwareSchema = JSON.stringify({
                     type="button"
                     title="Cycle Board Mode (Code, Whiteboard, Blackboard, Dot-Grid)"
                     data-i18n-title="board_cycle_title"
-                    class="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300/80 bg-slate-900/[0.04] px-2.5 py-1.5 text-slate-700 transition duration-150 hover:border-slate-400 hover:bg-slate-900/10 hover:text-slate-950 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:border-white/25 dark:hover:bg-white/15 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:py-1"
+                    class="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300/80 bg-slate-900/[0.04] px-2.5 py-1.5 text-slate-700 transition duration-150 hover:border-slate-400 hover:bg-slate-900/10 hover:text-slate-950 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:border-white/25 dark:hover:bg-white/15 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:py-1"
                   >
                     <svg class="h-3.5 w-3.5 shrink-0 text-[#254CCB] dark:text-[#93B4FF]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <rect x="3" y="4" width="18" height="14" rx="2" />
@@ -685,7 +691,7 @@ const softwareSchema = JSON.stringify({
                     aria-pressed="false"
                     title="Visualize 256px Dirty-Tile Invalidation"
                     data-i18n-title="tiles_toggle_title"
-                    class="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300/80 bg-slate-900/[0.04] px-2.5 py-1.5 text-slate-700 transition duration-150 hover:border-slate-400 hover:bg-slate-900/10 hover:text-slate-950 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:border-white/25 dark:hover:bg-white/15 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:py-1"
+                    class="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300/80 bg-slate-900/[0.04] px-2.5 py-1.5 text-slate-700 transition duration-150 hover:border-slate-400 hover:bg-slate-900/10 hover:text-slate-950 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:border-white/25 dark:hover:bg-white/15 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:py-1"
                   >
                     <svg class="h-3.5 w-3.5 shrink-0 text-emerald-700 dark:text-emerald-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <rect x="3" y="3" width="7" height="7" rx="1" />
@@ -703,7 +709,7 @@ const softwareSchema = JSON.stringify({
                     title="Undo (Ctrl+Z)"
                     data-i18n-aria-label="demo_undo_aria"
                     data-i18n-title="demo_undo_title"
-                    class="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300/80 bg-slate-900/[0.04] px-2.5 py-1.5 text-slate-700 transition duration-150 hover:border-slate-400 hover:bg-slate-900/10 hover:text-slate-950 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:border-white/25 dark:hover:bg-white/15 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:py-1"
+                    class="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300/80 bg-slate-900/[0.04] px-2.5 py-1.5 text-slate-700 transition duration-150 hover:border-slate-400 hover:bg-slate-900/10 hover:text-slate-950 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:border-white/25 dark:hover:bg-white/15 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:py-1"
                   >
                     <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <path d="M9 14 4 9l5-5" />
@@ -911,7 +917,7 @@ const softwareSchema = JSON.stringify({
               <div data-i18n="bench3_eyebrow" class="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#254CCB] dark:text-[#93B4FF]">
                 6-Target Release Matrix
               </div>
-              <div data-i18n="bench3_val" class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white">~1.5–2.0 MB</div>
+              <div data-i18n="bench3_val" class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white">< 2.5 MiB</div>
               <p data-i18n="bench3_desc" class="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                 Single-arch native release binary (~3.4 MB macOS Universal) across Windows, macOS, and Linux (x86_64 &amp; ARM64).
               </p>
@@ -978,29 +984,29 @@ const softwareSchema = JSON.stringify({
             </p>
           </div>
 
-          <div class="capink-glass-card capink-card-hover flex flex-col rounded-xl border-[#2F5CE6]/25 p-5 dark:border-[#4F7CFF]/25">
+          <div class="capink-glass-card capink-card-hover flex flex-col rounded-xl border-[#2454D8]/25 p-5 dark:border-[#4F7CFF]/25">
             <div data-i18n="plat_and_name" class="text-sm font-semibold text-slate-900 dark:text-white">Android</div>
             <span
               data-i18n="plat_and_badge"
-              class="mt-2 inline-block self-start rounded-full border border-[#2F5CE6]/30 bg-[#2F5CE6]/10 px-2 py-0.5 text-[11px] font-medium text-[#254CCB] dark:border-[#4F7CFF]/35 dark:bg-[#4F7CFF]/15 dark:text-[#93B4FF]"
+              class="mt-2 inline-block self-start rounded-full border border-[#2454D8]/30 bg-[#2454D8]/10 px-2 py-0.5 text-[11px] font-medium text-[#254CCB] dark:border-[#4F7CFF]/35 dark:bg-[#4F7CFF]/15 dark:text-[#93B4FF]"
             >
               FFI Bridge Ready / Mobile Apps Roadmap
             </span>
             <p class="mt-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              <span data-i18n="plat_and_p1">31-export C-ABI </span><code class="text-[#254CCB] dark:text-[#93B4FF]">capink-ffi</code><span data-i18n="plat_and_p2"> + high-frequency protocol packets ready; Kotlin (</span><code class="text-[#254CCB] dark:text-[#93B4FF]">SYSTEM_ALERT_WINDOW</code><span data-i18n="plat_and_p3">) app coming next.</span>
+              <span data-i18n="plat_and_p1">33-export C-ABI </span><code class="text-[#254CCB] dark:text-[#93B4FF]">capink-ffi</code><span data-i18n="plat_and_p2"> + high-frequency protocol packets ready; Kotlin (</span><code class="text-[#254CCB] dark:text-[#93B4FF]">SYSTEM_ALERT_WINDOW</code><span data-i18n="plat_and_p3">) app coming next.</span>
             </p>
           </div>
 
-          <div class="capink-glass-card capink-card-hover flex flex-col rounded-xl border-[#2F5CE6]/25 p-5 dark:border-[#4F7CFF]/25">
+          <div class="capink-glass-card capink-card-hover flex flex-col rounded-xl border-[#2454D8]/25 p-5 dark:border-[#4F7CFF]/25">
             <div data-i18n="plat_ios_name" class="text-sm font-semibold text-slate-900 dark:text-white">iOS / iPadOS</div>
             <span
               data-i18n="plat_ios_badge"
-              class="mt-2 inline-block self-start rounded-full border border-[#2F5CE6]/30 bg-[#2F5CE6]/10 px-2 py-0.5 text-[11px] font-medium text-[#254CCB] dark:border-[#4F7CFF]/35 dark:bg-[#4F7CFF]/15 dark:text-[#93B4FF]"
+              class="mt-2 inline-block self-start rounded-full border border-[#2454D8]/30 bg-[#2454D8]/10 px-2 py-0.5 text-[11px] font-medium text-[#254CCB] dark:border-[#4F7CFF]/35 dark:bg-[#4F7CFF]/15 dark:text-[#93B4FF]"
             >
               FFI Bridge Ready / Mobile Apps Roadmap
             </span>
             <p class="mt-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              <span data-i18n="plat_ios_p1">31-export C-ABI </span><code class="text-[#254CCB] dark:text-[#93B4FF]">capink-ffi</code><span data-i18n="plat_ios_p2"> + high-frequency protocol packets ready; Swift (</span><code class="text-[#254CCB] dark:text-[#93B4FF]">PencilKit</code><span data-i18n="plat_ios_p3">) companion coming next.</span>
+              <span data-i18n="plat_ios_p1">33-export C-ABI </span><code class="text-[#254CCB] dark:text-[#93B4FF]">capink-ffi</code><span data-i18n="plat_ios_p2"> + high-frequency protocol packets ready; Swift (</span><code class="text-[#254CCB] dark:text-[#93B4FF]">PencilKit</code><span data-i18n="plat_ios_p3">) companion coming next.</span>
             </p>
           </div>
         </div>
@@ -1013,7 +1019,7 @@ const softwareSchema = JSON.stringify({
             <div>
               <p
                 data-i18n="compare_badge"
-                class="mb-2 inline-flex items-center rounded-full border border-[#2F5CE6]/30 bg-[#2F5CE6]/10 px-3 py-1 text-xs font-medium text-[#254CCB] dark:border-[#4F7CFF]/35 dark:bg-[#4F7CFF]/15 dark:text-[#93B4FF]"
+                class="mb-2 inline-flex items-center rounded-full border border-[#2454D8]/30 bg-[#2454D8]/10 px-3 py-1 text-xs font-medium text-[#254CCB] dark:border-[#4F7CFF]/35 dark:bg-[#4F7CFF]/15 dark:text-[#93B4FF]"
               >
                 Transparent Technical Matrix
               </p>
@@ -1026,7 +1032,7 @@ const softwareSchema = JSON.stringify({
             </div>
             <p
               data-i18n="compare_scroll_hint"
-              class="text-xs font-medium text-slate-500 dark:text-slate-400 lg:hidden"
+              class="text-xs font-medium text-slate-600 dark:text-slate-400 lg:hidden"
             >
               Swipe horizontally to inspect all tools →
             </p>
@@ -1051,7 +1057,7 @@ const softwareSchema = JSON.stringify({
                       <span>CapInk</span>
                       <span
                         data-i18n="compare_capink_tag"
-                        class="rounded-full bg-[#2F5CE6] px-2 py-0.5 text-[10px] font-semibold text-white"
+                        class="rounded-full bg-[#2454D8] px-2 py-0.5 text-[10px] font-semibold text-white"
                       >
                         v0.1.0 • Win Live
                       </span>
@@ -1230,20 +1236,20 @@ const softwareSchema = JSON.stringify({
               <div data-i18n="tier1_name" class="text-sm font-semibold text-slate-800 dark:text-slate-200">Open-Source &amp; CI Binaries</div>
               <div data-i18n="tier1_price" class="mt-2 text-3xl font-bold text-slate-900 dark:text-white">$0</div>
               <p data-i18n="tier1_desc" class="mt-2 flex-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Dual MIT / Apache-2.0. &gt;= 85% Windows &amp; Linux line-coverage CI gates via cargo-llvm-cov (280+ Win / 200+ Unix tests) and ~1.5–2.0 MB single-arch binaries (~3.4 MB macOS Universal).
+                Dual MIT / Apache-2.0. &gt;= 85% Windows &amp; Linux line-coverage CI gates via cargo-llvm-cov (280+ Win / 200+ Unix tests) and < 2.5 MiB single-arch binaries (~3.4 MB macOS Universal).
               </p>
               <a
                 href="https://github.com/CAPDESIS/CapInk/releases"
                 target="_blank"
                 rel="noopener noreferrer"
                 data-i18n="tier1_cta"
-                class="mt-6 block rounded-lg border border-slate-300 bg-white py-2.5 text-center text-sm font-semibold text-slate-900 transition duration-150 hover:border-[#2F5CE6] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:border-white/15 dark:bg-transparent dark:text-white dark:hover:border-[#4F7CFF] dark:focus-visible:ring-[#4F7CFF]"
+                class="mt-6 block rounded-lg border border-slate-300 bg-white py-2.5 text-center text-sm font-semibold text-slate-900 transition duration-150 hover:border-[#2454D8] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:border-white/15 dark:bg-transparent dark:text-white dark:hover:border-[#4F7CFF] dark:focus-visible:ring-[#4F7CFF]"
               >
                 Download on GitHub Releases
               </a>
             </div>
 
-            <div class="capink-glass-card capink-card-hover flex flex-col rounded-2xl border-[#2F5CE6] bg-white p-6 shadow-xl shadow-[#2F5CE6]/10 dark:border-[#4F7CFF] dark:bg-[#0f172a] dark:shadow-[#4F7CFF]/15">
+            <div class="capink-glass-card capink-card-hover flex flex-col rounded-2xl border-[#2454D8] bg-white p-6 shadow-xl shadow-[#2454D8]/10 dark:border-[#4F7CFF] dark:bg-[#0f172a] dark:shadow-[#4F7CFF]/15">
               <div class="flex items-center justify-between gap-2">
                 <div data-i18n="tier2_name" class="text-sm font-semibold text-[#254CCB] dark:text-[#93B4FF]">All-Platforms Pro (Planned)</div>
                 <span
@@ -1264,7 +1270,7 @@ const softwareSchema = JSON.stringify({
                 target="_blank"
                 rel="noopener noreferrer"
                 data-i18n="tier2_cta"
-                class="mt-6 block rounded-lg bg-[#2F5CE6] py-2.5 text-center text-sm font-semibold text-white transition duration-150 hover:bg-[#254CCB] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:focus-visible:ring-white"
+                class="mt-6 block rounded-lg bg-[#2454D8] py-2.5 text-center text-sm font-semibold text-white transition duration-150 hover:bg-[#254CCB] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:focus-visible:ring-white"
               >
                 Sponsor &amp; Get Early Access
               </a>
@@ -1289,7 +1295,7 @@ const softwareSchema = JSON.stringify({
                 target="_blank"
                 rel="noopener noreferrer"
                 data-i18n="tier3_cta"
-                class="mt-6 block rounded-lg border border-slate-300 bg-white py-2.5 text-center text-sm font-semibold text-slate-900 transition duration-150 hover:border-[#2F5CE6] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:border-white/15 dark:bg-transparent dark:text-white dark:hover:border-[#4F7CFF] dark:focus-visible:ring-[#4F7CFF]"
+                class="mt-6 block rounded-lg border border-slate-300 bg-white py-2.5 text-center text-sm font-semibold text-slate-900 transition duration-150 hover:border-[#2454D8] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:border-white/15 dark:bg-transparent dark:text-white dark:hover:border-[#4F7CFF] dark:focus-visible:ring-[#4F7CFF]"
               >
                 View Source &amp; Roadmap
               </a>
@@ -1306,7 +1312,7 @@ const softwareSchema = JSON.stringify({
           href="https://github.com/CAPDESIS/CapInk"
           target="_blank"
           rel="noopener noreferrer"
-          class="ml-1 rounded text-[#254CCB] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2F5CE6] dark:text-[#93B4FF] dark:focus-visible:ring-[#4F7CFF]"
+          class="ml-1 rounded text-[#254CCB] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:text-[#93B4FF] dark:focus-visible:ring-[#4F7CFF]"
         >
           github.com/CAPDESIS/CapInk
         </a>
@@ -1459,7 +1465,7 @@ const softwareSchema = JSON.stringify({
           bench2_val: "0 Idle Repaints",
           bench2_desc: "Demand-driven 256×256 dirty-tile invalidation keeps idle CPU and GPU usage at 0%.",
           bench3_eyebrow: "6-Target Release Matrix",
-          bench3_val: "~1.5–2.0 MB",
+          bench3_val: "< 2.5 MiB",
           bench3_desc: "Single-arch native release binary (~3.4 MB macOS Universal) across Windows, macOS, and Linux (x86_64 & ARM64).",
           bench4_eyebrow: "Deterministic Quality",
           bench4_val: ">= 85% CI Coverage",
@@ -1482,12 +1488,12 @@ const softwareSchema = JSON.stringify({
           plat_lin_p2: " green on Linux (sub-ms bench, x86_64 & ARM64); Wayland/X11 overlays in active development.",
           plat_and_name: "Android",
           plat_and_badge: "FFI Bridge Ready / Mobile Apps Roadmap",
-          plat_and_p1: "31-export C-ABI ",
+          plat_and_p1: "33-export C-ABI ",
           plat_and_p2: " + high-frequency protocol packets ready; Kotlin (",
           plat_and_p3: ") app coming next.",
           plat_ios_name: "iOS / iPadOS",
           plat_ios_badge: "FFI Bridge Ready / Mobile Apps Roadmap",
-          plat_ios_p1: "31-export C-ABI ",
+          plat_ios_p1: "33-export C-ABI ",
           plat_ios_p2: " + high-frequency protocol packets ready; Swift (",
           plat_ios_p3: ") companion coming next.",
           compare_badge: "Transparent Technical Matrix",
@@ -1569,7 +1575,7 @@ const softwareSchema = JSON.stringify({
           tier1_name: "Open-Source & CI Binaries",
           tier1_price: "$0",
           tier1_desc:
-            "Dual MIT / Apache-2.0. >= 85% Windows & Linux line-coverage CI gates via cargo-llvm-cov (280+ Win / 200+ Unix tests) and ~1.5–2.0 MB single-arch binaries (~3.4 MB macOS Universal).",
+            "Dual MIT / Apache-2.0. >= 85% Windows & Linux line-coverage CI gates via cargo-llvm-cov (280+ Win / 200+ Unix tests) and < 2.5 MiB single-arch binaries (~3.4 MB macOS Universal).",
           tier1_cta: "Download on GitHub Releases",
           tier2_name: "All-Platforms Pro (Planned)",
           tier2_badge: "Early Access / Planned",
@@ -1724,7 +1730,7 @@ const softwareSchema = JSON.stringify({
           bench2_val: "0 Repintados en Reposo",
           bench2_desc: "La invalidación bajo demanda por mosaicos de 256×256 mantiene el uso de CPU y GPU en 0%.",
           bench3_eyebrow: "Matriz Release 6 Targets",
-          bench3_val: "~1.5–2.0 MB",
+          bench3_val: "< 2.5 MiB",
           bench3_desc: "Binario nativo single-arch (~3.4 MB macOS Universal) en Windows, macOS y Linux (x86_64 y ARM64).",
           bench4_eyebrow: "Calidad Determinista",
           bench4_val: ">= 85% Cobertura CI",
@@ -1747,12 +1753,12 @@ const softwareSchema = JSON.stringify({
           plat_lin_p2: " en verde en Linux (bench sub-ms, x86_64 y ARM64); overlays Wayland/X11 en desarrollo activo.",
           plat_and_name: "Android",
           plat_and_badge: "Puente FFI Listo / Apps Móviles en Roadmap",
-          plat_and_p1: "Paquetes C-ABI (31 exports) ",
+          plat_and_p1: "Paquetes C-ABI (33 exports) ",
           plat_and_p2: " + protocolo de alta frecuencia listos; app Kotlin (",
           plat_and_p3: ") en camino.",
           plat_ios_name: "iOS / iPadOS",
           plat_ios_badge: "Puente FFI Listo / Apps Móviles en Roadmap",
-          plat_ios_p1: "Paquetes C-ABI (31 exports) ",
+          plat_ios_p1: "Paquetes C-ABI (33 exports) ",
           plat_ios_p2: " + protocolo de alta frecuencia listos; app Swift (",
           plat_ios_p3: ") companion en camino.",
           compare_badge: "Matriz Técnica Transparente",
@@ -1834,7 +1840,7 @@ const softwareSchema = JSON.stringify({
           tier1_name: "Open Source y Binarios CI",
           tier1_price: "$0",
           tier1_desc:
-            "Licencia dual MIT / Apache-2.0. Gates CI >= 85% cobertura de líneas en Windows y Linux vía cargo-llvm-cov (280+ tests Win / 200+ Unix) y binarios single-arch de ~1.5–2.0 MB (~3.4 MB macOS Universal).",
+            "Licencia dual MIT / Apache-2.0. Gates CI >= 85% cobertura de líneas en Windows y Linux vía cargo-llvm-cov (280+ tests Win / 200+ Unix) y binarios single-arch de < 2.5 MiB (~3.4 MB macOS Universal).",
           tier1_cta: "Descargar en GitHub Releases",
           tier2_name: "All-Platforms Pro (Planificado)",
           tier2_badge: "Acceso Anticipado / Planificado",
@@ -1910,7 +1916,7 @@ const softwareSchema = JSON.stringify({
         document.querySelectorAll<HTMLButtonElement>("[data-theme-btn]").forEach((btn) => {
           const isActive = btn.dataset.themeBtn === pref;
           btn.setAttribute("aria-pressed", String(isActive));
-          btn.classList.toggle("bg-[#2F5CE6]", isActive);
+          btn.classList.toggle("bg-[#2454D8]", isActive);
           btn.classList.toggle("text-white", isActive);
           btn.classList.toggle("text-slate-600", !isActive);
           btn.classList.toggle("hover:text-slate-950", !isActive);
@@ -2144,7 +2150,7 @@ const softwareSchema = JSON.stringify({
         document.querySelectorAll<HTMLButtonElement>("[data-lang-btn]").forEach((btn) => {
           const isActive = btn.dataset.langBtn === lang;
           btn.setAttribute("aria-pressed", String(isActive));
-          btn.classList.toggle("bg-[#2F5CE6]", isActive);
+          btn.classList.toggle("bg-[#2454D8]", isActive);
           btn.classList.toggle("text-white", isActive);
           btn.classList.toggle("text-slate-600", !isActive);
           btn.classList.toggle("hover:text-slate-950", !isActive);
@@ -2385,7 +2391,12 @@ const softwareSchema = JSON.stringify({
         ctx.strokeStyle = isLightCanvasSurface() ? "#f8fafc" : "#090d16";
         ctx.stroke();
 
-        ctx.fillStyle = "#ffffff";
+        const hex = color.replace("#", "");
+        const r = parseInt(hex.slice(0, 2), 16) || 0;
+        const g = parseInt(hex.slice(2, 4), 16) || 0;
+        const b = parseInt(hex.slice(4, 6), 16) || 0;
+        const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        ctx.fillStyle = luma > 152 ? "#0f172a" : "#ffffff";
         ctx.font = "700 12px Inter, ui-sans-serif, system-ui, sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
@@ -2669,7 +2680,7 @@ const softwareSchema = JSON.stringify({
         const activeBtn = toolTrack.querySelector<HTMLButtonElement>('.demo-tool[aria-pressed="true"]');
         if (!activeBtn) return;
         toolTrack.querySelectorAll<HTMLButtonElement>(".demo-tool").forEach((b) => {
-          b.classList.remove("bg-[#2F5CE6]");
+          b.classList.remove("bg-[#2454D8]");
         });
         const skipTransition = immediate || prefersReducedMotion();
         if (skipTransition) {
@@ -2692,7 +2703,7 @@ const softwareSchema = JSON.stringify({
         document.querySelectorAll<HTMLButtonElement>(".demo-tool").forEach((b) => {
           const active = b === btn;
           b.setAttribute("aria-pressed", String(active));
-          b.classList.remove("bg-[#2F5CE6]");
+          b.classList.remove("bg-[#2454D8]");
           b.classList.toggle("text-white", active);
           b.classList.toggle("text-slate-700", !active);
           b.classList.toggle("dark:text-slate-200", !active);

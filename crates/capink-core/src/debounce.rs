@@ -1,5 +1,3 @@
-use std::collections::{HashMap, HashSet};
-
 /// Logical action categories for click, double-click, and burst suppression.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DebounceKey {
@@ -19,29 +17,67 @@ pub enum DebounceKey {
     ChangeLanguage,
     ChangeProfile,
     HideOrQuit,
+    ToggleShapeFilled,
+    CycleStrokeStyle,
+    SaveSnapshotPng,
     /// Undo, Redo, ColorCycle, StrokeWidth, Page navigation, etc. are never debounced.
     Repeatable,
 }
 
 impl DebounceKey {
+    const COUNT: usize = 20;
+
+    #[inline]
+    const fn index(self) -> usize {
+        match self {
+            Self::ToggleOverlay => 0,
+            Self::ToggleClickThrough => 1,
+            Self::ToggleFreezeZoom => 2,
+            Self::CycleBoardMode => 3,
+            Self::CycleGridStyle => 4,
+            Self::ClearBoard => 5,
+            Self::ExportPdf => 6,
+            Self::ScreenshotClipboard => 7,
+            Self::ExportDiagnostics => 8,
+            Self::ToggleCompact => 9,
+            Self::ToggleStealthCapture => 10,
+            Self::SwitchMonitor => 11,
+            Self::ChangeTheme => 12,
+            Self::ChangeLanguage => 13,
+            Self::ChangeProfile => 14,
+            Self::HideOrQuit => 15,
+            Self::ToggleShapeFilled => 16,
+            Self::CycleStrokeStyle => 17,
+            Self::SaveSnapshotPng => 18,
+            Self::Repeatable => 19,
+        }
+    }
+
     #[inline]
     pub const fn cooldown_ms(self, base_ms: u64) -> u64 {
         match self {
             Self::Repeatable => 0,
-            Self::ExportPdf | Self::ExportDiagnostics | Self::ScreenshotClipboard => {
-                if base_ms > 350 { base_ms } else { 350 }
+            Self::ExportPdf
+            | Self::ExportDiagnostics
+            | Self::ScreenshotClipboard
+            | Self::SaveSnapshotPng => {
+                if base_ms > 350 {
+                    base_ms
+                } else {
+                    350
+                }
             }
             _ => base_ms,
         }
     }
 }
 
-/// Deterministic timestamp-driven debouncer + single-flight guard (`#![forbid(unsafe_code)]`).
+/// Deterministic timestamp-driven zero-allocation debouncer + single-flight guard (`#![forbid(unsafe_code)]`).
 #[derive(Debug, Clone)]
 pub struct ActionDebouncer {
     base_cooldown_ms: u64,
-    last_trigger_ms: HashMap<DebounceKey, u64>,
-    inflight: HashSet<DebounceKey>,
+    last_trigger_ms: [Option<u64>; DebounceKey::COUNT],
+    inflight_mask: u32,
 }
 
 impl Default for ActionDebouncer {
@@ -51,11 +87,16 @@ impl Default for ActionDebouncer {
 }
 
 impl ActionDebouncer {
-    pub fn new(base_cooldown_ms: u64) -> Self {
+    pub const fn new(base_cooldown_ms: u64) -> Self {
+        let clamped = if base_cooldown_ms > 1_000 {
+            1_000
+        } else {
+            base_cooldown_ms
+        };
         Self {
-            base_cooldown_ms: base_cooldown_ms.min(1_000),
-            last_trigger_ms: HashMap::new(),
-            inflight: HashSet::new(),
+            base_cooldown_ms: clamped,
+            last_trigger_ms: [None; DebounceKey::COUNT],
+            inflight_mask: 0,
         }
     }
 
@@ -69,35 +110,40 @@ impl ActionDebouncer {
 
     /// Returns `true` and records timestamp when `key` is allowed at `now_ms`.
     /// Rejects accidental double-clicks/multi-clicks within the cooldown or while inflight.
+    #[inline]
     pub fn try_trigger(&mut self, key: DebounceKey, now_ms: u64) -> bool {
-        if self.inflight.contains(&key) {
+        let idx = key.index();
+        let bit = 1u32 << idx;
+        if (self.inflight_mask & bit) != 0 {
             return false;
         }
         let cooldown = key.cooldown_ms(self.base_cooldown_ms);
         if cooldown == 0 {
             return true;
         }
-        if let Some(&prev) = self.last_trigger_ms.get(&key)
+        if let Some(prev) = self.last_trigger_ms[idx]
             && now_ms.saturating_sub(prev) < cooldown
         {
             return false;
         }
-        self.last_trigger_ms.insert(key, now_ms);
+        self.last_trigger_ms[idx] = Some(now_ms);
         true
     }
 
     /// Acquires an exclusive in-flight guard for async/blocking actions (e.g. Export PDF / diag.zip).
+    #[inline]
     pub fn try_begin_inflight(&mut self, key: DebounceKey, now_ms: u64) -> bool {
         if !self.try_trigger(key, now_ms) {
             return false;
         }
-        self.inflight.insert(key);
+        self.inflight_mask |= 1u32 << key.index();
         true
     }
 
     /// Releases an in-flight guard once the operation completes.
+    #[inline]
     pub fn finish_inflight(&mut self, key: DebounceKey) {
-        self.inflight.remove(&key);
+        self.inflight_mask &= !(1u32 << key.index());
     }
 }
 

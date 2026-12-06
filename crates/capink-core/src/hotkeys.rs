@@ -24,7 +24,10 @@ pub enum Action {
     ToggleBlackboard,
     ToggleFreezeZoom,
     ToggleFadingInk,
+    ToggleShapeFilled,
+    CycleStrokeStyle,
     ScreenshotClipboard,
+    SaveSnapshotPng,
     ExportPdf,
     NextPage,
     PrevPage,
@@ -48,7 +51,10 @@ impl Action {
             | Self::ToggleWhiteboard
             | Self::ToggleBlackboard
             | Self::ToggleFadingInk
+            | Self::ToggleShapeFilled
+            | Self::CycleStrokeStyle
             | Self::ScreenshotClipboard
+            | Self::SaveSnapshotPng
             | Self::ExportPdf
             | Self::NextPage
             | Self::PrevPage
@@ -340,6 +346,14 @@ impl HotkeyProfile {
             HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Digit7),
         );
         bindings.insert(
+            Action::SelectTool(ToolKind::Ellipse),
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Digit8),
+        );
+        bindings.insert(
+            Action::SelectTool(ToolKind::Spotlight),
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::O),
+        );
+        bindings.insert(
             Action::CycleColor,
             HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::C),
         );
@@ -360,8 +374,20 @@ impl HotkeyProfile {
             HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::F),
         );
         bindings.insert(
+            Action::ToggleShapeFilled,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::G),
+        );
+        bindings.insert(
+            Action::CycleStrokeStyle,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::B),
+        );
+        bindings.insert(
             Action::ScreenshotClipboard,
             HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::S),
+        );
+        bindings.insert(
+            Action::SaveSnapshotPng,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::P),
         );
         bindings.insert(
             Action::ExportPdf,

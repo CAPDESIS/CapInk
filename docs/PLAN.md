@@ -30,11 +30,11 @@ En la versión v1.0 del plan existía una contradicción crítica: se proponía 
    - Con **Rust nativo puro**, la app logra `< 10 ms` como objetivo de overlay GPU interactivo en vivo (`240Hz+` entrada de lápiz · `0` repintados en reposo / `0%` CPU en reposo; `< 1 ms p95` en el benchmark sintético incremental de CPU de 10k segmentos — `848 µs` Win x64 / `< 16 ms` gate CI), `<= 24 MiB` RSS inicial en Windows (`<= 16 MiB` en Unix) con `~20–45 MB` de conjunto de trabajo GPU activo, y un binario single-arch de `~1.5–2.0 MB` (techo duro CI `< 2.5 MiB` / `2,621,440` bytes; `~3.4 MB` para `macos-universal`).
 2. **Motor único compartido entre 5 plataformas:**
    - `crates/capink-core` (`#![forbid(unsafe_code)]`): modelo vectorial normalizado, filtro One-Euro, teselación de presión/tilt, palm rejection estricto, dirty tiles `256×256`, controlador de calidad adaptativo con histéresis `Q3→Q0` (`target_frame_budget_us = 16_000`), figuras geométricas con restricción `Shift` y estilos **rellenos/punteados (filled/dashed)**, **Step callouts numerados (`1, 2, 3`)**, **fondos con cuadrícula (`Blank`, `Dots`, `Ruled`, `Grid`)**, multi-pizarra **`BoardDeck`**, **`ToolbarConfig` Compact Mode** (`compact: true` por defecto + `compact_items` / `full_items` personalizables), perfiles de hotkeys US/LATAM, Undo/Redo y **exportación PDF 1.4 multipágina WinAnsi**.
-   - `crates/capink-ffi`: fachada C-ABI estable (`extern "C"`, 31 funciones exportadas) con encabezado `crates/capink-ffi/include/capink.h` lista para enlazarse con wrappers móviles downstream en Android (`.so` vía `cargo-ndk` + JNI) e iOS/iPadOS (`.xcframework` + Swift/PencilKit).
+   - `crates/capink-ffi`: fachada C-ABI estable (`extern "C"`, 33 funciones exportadas) con encabezado `crates/capink-ffi/include/capink.h` lista para enlazarse con wrappers móviles downstream en Android (`.so` vía `cargo-ndk` + JNI) e iOS/iPadOS (`.xcframework` + Swift/PencilKit).
    - `crates/capink-render`:
-     - **Windows GPU (`WindowsD2dSurface`):** `Direct2D 1.1 + DirectWrite + Direct3D 11 + DirectComposition` con `DXGI_ALPHA_MODE_PREMULTIPLIED`, composición incremental de caché completo (`committed_cache` para tinta confirmada `!stroke.fading` + pasada dinámica de tinta efímera/láser encima), texto interactivo en pantalla y bloques Markdown/código vía **DirectWrite**, y **Freeze+Live Zoom real** (`ID2D1Bitmap1` + `Matrix3x2`), con fallback automático a WARP y al renderer tiled software.
-     - **Fallback / Cross-OS / Headless:** `SoftwareTiledRenderer` incremental por dirty tiles `256×256` con **recorte por tile (per-tile clipping)**, cápsulas anti-aliased por presión, blending premultiplicado, fuente bitmap embebida nítida y export PNG.
-   - `crates/capink-platform`: adaptadores nativos por OS (Win32 `GetPointerPenInfoHistory` + `Wintab32` + `WM_POINTERLEAVE`, `GetSystemPowerStatus` + `WM_POWERBROADCAST`, `DWMWA_CLOAK`, `BitBlt`, `RegisterHotKey`, `Shell_NotifyIconW`, toolbar DPI-aware arrastrable dentro del monitor activo con `WDA_EXCLUDEFROMCAPTURE`, y adaptadores base macOS/Linux).
+     - **Windows GPU (`WindowsD2dSurface`):** `Direct2D 1.1 + DirectWrite + Direct3D 11 + DirectComposition` con `DXGI_ALPHA_MODE_PREMULTIPLIED`, composición incremental de caché completo O(1) (`committed_cache` para tinta confirmada `!stroke.fading` + pasada dinámica de tinta efímera/láser + anillo de cursor GPU encima), rejilla cached por brush (`Dots`/`Ruled`/`Grid`), texto interactivo y bloques Markdown/código vía **DirectWrite** con idioma dinámico, y **Freeze+Live Zoom real** con captura BGRA directa (`ID2D1Bitmap1` + `Matrix3x2` pan/zoom).
+     - **Fallback / Cross-OS / Headless:** `SoftwareTiledRenderer` incremental por dirty tiles `256×256` con pool de hilos persistente cero-alloc (`RenderWorkerPool`), aritmética exacta `div255_round` + `UNPREMUL_RECIP` LUT, **recorte por tile (per-tile clipping)**, cápsulas anti-aliased por presión, blending premultiplicado, fuente bitmap embebida nítida y export PNG.
+   - `crates/capink-platform`: adaptadores nativos por OS (Win32 `GetPointerPenInfoHistory` + `Wintab32` + `WM_POINTERLEAVE`, coalescing `PM_NOREMOVE`, `GetSystemPowerStatus` + `WM_POWERBROADCAST`, `DWMWA_CLOAK`, `BitBlt` BGRA directo, `RegisterHotKey`, `Shell_NotifyIconW` con icono 48px escalado por DPI, toolbar DPI-aware `Horizontal`/`Vertical` arrastrable con `Auto-Hide While Drawing` y `WDA_EXCLUDEFROMCAPTURE`, autostart HKCU `Run`, export async single-flight, y adaptadores base macOS/Linux).
    - `crates/capink-license`: verificador **RFC 8032 Ed25519 en tiempo constante en Rust puro** con **rechazo de puntos de orden pequeño (small-order rejection)**, offline-first (`CAPINK1.*`); las integraciones comerciales con Stripe MX, Microsoft Store, Apple App Store y Google Play están **planificadas (`Planned`) para `v0.2+`**.
    - `crates/capink-protocol`: parser/serializador **OSC 1.0** endurecido (`127.0.0.1:9001`), plano de control **TCP JSON-RPC** endurecido (`127.0.0.1:9002`, `require_auth: true` por defecto), y **sanitizador SVG por allowlist de AST XML**.
    - `crates/capink-diag`: telemetría en anillo (`p50/p95/p99`, `idle_repaints`), logger rotativo diario (7 días / 20 MB) y exportador `diag.zip` con scrubber de privacidad (**redacción de rutas de usuario, correos electrónicos, tokens `CAPINK1.*` y `network.auth_token`**).
@@ -74,7 +74,7 @@ En la versión v1.0 del plan existía una contradicción crítica: se proponía 
 - *En progreso (capa nativa X11 / Wayland):* Soporte para **X11** (`XShape` + `XInput2` Wacom/libinput) y **Wayland KDE Plasma 6 / wlroots** (`zwlr_layer_shell_v1` + `wl_surface.set_input_region` + `zwp_tablet_manager_v2`), documentando explícitamente XWayland/extensión puente para GNOME (Mutter). *WSL2* se restringe a compilación y pruebas headless.
 
 ### 3.5 Android e iOS / iPadOS — **Estado: FFI Ready (app shells downstream)**
-- *Estado actual:* `crates/capink-ffi` expone la fachada C-ABI estable (31 funciones en `crates/capink-ffi/include/capink.h`) lista para enlazarse con shells móviles downstream (`android/` e `ios/` viven fuera del workspace Rust central).
+- *Estado actual:* `crates/capink-ffi` expone la fachada C-ABI estable (33 funciones en `crates/capink-ffi/include/capink.h`) lista para enlazarse con shells móviles downstream (`android/` e `ios/` viven fuera del workspace Rust central).
 - **Android (downstream):** Overlay del sistema (`SYSTEM_ALERT_WINDOW` / `TYPE_APPLICATION_OVERLAY` + `FLAG_NOT_TOUCHABLE` + `MotionEvent.TOOL_TYPE_STYLUS`) + Companion inalámbrico + Pizarra local.
 - **iOS / iPadOS (downstream):** Companion inalámbrico de alta frecuencia con Apple Pencil (`PencilKit` → `capink-protocol`) + Pizarra y anotador de PDFs/slides para AirPlay/HDMI/Zoom.
 
@@ -86,7 +86,7 @@ En la versión v1.0 del plan existía una contradicción crítica: se proponía 
 - **Endurecimiento de Seguridad:**
   - **Criptografía Ed25519 (`capink-license`):** Implementación RFC 8032 en Rust puro, tiempo constante (`subtle`/`zeroize`) con rechazo explícito de puntos de orden pequeño (`small-order rejection`) en verificación de tokens `CAPINK1.<payload>.<sig>`.
   - **Sanitización SVG (`capink-protocol`):** Parser XML-AST con allowlist estricta de elementos y atributos seguros (bloqueo de `<script>`, atributos `on*`, `<foreignObject>` y URIs externas).
-  - **Control Plane TCP/OSC (`capink-protocol` + `apps/desktop`):** Límites de trama, validación de PIN en `PairingChallenge`, `require_auth: true` por defecto (verificación constante SHA-256 de `auth_token` en TCP JSON-RPC y rechazo de comandos OSC con efectos secundarios `ExportPdf`, `ScreenshotClipboard` y `ToggleToolbarCaptureVisibility` cuando no están autenticados), y bindings locales seguros (`127.0.0.1:9002` TCP / `9001` UDP).
+  - **Control Plane TCP/OSC (`capink-protocol` + `apps/desktop`):** Límites de trama, validación de PIN en `PairingChallenge`, `require_auth: true` por defecto (verificación constante SHA-256 de `auth_token` en TCP JSON-RPC y rechazo de comandos OSC con efectos secundarios `ExportPdf`, `ScreenshotClipboard`, `SaveSnapshotPng` y `ToggleToolbarCaptureVisibility` cuando no están autenticados), y bindings locales seguros (`127.0.0.1:9002` TCP / `9001` UDP).
   - **Scrubber `diag.zip` (`capink-diag`):** Redacción automática de rutas de usuario, correos electrónicos, tokens `CAPINK1.*` y `network.auth_token`.
   - **Escaneo de secretos, cumplimiento y árbol de dependencias en CI:** `gitleaks` con `.gitleaks.toml` (`[[allowlists]]` con `condition = "AND"`), gates de cero CVEs (`cargo audit` + `npm audit --audit-level=moderate`), verificación `cargo tree --locked -p capink --edges normal --prefix none` contra crates pesados prohibidos (`tracing-subscriber`, `tokio`, `winit`, `egui`), chequeo `capink[.]com` -> `https://capink.pro/`, endurecimiento binario/DLL (`SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`, MSVC `/guard:cf` + `/CETCOMPAT` en Windows, Full RELRO en Linux), `<meta>` CSP estricto en `https://capink.pro/` y matriz de trazabilidad **NIST SP 800-218 (SSDF)**, **MITRE ATT&CK** y **OWASP Top 10 / ASVS** en [`docs/SECURITY_COMPLIANCE.md`](SECURITY_COMPLIANCE.md).
 - **Canales comerciales, distribución y firma digital (`Planned` para `v0.2+`):**
@@ -145,17 +145,19 @@ CapInk/
 │   ├── capink-diag/            # Telemetría p50/p95/p99, logger rotativo, diag.zip (scrubber path/email/token)
 │   └── capink-ffi/
 │       ├── Cargo.toml
-│       ├── include/capink.h    # Encabezado C-ABI estable (31 exports) para Android (JNI) e iOS (Swift/XCFramework)
+│       ├── include/capink.h    # Encabezado C-ABI estable (33 exports) para Android (JNI) e iOS (Swift/XCFramework)
 │       └── src/lib.rs
 ├── apps/
 │   └── desktop/                # Binario `capink` (AppConfig, tray, hotkeys, OSC/TCP, P01–P09 --smoke --bench --check-env)
 ├── plugins/
-│   └── streamdeck/             # com.capdesis.capink.sdPlugin (manifest v2 + iconos + bridge.js puerto 9002)
+│   └── streamdeck/             # com.capdesis.capink.sdPlugin (manifest v2: 17 acciones + States + pi.html/pi.js + bridge.js puerto 9002)
 ├── web/
-│   └── site/                   # Landing oficial https://capink.pro/ (Astro + Tailwind v4 + demo canvas)
+│   └── site/                   # Landing oficial https://capink.pro/ (Astro + Tailwind v4 + demo canvas + og-preview.png)
 └── docs/
     ├── PLAN.md                 # Este plan maestro (v0.1.0 · Arquitectura v2.1)
     ├── ARCHITECTURE.md         # Detalle técnico de pipelines, QualityTier, AppConfig, CI/CD y matriz por plataforma
+    ├── HARDWARE_PROFILES.md    # Especificación de perfiles de hardware, núcleos CPU y selección GPU DXGI
+    ├── COMPARISON.md           # Comparativa técnica transparente frente a herramientas de anotación en pantalla
     ├── SECURITY_COMPLIANCE.md  # Mapeo NIST SP 800-218 SSDF, MITRE ATT&CK, OWASP Top 10 / ASVS y headers CSP/TLS
-    └── MOBILE_FFI.md           # Integración downstream Android Overlay/Companion e iOS PencilKit (31 exports)
+    └── MOBILE_FFI.md           # Integración downstream Android Overlay/Companion e iOS PencilKit (33 exports)
 ```

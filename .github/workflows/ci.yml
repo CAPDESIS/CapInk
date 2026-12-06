@@ -248,13 +248,33 @@ jobs:
       - name: Validate Stream Deck plugin manifest and bridge syntax
         run: |
           node -c plugins/streamdeck/com.capdesis.capink.sdPlugin/bridge.js
-          node -e 'JSON.parse(require("fs").readFileSync("plugins/streamdeck/com.capdesis.capink.sdPlugin/manifest.json", "utf8"))'
+          node -c plugins/streamdeck/com.capdesis.capink.sdPlugin/pi.js
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const base = "plugins/streamdeck/com.capdesis.capink.sdPlugin";
+            const m = JSON.parse(fs.readFileSync(path.join(base, "manifest.json"), "utf8"));
+            if (!m.CategoryIcon || !Array.isArray(m.Actions) || m.Actions.length < 4) throw new Error("Invalid manifest");
+            for (const a of m.Actions) {
+              if (!Array.isArray(a.States) || a.States.length === 0 || !a.States[0].Image) {
+                throw new Error("Missing States.Image on action " + a.UUID);
+              }
+              for (const rel of [a.Icon, a.States[0].Image]) {
+                if (!fs.existsSync(path.join(base, rel + ".png"))) throw new Error("Missing icon " + rel);
+              }
+            }
+          '
       - working-directory: web/site
         run: |
           npm ci
           npm audit --audit-level=moderate
           npm run build
           test -f dist/theme-init.js
+          test -f dist/favicon.ico
+          test -f dist/favicon.svg
+          test -f dist/apple-touch-icon.png
+          test -f dist/og-preview.png
+          test -f dist/og-preview.svg
           grep -Fq '<meta http-equiv="Content-Security-Policy"' dist/index.html
           grep -Fq 'application/ld+json' dist/index.html
           python3 -c 'import re, pathlib; html = pathlib.Path("dist/index.html").read_text("utf-8"); bad = [m for m in re.findall(r"<script\b([^>]*)>", html, re.I) if "src=" not in m.lower() and "application/ld+json" not in m.lower()]; assert not bad, f"Unexpected executable inline script(s): {bad}"'

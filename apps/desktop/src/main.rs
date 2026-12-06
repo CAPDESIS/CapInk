@@ -1496,6 +1496,7 @@ fn handle_tcp_connection_with_limiters(
         req.command,
         RemoteCommand::ExportPdf
             | RemoteCommand::ScreenshotClipboard
+            | RemoteCommand::SaveSnapshotPng
             | RemoteCommand::ToggleFreezeZoom
     ) {
         let mut lim = limiters.lock();
@@ -1560,6 +1561,7 @@ fn handle_osc_datagram(
             cmd,
             RemoteCommand::ExportPdf
                 | RemoteCommand::ScreenshotClipboard
+                | RemoteCommand::SaveSnapshotPng
                 | RemoteCommand::ToggleToolbarCapture
                 | RemoteCommand::ToggleFreezeZoom
         )
@@ -1790,6 +1792,33 @@ fn write_private_new_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     file.flush()
 }
 
+fn render_headless_snapshot_png(
+    engine: &Arc<Mutex<CapInkEngine>>,
+    prefix: &str,
+) -> Result<(u32, u32, usize, std::path::PathBuf), String> {
+    let (mon, doc_snapshot) = {
+        let eng = engine.lock();
+        (eng.doc.monitor, eng.doc.clone())
+    };
+    let hw_rec = recommend_profile(&probe_hardware_spec(), PerformanceProfile::Auto);
+    let mut snap_engine = CapInkEngine::new(mon, EngineConfig::default());
+    snap_engine.doc = doc_snapshot;
+    snap_engine.mark_all_dirty();
+    let mut renderer = SoftwareTiledRenderer::new(mon.physical_width(), mon.physical_height());
+    if hw_rec.max_worker_threads > 0 {
+        renderer.set_max_threads(hw_rec.max_worker_threads);
+    }
+    let _ = renderer.render_incremental(&mut snap_engine);
+    let (w, h) = renderer.dimensions();
+    let png = renderer
+        .export_png_bytes()
+        .map_err(|e| format!("snapshot PNG encode failed: {e}"))?;
+    let out_path = unique_temp_path(prefix, "png");
+    write_private_new_file(&out_path, &png)
+        .map_err(|e| format!("snapshot PNG write failed: {e}"))?;
+    Ok((w, h, png.len(), out_path))
+}
+
 fn apply_remote_command(
     engine: &Arc<Mutex<CapInkEngine>>,
     cmd: RemoteCommand,
@@ -1836,30 +1865,62 @@ fn apply_remote_command(
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let (mon, doc_snapshot) = {
-                let eng = engine.lock();
-                (eng.doc.monitor, eng.doc.clone())
-            };
-            let mut snap_engine = CapInkEngine::new(mon, EngineConfig::default());
-            snap_engine.doc = doc_snapshot;
-            snap_engine.mark_all_dirty();
-            let mut renderer =
-                SoftwareTiledRenderer::new(mon.physical_width(), mon.physical_height());
-            let _ = renderer.render_incremental(&mut snap_engine);
-            let (w, h) = renderer.dimensions();
-            let png = renderer
-                .export_png_bytes()
-                .map_err(|e| format!("screenshot encode failed: {e}"))?;
-            let out_path = unique_temp_path("capink-screenshot", "png");
-            write_private_new_file(&out_path, &png)
-                .map(|()| {
-                    format!(
-                        "rendered {w}x{h} screenshot ({} PNG bytes) to {}",
-                        png.len(),
-                        out_path.display()
-                    )
-                })
-                .map_err(|e| format!("screenshot export failed: {e}"))
+            render_headless_snapshot_png(engine, "capink-screenshot").map(|(w, h, bytes, path)| {
+                format!(
+                    "rendered {w}x{h} screenshot ({bytes} PNG bytes) to {}",
+                    path.display()
+                )
+            })
+        }
+    } else if matches!(cmd, RemoteCommand::SaveSnapshotPng) {
+        #[cfg(all(target_os = "windows", not(test)))]
+        if capink_platform::windows::notify_overlay_exec_action(
+            capink_platform::windows::EXEC_ACTION_SAVE_PNG,
+        ) {
+            return Ok("snapshot PNG dispatched".to_owned());
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let mon = engine.lock().doc.monitor;
+            if let Ok(snap) = capink_platform::windows::capture::capture_screen_region(
+                mon.phys_x,
+                mon.phys_y,
+                mon.physical_width(),
+                mon.physical_height(),
+            ) {
+                let png = capink_render::encode_rgba_png(snap.width, snap.height, &snap.rgba)
+                    .map_err(|e| format!("snapshot PNG encode failed: {e}"))?;
+                let out_path = unique_temp_path("capink-snapshot", "png");
+                write_private_new_file(&out_path, &png)
+                    .map(|()| {
+                        format!(
+                            "saved {}x{} snapshot ({} PNG bytes) to {}",
+                            snap.width,
+                            snap.height,
+                            png.len(),
+                            out_path.display()
+                        )
+                    })
+                    .map_err(|e| format!("snapshot PNG write failed: {e}"))
+            } else {
+                render_headless_snapshot_png(engine, "capink-snapshot").map(
+                    |(w, h, bytes, path)| {
+                        format!(
+                            "saved {w}x{h} snapshot ({bytes} PNG bytes) to {}",
+                            path.display()
+                        )
+                    },
+                )
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            render_headless_snapshot_png(engine, "capink-snapshot").map(|(w, h, bytes, path)| {
+                format!(
+                    "saved {w}x{h} snapshot ({bytes} PNG bytes) to {}",
+                    path.display()
+                )
+            })
         }
     } else if matches!(cmd, RemoteCommand::ExportPdf) {
         let (pages, w, h) = {
@@ -1961,9 +2022,24 @@ fn apply_remote_command(
                 eng.fading_ink_enabled = !eng.fading_ink_enabled;
                 Ok(format!("fading_ink_enabled={}", eng.fading_ink_enabled))
             }
-            RemoteCommand::ScreenshotClipboard | RemoteCommand::ExportPdf => unreachable!(),
+            RemoteCommand::ToggleShapeFilled => {
+                eng.shape_filled = !eng.shape_filled;
+                Ok(format!("shape_filled={}", eng.shape_filled))
+            }
+            RemoteCommand::CycleStrokeStyle => {
+                eng.stroke_style = match eng.stroke_style {
+                    capink_core::StrokeStyleKind::Solid => capink_core::StrokeStyleKind::Dashed,
+                    capink_core::StrokeStyleKind::Dashed => capink_core::StrokeStyleKind::Dotted,
+                    capink_core::StrokeStyleKind::Dotted => capink_core::StrokeStyleKind::Solid,
+                };
+                Ok(format!("stroke_style={:?}", eng.stroke_style))
+            }
+            RemoteCommand::ScreenshotClipboard
+            | RemoteCommand::SaveSnapshotPng
+            | RemoteCommand::ExportPdf => unreachable!(),
             RemoteCommand::SetTool(t) => {
                 eng.active_tool = t;
+                eng.click_through = false;
                 Ok(format!("tool={t:?}"))
             }
             RemoteCommand::SetColor(c) => {
@@ -2469,18 +2545,38 @@ mod tests {
         );
         assert!((eng.lock().zoom_scale - 1.0).abs() < 1e-4);
 
-        // SetTool / SetColor
+        // SetTool clears click_through + ToggleShapeFilled + CycleStrokeStyle + SetColor
+        eng.lock().click_through = true;
         assert_eq!(
             apply_remote_command(&eng, RemoteCommand::SetTool(ToolKind::Laser)).unwrap(),
             "tool=Laser"
         );
         assert_eq!(eng.lock().active_tool, ToolKind::Laser);
+        assert!(!eng.lock().click_through);
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::ToggleShapeFilled).unwrap(),
+            "shape_filled=true"
+        );
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::CycleStrokeStyle).unwrap(),
+            "stroke_style=Dashed"
+        );
         assert!(
             apply_remote_command(&eng, RemoteCommand::SetColor(ColorRgba::BLUE_ACCENT))
                 .unwrap()
                 .contains(&ColorRgba::BLUE_ACCENT.to_hex())
         );
         assert_eq!(eng.lock().active_color, ColorRgba::BLUE_ACCENT);
+
+        // SaveSnapshotPng creates valid PNG
+        let png_msg = apply_remote_command(&eng, RemoteCommand::SaveSnapshotPng).unwrap();
+        let png_path = png_msg.split(" to ").nth(1).unwrap();
+        assert!(
+            std::fs::read(png_path)
+                .unwrap()
+                .starts_with(b"\x89PNG\r\n\x1a\n")
+        );
+        let _ = std::fs::remove_file(png_path);
 
         // ExportPdf creates distinct temp files on rapid back-to-back calls
         let pdf1 = apply_remote_command(&eng, RemoteCommand::ExportPdf).unwrap();
@@ -3081,6 +3177,31 @@ mod tests {
                 message: "pong".to_owned(),
             }
         );
+
+        // SaveSnapshotPng must be blocked over OSC when require_auth = true
+        let snap_pkt = OscMessage {
+            address: "/capink/snapshot/png".into(),
+            args: vec![],
+        }
+        .encode();
+        assert!(!handle_osc_datagram(&snap_pkt, &eng, &net_cfg));
+
+        // 6 concurrent authenticated TCP clients execute cleanly without contention errors
+        let tcp_threads: Vec<_> = (10..16u64)
+            .map(|cid| {
+                std::thread::spawn(move || {
+                    let payload = format!(
+                        "{{\"id\":{cid},\"command\":\"ToggleShapeFilled\",\"auth_token\":\"live-roundtrip-token\"}}\n"
+                    );
+                    let resp = send_tcp_json_line(tcp_addr, &payload);
+                    assert!(resp.ok, "concurrent TCP client {cid} failed: {}", resp.message);
+                    assert_eq!(resp.id, cid);
+                })
+            })
+            .collect();
+        for t in tcp_threads {
+            t.join().unwrap();
+        }
 
         let log_txt = read_latest_rolling_log(&log_dir);
         assert!(log_txt.contains("OSC control listener bound"));

@@ -10,9 +10,9 @@ use capink_core::config::RendererBackend;
 use capink_core::filter::pressure_radius_dip_with;
 use capink_core::hardware::{GpuAdapterInfo, GpuVendor};
 use capink_core::model::{
-    ActiveTextSession, BoardMode, ColorRgba, FrozenFrame, GridStyle, MarkdownLine, PointSample,
+    ActiveTextSession, BoardMode, ColorRgba, FrozenFrame, GridStyle, MarkdownLineRef, PointSample,
     ShapeItem, ShapeKind, StepBadgeItem, Stroke, StrokeStyleKind, TextItem, ToolKind,
-    parse_markdown_lines,
+    iter_markdown_lines,
 };
 use capink_core::{CapInkEngine, DirtyTile, QualityTier};
 use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HWND};
@@ -23,14 +23,14 @@ use windows::Win32::Graphics::Direct2D::Common::{
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
     D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_OPTIONS_TARGET,
-    D2D1_BITMAP_PROPERTIES1, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_DASH, D2D1_DASH_STYLE_DOT,
-    D2D1_DASH_STYLE_SOLID, D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
-    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ELLIPSE, D2D1_FACTORY_OPTIONS,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_INTERPOLATION_MODE_LINEAR,
+    D2D1_BITMAP_PROPERTIES1, D2D1_BRUSH_PROPERTIES, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_DASH,
+    D2D1_DASH_STYLE_DOT, D2D1_DASH_STYLE_SOLID, D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
+    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ELLIPSE, D2D1_EXTEND_MODE_WRAP,
+    D2D1_FACTORY_OPTIONS, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_INTERPOLATION_MODE_LINEAR,
     D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT,
-    D2D1_STROKE_STYLE_PROPERTIES, D2D1CreateFactory, ID2D1Bitmap1, ID2D1Device, ID2D1DeviceContext,
-    ID2D1Factory, ID2D1Factory1, ID2D1Geometry, ID2D1PathGeometry, ID2D1SolidColorBrush,
-    ID2D1StrokeStyle,
+    D2D1_STROKE_STYLE_PROPERTIES, D2D1CreateFactory, ID2D1Bitmap1, ID2D1BitmapBrush, ID2D1Device,
+    ID2D1DeviceContext, ID2D1Factory, ID2D1Factory1, ID2D1Geometry, ID2D1PathGeometry,
+    ID2D1RectangleGeometry, ID2D1SolidColorBrush, ID2D1StrokeStyle,
 };
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_WARP,
@@ -69,6 +69,28 @@ impl From<windows::core::Error> for RenderError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CommittedCounts {
+    append_only_revision: u64,
+    strokes: usize,
+    shapes: usize,
+    texts: usize,
+    steps: usize,
+}
+
+impl CommittedCounts {
+    #[inline]
+    fn from_engine(engine: &CapInkEngine) -> Self {
+        Self {
+            append_only_revision: engine.append_only_revision(),
+            strokes: engine.doc.strokes.len(),
+            shapes: engine.doc.shapes.len(),
+            texts: engine.doc.texts.len(),
+            steps: engine.doc.steps.len(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct CommittedCacheKey {
     committed_revision: u64,
     width: u32,
@@ -83,6 +105,18 @@ struct CommittedCacheKey {
 }
 
 impl CommittedCacheKey {
+    #[inline]
+    fn same_surface_params(self, other: Self) -> bool {
+        self.width == other.width
+            && self.height == other.height
+            && self.dpi_bits == other.dpi_bits
+            && self.zoom_scale_bits == other.zoom_scale_bits
+            && self.zoom_center_bits == other.zoom_center_bits
+            && self.mode == other.mode
+            && self.grid == other.grid
+            && self.qtier == other.qtier
+            && self.frozen_key == other.frozen_key
+    }
     #[inline]
     fn from_state(
         engine: &CapInkEngine,
@@ -198,6 +232,11 @@ struct DeviceResources {
     frozen_key: Option<u64>,
     committed_cache: Option<ID2D1Bitmap1>,
     committed_cache_key: Option<CommittedCacheKey>,
+    committed_counts: Option<CommittedCounts>,
+    grid_brush: Option<ID2D1BitmapBrush>,
+    grid_brush_v: Option<ID2D1BitmapBrush>,
+    grid_brush_key: Option<(GridStyle, BoardMode)>,
+    spotlight_rect_geom: Option<(u32, u32, ID2D1RectangleGeometry)>,
 }
 
 impl DeviceResources {
@@ -318,6 +357,11 @@ impl DeviceResources {
             frozen_key: None,
             committed_cache: None,
             committed_cache_key: None,
+            committed_counts: None,
+            grid_brush: None,
+            grid_brush_v: None,
+            grid_brush_key: None,
+            spotlight_rect_geom: None,
         };
         res.bind_target_bitmap(dpi)?;
         Ok(res)
@@ -373,7 +417,125 @@ impl DeviceResources {
         let bmp = unsafe { self.d2d_ctx.CreateBitmap(size, None, 0, &props)? };
         self.committed_cache = Some(bmp);
         self.committed_cache_key = None;
+        self.committed_counts = None;
         Ok(())
+    }
+
+    fn ensure_grid_brush(&mut self, grid: GridStyle, mode: BoardMode) -> WinResult<()> {
+        if grid == GridStyle::Blank {
+            return Ok(());
+        }
+        let key = (grid, mode);
+        if self.grid_brush_key == Some(key)
+            && self.grid_brush.is_some()
+            && (grid != GridStyle::Grid || self.grid_brush_v.is_some())
+        {
+            return Ok(());
+        }
+        const TILE: u32 = 32;
+        let color = match mode {
+            BoardMode::Blackboard => ColorRgba::new(255, 255, 255, 34),
+            BoardMode::Whiteboard | BoardMode::Transparent | BoardMode::FrozenScreen => {
+                ColorRgba::new(100, 116, 139, 44)
+            }
+        };
+        let au = u32::from(color.a);
+        let premul = [
+            crate::software::div255_round(u32::from(color.b) * au),
+            crate::software::div255_round(u32::from(color.g) * au),
+            crate::software::div255_round(u32::from(color.r) * au),
+            color.a,
+        ];
+        let props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+            ..Default::default()
+        };
+
+        let make_brush =
+            |w: u32, h: u32, px: &[u8], tx: f32, ty: f32| -> WinResult<ID2D1BitmapBrush> {
+                let size = D2D_SIZE_U {
+                    width: w,
+                    height: h,
+                };
+                // SAFETY: Valid D2D1 CreateBitmap + CreateBitmapBrush over premultiplied BGRA tile.
+                unsafe {
+                    let bmp =
+                        self.d2d_ctx
+                            .CreateBitmap(size, Some(px.as_ptr().cast()), w * 4, &props)?;
+                    let base_props = D2D1_BRUSH_PROPERTIES {
+                        opacity: 1.0,
+                        transform: Matrix3x2::translation(tx, ty),
+                    };
+                    let b1 =
+                        self.d2d_ctx
+                            .CreateBitmapBrush(Some(&*bmp), None, Some(&base_props))?;
+                    b1.SetExtendModeX(D2D1_EXTEND_MODE_WRAP);
+                    b1.SetExtendModeY(D2D1_EXTEND_MODE_WRAP);
+                    b1.SetInterpolationMode1(D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+                    Ok(b1.into())
+                }
+            };
+
+        match grid {
+            GridStyle::Blank => {}
+            GridStyle::Dots => {
+                let mut pixels = vec![0u8; (TILE * TILE * 4) as usize];
+                for y in 0..2u32 {
+                    for x in 0..2u32 {
+                        let i = ((y * TILE + x) as usize) * 4;
+                        pixels[i..i + 4].copy_from_slice(&premul);
+                    }
+                }
+                self.grid_brush = Some(make_brush(TILE, TILE, &pixels, 31.0, 31.0)?);
+                self.grid_brush_v = None;
+            }
+            GridStyle::Ruled => {
+                let mut h_pixels = vec![0u8; (TILE * 4) as usize];
+                h_pixels[0..4].copy_from_slice(&premul);
+                self.grid_brush = Some(make_brush(1, TILE, &h_pixels, 0.0, 0.0)?);
+                self.grid_brush_v = None;
+            }
+            GridStyle::Grid => {
+                let mut h_pixels = vec![0u8; (TILE * 4) as usize];
+                h_pixels[0..4].copy_from_slice(&premul);
+                let mut v_pixels = vec![0u8; (TILE * 4) as usize];
+                v_pixels[0..4].copy_from_slice(&premul);
+                self.grid_brush = Some(make_brush(1, TILE, &h_pixels, 0.0, 0.0)?);
+                self.grid_brush_v = Some(make_brush(TILE, 1, &v_pixels, 0.0, 0.0)?);
+            }
+        }
+        self.grid_brush_key = Some(key);
+        Ok(())
+    }
+
+    fn ensure_spotlight_rect_geom(
+        &mut self,
+        mon_w: f32,
+        mon_h: f32,
+    ) -> WinResult<ID2D1RectangleGeometry> {
+        let key = (mon_w.to_bits(), mon_h.to_bits());
+        if let Some((kw, kh, geom)) = &self.spotlight_rect_geom
+            && *kw == key.0
+            && *kh == key.1
+        {
+            return Ok(geom.clone());
+        }
+        let screen_rect = D2D_RECT_F {
+            left: 0.0,
+            top: 0.0,
+            right: mon_w,
+            bottom: mon_h,
+        };
+        // SAFETY: Creating cached full-surface ID2D1RectangleGeometry from finite dims.
+        let geom = unsafe { self.d2d_factory.CreateRectangleGeometry(&screen_rect)? };
+        self.spotlight_rect_geom = Some((key.0, key.1, geom.clone()));
+        Ok(geom)
     }
 
     #[inline]
@@ -408,6 +570,7 @@ pub struct WindowsD2dSurface {
     bgra_scratch: Vec<u8>,
     utf16_scratch: Vec<u16>,
     poly_scratch: Vec<Vector2>,
+    cursor_ring: Option<(f32, f32, f32, ColorRgba)>,
 }
 
 impl WindowsD2dSurface {
@@ -507,7 +670,48 @@ impl WindowsD2dSurface {
             bgra_scratch: Vec::new(),
             utf16_scratch: Vec::with_capacity(256),
             poly_scratch: Vec::with_capacity(256),
+            cursor_ring: None,
         })
+    }
+
+    /// Updates live DirectWrite text locale when OS or user language switches.
+    pub fn set_locale(&mut self, locale_tag: &str) {
+        let clean_locale = if locale_tag.trim().is_empty() {
+            "en-US"
+        } else {
+            locale_tag.trim()
+        };
+        if self.locale_tag != clean_locale {
+            self.locale_tag = clean_locale.to_owned();
+            if let Some(res) = self.res.as_mut() {
+                res.dwrite_locale = clean_locale.to_owned();
+                res.dwrite = None;
+                res.committed_cache_key = None;
+                res.committed_counts = None;
+            }
+        }
+    }
+
+    /// Configures or clears the optional GPU cursor brush size preview ring in normalized coords.
+    pub fn set_cursor_ring(
+        &mut self,
+        pos_norm: Option<(f32, f32)>,
+        radius_dip: f32,
+        color: ColorRgba,
+    ) {
+        self.cursor_ring = match pos_norm {
+            Some((nx, ny))
+                if nx.is_finite() && ny.is_finite() && radius_dip.is_finite() && color.a > 0 =>
+            {
+                Some((
+                    nx.clamp(0.0, 1.0),
+                    ny.clamp(0.0, 1.0),
+                    radius_dip.clamp(2.0, 256.0),
+                    color,
+                ))
+            }
+            _ => None,
+        };
     }
 
     pub fn new_with_backend(
@@ -576,6 +780,7 @@ impl WindowsD2dSurface {
             bgra_scratch: Vec::new(),
             utf16_scratch: Vec::new(),
             poly_scratch: Vec::new(),
+            cursor_ring: None,
         }
     }
 
@@ -609,6 +814,8 @@ impl WindowsD2dSurface {
             res.backbuffer_target = None;
             res.committed_cache = None;
             res.committed_cache_key = None;
+            res.committed_counts = None;
+            res.spotlight_rect_geom = None;
             let resize_res = (|| -> WinResult<()> {
                 // SAFETY: Unbinding previous target before resizing swapchain buffers.
                 unsafe {
@@ -632,6 +839,7 @@ impl WindowsD2dSurface {
             if dpi_changed {
                 res.committed_cache = None;
                 res.committed_cache_key = None;
+                res.committed_counts = None;
             }
             // SAFETY: Always update D2D1 context DPI even if physical pixel dimensions are unchanged.
             unsafe {
@@ -677,25 +885,72 @@ impl WindowsD2dSurface {
         }
 
         rgba_to_premul_bgra(&frame.rgba[..expected_len], &mut self.bgra_scratch);
+        self.upload_premul_bgra_frozen(frame.width, frame.height, pitch, true, generation)
+    }
 
+    /// Uploads already-premultiplied BGRA8 pixels directly to the GPU bitmap with zero CPU pixel conversion.
+    pub fn sync_frozen_premul_bgra(
+        &mut self,
+        width: u32,
+        height: u32,
+        premul_bgra: &[u8],
+        generation: Option<u64>,
+    ) -> WinResult<()> {
+        let Some(pitch) = width.checked_mul(4) else {
+            return Ok(());
+        };
+        let Some(expected_len) = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|px| px.checked_mul(4))
+        else {
+            return Ok(());
+        };
+        if width == 0 || height == 0 || premul_bgra.len() < expected_len {
+            return Ok(());
+        }
         if self.res.is_none() {
             self.recreate_resources()?;
         }
+        self.upload_premul_bgra_bytes(width, height, pitch, premul_bgra.as_ptr(), generation)
+    }
+
+    fn upload_premul_bgra_frozen(
+        &mut self,
+        width: u32,
+        height: u32,
+        pitch: u32,
+        _from_scratch: bool,
+        generation: Option<u64>,
+    ) -> WinResult<()> {
+        if self.res.is_none() {
+            self.recreate_resources()?;
+        }
+        let bgra_ptr = self.bgra_scratch.as_ptr();
+        self.upload_premul_bgra_bytes(width, height, pitch, bgra_ptr, generation)?;
+        self.bgra_scratch = Vec::new();
+        Ok(())
+    }
+
+    fn upload_premul_bgra_bytes(
+        &mut self,
+        width: u32,
+        height: u32,
+        pitch: u32,
+        bgra_ptr: *const u8,
+        generation: Option<u64>,
+    ) -> WinResult<()> {
         let res = self
             .res
             .as_mut()
             .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(-1)))?;
-        let bgra_ptr = self.bgra_scratch.as_ptr();
-        let reuse_existing =
-            res.frozen_bitmap.is_some() && res.frozen_dims == (frame.width, frame.height);
+        let reuse_existing = res.frozen_bitmap.is_some() && res.frozen_dims == (width, height);
 
         if reuse_existing && let Some(bmp) = res.frozen_bitmap.as_ref() {
-            // SAFETY: `self.bgra_scratch` contains `frame.width * frame.height * 4` BGRA bytes matching `bmp`.
+            // SAFETY: `bgra_ptr` points to `width * height * 4` premultiplied BGRA bytes matching `bmp`.
             unsafe {
                 bmp.CopyFromMemory(None, bgra_ptr.cast(), pitch)?;
             }
             res.frozen_key = generation;
-            self.bgra_scratch = Vec::new();
             return Ok(());
         }
 
@@ -709,19 +964,15 @@ impl WindowsD2dSurface {
             bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
             ..Default::default()
         };
-        let size = D2D_SIZE_U {
-            width: frame.width,
-            height: frame.height,
-        };
-        // SAFETY: `self.bgra_scratch` is valid for `height * pitch` bytes and matches `D2D1_BITMAP_PROPERTIES1`.
+        let size = D2D_SIZE_U { width, height };
+        // SAFETY: `bgra_ptr` is valid for `height * pitch` bytes and matches `D2D1_BITMAP_PROPERTIES1`.
         let bmp = unsafe {
             res.d2d_ctx
                 .CreateBitmap(size, Some(bgra_ptr.cast()), pitch, &props)?
         };
         res.frozen_bitmap = Some(bmp);
-        res.frozen_dims = (frame.width, frame.height);
+        res.frozen_dims = (width, height);
         res.frozen_key = generation;
-        self.bgra_scratch = Vec::new();
         Ok(())
     }
 
@@ -811,9 +1062,37 @@ impl WindowsD2dSurface {
             qtier,
             engine.frozen_frame_generation(),
         );
+        let cur_counts = CommittedCounts::from_engine(engine);
         let cache_hit = self.res.as_ref().is_some_and(|r| {
             r.committed_cache.is_some() && r.committed_cache_key == Some(cache_key)
         });
+        let incremental_base = if !cache_hit {
+            self.res.as_ref().and_then(|r| {
+                let bmp_ok = r.committed_cache.is_some();
+                let pk = r.committed_cache_key?;
+                let pc = r.committed_counts?;
+                if !bmp_ok
+                    || !pk.same_surface_params(cache_key)
+                    || pk.committed_revision.wrapping_add(1) != cache_key.committed_revision
+                    || pc.append_only_revision.wrapping_add(1) != cur_counts.append_only_revision
+                {
+                    return None;
+                }
+                let ds = cur_counts.strokes.checked_sub(pc.strokes)?;
+                let dsh = cur_counts.shapes.checked_sub(pc.shapes)?;
+                let dt = cur_counts.texts.checked_sub(pc.texts)?;
+                let dst = cur_counts.steps.checked_sub(pc.steps)?;
+                if ds + dsh + dt + dst == 1
+                    && !engine.doc.strokes[pc.strokes..].iter().any(|s| s.fading)
+                {
+                    Some(pc)
+                } else {
+                    None
+                }
+            })
+        } else {
+            None
+        };
 
         let needs_committed_dwrite =
             !cache_hit && (!engine.doc.texts.is_empty() || !engine.doc.steps.is_empty());
@@ -829,6 +1108,12 @@ impl WindowsD2dSurface {
             }
             if needs_committed_dwrite || needs_active_dwrite {
                 res.ensure_dwrite()?;
+            }
+            if !cache_hit && incremental_base.is_none() && engine.doc.grid != GridStyle::Blank {
+                res.ensure_grid_brush(engine.doc.grid, engine.doc.mode)?;
+            }
+            if engine.spotlight_pos.is_some() {
+                let _ = res.ensure_spotlight_rect_geom(surf_w, surf_h)?;
             }
         }
 
@@ -851,37 +1136,13 @@ impl WindowsD2dSurface {
                 res.d2d_ctx.SetTarget(cache_bmp);
                 res.d2d_ctx.BeginDraw();
             }
-            let draw_res = (|| -> WinResult<()> {
-                // SAFETY: Valid D2D1 draw calls inside paired BeginDraw/EndDraw.
-                unsafe {
-                    res.d2d_ctx.SetAntialiasMode(aa_mode);
-                    res.d2d_ctx.SetTransform(&Matrix3x2::identity());
-                    res.d2d_ctx.Clear(Some(&clear_col));
-                    res.d2d_ctx.SetTransform(&zoom_mat);
-
-                    if engine.doc.mode == BoardMode::FrozenScreen
-                        && let Some(bmp) = res.frozen_bitmap.as_ref()
-                    {
-                        let dest = D2D_RECT_F {
-                            left: 0.0,
-                            top: 0.0,
-                            right: surf_w,
-                            bottom: surf_h,
-                        };
-                        res.d2d_ctx.DrawBitmap(
-                            bmp,
-                            Some(&dest),
-                            1.0,
-                            D2D1_INTERPOLATION_MODE_LINEAR,
-                            None,
-                            None,
-                        );
-                    }
-
-                    draw_d2d_grid(res, engine.doc.grid, engine.doc.mode, surf_w, surf_h);
-
-                    for stroke in &engine.doc.strokes {
-                        if !stroke.fading {
+            let draw_res = if let Some(prev) = incremental_base {
+                (|| -> WinResult<()> {
+                    // SAFETY: Incremental O(1) append of single newly committed item onto existing `committed_cache`.
+                    unsafe {
+                        res.d2d_ctx.SetAntialiasMode(aa_mode);
+                        res.d2d_ctx.SetTransform(&zoom_mat);
+                        for stroke in &engine.doc.strokes[prev.strokes..] {
                             draw_d2d_stroke(
                                 res,
                                 stroke,
@@ -892,33 +1153,97 @@ impl WindowsD2dSurface {
                                 poly_scratch,
                             )?;
                         }
-                    }
-                    for shape in &engine.doc.shapes {
-                        draw_d2d_shape(res, shape, surf_w, surf_h);
-                    }
-                    if !engine.doc.texts.is_empty()
-                        && let Some(dw) = res.dwrite.as_ref()
-                    {
-                        for text in &engine.doc.texts {
-                            draw_d2d_text(res, dw, text, surf_w, surf_h, utf16_scratch)?;
+                        for shape in &engine.doc.shapes[prev.shapes..] {
+                            draw_d2d_shape(res, shape, surf_w, surf_h);
+                        }
+                        if prev.texts < engine.doc.texts.len()
+                            && let Some(dw) = res.dwrite.as_ref()
+                        {
+                            for text in &engine.doc.texts[prev.texts..] {
+                                draw_d2d_text(res, dw, text, surf_w, surf_h, utf16_scratch)?;
+                            }
+                        }
+                        if prev.steps < engine.doc.steps.len()
+                            && let Some(dw) = res.dwrite.as_ref()
+                        {
+                            for step in &engine.doc.steps[prev.steps..] {
+                                draw_d2d_step_badge(res, dw, step, surf_w, surf_h, utf16_scratch)?;
+                            }
                         }
                     }
-                    if !engine.doc.steps.is_empty()
-                        && let Some(dw) = res.dwrite.as_ref()
-                    {
-                        for step in &engine.doc.steps {
-                            draw_d2d_step_badge(res, dw, step, surf_w, surf_h, utf16_scratch)?;
+                    Ok(())
+                })()
+            } else {
+                (|| -> WinResult<()> {
+                    // SAFETY: Valid D2D1 draw calls inside paired BeginDraw/EndDraw.
+                    unsafe {
+                        res.d2d_ctx.SetAntialiasMode(aa_mode);
+                        res.d2d_ctx.SetTransform(&Matrix3x2::identity());
+                        res.d2d_ctx.Clear(Some(&clear_col));
+                        res.d2d_ctx.SetTransform(&zoom_mat);
+
+                        if engine.doc.mode == BoardMode::FrozenScreen
+                            && let Some(bmp) = res.frozen_bitmap.as_ref()
+                        {
+                            let dest = D2D_RECT_F {
+                                left: 0.0,
+                                top: 0.0,
+                                right: surf_w,
+                                bottom: surf_h,
+                            };
+                            res.d2d_ctx.DrawBitmap(
+                                bmp,
+                                Some(&dest),
+                                1.0,
+                                D2D1_INTERPOLATION_MODE_LINEAR,
+                                None,
+                                None,
+                            );
+                        }
+
+                        draw_d2d_grid(res, engine.doc.grid, engine.doc.mode, surf_w, surf_h);
+
+                        for stroke in &engine.doc.strokes {
+                            if !stroke.fading {
+                                draw_d2d_stroke(
+                                    res,
+                                    stroke,
+                                    surf_w,
+                                    surf_h,
+                                    qtier,
+                                    pressure_params,
+                                    poly_scratch,
+                                )?;
+                            }
+                        }
+                        for shape in &engine.doc.shapes {
+                            draw_d2d_shape(res, shape, surf_w, surf_h);
+                        }
+                        if !engine.doc.texts.is_empty()
+                            && let Some(dw) = res.dwrite.as_ref()
+                        {
+                            for text in &engine.doc.texts {
+                                draw_d2d_text(res, dw, text, surf_w, surf_h, utf16_scratch)?;
+                            }
+                        }
+                        if !engine.doc.steps.is_empty()
+                            && let Some(dw) = res.dwrite.as_ref()
+                        {
+                            for step in &engine.doc.steps {
+                                draw_d2d_step_badge(res, dw, step, surf_w, surf_h, utf16_scratch)?;
+                            }
                         }
                     }
-                }
-                Ok(())
-            })();
+                    Ok(())
+                })()
+            };
             // SAFETY: Always pair BeginDraw with EndDraw even if draw helpers returned Err.
             let end_res = unsafe { res.d2d_ctx.EndDraw(None, None) };
             draw_res?;
             end_res?;
 
             res.committed_cache_key = Some(cache_key);
+            res.committed_counts = Some(cur_counts);
         }
 
         let backbuffer = res
@@ -1003,6 +1328,18 @@ impl WindowsD2dSurface {
                         engine.spotlight_radius_norm(),
                         dim_alpha,
                     )?;
+                }
+                if let Some((cx_n, cy_n, rad_dip, col)) = self.cursor_ring {
+                    let ring = D2D1_ELLIPSE {
+                        point: Vector2 {
+                            X: cx_n * surf_w,
+                            Y: cy_n * surf_h,
+                        },
+                        radiusX: rad_dip,
+                        radiusY: rad_dip,
+                    };
+                    res.set_brush_color(ColorRgba::new(col.r, col.g, col.b, 200));
+                    res.d2d_ctx.DrawEllipse(&ring, &res.solid_brush, 1.5, None);
                 }
             }
             Ok(())
@@ -1104,10 +1441,10 @@ fn rgba_to_premul_bgra(rgba: &[u8], out: &mut Vec<u8>) {
         } else if a == 0 {
             *dst = [0, 0, 0, 0];
         } else {
-            let au = u16::from(a);
-            dst[0] = ((u16::from(src[2]) * au + 127) / 255) as u8;
-            dst[1] = ((u16::from(src[1]) * au + 127) / 255) as u8;
-            dst[2] = ((u16::from(src[0]) * au + 127) / 255) as u8;
+            let au = u32::from(a);
+            dst[0] = crate::software::div255_round(u32::from(src[2]) * au);
+            dst[1] = crate::software::div255_round(u32::from(src[1]) * au);
+            dst[2] = crate::software::div255_round(u32::from(src[0]) * au);
             dst[3] = a;
         }
     }
@@ -1137,6 +1474,53 @@ unsafe fn draw_d2d_grid(
     mon_h: f32,
 ) {
     if grid == GridStyle::Blank {
+        return;
+    }
+    if res.grid_brush_key == Some((grid, mode))
+        && let Some(brush) = res.grid_brush.as_ref()
+    {
+        // SAFETY: Valid FillRectangle with cached wrapped ID2D1BitmapBrush inside BeginDraw/EndDraw.
+        unsafe {
+            match grid {
+                GridStyle::Blank => {}
+                GridStyle::Dots => {
+                    let rect = D2D_RECT_F {
+                        left: 31.0,
+                        top: 31.0,
+                        right: mon_w,
+                        bottom: mon_h,
+                    };
+                    res.d2d_ctx.FillRectangle(&rect, brush);
+                }
+                GridStyle::Ruled => {
+                    let rect = D2D_RECT_F {
+                        left: 0.0,
+                        top: 32.0,
+                        right: mon_w,
+                        bottom: mon_h,
+                    };
+                    res.d2d_ctx.FillRectangle(&rect, brush);
+                }
+                GridStyle::Grid => {
+                    let h_rect = D2D_RECT_F {
+                        left: 0.0,
+                        top: 32.0,
+                        right: mon_w,
+                        bottom: mon_h,
+                    };
+                    res.d2d_ctx.FillRectangle(&h_rect, brush);
+                    if let Some(v_brush) = res.grid_brush_v.as_ref() {
+                        let v_rect = D2D_RECT_F {
+                            left: 32.0,
+                            top: 0.0,
+                            right: mon_w,
+                            bottom: mon_h,
+                        };
+                        res.d2d_ctx.FillRectangle(&v_rect, v_brush);
+                    }
+                }
+            }
+        }
         return;
     }
     let spacing = 32.0f32;
@@ -1534,24 +1918,15 @@ unsafe fn draw_d2d_text(
     }
     let base_size = text.font_size_dip.clamp(6.0, 256.0);
     let max_w = (mon_w - origin_x).max(200.0).clamp(16.0, 16_384.0);
-    let block = parse_markdown_lines(&text.markdown);
+    let mut iter = iter_markdown_lines(&text.markdown).peekable();
 
-    let mut idx = 0usize;
-    while idx < block.lines.len() {
-        if matches!(block.lines[idx], MarkdownLine::CodeLine { .. }) {
+    while let Some(line) = iter.next() {
+        if let MarkdownLineRef::CodeLine { text: first_code } = line {
             // Group consecutive code lines onto a single rounded dark card.
-            let start = idx;
-            while idx < block.lines.len()
-                && matches!(block.lines[idx], MarkdownLine::CodeLine { .. })
-            {
-                idx += 1;
-            }
-            let mut code_buf = String::new();
-            for (li, line) in block.lines[start..idx].iter().enumerate() {
-                if li > 0 {
+            let mut code_buf = String::from(first_code);
+            while let Some(MarkdownLineRef::CodeLine { .. }) = iter.peek() {
+                if let Some(MarkdownLineRef::CodeLine { text: body }) = iter.next() {
                     code_buf.push('\n');
-                }
-                if let MarkdownLine::CodeLine { text: body } = line {
                     code_buf.push_str(body);
                 }
             }
@@ -1609,18 +1984,26 @@ unsafe fn draw_d2d_text(
             continue;
         }
 
-        let (line_text, font_size, bold) = match &block.lines[idx] {
-            MarkdownLine::Heading { level, text: body } => {
+        let (line_text, font_size, bold): (std::borrow::Cow<'_, str>, f32, bool) = match line {
+            MarkdownLineRef::Heading { level, text: body } => {
                 let mul = match level {
                     1 => 1.35,
                     2 => 1.2,
                     _ => 1.1,
                 };
-                (body.clone(), (base_size * mul).clamp(6.0, 256.0), true)
+                (
+                    std::borrow::Cow::Borrowed(body),
+                    (base_size * mul).clamp(6.0, 256.0),
+                    true,
+                )
             }
-            MarkdownLine::Bullet { text: body } => (format!("• {body}"), base_size, false),
-            MarkdownLine::Paragraph { text: body } => (body.clone(), base_size, false),
-            MarkdownLine::CodeLine { .. } => unreachable!(),
+            MarkdownLineRef::Bullet { text: body } => (
+                std::borrow::Cow::Owned(format!("• {body}")),
+                base_size,
+                false,
+            ),
+            MarkdownLineRef::Paragraph { text: body } => (body, base_size, false),
+            MarkdownLineRef::CodeLine { .. } => unreachable!(),
         };
 
         if line_text.is_empty() {
@@ -1653,7 +2036,6 @@ unsafe fn draw_d2d_text(
             }
             cur_y += metrics.height.max(font_size * 1.25) + 2.0;
         }
-        idx += 1;
     }
 
     Ok(())
@@ -1850,7 +2232,7 @@ unsafe fn draw_d2d_spotlight(
     {
         return Ok(());
     }
-    let radius = (mon_h * radius_norm.clamp(0.0, 4.0)).max(70.0);
+    let radius = (mon_h * radius_norm.clamp(0.0, 4.0)).max(72.0);
     let ring = D2D1_ELLIPSE {
         point: Vector2 {
             X: sx * mon_w,
@@ -1859,16 +2241,24 @@ unsafe fn draw_d2d_spotlight(
         radiusX: radius,
         radiusY: radius,
     };
-    let screen_rect = D2D_RECT_F {
-        left: 0.0,
-        top: 0.0,
-        right: mon_w,
-        bottom: mon_h,
-    };
 
-    // SAFETY: Creating rectangle + ellipse geometries and alternate-fill geometry group on live factory.
+    // SAFETY: Creating ellipse hole over cached rectangle geometry and alternate-fill geometry group.
     unsafe {
-        let rect_geom = res.d2d_factory.CreateRectangleGeometry(&screen_rect)?;
+        let rect_geom: ID2D1RectangleGeometry = if let Some((kw, kh, cached)) =
+            &res.spotlight_rect_geom
+            && *kw == mon_w.to_bits()
+            && *kh == mon_h.to_bits()
+        {
+            cached.clone()
+        } else {
+            let screen_rect = D2D_RECT_F {
+                left: 0.0,
+                top: 0.0,
+                right: mon_w,
+                bottom: mon_h,
+            };
+            res.d2d_factory.CreateRectangleGeometry(&screen_rect)?
+        };
         let hole_geom = res.d2d_factory.CreateEllipseGeometry(&ring)?;
         let geometries: [Option<ID2D1Geometry>; 2] =
             [Some(rect_geom.cast()?), Some(hole_geom.cast()?)];
@@ -3254,5 +3644,119 @@ mod tests {
         .unwrap();
         let err = RenderError::from(windows::core::Error::from_hresult(D2DERR_RECREATE_TARGET));
         assert!(matches!(err, RenderError::Backend(_)));
+    }
+
+    #[test]
+    fn live_warp_incremental_cache_append_and_cpu_parity() {
+        use capink_core::{
+            EngineConfig, MonitorId, MonitorRect, PenButton, PointerPhase, PointerSource,
+        };
+
+        let win_inc = HiddenD2dTestWindow::new(640, 360);
+        let win_full = HiddenD2dTestWindow::new(640, 360);
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 360, 1.0).unwrap();
+
+        let mut eng = CapInkEngine::new(mon, EngineConfig::default());
+        eng.set_board_mode(BoardMode::Blackboard);
+        eng.set_grid_style(GridStyle::Grid);
+
+        let mut surf_inc = WindowsD2dSurface::new_with_backend(
+            win_inc.hwnd.0 as isize,
+            640,
+            360,
+            1.0,
+            RendererBackend::Software,
+        )
+        .unwrap();
+        let mut surf_full = WindowsD2dSurface::new_with_backend(
+            win_full.hwnd.0 as isize,
+            640,
+            360,
+            1.0,
+            RendererBackend::Software,
+        )
+        .unwrap();
+
+        // Initial render populates base committed_cache
+        assert!(surf_inc.render_if_dirty(&mut eng).unwrap());
+
+        // Add committed stroke (triggers O(1) incremental_base append path)
+        eng.active_color = ColorRgba::EMERALD;
+        eng.active_tool = ToolKind::Highlighter;
+        eng.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.15, 0.30, 0.4, 1_000),
+        );
+        eng.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.75, 0.30, 0.9, 10_000),
+        );
+        assert!(surf_inc.render_if_dirty(&mut eng).unwrap());
+
+        // Add committed shape (second incremental append)
+        eng.active_tool = ToolKind::Rect;
+        eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.20, 0.50, 0.5, 200_000),
+        );
+        eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.45, 0.75, 0.5, 210_000),
+        );
+        assert!(surf_inc.render_if_dirty(&mut eng).unwrap());
+
+        // Add step badge (third incremental append) & cursor ring + locale switch smoke
+        eng.active_tool = ToolKind::StepBadge;
+        eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.80, 0.25, 0.5, 250_000),
+        );
+        surf_inc.set_cursor_ring(Some((0.5, 0.5)), 12.0, ColorRgba::BLUE_ACCENT);
+        assert!(surf_inc.render_if_dirty(&mut eng).unwrap());
+        surf_inc.set_locale("es-ES");
+        assert!(surf_inc.res.as_ref().unwrap().dwrite.is_none());
+
+        // Compare incremental committed_cache against cold full rebuild on surf_full
+        eng.mark_all_dirty();
+        assert!(surf_full.render_if_dirty(&mut eng).unwrap());
+        let px_inc = read_committed_cache_bgra(&surf_inc).unwrap();
+        let px_full = read_committed_cache_bgra(&surf_full).unwrap();
+        assert_eq!(
+            px_inc, px_full,
+            "O(1) incremental committed_cache append must match cold full rebuild"
+        );
+
+        // CPU SoftwareTiledRenderer vs WARP D2D visual parity check:
+        // Highlighter width must remain flat across pressure (midpoint pixel alpha > 0 at exact stroke band)
+        let mut cpu = crate::SoftwareTiledRenderer::new(640, 360);
+        eng.mark_all_dirty();
+        cpu.render_incremental(&mut eng);
+        // Check pixel at (0, 0) is background [18, 22, 29, 255] on BOTH CPU and WARP (grid starts at spacing 32)
+        assert_eq!(&cpu.rgba_buf[0..4], &[18, 22, 29, 255]);
+        assert_eq!(&px_full[0..4], &[29, 22, 18, 255]); // BGRA vs RGBA
+        // Check grid line pixel at (32, 16) is non-background on BOTH CPU and WARP
+        let idx_32_16 = ((16 * 640 + 32) as usize) * 4;
+        assert_ne!(&cpu.rgba_buf[idx_32_16..idx_32_16 + 4], &[18, 22, 29, 255]);
+        assert_ne!(&px_full[idx_32_16..idx_32_16 + 4], &[29, 22, 18, 255]);
+        // Check highlighter stroke midpoint at (0.45*640=288, 0.30*360=108) is highlighted on BOTH
+        let idx_hl = ((108 * 640 + 288) as usize) * 4;
+        assert!(
+            cpu.rgba_buf[idx_hl + 1] > 40,
+            "CPU highlighter missing at midpoint"
+        );
+        assert!(
+            px_full[idx_hl + 1] > 40,
+            "D2D highlighter missing at midpoint"
+        );
     }
 }

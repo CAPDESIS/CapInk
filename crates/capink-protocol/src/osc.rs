@@ -206,7 +206,10 @@ impl OscMessage {
             "/capink/board/black" => Some(RemoteCommand::ToggleBlackboard),
             "/capink/freeze/toggle" => Some(RemoteCommand::ToggleFreezeZoom),
             "/capink/fading/toggle" => Some(RemoteCommand::ToggleFadingInk),
+            "/capink/shape/filled" => Some(RemoteCommand::ToggleShapeFilled),
+            "/capink/stroke/style" => Some(RemoteCommand::CycleStrokeStyle),
             "/capink/screenshot" => Some(RemoteCommand::ScreenshotClipboard),
+            "/capink/snapshot/png" => Some(RemoteCommand::SaveSnapshotPng),
             "/capink/export/pdf" => Some(RemoteCommand::ExportPdf),
             "/capink/pen/color" => match self.args.first() {
                 Some(OscArg::String(hex)) => {
@@ -483,9 +486,24 @@ mod tests {
                 RemoteCommand::ToggleFadingInk,
             ),
             (
+                "/capink/shape/filled",
+                vec![],
+                RemoteCommand::ToggleShapeFilled,
+            ),
+            (
+                "/capink/stroke/style",
+                vec![],
+                RemoteCommand::CycleStrokeStyle,
+            ),
+            (
                 "/capink/screenshot",
                 vec![],
                 RemoteCommand::ScreenshotClipboard,
+            ),
+            (
+                "/capink/snapshot/png",
+                vec![],
+                RemoteCommand::SaveSnapshotPng,
             ),
             ("/capink/export/pdf", vec![], RemoteCommand::ExportPdf),
             (
@@ -499,7 +517,7 @@ mod tests {
                 RemoteCommand::SetTool(ToolKind::Pen),
             ),
         ];
-        assert_eq!(all_cmds.len(), 16);
+        assert_eq!(all_cmds.len(), 19);
         for (addr, args, expected) in all_cmds {
             let msg = OscMessage {
                 address: addr.to_owned(),

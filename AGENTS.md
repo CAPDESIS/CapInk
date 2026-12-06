@@ -17,7 +17,7 @@ This guide defines the non-negotiable architecture, safety, localization, themin
 | `apps/desktop` | `capink` binary: CLI (`--smoke`, `--bench`, `--json`, `--check-env`, `--diag-zip`, `--config`), `AppConfig` persistence, OSC/TCP listeners, overlay + tray + hotkeys launch | **`#![forbid(unsafe_code)]`** (`apps/desktop/src/main.rs`) |
 | `crates/capink-render` | `SoftwareTiledRenderer` (`256×256` per-tile clipping, PNG encoder) + `WindowsD2dSurface` (`Direct2D 1.1 + DirectWrite + DirectComposition`, `committed_cache`, Freeze+Zoom) | Safe CPU; Win32/COM `unsafe` isolated to `windows_d2d.rs` with `// SAFETY:` |
 | `crates/capink-platform` | Cross-platform traits (`traits.rs`: `DisplayProbe`, `PlatformMonitorProbe`) + OS modules (`windows/`, `macos.rs`, `linux.rs`) | OS-isolated `unsafe` with `// SAFETY:` |
-| `crates/capink-ffi` | Stable 31-function C-ABI bridge + `include/capink.h` for Android (`.so`) and iOS/iPadOS (`.xcframework`) | C-ABI `unsafe` with `// SAFETY:` |
+| `crates/capink-ffi` | Stable 33-function C-ABI bridge + `include/capink.h` for Android (`.so`) and iOS/iPadOS (`.xcframework`) | C-ABI `unsafe` with `// SAFETY:` |
 | `plugins/streamdeck` | `com.capdesis.capink.sdPlugin` Stream Deck SDK v2 manifest + Node.js TCP JSON-RPC bridge (`bridge.js`) | JS/JSON |
 | `web/site` | Static Astro + Tailwind v4 landing page & interactive HTML5 canvas demo for `https://capink.pro/` | Strict CSP (`script-src 'self'`) |
 

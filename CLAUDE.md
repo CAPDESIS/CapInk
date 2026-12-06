@@ -28,7 +28,7 @@ cd web/site && npm ci && npm run build
 - `crates/capink-diag` (`#![forbid(unsafe_code)]`): `TelemetryRing`, `RollingLogger`, `scrub_sensitive`, `diag.zip` generator.
 - `crates/capink-render`: `SoftwareTiledRenderer` (`256×256` per-tile clipping, PNG export) + `WindowsD2dSurface` (`Direct2D 1.1 + DirectWrite + DirectComposition`, `committed_cache`, Freeze+Zoom).
 - `crates/capink-platform`: Trait adapters (`traits.rs`: `DisplayProbe`) + `windows/`, `macos.rs`, `linux.rs`.
-- `crates/capink-ffi`: 31-function C-ABI bridge (`include/capink.h`).
+- `crates/capink-ffi`: 33-function C-ABI bridge (`include/capink.h`).
 - `apps/desktop` (`#![forbid(unsafe_code)]` in `src/main.rs`): `capink` binary (`< 2.5 MiB` / `2,621,440` bytes release ceiling), `P01–P09` suite.
 - `plugins/streamdeck/com.capdesis.capink.sdPlugin`: Stream Deck SDK v2 `manifest.json` + `bridge.js`.
 - `web/site`: Astro + Tailwind v4 landing page & interactive canvas demo (`https://capink.pro/`).

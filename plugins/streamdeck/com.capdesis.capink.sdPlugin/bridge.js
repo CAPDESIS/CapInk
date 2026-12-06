@@ -33,12 +33,38 @@ const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
 const ACTION_COMMANDS = Object.freeze({
   pen: { SetTool: "Pen" },
   "com.capdesis.capink.pen": { SetTool: "Pen" },
+  highlighter: { SetTool: "Highlighter" },
+  "com.capdesis.capink.highlighter": { SetTool: "Highlighter" },
+  eraser: { SetTool: "EraserStroke" },
+  "com.capdesis.capink.eraser": { SetTool: "EraserStroke" },
+  arrow: { SetTool: "Arrow" },
+  "com.capdesis.capink.arrow": { SetTool: "Arrow" },
+  laser: { SetTool: "Laser" },
+  "com.capdesis.capink.laser": { SetTool: "Laser" },
+  spotlight: { SetTool: "Spotlight" },
+  "com.capdesis.capink.spotlight": { SetTool: "Spotlight" },
   clear: "ClearBoard",
   "com.capdesis.capink.clear": "ClearBoard",
-  stealth: "ToggleToolbarCapture",
-  "com.capdesis.capink.stealth": "ToggleToolbarCapture",
+  undo: "Undo",
+  "com.capdesis.capink.undo": "Undo",
+  redo: "Redo",
+  "com.capdesis.capink.redo": "Redo",
+  whiteboard: "ToggleWhiteboard",
+  "com.capdesis.capink.whiteboard": "ToggleWhiteboard",
   blackboard: "ToggleBlackboard",
   "com.capdesis.capink.blackboard": "ToggleBlackboard",
+  freeze: "ToggleFreezeZoom",
+  "com.capdesis.capink.freeze": "ToggleFreezeZoom",
+  stealth: "ToggleToolbarCapture",
+  "com.capdesis.capink.stealth": "ToggleToolbarCapture",
+  clickthrough: "ToggleClickThrough",
+  "com.capdesis.capink.clickthrough": "ToggleClickThrough",
+  togglefill: "ToggleShapeFilled",
+  "com.capdesis.capink.togglefill": "ToggleShapeFilled",
+  strokestyle: "CycleStrokeStyle",
+  "com.capdesis.capink.strokestyle": "CycleStrokeStyle",
+  savepng: "SaveSnapshotPng",
+  "com.capdesis.capink.savepng": "SaveSnapshotPng",
 });
 
 function isValidPort(port) {
@@ -313,9 +339,12 @@ function startStreamDeckPlugin(argv = process.argv.slice(2)) {
     return null;
   }
 
+  let globalSettings = {};
+
   ws.onopen = () => {
     try {
       ws.send(JSON.stringify({ event: args.registerEvent, uuid: args.pluginUUID }));
+      ws.send(JSON.stringify({ event: "getGlobalSettings", context: args.pluginUUID }));
     } catch (err) {
       console.error(
         `Failed to register Stream Deck plugin: ${err && err.message ? err.message : String(err)}`
@@ -352,12 +381,38 @@ function startStreamDeckPlugin(argv = process.argv.slice(2)) {
       return;
     }
 
+    if (
+      msg &&
+      msg.event === "didReceiveGlobalSettings" &&
+      msg.payload &&
+      msg.payload.settings &&
+      typeof msg.payload.settings === "object"
+    ) {
+      globalSettings = msg.payload.settings;
+      return;
+    }
+
     if (msg && msg.event === "keyDown" && typeof msg.action === "string") {
       if (!Object.prototype.hasOwnProperty.call(ACTION_COMMANDS, msg.action)) {
         console.error(`Ignoring unknown Stream Deck action UUID: ${msg.action}`);
         return;
       }
-      const result = await sendAction(msg.action);
+      const perKeySettings =
+        msg.payload && msg.payload.settings && typeof msg.payload.settings === "object"
+          ? msg.payload.settings
+          : {};
+      const opts = {};
+      const host = perKeySettings.host || globalSettings.host;
+      const port = perKeySettings.port !== undefined ? perKeySettings.port : globalSettings.port;
+      const authToken =
+        typeof perKeySettings.authToken === "string" && perKeySettings.authToken.length > 0
+          ? perKeySettings.authToken
+          : globalSettings.authToken;
+      if (typeof host === "string" && host.trim().length > 0) opts.host = host.trim();
+      if (Number.isInteger(port) && isValidPort(port)) opts.port = port;
+      if (typeof authToken === "string" && authToken.length > 0) opts.authToken = authToken;
+
+      const result = await sendAction(msg.action, opts);
       if (!result.ok) {
         console.error(
           `CapInk action '${msg.action}' failed: ${result.message || "unknown error"}`

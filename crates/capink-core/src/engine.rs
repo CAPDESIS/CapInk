@@ -87,6 +87,7 @@ pub struct CapInkEngine {
     pub stats: PointerStats,
     next_id: u64,
     committed_revision: u64,
+    append_only_revision: u64,
     frozen_frame_generation: u64,
     fading_stroke_count: usize,
     smoothing_enabled: bool,
@@ -150,6 +151,7 @@ impl CapInkEngine {
             stats: PointerStats::default(),
             next_id: 1,
             committed_revision: 0,
+            append_only_revision: 0,
             frozen_frame_generation: 0,
             fading_stroke_count: 0,
             smoothing_enabled: true,
@@ -198,6 +200,76 @@ impl CapInkEngine {
 
     pub fn committed_revision(&self) -> u64 {
         self.committed_revision
+    }
+
+    pub fn append_only_revision(&self) -> u64 {
+        self.append_only_revision
+    }
+
+    #[inline]
+    pub fn laser_width_dip(&self) -> f32 {
+        self.laser_width_dip
+    }
+
+    pub fn set_laser_width_dip(&mut self, width_dip: f32) {
+        if width_dip.is_finite() {
+            self.laser_width_dip = width_dip.clamp(1.0, 64.0);
+        }
+    }
+
+    #[inline]
+    pub fn shape_width_dip(&self) -> f32 {
+        self.shape_width_dip
+    }
+
+    pub fn set_shape_width_dip(&mut self, width_dip: f32) {
+        if width_dip.is_finite() {
+            self.shape_width_dip = width_dip.clamp(1.0, 64.0);
+        }
+    }
+
+    #[inline]
+    pub fn eraser_radius_norm(&self) -> f32 {
+        self.eraser_radius_norm
+    }
+
+    pub fn set_eraser_radius_norm(&mut self, radius_norm: f32) {
+        if radius_norm.is_finite() {
+            self.eraser_radius_norm = radius_norm.clamp(0.005, 0.15);
+        }
+    }
+
+    #[inline]
+    pub fn text_font_size_dip(&self) -> f32 {
+        self.text_font_size_dip
+    }
+
+    pub fn set_text_font_size_dip(&mut self, size_dip: f32) {
+        if size_dip.is_finite() {
+            self.text_font_size_dip = size_dip.clamp(8.0, 128.0);
+        }
+    }
+
+    #[inline]
+    pub fn step_badge_radius_dip(&self) -> f32 {
+        self.step_badge_radius_dip
+    }
+
+    pub fn set_step_badge_radius_dip(&mut self, radius_dip: f32) {
+        if radius_dip.is_finite() {
+            self.step_badge_radius_dip = radius_dip.clamp(6.0, 64.0);
+        }
+    }
+
+    pub fn get_tool_width_dip(&self, tool: ToolKind) -> Option<f32> {
+        self.per_tool_widths.get(&tool).copied()
+    }
+
+    pub fn set_tool_width_dip(&mut self, tool: ToolKind, width_dip: f32) {
+        if width_dip.is_finite() {
+            self.per_tool_widths
+                .insert(tool, width_dip.clamp(0.5, 96.0));
+        }
     }
 
     pub fn has_active_animations(&self) -> bool {
@@ -294,6 +366,19 @@ impl CapInkEngine {
         }
     }
 
+    #[inline]
+    pub fn doc_norm_to_screen_norm(&self, nx: f32, ny: f32) -> (f32, f32) {
+        if self.zoom_scale > 1.001 {
+            let (cx, cy) = self.zoom_center;
+            (
+                cx + (nx - cx) * self.zoom_scale,
+                cy + (ny - cy) * self.zoom_scale,
+            )
+        } else {
+            (nx, ny)
+        }
+    }
+
     pub fn set_zoom(&mut self, scale: f32, center_norm: (f32, f32)) {
         if !scale.is_finite() || !center_norm.0.is_finite() || !center_norm.1.is_finite() {
             return;
@@ -317,6 +402,35 @@ impl CapInkEngine {
     }
 
     pub fn apply_app_config(&mut self, cfg: &AppConfig) {
+        self.apply_app_config_with_max_tier(cfg, QualityTier::Q3Ultra);
+    }
+
+    pub fn apply_app_config_with_hardware(
+        &mut self,
+        cfg: &AppConfig,
+        rec: &crate::hardware::HardwareRecommendation,
+    ) {
+        let mut effective_cfg = cfg.clone();
+        effective_cfg.sanitize();
+        effective_cfg
+            .performance
+            .quality_policy
+            .target_frame_budget_us = rec.target_frame_budget_us;
+        effective_cfg.performance.quality_policy.force_q0_on_battery = rec.force_q0_on_battery;
+        self.apply_app_config_with_max_tier(&effective_cfg, rec.max_quality_tier);
+    }
+
+    /// Updates quality policy and hardware tier ceiling live without resetting ink strokes or active tools.
+    pub fn apply_hardware_recommendation(&mut self, rec: &crate::hardware::HardwareRecommendation) {
+        self.config.quality_policy.target_frame_budget_us = rec.target_frame_budget_us;
+        self.config.quality_policy.force_q0_on_battery = rec.force_q0_on_battery;
+        self.quality
+            .set_policy_and_max_tier(self.config.quality_policy, rec.max_quality_tier);
+        self.quality.set_on_battery(self.on_battery);
+        self.tiles.mark_all_dirty();
+    }
+
+    fn apply_app_config_with_max_tier(&mut self, cfg: &AppConfig, max_tier: QualityTier) {
         let mut clean = cfg.clone();
         clean.sanitize();
 
@@ -326,7 +440,7 @@ impl CapInkEngine {
         self.config.quality_policy = clean.performance.quality_policy;
 
         self.set_palm_config(clean.input.palm_rejection);
-        self.quality = QualityController::new(clean.performance.quality_policy);
+        self.quality = QualityController::with_max_tier(clean.performance.quality_policy, max_tier);
         self.quality.set_on_battery(self.on_battery);
 
         self.max_undo_depth = clean.performance.max_undo_depth;
@@ -360,7 +474,15 @@ impl CapInkEngine {
         self.step_badge_radius_dip = clean.tools.step_badge_radius_dip;
         self.spotlight_radius_norm = clean.canvas.spotlight.radius_norm;
         self.spotlight_dim_opacity = clean.canvas.spotlight.dim_opacity;
+        self.spotlight_pos = if clean.canvas.spotlight.enabled {
+            Some((0.5, 0.5))
+        } else {
+            None
+        };
         self.eraser_radius_norm = clean.tools.eraser_radius_norm;
+        if self.doc.mode != BoardMode::FrozenScreen {
+            self.doc.mode = clean.canvas.default_board_mode;
+        }
         self.doc.grid = clean.canvas.grid_style;
         self.active_color = clean.palette.colors[clean.palette.active_index];
 
@@ -629,11 +751,10 @@ impl CapInkEngine {
                     y: fy,
                     ..sample
                 };
-                let (px, py) = self.doc.monitor.normalized_to_physical(fx, fy);
-                self.tiles.mark_segment_px(px, py, px, py, pad_px);
-                if self.zoom_scale > 1.001 {
-                    self.tiles.mark_all_dirty();
-                }
+                let (sx, sy) = self.doc_norm_to_screen_norm(fx, fy);
+                let (px, py) = self.doc.monitor.normalized_to_physical(sx, sy);
+                self.tiles
+                    .mark_segment_px(px, py, px, py, pad_px * self.zoom_scale);
 
                 let id = self.alloc_id();
                 let mut points = Vec::with_capacity(64);
@@ -662,46 +783,27 @@ impl CapInkEngine {
                 let (fx, fy) = self.filter_or_raw(sample.x, sample.y, sample.timestamp_us);
                 if let Some(stroke) = self.active_stroke.as_mut() {
                     if let Some(prev) = stroke.points.last() {
-                        let (x0, y0) = self.doc.monitor.normalized_to_physical(prev.x, prev.y);
-                        let (x1, y1) = self.doc.monitor.normalized_to_physical(fx, fy);
+                        let (sx0, sy0) =
+                            doc_norm_to_screen(self.zoom_scale, self.zoom_center, prev.x, prev.y);
+                        let (sx1, sy1) =
+                            doc_norm_to_screen(self.zoom_scale, self.zoom_center, fx, fy);
+                        let (x0, y0) = self.doc.monitor.normalized_to_physical(sx0, sy0);
+                        let (x1, y1) = self.doc.monitor.normalized_to_physical(sx1, sy1);
                         let dx = x1 - x0;
                         let dy = y1 - y0;
                         // Sub-pixel decimation (< 0.35 px) avoids redundant dense vertices
                         if dx * dx + dy * dy < 0.35 * 0.35 {
                             return;
                         }
-                        self.tiles.mark_segment_px(x0, y0, x1, y1, pad_px);
-                    }
-                    if self.zoom_scale > 1.001 {
-                        self.tiles.mark_all_dirty();
+                        self.tiles
+                            .mark_segment_px(x0, y0, x1, y1, pad_px * self.zoom_scale);
                     }
                     let filtered = PointSample {
                         x: fx,
                         y: fy,
                         ..sample
                     };
-                    stroke.bounds.expand_point(fx, fy);
-                    stroke.points.push(filtered);
-                    let new_len = stroke.points.len();
-                    if let Some(last) = stroke.chunks.last_mut() {
-                        if (last.end_idx - last.start_idx) < CHUNK_SIZE as u32 {
-                            last.end_idx = new_len as u32;
-                            last.bounds.expand_point(fx, fy);
-                        } else {
-                            let new_start = (last.end_idx as usize).saturating_sub(1);
-                            let mut chunk_bounds = Aabb2D::EMPTY;
-                            let prev_p = &stroke.points[new_start];
-                            chunk_bounds.expand_point(prev_p.x, prev_p.y);
-                            chunk_bounds.expand_point(fx, fy);
-                            stroke.chunks.push(SegmentChunk {
-                                start_idx: new_start as u32,
-                                end_idx: new_len as u32,
-                                bounds: chunk_bounds,
-                            });
-                        }
-                    } else {
-                        stroke.recompute_bounds();
-                    }
+                    push_stroke_point_incremental(stroke, filtered);
                 }
             }
             PointerPhase::Up => {
@@ -713,20 +815,22 @@ impl CapInkEngine {
                         ..sample
                     };
                     if let Some(prev) = stroke.points.last() {
-                        let (x0, y0) = self.doc.monitor.normalized_to_physical(prev.x, prev.y);
-                        let (x1, y1) = self.doc.monitor.normalized_to_physical(fx, fy);
-                        self.tiles.mark_segment_px(x0, y0, x1, y1, pad_px);
+                        let (sx0, sy0) =
+                            doc_norm_to_screen(self.zoom_scale, self.zoom_center, prev.x, prev.y);
+                        let (sx1, sy1) =
+                            doc_norm_to_screen(self.zoom_scale, self.zoom_center, fx, fy);
+                        let (x0, y0) = self.doc.monitor.normalized_to_physical(sx0, sy0);
+                        let (x1, y1) = self.doc.monitor.normalized_to_physical(sx1, sy1);
+                        self.tiles
+                            .mark_segment_px(x0, y0, x1, y1, pad_px * self.zoom_scale);
                     }
-                    if self.zoom_scale > 1.001 {
-                        self.tiles.mark_all_dirty();
-                    }
-                    stroke.points.push(filtered);
                     stroke.created_at_us = sample.timestamp_us;
-                    stroke.recompute_bounds();
+                    push_stroke_point_incremental(&mut stroke, filtered);
                     if stroke.fading {
                         self.fading_stroke_count += 1;
                     } else {
                         self.history.push(HistoryOp::AddStroke(stroke.clone()));
+                        self.append_only_revision += 1;
                     }
                     self.doc.strokes.push(stroke);
                     self.committed_revision += 1;
@@ -779,7 +883,14 @@ impl CapInkEngine {
         // 2. Shapes
         let mut s_idx = 0;
         while s_idx < self.doc.shapes.len() {
-            if shape_hits_point(&self.doc.shapes[s_idx], sample.x, sample.y, threshold_norm) {
+            if shape_hits_point(
+                &self.doc.shapes[s_idx],
+                sample.x,
+                sample.y,
+                threshold_norm,
+                w_dip,
+                h_dip,
+            ) {
                 let removed = self.doc.shapes.remove(s_idx);
                 mark_shape_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
                 self.history.push(HistoryOp::RemoveShape {
@@ -974,13 +1085,17 @@ impl CapInkEngine {
                         shift_held,
                     );
                     shape.recompute_bounds();
-                    mark_shape_dirty_in(&self.doc.monitor, &mut self.tiles, &shape);
-                    if self.zoom_scale > 1.001 {
-                        self.tiles.mark_all_dirty();
-                    }
+                    mark_shape_dirty_zoomed(
+                        &self.doc.monitor,
+                        &mut self.tiles,
+                        &shape,
+                        self.zoom_scale,
+                        self.zoom_center,
+                    );
                     self.history.push(HistoryOp::AddShape(shape.clone()));
                     self.doc.shapes.push(shape);
                     self.committed_revision += 1;
+                    self.append_only_revision += 1;
                 }
             }
         }
@@ -1040,13 +1155,17 @@ impl CapInkEngine {
             color: self.active_color,
             radius_dip: self.step_badge_radius_dip,
         };
-        mark_step_dirty_in(&self.doc.monitor, &mut self.tiles, &item);
-        if self.zoom_scale > 1.001 {
-            self.tiles.mark_all_dirty();
-        }
+        mark_step_dirty_zoomed(
+            &self.doc.monitor,
+            &mut self.tiles,
+            &item,
+            self.zoom_scale,
+            self.zoom_center,
+        );
         self.history.push(HistoryOp::AddStep(item.clone()));
         self.doc.steps.push(item);
         self.committed_revision += 1;
+        self.append_only_revision += 1;
     }
 
     // --- Interactive text session ---
@@ -1117,6 +1236,76 @@ impl CapInkEngine {
         self.active_text_session = Some(session);
     }
 
+    pub fn text_move_left(&mut self) {
+        let Some(mut session) = self.active_text_session.take() else {
+            return;
+        };
+        if session.cursor_char_idx > 0 {
+            session.cursor_char_idx -= 1;
+            self.mark_text_session_dirty(&session);
+        }
+        self.active_text_session = Some(session);
+    }
+
+    pub fn text_move_right(&mut self) {
+        let Some(mut session) = self.active_text_session.take() else {
+            return;
+        };
+        let char_len = session.buffer.chars().count();
+        if session.cursor_char_idx < char_len {
+            session.cursor_char_idx += 1;
+            self.mark_text_session_dirty(&session);
+        }
+        self.active_text_session = Some(session);
+    }
+
+    pub fn text_move_home(&mut self) {
+        let Some(mut session) = self.active_text_session.take() else {
+            return;
+        };
+        let byte_idx = char_to_byte_idx(&session.buffer, session.cursor_char_idx);
+        let line_start_bytes = session.buffer[..byte_idx]
+            .rfind('\n')
+            .map(|idx| idx + 1)
+            .unwrap_or(0);
+        let new_char_idx = session.buffer[..line_start_bytes].chars().count();
+        if new_char_idx != session.cursor_char_idx {
+            session.cursor_char_idx = new_char_idx;
+            self.mark_text_session_dirty(&session);
+        }
+        self.active_text_session = Some(session);
+    }
+
+    pub fn text_move_end(&mut self) {
+        let Some(mut session) = self.active_text_session.take() else {
+            return;
+        };
+        let byte_idx = char_to_byte_idx(&session.buffer, session.cursor_char_idx);
+        let line_end_bytes = session.buffer[byte_idx..]
+            .find('\n')
+            .map(|rel| byte_idx + rel)
+            .unwrap_or(session.buffer.len());
+        let new_char_idx = session.buffer[..line_end_bytes].chars().count();
+        if new_char_idx != session.cursor_char_idx {
+            session.cursor_char_idx = new_char_idx;
+            self.mark_text_session_dirty(&session);
+        }
+        self.active_text_session = Some(session);
+    }
+
+    pub fn text_delete_forward(&mut self) {
+        let Some(mut session) = self.active_text_session.take() else {
+            return;
+        };
+        let byte_idx = char_to_byte_idx(&session.buffer, session.cursor_char_idx);
+        if byte_idx < session.buffer.len() {
+            self.mark_text_session_dirty(&session);
+            session.buffer.remove(byte_idx);
+            self.mark_text_session_dirty(&session);
+        }
+        self.active_text_session = Some(session);
+    }
+
     pub fn commit_text_edit(&mut self) -> bool {
         let Some(session) = self.active_text_session.take() else {
             return false;
@@ -1138,10 +1327,17 @@ impl CapInkEngine {
             self.doc.monitor.width as f32,
             self.doc.monitor.height as f32,
         );
-        mark_text_dirty_in(&self.doc.monitor, &mut self.tiles, &item);
+        mark_text_dirty_zoomed(
+            &self.doc.monitor,
+            &mut self.tiles,
+            &item,
+            self.zoom_scale,
+            self.zoom_center,
+        );
         self.history.push(HistoryOp::AddText(item.clone()));
         self.doc.texts.push(item);
         self.committed_revision += 1;
+        self.append_only_revision += 1;
         true
     }
 
@@ -1182,13 +1378,17 @@ impl CapInkEngine {
             self.doc.monitor.width as f32,
             self.doc.monitor.height as f32,
         );
-        mark_text_dirty_in(&self.doc.monitor, &mut self.tiles, &item);
-        if self.zoom_scale > 1.001 {
-            self.tiles.mark_all_dirty();
-        }
+        mark_text_dirty_zoomed(
+            &self.doc.monitor,
+            &mut self.tiles,
+            &item,
+            self.zoom_scale,
+            self.zoom_center,
+        );
         self.history.push(HistoryOp::AddText(item.clone()));
         self.doc.texts.push(item);
         self.committed_revision += 1;
+        self.append_only_revision += 1;
     }
 
     /// Advances fading ink / laser fade. Returns `true` only if visual pixels changed (`0` repaints on idle).
@@ -1255,7 +1455,7 @@ impl CapInkEngine {
         };
         match &op {
             HistoryOp::AddStroke(s) => {
-                if let Some(pos) = self.doc.strokes.iter().position(|x| x.id == s.id) {
+                if let Some(pos) = self.doc.strokes.iter().rposition(|x| x.id == s.id) {
                     let removed = self.doc.strokes.remove(pos);
                     if removed.fading {
                         self.fading_stroke_count = self.fading_stroke_count.saturating_sub(1);
@@ -1272,7 +1472,7 @@ impl CapInkEngine {
                 mark_stroke_dirty_in(&self.doc.monitor, &mut self.tiles, stroke);
             }
             HistoryOp::AddShape(sh) => {
-                if let Some(pos) = self.doc.shapes.iter().position(|x| x.id == sh.id) {
+                if let Some(pos) = self.doc.shapes.iter().rposition(|x| x.id == sh.id) {
                     let removed = self.doc.shapes.remove(pos);
                     mark_shape_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
                 }
@@ -1283,7 +1483,7 @@ impl CapInkEngine {
                 mark_shape_dirty_in(&self.doc.monitor, &mut self.tiles, shape);
             }
             HistoryOp::AddText(t) => {
-                if let Some(pos) = self.doc.texts.iter().position(|x| x.id == t.id) {
+                if let Some(pos) = self.doc.texts.iter().rposition(|x| x.id == t.id) {
                     let removed = self.doc.texts.remove(pos);
                     mark_text_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
                 }
@@ -1294,7 +1494,7 @@ impl CapInkEngine {
                 mark_text_dirty_in(&self.doc.monitor, &mut self.tiles, text);
             }
             HistoryOp::AddStep(st) => {
-                if let Some(pos) = self.doc.steps.iter().position(|x| x.id == st.id) {
+                if let Some(pos) = self.doc.steps.iter().rposition(|x| x.id == st.id) {
                     let removed = self.doc.steps.remove(pos);
                     mark_step_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
                 }
@@ -1339,7 +1539,7 @@ impl CapInkEngine {
                 mark_stroke_dirty_in(&self.doc.monitor, &mut self.tiles, s);
             }
             HistoryOp::RemoveStroke { stroke, .. } => {
-                if let Some(pos) = self.doc.strokes.iter().position(|x| x.id == stroke.id) {
+                if let Some(pos) = self.doc.strokes.iter().rposition(|x| x.id == stroke.id) {
                     let removed = self.doc.strokes.remove(pos);
                     if removed.fading {
                         self.fading_stroke_count = self.fading_stroke_count.saturating_sub(1);
@@ -1352,7 +1552,7 @@ impl CapInkEngine {
                 mark_shape_dirty_in(&self.doc.monitor, &mut self.tiles, sh);
             }
             HistoryOp::RemoveShape { shape, .. } => {
-                if let Some(pos) = self.doc.shapes.iter().position(|x| x.id == shape.id) {
+                if let Some(pos) = self.doc.shapes.iter().rposition(|x| x.id == shape.id) {
                     let removed = self.doc.shapes.remove(pos);
                     mark_shape_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
                 }
@@ -1362,7 +1562,7 @@ impl CapInkEngine {
                 mark_text_dirty_in(&self.doc.monitor, &mut self.tiles, t);
             }
             HistoryOp::RemoveText { text, .. } => {
-                if let Some(pos) = self.doc.texts.iter().position(|x| x.id == text.id) {
+                if let Some(pos) = self.doc.texts.iter().rposition(|x| x.id == text.id) {
                     let removed = self.doc.texts.remove(pos);
                     mark_text_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
                 }
@@ -1372,7 +1572,7 @@ impl CapInkEngine {
                 mark_step_dirty_in(&self.doc.monitor, &mut self.tiles, st);
             }
             HistoryOp::RemoveStep { step, .. } => {
-                if let Some(pos) = self.doc.steps.iter().position(|x| x.id == step.id) {
+                if let Some(pos) = self.doc.steps.iter().rposition(|x| x.id == step.id) {
                     let removed = self.doc.steps.remove(pos);
                     mark_step_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
                 }
@@ -1509,13 +1709,65 @@ fn char_to_byte_idx(s: &str, char_idx: usize) -> usize {
         .unwrap_or(s.len())
 }
 
-fn mark_aabb_dirty_in(monitor: &MonitorRect, tiles: &mut TileGrid, bounds: Aabb2D, pad_px: f32) {
+#[inline]
+fn doc_norm_to_screen(zoom_scale: f32, zoom_center: (f32, f32), nx: f32, ny: f32) -> (f32, f32) {
+    if zoom_scale > 1.001 {
+        (
+            zoom_center.0 + (nx - zoom_center.0) * zoom_scale,
+            zoom_center.1 + (ny - zoom_center.1) * zoom_scale,
+        )
+    } else {
+        (nx, ny)
+    }
+}
+
+fn push_stroke_point_incremental(stroke: &mut Stroke, filtered: PointSample) {
+    let fx = filtered.x;
+    let fy = filtered.y;
+    stroke.bounds.expand_point(fx, fy);
+    stroke.points.push(filtered);
+    let new_len = stroke.points.len();
+    if let Some(last) = stroke.chunks.last_mut() {
+        if (last.end_idx - last.start_idx) < CHUNK_SIZE as u32 {
+            last.end_idx = new_len as u32;
+            last.bounds.expand_point(fx, fy);
+        } else {
+            let new_start = (last.end_idx as usize).saturating_sub(1);
+            let mut chunk_bounds = Aabb2D::EMPTY;
+            let prev_p = &stroke.points[new_start];
+            chunk_bounds.expand_point(prev_p.x, prev_p.y);
+            chunk_bounds.expand_point(fx, fy);
+            stroke.chunks.push(SegmentChunk {
+                start_idx: new_start as u32,
+                end_idx: new_len as u32,
+                bounds: chunk_bounds,
+            });
+        }
+    } else {
+        stroke.recompute_bounds();
+    }
+}
+
+fn mark_aabb_dirty_zoomed(
+    monitor: &MonitorRect,
+    tiles: &mut TileGrid,
+    bounds: Aabb2D,
+    pad_px: f32,
+    zoom_scale: f32,
+    zoom_center: (f32, f32),
+) {
     if !bounds.is_valid() {
         return;
     }
-    let (x0, y0) = monitor.normalized_to_physical(bounds.min_x, bounds.min_y);
-    let (x1, y1) = monitor.normalized_to_physical(bounds.max_x, bounds.max_y);
-    tiles.mark_rect_f32(x0, y0, x1, y1, pad_px);
+    let (s0x, s0y) = doc_norm_to_screen(zoom_scale, zoom_center, bounds.min_x, bounds.min_y);
+    let (s1x, s1y) = doc_norm_to_screen(zoom_scale, zoom_center, bounds.max_x, bounds.max_y);
+    let (x0, y0) = monitor.normalized_to_physical(s0x, s0y);
+    let (x1, y1) = monitor.normalized_to_physical(s1x, s1y);
+    tiles.mark_rect_f32(x0, y0, x1, y1, pad_px * zoom_scale.max(1.0));
+}
+
+fn mark_aabb_dirty_in(monitor: &MonitorRect, tiles: &mut TileGrid, bounds: Aabb2D, pad_px: f32) {
+    mark_aabb_dirty_zoomed(monitor, tiles, bounds, pad_px, 1.0, (0.5, 0.5));
 }
 
 fn mark_stroke_dirty_in(monitor: &MonitorRect, tiles: &mut TileGrid, stroke: &Stroke) {
@@ -1545,19 +1797,38 @@ fn mark_stroke_dirty_in(monitor: &MonitorRect, tiles: &mut TileGrid, stroke: &St
     }
 }
 
-fn mark_shape_dirty_in(monitor: &MonitorRect, tiles: &mut TileGrid, shape: &ShapeItem) {
+fn mark_shape_dirty_zoomed(
+    monitor: &MonitorRect,
+    tiles: &mut TileGrid,
+    shape: &ShapeItem,
+    zoom_scale: f32,
+    zoom_center: (f32, f32),
+) {
     let arrow_pad = if shape.kind == ShapeKind::Arrow {
         (shape.width_dip * 3.5).max(12.0) * monitor.dpi_scale
     } else {
         0.0
     };
-    let r = (shape.width_dip * 2.0 * monitor.dpi_scale).max(8.0) + arrow_pad;
-    let (x0, y0) = monitor.normalized_to_physical(shape.start.0, shape.start.1);
-    let (x1, y1) = monitor.normalized_to_physical(shape.end.0, shape.end.1);
+    let r =
+        ((shape.width_dip * 2.0 * monitor.dpi_scale).max(8.0) + arrow_pad) * zoom_scale.max(1.0);
+    let (s0x, s0y) = doc_norm_to_screen(zoom_scale, zoom_center, shape.start.0, shape.start.1);
+    let (s1x, s1y) = doc_norm_to_screen(zoom_scale, zoom_center, shape.end.0, shape.end.1);
+    let (x0, y0) = monitor.normalized_to_physical(s0x, s0y);
+    let (x1, y1) = monitor.normalized_to_physical(s1x, s1y);
     tiles.mark_rect_f32(x0, y0, x1, y1, r);
 }
 
-fn mark_text_dirty_in(monitor: &MonitorRect, tiles: &mut TileGrid, text: &TextItem) {
+fn mark_shape_dirty_in(monitor: &MonitorRect, tiles: &mut TileGrid, shape: &ShapeItem) {
+    mark_shape_dirty_zoomed(monitor, tiles, shape, 1.0, (0.5, 0.5));
+}
+
+fn mark_text_dirty_zoomed(
+    monitor: &MonitorRect,
+    tiles: &mut TileGrid,
+    text: &TextItem,
+    zoom_scale: f32,
+    zoom_center: (f32, f32),
+) {
     let bounds = if text.bounds.is_valid() {
         text.bounds
     } else {
@@ -1569,13 +1840,35 @@ fn mark_text_dirty_in(monitor: &MonitorRect, tiles: &mut TileGrid, text: &TextIt
             monitor.height as f32,
         )
     };
-    mark_aabb_dirty_in(monitor, tiles, bounds, 8.0 * monitor.dpi_scale);
+    mark_aabb_dirty_zoomed(
+        monitor,
+        tiles,
+        bounds,
+        8.0 * monitor.dpi_scale,
+        zoom_scale,
+        zoom_center,
+    );
+}
+
+fn mark_text_dirty_in(monitor: &MonitorRect, tiles: &mut TileGrid, text: &TextItem) {
+    mark_text_dirty_zoomed(monitor, tiles, text, 1.0, (0.5, 0.5));
+}
+
+fn mark_step_dirty_zoomed(
+    monitor: &MonitorRect,
+    tiles: &mut TileGrid,
+    step: &StepBadgeItem,
+    zoom_scale: f32,
+    zoom_center: (f32, f32),
+) {
+    let (sx, sy) = doc_norm_to_screen(zoom_scale, zoom_center, step.pos.0, step.pos.1);
+    let (px, py) = monitor.normalized_to_physical(sx, sy);
+    let r_px = ((step.radius_dip * monitor.dpi_scale).max(6.0) + 4.0) * zoom_scale.max(1.0);
+    tiles.mark_rect_f32(px, py, px, py, r_px);
 }
 
 fn mark_step_dirty_in(monitor: &MonitorRect, tiles: &mut TileGrid, step: &StepBadgeItem) {
-    let (px, py) = monitor.normalized_to_physical(step.pos.0, step.pos.1);
-    let r_px = (step.radius_dip * monitor.dpi_scale).max(6.0) + 4.0;
-    tiles.mark_rect_f32(px, py, px, py, r_px);
+    mark_step_dirty_zoomed(monitor, tiles, step, 1.0, (0.5, 0.5));
 }
 
 fn aabb_contains_xy(bounds: &Aabb2D, x: f32, y: f32, pad_x: f32, pad_y: f32) -> bool {
@@ -1679,49 +1972,58 @@ fn point_to_segment_dist_sq(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32
     dx * dx + dy * dy
 }
 
-fn shape_hits_point(shape: &ShapeItem, px: f32, py: f32, threshold_norm: f32) -> bool {
+fn shape_hits_point(
+    shape: &ShapeItem,
+    px: f32,
+    py: f32,
+    threshold_norm: f32,
+    w_dip: f32,
+    h_dip: f32,
+) -> bool {
+    let threshold_dip = threshold_norm * w_dip.max(h_dip);
+    let thr_sq_dip = threshold_dip * threshold_dip;
+    let pad_x = threshold_dip / w_dip.max(1.0);
+    let pad_y = threshold_dip / h_dip.max(1.0);
     let bounds = if shape.bounds.is_valid() {
         shape.bounds
     } else {
         Aabb2D::from_points(shape.start.0, shape.start.1, shape.end.0, shape.end.1)
     };
-    if !bounds.contains_point(px, py, threshold_norm) {
+    if !aabb_contains_xy(&bounds, px, py, pad_x, pad_y) {
         return false;
     }
-    let thr_sq = threshold_norm * threshold_norm;
+    let qx = px * w_dip;
+    let qy = py * h_dip;
+    let sx0 = shape.start.0 * w_dip;
+    let sy0 = shape.start.1 * h_dip;
+    let sx1 = shape.end.0 * w_dip;
+    let sy1 = shape.end.1 * h_dip;
     match shape.kind {
         ShapeKind::Line | ShapeKind::Arrow => {
-            point_to_segment_dist_sq(
-                px,
-                py,
-                shape.start.0,
-                shape.start.1,
-                shape.end.0,
-                shape.end.1,
-            ) <= thr_sq
+            point_to_segment_dist_sq(qx, qy, sx0, sy0, sx1, sy1) <= thr_sq_dip
         }
         ShapeKind::Rect => {
             if shape.filled {
                 return true;
             }
-            let min_x = shape.start.0.min(shape.end.0);
-            let max_x = shape.start.0.max(shape.end.0);
-            let min_y = shape.start.1.min(shape.end.1);
-            let max_y = shape.start.1.max(shape.end.1);
-            point_to_segment_dist_sq(px, py, min_x, min_y, max_x, min_y) <= thr_sq
-                || point_to_segment_dist_sq(px, py, max_x, min_y, max_x, max_y) <= thr_sq
-                || point_to_segment_dist_sq(px, py, max_x, max_y, min_x, max_y) <= thr_sq
-                || point_to_segment_dist_sq(px, py, min_x, max_y, min_x, min_y) <= thr_sq
+            let min_x = sx0.min(sx1);
+            let max_x = sx0.max(sx1);
+            let min_y = sy0.min(sy1);
+            let max_y = sy0.max(sy1);
+            point_to_segment_dist_sq(qx, qy, min_x, min_y, max_x, min_y) <= thr_sq_dip
+                || point_to_segment_dist_sq(qx, qy, max_x, min_y, max_x, max_y) <= thr_sq_dip
+                || point_to_segment_dist_sq(qx, qy, max_x, max_y, min_x, max_y) <= thr_sq_dip
+                || point_to_segment_dist_sq(qx, qy, min_x, max_y, min_x, min_y) <= thr_sq_dip
         }
         ShapeKind::Ellipse => {
-            let cx = (shape.start.0 + shape.end.0) * 0.5;
-            let cy = (shape.start.1 + shape.end.1) * 0.5;
-            let rx = ((shape.end.0 - shape.start.0).abs() * 0.5).max(1e-4);
-            let ry = ((shape.end.1 - shape.start.1).abs() * 0.5).max(1e-4);
-            let nx = (px - cx) / rx;
-            let ny = (py - cy) / ry;
+            let cx = (sx0 + sx1) * 0.5;
+            let cy = (sy0 + sy1) * 0.5;
+            let rx = ((sx1 - sx0).abs() * 0.5).max(1.0);
+            let ry = ((sy1 - sy0).abs() * 0.5).max(1.0);
+            let nx = (qx - cx) / rx;
+            let ny = (qy - cy) / ry;
             let dist = (nx * nx + ny * ny).sqrt();
-            let tol = threshold_norm / rx.min(ry);
+            let tol = threshold_dip / rx.min(ry);
             if shape.filled {
                 dist <= 1.0 + tol
             } else {
@@ -2829,7 +3131,7 @@ mod tests {
         assert!((dx1 - 0.75).abs() < 1e-6);
         assert!((dy1 - 0.75).abs() < 1e-6);
 
-        // Drawing while zoomed 2.0x writes doc-space coordinates in 0.25..=0.75 and marks all tiles dirty
+        // Drawing while zoomed 2.0x writes doc-space coordinates in 0.25..=0.75 and marks localized zoomed tiles dirty
         let _ = engine.take_dirty_tiles();
         engine.active_tool = ToolKind::Pen;
         engine.handle_pointer(
@@ -2839,7 +3141,8 @@ mod tests {
             PointSample::new(0.0, 0.0, 0.5, 1_000),
         );
         let total_tiles = crate::tiles::TileGrid::new(1920, 1080).total_tiles() as usize;
-        assert_eq!(engine.take_dirty_tiles().len(), total_tiles);
+        let d_down = engine.take_dirty_tiles().len();
+        assert!(d_down > 0 && d_down < total_tiles);
 
         engine.handle_pointer(
             PointerSource::Mouse,
@@ -2847,7 +3150,8 @@ mod tests {
             PointerPhase::Move,
             PointSample::new(0.5, 0.5, 0.5, 2_000),
         );
-        assert_eq!(engine.take_dirty_tiles().len(), total_tiles);
+        let d_move = engine.take_dirty_tiles().len();
+        assert!(d_move > 0 && d_move < total_tiles);
 
         engine.handle_pointer(
             PointerSource::Mouse,
@@ -2855,7 +3159,8 @@ mod tests {
             PointerPhase::Up,
             PointSample::new(1.0, 1.0, 0.5, 3_000),
         );
-        assert_eq!(engine.take_dirty_tiles().len(), total_tiles);
+        let d_up = engine.take_dirty_tiles().len();
+        assert!(d_up > 0 && d_up < total_tiles);
 
         let pts = &engine.doc.strokes[0].points;
         assert!((pts[0].x - 0.25).abs() < 1e-6 && (pts[0].y - 0.25).abs() < 1e-6);
@@ -3304,5 +3609,101 @@ mod tests {
 
         let bad_step = r#"{"schema_version":1,"monitor":{"id":1,"x":0,"y":0,"width":1920,"height":1080,"dpi_scale":1.0},"steps":[{"id":1,"number":1,"pos":[0.5,0.5],"color":{"r":79,"g":124,"b":255,"a":255},"radius_dip":1e39}]}"#;
         assert!(engine.load_json(bad_step).is_err());
+    }
+
+    #[test]
+    fn zoom_dirty_projection_append_only_revision_and_text_cursor_navigation() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        let total_tiles = 1920_u32.div_ceil(256) * 1080_u32.div_ceil(256);
+
+        // Zoom in 2x around center (0.5, 0.5) -> visible doc range is [0.25..0.75]
+        engine.set_zoom(2.0, (0.5, 0.5));
+        let _ = engine.take_dirty_tiles();
+
+        // Off-screen stroke in doc coords [0.02..0.05] projects completely outside [0..1] screen -> 0 dirty tiles!
+        let offscreen_start = engine.doc_norm_to_screen_norm(0.02, 0.02);
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(offscreen_start.0, offscreen_start.1, 0.5, 1_000),
+        );
+        assert!(engine.take_dirty_tiles().is_empty());
+
+        // On-screen zoomed stroke near center marks subset of tiles (< total_tiles)
+        let center_a = engine.doc_norm_to_screen_norm(0.50, 0.50);
+        let center_b = engine.doc_norm_to_screen_norm(0.51, 0.51);
+        let rev_before = engine.committed_revision();
+        let append_before = engine.append_only_revision();
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(center_a.0, center_a.1, 0.6, 2_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(center_b.0, center_b.1, 0.6, 3_000),
+        );
+        let dirty = engine.take_dirty_tiles();
+        assert!(!dirty.is_empty());
+        assert!((dirty.len() as u32) < total_tiles);
+        assert_eq!(engine.committed_revision(), rev_before + 1);
+        assert_eq!(engine.append_only_revision(), append_before + 1);
+
+        // Undo bumps committed_revision without bumping append_only_revision
+        assert!(engine.undo());
+        assert_eq!(engine.committed_revision(), rev_before + 2);
+        assert_eq!(engine.append_only_revision(), append_before + 1);
+
+        // Text cursor Left / Right / Home / End / Delete
+        engine.begin_text_edit((0.5, 0.5));
+        for ch in ['a', 'b', 'c'] {
+            engine.text_insert_char(ch);
+        }
+        engine.text_move_left();
+        engine.text_insert_char('X');
+        engine.text_move_home();
+        engine.text_delete_forward();
+        engine.text_move_end();
+        engine.text_insert_char('!');
+        assert!(engine.commit_text_edit());
+        assert_eq!(engine.doc.texts.last().unwrap().markdown, "bXc!");
+    }
+
+    #[test]
+    fn apply_hardware_recommendation_updates_quality_cap_and_preserves_ink_and_spotlight_config() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+
+        let mut cfg = AppConfig::default();
+        cfg.canvas.spotlight.enabled = true;
+        engine.apply_app_config(&cfg);
+        assert_eq!(engine.spotlight_pos, Some((0.5, 0.5)));
+
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.5, 1_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.5, 0.5, 0.5, 2_000),
+        );
+        assert_eq!(engine.doc.strokes.len(), 1);
+
+        let eco_rec = crate::hardware::recommend_profile(
+            &crate::hardware::HardwareProfileSpec::default(),
+            crate::hardware::PerformanceProfile::Eco,
+        );
+        engine.apply_hardware_recommendation(&eco_rec);
+        assert_eq!(engine.quality_tier(), QualityTier::Q1Balanced);
+        assert_eq!(engine.doc.strokes.len(), 1);
     }
 }

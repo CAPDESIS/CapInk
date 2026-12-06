@@ -1,0 +1,62 @@
+/* CapInk Stream Deck SDK v2 Property Inspector */
+(function () {
+  "use strict";
+
+  let websocket = null;
+  let pluginUuid = "";
+
+  const hostInput = document.getElementById("capink-host");
+  const portInput = document.getElementById("capink-port");
+  const tokenInput = document.getElementById("capink-token");
+
+  function saveGlobalSettings() {
+    if (!websocket || websocket.readyState !== WebSocket.OPEN || !pluginUuid) {
+      return;
+    }
+    const host = (hostInput.value || "127.0.0.1").trim() || "127.0.0.1";
+    const parsedPort = Number.parseInt(portInput.value, 10);
+    const port = Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535 ? parsedPort : 9002;
+    const authToken = tokenInput.value || "";
+
+    websocket.send(
+      JSON.stringify({
+        event: "setGlobalSettings",
+        context: pluginUuid,
+        payload: { host, port, authToken },
+      })
+    );
+  }
+
+  function applySettings(payload) {
+    const cfg = payload && typeof payload === "object" ? payload : {};
+    hostInput.value = typeof cfg.host === "string" && cfg.host.trim() ? cfg.host : "127.0.0.1";
+    portInput.value = Number.isInteger(cfg.port) ? String(cfg.port) : "9002";
+    tokenInput.value = typeof cfg.authToken === "string" ? cfg.authToken : "";
+  }
+
+  window.connectElgatoStreamDeckSocket = function (inPort, inUUID, inRegisterEvent) {
+    pluginUuid = inUUID;
+    websocket = new WebSocket("ws://127.0.0.1:" + encodeURIComponent(String(inPort)));
+    websocket.onopen = function () {
+      websocket.send(JSON.stringify({ event: inRegisterEvent, uuid: inUUID }));
+      websocket.send(JSON.stringify({ event: "getGlobalSettings", context: inUUID }));
+    };
+    websocket.onmessage = function (evt) {
+      try {
+        const msg = JSON.parse(String(evt.data || "{}"));
+        if (msg.event === "didReceiveGlobalSettings" && msg.payload) {
+          applySettings(msg.payload.settings);
+        }
+      } catch (_err) {
+        /* ignore malformed Stream Deck frames */
+      }
+    };
+  };
+
+  for (const el of [hostInput, portInput, tokenInput]) {
+    if (el) {
+      el.addEventListener("change", saveGlobalSettings);
+      el.addEventListener("input", saveGlobalSettings);
+    }
+  }
+})();

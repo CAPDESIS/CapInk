@@ -11,9 +11,10 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
-    HICON, HMENU, IDI_APPLICATION, LR_DEFAULTCOLOR, LoadIconW, MF_CHECKED, MF_POPUP, MF_SEPARATOR,
-    MF_STRING, MF_UNCHECKED, PostMessageW, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_NONOTIFY,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
+    GetSystemMetrics, HICON, HMENU, IDI_APPLICATION, LR_DEFAULTCOLOR, LoadIconW, MF_CHECKED,
+    MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, PostMessageW, SM_CXSMICON, SM_CYSMICON,
+    SetForegroundWindow, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenu, WM_APP, WM_NULL,
 };
 use windows::core::PCWSTR;
 
@@ -21,6 +22,7 @@ use windows::core::PCWSTR;
 pub const WM_APP_TRAY: u32 = WM_APP + 100;
 
 const EMBEDDED_APP_ICON_PNG: &[u8] = include_bytes!("../../../../assets/icons/capink-32.png");
+const EMBEDDED_APP_ICON_48_PNG: &[u8] = include_bytes!("../../../../assets/icons/capink-48.png");
 
 /// Creates a 32x32 Win32 `HICON` from the embedded CapInk PNG asset.
 pub(crate) fn create_embedded_app_icon() -> Option<HICON> {
@@ -35,6 +37,25 @@ pub(crate) fn create_embedded_app_icon() -> Option<HICON> {
             LR_DEFAULTCOLOR,
         )
         .ok()
+    }
+}
+
+/// Creates a DPI-scaled small system-tray `HICON` from the embedded 48x48 CapInk PNG asset.
+pub(crate) fn create_tray_app_icon() -> Option<HICON> {
+    // SAFETY: Querying system small icon dimensions and decoding embedded PNG bytes.
+    unsafe {
+        let cx = GetSystemMetrics(SM_CXSMICON).clamp(16, 64);
+        let cy = GetSystemMetrics(SM_CYSMICON).clamp(16, 64);
+        CreateIconFromResourceEx(
+            EMBEDDED_APP_ICON_48_PNG,
+            true,
+            0x0003_0000,
+            cx,
+            cy,
+            LR_DEFAULTCOLOR,
+        )
+        .ok()
+        .or_else(create_embedded_app_icon)
     }
 }
 
@@ -67,6 +88,10 @@ const IDM_PROFILE_BALANCED: usize = 4052;
 const IDM_PROFILE_PERFORMANCE: usize = 4053;
 const IDM_PROFILE_ULTRA: usize = 4054;
 const IDM_TOGGLE_REDUCED_MOTION: usize = 4060;
+const IDM_TOGGLE_AUTO_HIDE: usize = 4061;
+const IDM_TOGGLE_CURSOR_RING: usize = 4062;
+const IDM_TOGGLE_AUTOSTART: usize = 4063;
+const IDM_SAVE_PNG: usize = 4064;
 const IDM_SWITCH_MONITOR_BASE: usize = 4100;
 const MAX_TRAY_MONITORS: usize = 16;
 
@@ -83,7 +108,11 @@ pub enum TrayAction {
     SetLanguage(LanguageSetting),
     SetProfile(PerformanceProfile),
     ToggleReducedMotion,
+    ToggleAutoHide,
+    ToggleCursorRing,
+    ToggleAutostart,
     ScreenshotClipboard,
+    SaveSnapshotPng,
     ExportPdf,
     ExportDiagnostics,
     ClearBoard,
@@ -105,6 +134,9 @@ pub struct TrayMenuState {
     pub profile: PerformanceProfile,
     pub recommended_profile: PerformanceProfile,
     pub reduced_motion: bool,
+    pub auto_hide_while_drawing: bool,
+    pub cursor_ring: bool,
+    pub autostart: bool,
     pub locale: Locale,
 }
 
@@ -350,6 +382,24 @@ fn build_context_menu(state: TrayMenuState) -> Option<HMENU> {
             IDM_TOGGLE_REDUCED_MOTION,
             tr(loc, UiKey::MenuReducedMotion),
         );
+        append_str_item(
+            hmenu,
+            state.auto_hide_while_drawing,
+            IDM_TOGGLE_AUTO_HIDE,
+            tr(loc, UiKey::MenuAutoHideDrawing),
+        );
+        append_str_item(
+            hmenu,
+            state.cursor_ring,
+            IDM_TOGGLE_CURSOR_RING,
+            tr(loc, UiKey::MenuCursorRing),
+        );
+        append_str_item(
+            hmenu,
+            state.autostart,
+            IDM_TOGGLE_AUTOSTART,
+            tr(loc, UiKey::MenuAutostart),
+        );
 
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
         append_str_item(
@@ -358,6 +408,7 @@ fn build_context_menu(state: TrayMenuState) -> Option<HMENU> {
             IDM_SCREENSHOT,
             tr(loc, UiKey::MenuScreenshotClipboard),
         );
+        append_str_item(hmenu, false, IDM_SAVE_PNG, tr(loc, UiKey::ToolSavePng));
         append_str_item(hmenu, false, IDM_EXPORT_PDF, tr(loc, UiKey::MenuExportPdf));
         append_str_item(
             hmenu,
@@ -391,7 +442,7 @@ fn fill_tray_tip(nid: &mut NOTIFYICONDATAW, locale: Locale) {
 impl TrayIcon {
     /// Registers a localized Win32 system tray icon bound to `hwnd` (`WM_APP_TRAY`).
     pub fn create_localized(hwnd: HWND, locale: Locale) -> Result<Self, PlatformError> {
-        let custom_hicon = create_embedded_app_icon();
+        let custom_hicon = create_tray_app_icon();
         let hicon = custom_hicon.unwrap_or_else(|| {
             // SAFETY: Falling back to standard Win32 application icon handle if embedded icon fails.
             unsafe { LoadIconW(None, IDI_APPLICATION) }.unwrap_or_default()
@@ -498,7 +549,11 @@ pub(crate) fn map_menu_id_to_action(cmd_id: usize) -> Option<TrayAction> {
         IDM_PROFILE_PERFORMANCE => Some(TrayAction::SetProfile(PerformanceProfile::Performance)),
         IDM_PROFILE_ULTRA => Some(TrayAction::SetProfile(PerformanceProfile::Ultra)),
         IDM_TOGGLE_REDUCED_MOTION => Some(TrayAction::ToggleReducedMotion),
+        IDM_TOGGLE_AUTO_HIDE => Some(TrayAction::ToggleAutoHide),
+        IDM_TOGGLE_CURSOR_RING => Some(TrayAction::ToggleCursorRing),
+        IDM_TOGGLE_AUTOSTART => Some(TrayAction::ToggleAutostart),
         IDM_SCREENSHOT => Some(TrayAction::ScreenshotClipboard),
+        IDM_SAVE_PNG => Some(TrayAction::SaveSnapshotPng),
         IDM_EXPORT_PDF => Some(TrayAction::ExportPdf),
         IDM_EXPORT_DIAG => Some(TrayAction::ExportDiagnostics),
         IDM_CLEAR_BOARD => Some(TrayAction::ClearBoard),
@@ -596,8 +651,24 @@ mod tests {
             Some(TrayAction::ToggleReducedMotion)
         );
         assert_eq!(
+            map_menu_id_to_action(IDM_TOGGLE_AUTO_HIDE),
+            Some(TrayAction::ToggleAutoHide)
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_TOGGLE_CURSOR_RING),
+            Some(TrayAction::ToggleCursorRing)
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_TOGGLE_AUTOSTART),
+            Some(TrayAction::ToggleAutostart)
+        );
+        assert_eq!(
             map_menu_id_to_action(IDM_SCREENSHOT),
             Some(TrayAction::ScreenshotClipboard)
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_SAVE_PNG),
+            Some(TrayAction::SaveSnapshotPng)
         );
         assert_eq!(
             map_menu_id_to_action(IDM_EXPORT_PDF),
@@ -638,6 +709,12 @@ mod tests {
         // SAFETY: Destroying test HICON created via `create_embedded_app_icon`.
         unsafe {
             DestroyIcon(hicon).expect("DestroyIcon should succeed");
+        }
+        let htray = create_tray_app_icon().expect("embedded 48x48 PNG should create tray HICON");
+        assert!(!htray.is_invalid());
+        // SAFETY: Destroying test HICON created via `create_tray_app_icon`.
+        unsafe {
+            DestroyIcon(htray).expect("DestroyIcon should succeed");
         }
     }
 
@@ -730,17 +807,23 @@ mod tests {
             profile: PerformanceProfile::Ultra,
             recommended_profile: PerformanceProfile::Performance,
             reduced_motion: true,
+            auto_hide_while_drawing: true,
+            cursor_ring: false,
+            autostart: true,
             locale: Locale::Es,
         };
         let hmenu1 = build_context_menu(state1).expect("build_context_menu should succeed");
         // SAFETY: Inspecting localized submenus, check states, and cleaning up HMENU.
         unsafe {
-            assert_eq!(GetMenuItemCount(Some(hmenu1)), 17);
+            assert_eq!(GetMenuItemCount(Some(hmenu1)), 21);
             assert!(is_checked(hmenu1, IDM_TOGGLE_OVERLAY));
             assert!(!is_checked(hmenu1, IDM_TOGGLE_CLICK_THROUGH));
             assert!(is_checked(hmenu1, IDM_TOGGLE_TOOLBAR_CAPTURE));
             assert!(!is_checked(hmenu1, IDM_FREEZE_ZOOM));
             assert!(is_checked(hmenu1, IDM_TOGGLE_REDUCED_MOTION));
+            assert!(is_checked(hmenu1, IDM_TOGGLE_AUTO_HIDE));
+            assert!(!is_checked(hmenu1, IDM_TOGGLE_CURSOR_RING));
+            assert!(is_checked(hmenu1, IDM_TOGGLE_AUTOSTART));
 
             let mon_sub = GetSubMenu(hmenu1, 5);
             assert!(!mon_sub.is_invalid());

@@ -159,19 +159,27 @@ pub fn pressure_radius_dip_with(
     } else {
         0.5
     };
-    let p = pressure.powf(gamma);
-    let tx = if sample.tilt_x.is_finite() {
-        sample.tilt_x.clamp(-90.0, 90.0)
+    let p = if (gamma - 1.0).abs() < 1e-4 {
+        pressure
     } else {
-        0.0
+        pressure.powf(gamma)
     };
-    let ty = if sample.tilt_y.is_finite() {
-        sample.tilt_y.clamp(-90.0, 90.0)
+    let tilt_boost = if tilt_k == 0.0 || (sample.tilt_x == 0.0 && sample.tilt_y == 0.0) {
+        1.0
     } else {
-        0.0
+        let tx = if sample.tilt_x.is_finite() {
+            sample.tilt_x.clamp(-90.0, 90.0)
+        } else {
+            0.0
+        };
+        let ty = if sample.tilt_y.is_finite() {
+            sample.tilt_y.clamp(-90.0, 90.0)
+        } else {
+            0.0
+        };
+        let tilt_mag = (tx * tx + ty * ty).sqrt().min(60.0);
+        1.0 + (tilt_mag / 60.0) * tilt_k
     };
-    let tilt_mag = (tx * tx + ty * ty).sqrt().min(60.0);
-    let tilt_boost = 1.0 + (tilt_mag / 60.0) * tilt_k;
     (base * 0.5) * (min_ratio + (1.0 - min_ratio) * p) * tilt_boost
 }
 
@@ -472,5 +480,17 @@ mod tests {
                 "vertex {i} width mismatch: {width} vs {expected}"
             );
         }
+    }
+
+    #[test]
+    fn pressure_radius_fast_paths_match_general_curve() {
+        let sample = PointSample::new(0.25, 0.75, 0.65, 1_000);
+        let fast = pressure_radius_dip_with(6.0, &sample, 1.0, 0.25, 0.25);
+        let near = pressure_radius_dip_with(6.0, &sample, 1.0005, 0.25, 0.25);
+        assert!((fast - near).abs() < 2e-3, "fast={fast} vs near={near}");
+
+        let tilted = PointSample::new(0.25, 0.75, 0.65, 1_000).with_tilt(30.0, 40.0);
+        let zero_k = pressure_radius_dip_with(6.0, &tilted, 1.0, 0.25, 0.0);
+        assert_eq!(zero_k, fast);
     }
 }

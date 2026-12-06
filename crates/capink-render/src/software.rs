@@ -2,16 +2,38 @@ pub use crate::scene::RenderError;
 use crate::scene::{ARROW_HEAD_RATIO, SurfaceRenderer, contrast_text_color, spotlight_alpha};
 use capink_core::filter::pressure_radius_dip_with;
 use capink_core::model::{
-    Aabb2D, ActiveTextSession, BoardMode, ColorRgba, FrozenFrame, GridStyle, MarkdownLine,
+    Aabb2D, ActiveTextSession, BoardMode, ColorRgba, FrozenFrame, GridStyle, MarkdownLineRef,
     ShapeItem, ShapeKind, StepBadgeItem, Stroke, StrokeStyleKind, TextItem, ToolKind,
-    parse_markdown_lines,
+    iter_markdown_lines,
 };
 use capink_core::{CapInkEngine, DirtyRect, DirtyTile, QualityTier};
 use std::io::{Cursor, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
 
 const PARALLEL_TILE_THRESHOLD: usize = 4;
 const MAX_SOFTWARE_WORKERS: usize = 64;
+
+/// Bit-exact integer division by `255` with round-half-up for all `v in 0..=65025`.
+#[inline]
+pub(crate) const fn div255_round(v: u32) -> u8 {
+    (((v + 128) * 257) >> 16) as u8
+}
+
+const fn build_unpremul_recip() -> [u32; 256] {
+    let mut table = [0u32; 256];
+    let mut a = 1u32;
+    while a < 255 {
+        table[a as usize] = ((255u32 << 16) + (a >> 1)) / a;
+        a += 1;
+    }
+    table[255] = 1u32 << 16;
+    table
+}
+
+static UNPREMUL_RECIP: [u32; 256] = build_unpremul_recip();
 
 trait PixelSurface {
     fn width(&self) -> u32;
@@ -21,12 +43,38 @@ trait PixelSurface {
     fn copy_frozen_premul_rect(&mut self, rect: DirtyRect, frame: &FrozenFrame);
     fn write_pixel(&mut self, x: u32, y: u32, rgba: [u8; 4]);
     fn blend_pixel(&mut self, x: u32, y: u32, color: ColorRgba, coverage: f32);
+    fn with_row_mut(&mut self, y: u32, x0: u32, x1_excl: u32, f: impl FnMut(&mut [u8]));
+}
+
+#[inline]
+fn blend_span_uniform(row: &mut [u8], color: ColorRgba) {
+    let sa = u32::from(color.a);
+    if sa == 0 || row.len() < 4 {
+        return;
+    }
+    if sa == 255 {
+        let px_bytes = [color.r, color.g, color.b, 255];
+        for px in row.as_chunks_mut::<4>().0 {
+            *px = px_bytes;
+        }
+        return;
+    }
+    let sr = u32::from(div255_round(u32::from(color.r) * sa));
+    let sg = u32::from(div255_round(u32::from(color.g) * sa));
+    let sb = u32::from(div255_round(u32::from(color.b) * sa));
+    let inv = 255 - sa;
+    for px in row.as_chunks_mut::<4>().0 {
+        px[0] = (sr + u32::from(div255_round(u32::from(px[0]) * inv))).min(255) as u8;
+        px[1] = (sg + u32::from(div255_round(u32::from(px[1]) * inv))).min(255) as u8;
+        px[2] = (sb + u32::from(div255_round(u32::from(px[2]) * inv))).min(255) as u8;
+        px[3] = (sa + u32::from(div255_round(u32::from(px[3]) * inv))).min(255) as u8;
+    }
 }
 
 #[inline]
 fn blend_over_rgba_bytes(buf: &mut [u8], idx: usize, color: ColorRgba, coverage: f32) {
-    let cov_u16 = (coverage.clamp(0.0, 1.0) * 255.0 + 0.5) as u16;
-    let sa = (u16::from(color.a) * cov_u16 + 127) / 255;
+    let cov_u32 = (coverage.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+    let sa = u32::from(div255_round(u32::from(color.a) * cov_u32));
     if sa == 0 {
         return;
     }
@@ -38,20 +86,20 @@ fn blend_over_rgba_bytes(buf: &mut [u8], idx: usize, color: ColorRgba, coverage:
         return;
     }
 
-    let sr = (u16::from(color.r) * sa + 127) / 255;
-    let sg = (u16::from(color.g) * sa + 127) / 255;
-    let sb = (u16::from(color.b) * sa + 127) / 255;
+    let sr = u32::from(div255_round(u32::from(color.r) * sa));
+    let sg = u32::from(div255_round(u32::from(color.g) * sa));
+    let sb = u32::from(div255_round(u32::from(color.b) * sa));
 
-    let dr = u16::from(buf[idx]);
-    let dg = u16::from(buf[idx + 1]);
-    let db = u16::from(buf[idx + 2]);
-    let da = u16::from(buf[idx + 3]);
+    let dr = u32::from(buf[idx]);
+    let dg = u32::from(buf[idx + 1]);
+    let db = u32::from(buf[idx + 2]);
+    let da = u32::from(buf[idx + 3]);
 
     let inv = 255 - sa;
-    buf[idx] = (sr + (dr * inv + 127) / 255).min(255) as u8;
-    buf[idx + 1] = (sg + (dg * inv + 127) / 255).min(255) as u8;
-    buf[idx + 2] = (sb + (db * inv + 127) / 255).min(255) as u8;
-    buf[idx + 3] = (sa + (da * inv + 127) / 255).min(255) as u8;
+    buf[idx] = (sr + u32::from(div255_round(dr * inv))).min(255) as u8;
+    buf[idx + 1] = (sg + u32::from(div255_round(dg * inv))).min(255) as u8;
+    buf[idx + 2] = (sb + u32::from(div255_round(db * inv))).min(255) as u8;
+    buf[idx + 3] = (sa + u32::from(div255_round(da * inv))).min(255) as u8;
 }
 
 struct SliceSurface<'a> {
@@ -123,6 +171,19 @@ impl PixelSurface for SliceSurface<'_> {
         let idx = ((y * self.width + x) as usize) * 4;
         blend_over_rgba_bytes(self.rgba_buf, idx, color, coverage);
     }
+
+    #[inline]
+    fn with_row_mut(&mut self, y: u32, x0: u32, x1_excl: u32, mut f: impl FnMut(&mut [u8])) {
+        if y >= self.height || x0 >= x1_excl || x0 >= self.width {
+            return;
+        }
+        let cx1 = x1_excl.min(self.width);
+        let start = ((y * self.width + x0) as usize) * 4;
+        let end = ((y * self.width + cx1) as usize) * 4;
+        if end <= self.rgba_buf.len() {
+            f(&mut self.rgba_buf[start..end]);
+        }
+    }
 }
 
 struct DisjointFramebuffer {
@@ -163,6 +224,45 @@ impl DisjointFramebuffer {
     }
 }
 
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn blend_capsule_px<S: PixelSurface>(
+    surface: &mut S,
+    px: i32,
+    uy: u32,
+    py_c: f32,
+    x0: f32,
+    y0: f32,
+    vx: f32,
+    vy: f32,
+    inv_len_sq: f32,
+    outer_r: f32,
+    outer_r_sq: f32,
+    inner_r_sq: f32,
+    aa: bool,
+    color: ColorRgba,
+) {
+    let px_c = (px as f32) + 0.5;
+    let wx = px_c - x0;
+    let wy = py_c - y0;
+    let t = ((wx * vx + wy * vy) * inv_len_sq).clamp(0.0, 1.0);
+    let cx = x0 + t * vx;
+    let cy = y0 + t * vy;
+    let dx = px_c - cx;
+    let dy = py_c - cy;
+    let dist_sq = dx * dx + dy * dy;
+    if dist_sq < outer_r_sq {
+        let coverage = if !aa || dist_sq <= inner_r_sq {
+            1.0
+        } else {
+            (outer_r - dist_sq.sqrt()).clamp(0.0, 1.0)
+        };
+        if coverage > 0.01 {
+            surface.blend_pixel(px as u32, uy, color, coverage);
+        }
+    }
+}
+
 struct DisjointTileSurface<'a> {
     fb: &'a DisjointFramebuffer,
     rect: DirtyRect,
@@ -190,18 +290,40 @@ impl PixelSurface for DisjointTileSurface<'_> {
     }
 
     fn fill_rect_zero(&mut self, rect: DirtyRect) {
+        let x0 = rect.x.max(self.rect.x);
+        let x1 = rect
+            .x
+            .saturating_add(rect.width)
+            .min(self.rect.x.saturating_add(self.rect.width));
+        if x0 >= x1 {
+            return;
+        }
         let y0 = rect.y.max(self.rect.y);
-        let y1 = (rect.y + rect.height).min(self.rect.y + self.rect.height);
+        let y1 = rect
+            .y
+            .saturating_add(rect.height)
+            .min(self.rect.y.saturating_add(self.rect.height));
         for py in y0..y1 {
-            self.fb.write_tile_row(self.rect, py, |row| row.fill(0));
+            self.with_row_mut(py, x0, x1, |row| row.fill(0));
         }
     }
 
     fn fill_rect_solid(&mut self, rect: DirtyRect, rgba: [u8; 4]) {
+        let x0 = rect.x.max(self.rect.x);
+        let x1 = rect
+            .x
+            .saturating_add(rect.width)
+            .min(self.rect.x.saturating_add(self.rect.width));
+        if x0 >= x1 {
+            return;
+        }
         let y0 = rect.y.max(self.rect.y);
-        let y1 = (rect.y + rect.height).min(self.rect.y + self.rect.height);
+        let y1 = rect
+            .y
+            .saturating_add(rect.height)
+            .min(self.rect.y.saturating_add(self.rect.height));
         for py in y0..y1 {
-            self.fb.write_tile_row(self.rect, py, |row| {
+            self.with_row_mut(py, x0, x1, |row| {
                 for px in row.as_chunks_mut::<4>().0 {
                     px.copy_from_slice(&rgba);
                 }
@@ -255,6 +377,29 @@ impl PixelSurface for DisjointTileSurface<'_> {
         // SAFETY: `(x, y)` is verified strictly within this worker's exclusive `self.rect`.
         let px = unsafe { std::slice::from_raw_parts_mut(self.fb.ptr.add(idx), 4) };
         blend_over_rgba_bytes(px, 0, color, coverage);
+    }
+
+    #[inline]
+    fn with_row_mut(&mut self, y: u32, x0: u32, x1_excl: u32, mut f: impl FnMut(&mut [u8])) {
+        if y < self.rect.y
+            || y >= self.rect.y.saturating_add(self.rect.height)
+            || y >= self.fb.height
+        {
+            return;
+        }
+        let cx0 = x0.max(self.rect.x);
+        let cx1 = x1_excl.min(self.rect.x.saturating_add(self.rect.width));
+        if cx0 >= cx1 {
+            return;
+        }
+        let start = ((y * self.fb.width + cx0) as usize) * 4;
+        let row_bytes = ((cx1 - cx0) as usize) * 4;
+        if start.saturating_add(row_bytes) > self.fb.len {
+            return;
+        }
+        // SAFETY: `[cx0, cx1)` at `y` is strictly inside this worker's disjoint `self.rect`.
+        let row = unsafe { std::slice::from_raw_parts_mut(self.fb.ptr.add(start), row_bytes) };
+        f(row);
     }
 }
 
@@ -359,6 +504,179 @@ fn aabb_intersects_padded(a: Aabb2D, b: Aabb2D, pad_x: f32, pad_y: f32) -> bool 
         && a.max_y >= b.min_y - pad_y
 }
 
+#[derive(Clone, Copy)]
+struct FrameJob {
+    run: fn(*const ()),
+    ctx: *const (),
+}
+
+// SAFETY: `FrameJob` pointers point strictly to Sync stack state whose lifetime spans the
+// synchronous `RenderWorkerPool::dispatch` call; the caller waits for `remaining == 0` before return.
+unsafe impl Send for FrameJob {}
+
+struct PoolState {
+    job_seq: u64,
+    active_workers: usize,
+    remaining: usize,
+    shutdown: bool,
+    panicked: bool,
+    job: Option<FrameJob>,
+}
+
+struct PoolShared {
+    state: Mutex<PoolState>,
+    work_cv: Condvar,
+    done_cv: Condvar,
+}
+
+struct RenderWorkerPool {
+    shared: Arc<PoolShared>,
+    workers: Vec<JoinHandle<()>>,
+}
+
+impl RenderWorkerPool {
+    fn new() -> Self {
+        Self {
+            shared: Arc::new(PoolShared {
+                state: Mutex::new(PoolState {
+                    job_seq: 0,
+                    active_workers: 0,
+                    remaining: 0,
+                    shutdown: false,
+                    panicked: false,
+                    job: None,
+                }),
+                work_cv: Condvar::new(),
+                done_cv: Condvar::new(),
+            }),
+            workers: Vec::new(),
+        }
+    }
+
+    fn ensure_workers(&mut self, helper_count: usize) {
+        if self.workers.len() >= helper_count {
+            return;
+        }
+        let target = helper_count.min(MAX_SOFTWARE_WORKERS - 1);
+        for worker_id in (self.workers.len() + 1)..=target {
+            let shared = Arc::clone(&self.shared);
+            let handle = thread::Builder::new()
+                .name(format!("capink-tile-{worker_id}"))
+                .spawn(move || {
+                    let mut last_seq = 0u64;
+                    loop {
+                        let job = {
+                            let mut guard = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                            while guard.job_seq == last_seq && !guard.shutdown {
+                                guard = shared
+                                    .work_cv
+                                    .wait(guard)
+                                    .unwrap_or_else(|e| e.into_inner());
+                            }
+                            if guard.shutdown {
+                                break;
+                            }
+                            last_seq = guard.job_seq;
+                            if worker_id < guard.active_workers {
+                                guard.job
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some(j) = job {
+                            let ok = catch_unwind(AssertUnwindSafe(|| (j.run)(j.ctx))).is_ok();
+                            let mut guard = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                            if !ok {
+                                guard.panicked = true;
+                            }
+                            guard.remaining = guard.remaining.saturating_sub(1);
+                            if guard.remaining == 0 {
+                                shared.done_cv.notify_one();
+                            }
+                        }
+                    }
+                });
+            match handle {
+                Ok(h) => self.workers.push(h),
+                Err(_) => break,
+            }
+        }
+    }
+
+    fn dispatch<T: Sync>(&mut self, total_workers: usize, ctx: &T, run_fn: fn(*const ())) {
+        struct WaitGuard<'a>(&'a PoolShared);
+        impl Drop for WaitGuard<'_> {
+            fn drop(&mut self) {
+                let mut guard = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+                while guard.remaining > 0 {
+                    guard = self
+                        .0
+                        .done_cv
+                        .wait(guard)
+                        .unwrap_or_else(|e| e.into_inner());
+                }
+                guard.job = None;
+            }
+        }
+
+        let desired_helpers = total_workers.saturating_sub(1);
+        self.ensure_workers(desired_helpers);
+        let active_helpers = self.workers.len().min(desired_helpers);
+        let active_total = active_helpers + 1;
+
+        let ctx_ptr: *const () = (ctx as *const T).cast();
+        let frame_job = FrameJob {
+            run: run_fn,
+            ctx: ctx_ptr,
+        };
+
+        {
+            let mut guard = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.job_seq = guard.job_seq.wrapping_add(1);
+            guard.active_workers = active_total;
+            guard.remaining = active_total;
+            guard.panicked = false;
+            guard.job = Some(frame_job);
+            self.shared.work_cv.notify_all();
+        }
+
+        let _wait_guard = WaitGuard(&self.shared);
+        let caller_ok = catch_unwind(AssertUnwindSafe(|| run_fn(ctx_ptr))).is_ok();
+        let panicked = {
+            let mut guard = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !caller_ok {
+                guard.panicked = true;
+            }
+            guard.remaining = guard.remaining.saturating_sub(1);
+            while guard.remaining > 0 {
+                guard = self
+                    .shared
+                    .done_cv
+                    .wait(guard)
+                    .unwrap_or_else(|e| e.into_inner());
+            }
+            guard.job = None;
+            guard.panicked
+        };
+        if panicked {
+            panic!("software tile worker panicked");
+        }
+    }
+}
+
+impl Drop for RenderWorkerPool {
+    fn drop(&mut self) {
+        {
+            let mut guard = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.shutdown = true;
+            self.shared.work_cv.notify_all();
+        }
+        for h in self.workers.drain(..) {
+            let _ = h.join();
+        }
+    }
+}
+
 /// Incremental 256×256 dirty-tile software renderer storing premultiplied RGBA8 pixels.
 /// Used for headless verification, screenshots, cross-OS fallback, and non-GPU VMs.
 pub struct SoftwareTiledRenderer {
@@ -368,6 +686,7 @@ pub struct SoftwareTiledRenderer {
     pub rgba_buf: Vec<u8>,
     dirty_buf: Vec<DirtyTile>,
     max_threads: usize,
+    worker_pool: RenderWorkerPool,
 }
 
 impl SoftwareTiledRenderer {
@@ -384,6 +703,7 @@ impl SoftwareTiledRenderer {
             rgba_buf: vec![0u8; (w as usize) * (h as usize) * 4],
             dirty_buf: Vec::with_capacity(64),
             max_threads: default_threads,
+            worker_pool: RenderWorkerPool::new(),
         }
     }
 
@@ -486,43 +806,73 @@ impl SoftwareTiledRenderer {
             let fb = DisjointFramebuffer::new(&mut self.rgba_buf, self.width, self.height);
             let cursor = AtomicUsize::new(0);
             let pixels = AtomicUsize::new(0);
-            let engine_ref: &CapInkEngine = engine;
-            let dirty_slice: &[DirtyTile] = &dirty;
 
-            std::thread::scope(|s| {
-                for _ in 0..workers {
-                    s.spawn(|| {
-                        let mut local_px = 0usize;
-                        loop {
-                            let idx = cursor.fetch_add(1, Ordering::Relaxed);
-                            if idx >= dirty_slice.len() {
-                                break;
-                            }
-                            let rect = dirty_slice[idx].to_pixel_rect(fb.width, fb.height);
-                            if rect.width == 0 || rect.height == 0 {
-                                continue;
-                            }
-                            local_px += (rect.width as usize) * (rect.height as usize);
-                            let mut painter = SurfacePainter {
-                                surface: DisjointTileSurface { fb: &fb, rect },
-                            };
-                            painter.paint_tile(
-                                rect,
-                                engine_ref,
-                                tier,
-                                pressure_params,
-                                spotlight_radius_norm,
-                                spotlight_dim_alpha,
-                                dpi,
-                                xform,
-                                mon_w_dip,
-                                mon_h_dip,
-                            );
-                        }
-                        pixels.fetch_add(local_px, Ordering::Relaxed);
-                    });
+            struct TileJobCtx<'a> {
+                fb: &'a DisjointFramebuffer,
+                cursor: &'a AtomicUsize,
+                pixels: &'a AtomicUsize,
+                engine: &'a CapInkEngine,
+                dirty_slice: &'a [DirtyTile],
+                tier: QualityTier,
+                pressure_params: (f32, f32, f32),
+                spotlight_radius_norm: f32,
+                spotlight_dim_alpha: u8,
+                dpi: f32,
+                xform: ZoomXform,
+                mon_w_dip: f32,
+                mon_h_dip: f32,
+            }
+
+            fn run_tile_worker_raw(raw: *const ()) {
+                // SAFETY: `raw` is a valid `&TileJobCtx` pinned on the stack for the duration of `dispatch`.
+                let ctx = unsafe { &*raw.cast::<TileJobCtx<'_>>() };
+                let mut local_px = 0usize;
+                loop {
+                    let idx = ctx.cursor.fetch_add(1, Ordering::Relaxed);
+                    if idx >= ctx.dirty_slice.len() {
+                        break;
+                    }
+                    let rect = ctx.dirty_slice[idx].to_pixel_rect(ctx.fb.width, ctx.fb.height);
+                    if rect.width == 0 || rect.height == 0 {
+                        continue;
+                    }
+                    local_px += (rect.width as usize) * (rect.height as usize);
+                    let mut painter = SurfacePainter {
+                        surface: DisjointTileSurface { fb: ctx.fb, rect },
+                    };
+                    painter.paint_tile(
+                        rect,
+                        ctx.engine,
+                        ctx.tier,
+                        ctx.pressure_params,
+                        ctx.spotlight_radius_norm,
+                        ctx.spotlight_dim_alpha,
+                        ctx.dpi,
+                        ctx.xform,
+                        ctx.mon_w_dip,
+                        ctx.mon_h_dip,
+                    );
                 }
-            });
+                ctx.pixels.fetch_add(local_px, Ordering::Relaxed);
+            }
+
+            let ctx = TileJobCtx {
+                fb: &fb,
+                cursor: &cursor,
+                pixels: &pixels,
+                engine,
+                dirty_slice: &dirty,
+                tier,
+                pressure_params,
+                spotlight_radius_norm,
+                spotlight_dim_alpha,
+                dpi,
+                xform,
+                mon_w_dip,
+                mon_h_dip,
+            };
+            self.worker_pool
+                .dispatch(workers, &ctx, run_tile_worker_raw);
             pixels.load(Ordering::Relaxed)
         };
 
@@ -625,7 +975,14 @@ impl<S: PixelSurface> SurfacePainter<S> {
             self.draw_step_badge_clipped(step, rect, doc_clip, dpi, xform);
         }
         if let Some((sx, sy)) = engine.spotlight_pos {
-            self.apply_spotlight(rect, sx, sy, spotlight_radius_norm, spotlight_dim_alpha);
+            self.apply_spotlight(
+                rect,
+                sx,
+                sy,
+                spotlight_radius_norm,
+                spotlight_dim_alpha,
+                dpi,
+            );
         }
     }
 
@@ -761,10 +1118,11 @@ impl<S: PixelSurface> SurfacePainter<S> {
         let clip_x1 = (clip.x + clip.width) as f32;
         let clip_y1 = (clip.y + clip.height) as f32;
 
-        let ix_start = ((clip_x0 - ox_px) / spacing_px).floor() as i32;
+        let ix_start = (((clip_x0 - ox_px) / spacing_px).floor() as i32).max(1);
         let ix_end = ((clip_x1 - ox_px) / spacing_px).ceil() as i32;
-        let iy_start = ((clip_y0 - oy_px) / spacing_px).floor() as i32;
+        let iy_start = (((clip_y0 - oy_px) / spacing_px).floor() as i32).max(1);
         let iy_end = ((clip_y1 - oy_px) / spacing_px).ceil() as i32;
+        let x_end_excl = clip.x.saturating_add(clip.width);
 
         match grid {
             GridStyle::Blank => {}
@@ -789,9 +1147,9 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     let py = (oy_px + (iy as f32) * spacing_px).round() as i32;
                     if py >= clip.y as i32 && py < (clip.y + clip.height) as i32 {
                         let uy = py as u32;
-                        for px in clip.x..clip.x + clip.width {
-                            self.blend_pixel_unchecked(px, uy, color, 1.0);
-                        }
+                        self.surface.with_row_mut(uy, clip.x, x_end_excl, |row| {
+                            blend_span_uniform(row, color)
+                        });
                     }
                 }
             }
@@ -800,9 +1158,9 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     let py = (oy_px + (iy as f32) * spacing_px).round() as i32;
                     if py >= clip.y as i32 && py < (clip.y + clip.height) as i32 {
                         let uy = py as u32;
-                        for px in clip.x..clip.x + clip.width {
-                            self.blend_pixel_unchecked(px, uy, color, 1.0);
-                        }
+                        self.surface.with_row_mut(uy, clip.x, x_end_excl, |row| {
+                            blend_span_uniform(row, color)
+                        });
                     }
                 }
                 for ix in ix_start..=ix_end {
@@ -872,15 +1230,19 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 return;
             }
             let (px, py) = xform.map_norm_to_px(p.x, p.y);
-            let r = (pressure_radius_dip_with(
-                stroke.base_width_dip,
-                p,
-                pressure_params.0,
-                pressure_params.1,
-                pressure_params.2,
-            ) * dpi
-                * xform.scale)
-                .max(1.0);
+            let r = if stroke.tool == ToolKind::Highlighter {
+                (stroke.base_width_dip * 0.5 * dpi * xform.scale).max(1.0)
+            } else {
+                (pressure_radius_dip_with(
+                    stroke.base_width_dip,
+                    p,
+                    pressure_params.0,
+                    pressure_params.1,
+                    pressure_params.2,
+                ) * dpi
+                    * xform.scale)
+                    .max(1.0)
+            };
             if !px.is_finite() || !py.is_finite() || !r.is_finite() {
                 return;
             }
@@ -897,6 +1259,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
         let draw_laser_halo = stroke.tool == ToolKind::Laser
             && matches!(tier, QualityTier::Q3Ultra | QualityTier::Q2High);
 
+        let is_highlighter = stroke.tool == ToolKind::Highlighter;
         if !stroke.chunks.is_empty() {
             for chunk in &stroke.chunks {
                 if !aabb_intersects_padded(chunk.bounds, doc_clip, pad_nx, pad_ny) {
@@ -919,6 +1282,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                         clip,
                         dpi,
                         false,
+                        is_highlighter,
                         pressure_params,
                         xform,
                     );
@@ -932,6 +1296,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     clip,
                     dpi,
                     aa,
+                    is_highlighter,
                     pressure_params,
                     xform,
                 );
@@ -948,6 +1313,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     clip,
                     dpi,
                     false,
+                    is_highlighter,
                     pressure_params,
                     xform,
                 );
@@ -961,6 +1327,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 clip,
                 dpi,
                 aa,
+                is_highlighter,
                 pressure_params,
                 xform,
             );
@@ -978,6 +1345,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
         clip: DirtyRect,
         dpi: f32,
         aa: bool,
+        flat_width: bool,
         pressure_params: (f32, f32, f32),
         xform: ZoomXform,
     ) {
@@ -985,6 +1353,11 @@ impl<S: PixelSurface> SurfacePainter<S> {
         let clip_y0 = clip.y as f32;
         let clip_x1 = (clip.x + clip.width) as f32;
         let clip_y1 = (clip.y + clip.height) as f32;
+        let fixed_r = if flat_width {
+            (base_width_dip * 0.5 * dpi * xform.scale).max(1.0) * radius_mult
+        } else {
+            0.0
+        };
         let mut dist_acc = 0.0f32;
         for pair in points.windows(2) {
             let p0 = &pair[0];
@@ -999,16 +1372,20 @@ impl<S: PixelSurface> SurfacePainter<S> {
             }
             let (x0, y0) = xform.map_norm_to_px(p0.x, p0.y);
             let (x1, y1) = xform.map_norm_to_px(p1.x, p1.y);
-            let r = (pressure_radius_dip_with(
-                base_width_dip,
-                p1,
-                pressure_params.0,
-                pressure_params.1,
-                pressure_params.2,
-            ) * dpi
-                * xform.scale)
-                .max(1.0)
-                * radius_mult;
+            let r = if flat_width {
+                fixed_r
+            } else {
+                (pressure_radius_dip_with(
+                    base_width_dip,
+                    p1,
+                    pressure_params.0,
+                    pressure_params.1,
+                    pressure_params.2,
+                ) * dpi
+                    * xform.scale)
+                    .max(1.0)
+                    * radius_mult
+            };
             if !x0.is_finite()
                 || !y0.is_finite()
                 || !x1.is_finite()
@@ -1422,11 +1799,11 @@ impl<S: PixelSurface> SurfacePainter<S> {
         if min_x > max_x || min_y > max_y {
             return;
         }
+        let ux0 = min_x as u32;
+        let ux1 = (max_x + 1) as u32;
         for py in min_y..=max_y {
-            let uy = py as u32;
-            for px in min_x..=max_x {
-                self.blend_pixel_unchecked(px as u32, uy, color, 1.0);
-            }
+            self.surface
+                .with_row_mut(py as u32, ux0, ux1, |row| blend_span_uniform(row, color));
         }
     }
 
@@ -1532,7 +1909,6 @@ impl<S: PixelSurface> SurfacePainter<S> {
         let base_x = bx_f.round() as i32;
         let mut cur_y = by_f.round() as i32;
 
-        let block = parse_markdown_lines(&text.markdown);
         let code_bg = ColorRgba::new(
             22,
             27,
@@ -1541,9 +1917,9 @@ impl<S: PixelSurface> SurfacePainter<S> {
         );
         let code_fg = ColorRgba::new(230, 237, 243, text.color.a);
 
-        for line in &block.lines {
+        for line in iter_markdown_lines(&text.markdown) {
             match line {
-                MarkdownLine::Heading { level, text: body } => {
+                MarkdownLineRef::Heading { level, text: body } => {
                     let mul = match level {
                         1 => 1.35,
                         2 => 1.2,
@@ -1555,7 +1931,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     self.draw_string_5x7(body, base_x, cur_y, sc, text.color, clip);
                     cur_y = cur_y.saturating_add(sc.saturating_mul(9));
                 }
-                MarkdownLine::Bullet { text: body } => {
+                MarkdownLineRef::Bullet { text: body } => {
                     self.draw_glyph_5x7('*', base_x, cur_y, base_scale, text.color, clip);
                     self.draw_string_5x7(
                         body,
@@ -1567,7 +1943,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     );
                     cur_y = cur_y.saturating_add(base_scale.saturating_mul(9));
                 }
-                MarkdownLine::CodeLine { text: body } => {
+                MarkdownLineRef::CodeLine { text: body } => {
                     let char_w = (body.chars().count().clamp(8, 4096) as i32)
                         .saturating_mul(base_scale)
                         .saturating_mul(6);
@@ -1585,7 +1961,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     self.draw_string_5x7(body, base_x, cur_y, base_scale, code_fg, clip);
                     cur_y = cur_y.saturating_add(base_scale.saturating_mul(9));
                 }
-                MarkdownLine::Paragraph { text: body } => {
+                MarkdownLineRef::Paragraph { text: ref body } => {
                     self.draw_string_5x7(body, base_x, cur_y, base_scale, text.color, clip);
                     cur_y = cur_y.saturating_add(base_scale.saturating_mul(9));
                 }
@@ -1751,24 +2127,32 @@ impl<S: PixelSurface> SurfacePainter<S> {
         {
             return;
         }
+        let clip_x0 = clip.x as i32;
+        let clip_y0 = clip.y as i32;
+        let clip_x1 = (clip.x + clip.width) as i32;
+        let clip_y1 = (clip.y + clip.height) as i32;
         let glyph = glyph_5x7(ch);
         for (row, &bits) in glyph.iter().enumerate() {
             if bits == 0 {
                 continue;
             }
+            let py0 = y0.saturating_add((row as i32).saturating_mul(scale));
+            let ry0 = py0.max(clip_y0);
+            let ry1 = py0.saturating_add(scale).min(clip_y1);
+            if ry0 >= ry1 {
+                continue;
+            }
             for col in 0_i32..5 {
                 if (bits >> (4 - col)) & 1 == 1 {
                     let px0 = x0.saturating_add(col.saturating_mul(scale));
-                    let py0 = y0.saturating_add((row as i32).saturating_mul(scale));
-                    for dy in 0..scale {
-                        for dx in 0..scale {
-                            self.blend_pixel_checked(
-                                px0.saturating_add(dx),
-                                py0.saturating_add(dy),
-                                color,
-                                clip,
-                                1.0,
-                            );
+                    let rx0 = px0.max(clip_x0);
+                    let rx1 = px0.saturating_add(scale).min(clip_x1);
+                    if rx0 < rx1 {
+                        for py in ry0..ry1 {
+                            self.surface
+                                .with_row_mut(py as u32, rx0 as u32, rx1 as u32, |slice| {
+                                    blend_span_uniform(slice, color)
+                                });
                         }
                     }
                 }
@@ -1783,6 +2167,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
         norm_y: f32,
         radius_norm: f32,
         dim_alpha: u8,
+        dpi: f32,
     ) {
         if dim_alpha == 0 || !norm_x.is_finite() || !norm_y.is_finite() || !radius_norm.is_finite()
         {
@@ -1790,17 +2175,160 @@ impl<S: PixelSurface> SurfacePainter<S> {
         }
         let cx = norm_x * self.surface.width() as f32;
         let cy = norm_y * self.surface.height() as f32;
-        let radius = (self.surface.height() as f32 * radius_norm.clamp(0.0, 4.0)).max(80.0);
+        let radius =
+            (self.surface.height() as f32 * radius_norm.clamp(0.0, 4.0)).max(72.0 * dpi.max(1.0));
         let r2 = radius * radius;
         let vignette = ColorRgba::new(0, 0, 0, dim_alpha);
+        let x_start = clip.x;
+        let x_end = clip.x.saturating_add(clip.width);
 
         for py in clip.y..clip.y + clip.height {
             let dy = (py as f32) - cy;
             let dy_sq = dy * dy;
-            for px in clip.x..clip.x + clip.width {
-                let dx = (px as f32) - cx;
-                if dx * dx + dy_sq > r2 {
-                    self.blend_pixel_unchecked(px, py, vignette, 1.0);
+            if dy_sq >= r2 {
+                self.surface
+                    .with_row_mut(py, x_start, x_end, |row| blend_span_uniform(row, vignette));
+            } else {
+                let dx_limit = (r2 - dy_sq).sqrt();
+                // Dim pixels where (px - cx)^2 > dx_limit^2, matching `dx * dx + dy_sq > r2`.
+                let inner_lo = ((cx - dx_limit).ceil() as i32).max(x_start as i32) as u32;
+                let inner_hi =
+                    (((cx + dx_limit).floor() as i32 + 1).max(x_start as i32) as u32).min(x_end);
+                // Re-check boundary pixels cleanly for exact `dx*dx + dy_sq > r2` equality.
+                let mut left_end = inner_lo.min(x_end);
+                while left_end < x_end && ((left_end as f32) - cx).powi(2) + dy_sq > r2 {
+                    left_end += 1;
+                }
+                while left_end > x_start && (((left_end - 1) as f32) - cx).powi(2) + dy_sq <= r2 {
+                    left_end -= 1;
+                }
+                let mut right_start = inner_hi.max(left_end);
+                while right_start > left_end
+                    && (((right_start - 1) as f32) - cx).powi(2) + dy_sq > r2
+                {
+                    right_start -= 1;
+                }
+                while right_start < x_end && ((right_start as f32) - cx).powi(2) + dy_sq <= r2 {
+                    right_start += 1;
+                }
+                if left_end > x_start {
+                    self.surface.with_row_mut(py, x_start, left_end, |row| {
+                        blend_span_uniform(row, vignette)
+                    });
+                }
+                if right_start < x_end {
+                    self.surface.with_row_mut(py, right_start, x_end, |row| {
+                        blend_span_uniform(row, vignette)
+                    });
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_disc_clipped(
+        &mut self,
+        cx: f32,
+        cy: f32,
+        radius: f32,
+        color: ColorRgba,
+        clip: DirtyRect,
+        aa: bool,
+    ) {
+        let outer_r = if aa { radius + 0.75 } else { radius };
+        let outer_r_sq = outer_r * outer_r;
+        let inner_r = (radius - 0.75).max(0.0);
+        let inner_r_sq = inner_r * inner_r;
+        let pad = outer_r + 0.5;
+
+        let min_x = (cx - pad).floor().max(clip.x as f32) as i32;
+        let min_y = (cy - pad).floor().max(clip.y as f32) as i32;
+        let max_x = (cx + pad)
+            .ceil()
+            .min((clip.x + clip.width).saturating_sub(1) as f32) as i32;
+        let max_y = (cy + pad)
+            .ceil()
+            .min((clip.y + clip.height).saturating_sub(1) as f32) as i32;
+        if min_x > max_x || min_y > max_y {
+            return;
+        }
+
+        for py in min_y..=max_y {
+            let py_c = (py as f32) + 0.5;
+            let dy = py_c - cy;
+            let dy_sq = dy * dy;
+            if dy_sq >= outer_r_sq {
+                continue;
+            }
+            let dx_out = (outer_r_sq - dy_sq).sqrt();
+            let rx0 = ((cx - dx_out - 0.5).floor() as i32).max(min_x);
+            let rx1 = ((cx + dx_out - 0.5).ceil() as i32).min(max_x);
+            if rx0 > rx1 {
+                continue;
+            }
+            let uy = py as u32;
+            if !aa {
+                let mut sx0 = rx0;
+                while sx0 <= rx1 && ((sx0 as f32 + 0.5) - cx).powi(2) + dy_sq >= outer_r_sq {
+                    sx0 += 1;
+                }
+                let mut sx1 = rx1;
+                while sx1 >= sx0 && ((sx1 as f32 + 0.5) - cx).powi(2) + dy_sq >= outer_r_sq {
+                    sx1 -= 1;
+                }
+                if sx0 <= sx1 {
+                    self.surface
+                        .with_row_mut(uy, sx0 as u32, (sx1 + 1) as u32, |row| {
+                            blend_span_uniform(row, color)
+                        });
+                }
+                continue;
+            }
+
+            if dy_sq < inner_r_sq {
+                let dx_in = (inner_r_sq - dy_sq).sqrt();
+                let ix0 = ((cx - dx_in - 0.5).ceil() as i32).max(rx0);
+                let ix1 = ((cx + dx_in - 0.5).floor() as i32).min(rx1);
+                if ix0 <= ix1 {
+                    for px in rx0..ix0 {
+                        let dx = (px as f32 + 0.5) - cx;
+                        let d2 = dx * dx + dy_sq;
+                        if d2 < outer_r_sq {
+                            let cov = (outer_r - d2.sqrt()).clamp(0.0, 1.0);
+                            if cov > 0.01 {
+                                self.blend_pixel_unchecked(px as u32, uy, color, cov);
+                            }
+                        }
+                    }
+                    self.surface
+                        .with_row_mut(uy, ix0 as u32, (ix1 + 1) as u32, |row| {
+                            blend_span_uniform(row, color)
+                        });
+                    for px in (ix1 + 1)..=rx1 {
+                        let dx = (px as f32 + 0.5) - cx;
+                        let d2 = dx * dx + dy_sq;
+                        if d2 < outer_r_sq {
+                            let cov = (outer_r - d2.sqrt()).clamp(0.0, 1.0);
+                            if cov > 0.01 {
+                                self.blend_pixel_unchecked(px as u32, uy, color, cov);
+                            }
+                        }
+                    }
+                    continue;
+                }
+            }
+            for px in rx0..=rx1 {
+                let dx = (px as f32 + 0.5) - cx;
+                let d2 = dx * dx + dy_sq;
+                if d2 < outer_r_sq {
+                    let cov = if d2 <= inner_r_sq {
+                        1.0
+                    } else {
+                        (outer_r - d2.sqrt()).clamp(0.0, 1.0)
+                    };
+                    if cov > 0.01 {
+                        self.blend_pixel_unchecked(px as u32, uy, color, cov);
+                    }
                 }
             }
         }
@@ -1828,6 +2356,14 @@ impl<S: PixelSurface> SurfacePainter<S> {
         {
             return;
         }
+        let vx = x1 - x0;
+        let vy = y1 - y0;
+        let len_sq = vx * vx + vy * vy;
+        if len_sq <= 1e-5 {
+            self.draw_disc_clipped(x0, y0, radius, color, clip, aa);
+            return;
+        }
+
         let outer_r = if aa { radius + 0.75 } else { radius };
         let outer_r_sq = outer_r * outer_r;
         let inner_r = (radius - 0.75).max(0.0);
@@ -1847,58 +2383,130 @@ impl<S: PixelSurface> SurfacePainter<S> {
             return;
         }
 
-        let vx = x1 - x0;
-        let vy = y1 - y0;
-        let len_sq = vx * vx + vy * vy;
-        let inv_len_sq = if len_sq > 1e-5 { 1.0 / len_sq } else { 0.0 };
+        let inv_len_sq = 1.0 / len_sq;
+        let seg_len = len_sq.sqrt();
+        let solid_r = if aa {
+            inner_r
+        } else {
+            (outer_r - 1e-3).max(0.0)
+        };
 
         for py in min_y..=max_y {
             let py_c = (py as f32) + 0.5;
             let wy = py_c - y0;
-            for px in min_x..=max_x {
-                let px_c = (px as f32) + 0.5;
-                let wx = px_c - x0;
-                let t = if inv_len_sq > 0.0 {
-                    ((wx * vx + wy * vy) * inv_len_sq).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                let cx = x0 + t * vx;
-                let cy = y0 + t * vy;
-                let dx = px_c - cx;
-                let dy = py_c - cy;
-                let dist_sq = dx * dx + dy * dy;
-                if dist_sq >= outer_r_sq {
-                    continue;
+
+            // Compute exact interior solid X-span [solid_lo, solid_hi] so inner pixels use `blend_span_uniform`.
+            let (mut s_lo_f, mut s_hi_f) = (f32::INFINITY, f32::NEG_INFINITY);
+            if solid_r > 0.5 {
+                if vy.abs() > 1e-3 {
+                    let half_band = solid_r * seg_len / vy.abs();
+                    let mid = x0 + (wy * vx) / vy;
+                    let b_lo = mid - half_band;
+                    let b_hi = mid + half_band;
+                    if vx.abs() > 1e-3 {
+                        let a = x0 - (wy * vy) / vx;
+                        let b = x0 + (len_sq - wy * vy) / vx;
+                        let t_lo = a.min(b);
+                        let t_hi = a.max(b);
+                        let ilo = b_lo.max(t_lo);
+                        let ihi = b_hi.min(t_hi);
+                        if ilo <= ihi {
+                            s_lo_f = ilo;
+                            s_hi_f = ihi;
+                        }
+                    } else if wy * vy >= 0.0 && wy * vy <= len_sq {
+                        s_lo_f = b_lo;
+                        s_hi_f = b_hi;
+                    }
+                } else if wy.abs() < solid_r {
+                    let t_lo = x0.min(x1);
+                    let t_hi = x0.max(x1);
+                    let dy0 = py_c - y0;
+                    if dy0.abs() < solid_r {
+                        let dx0 = (solid_r * solid_r - dy0 * dy0).sqrt();
+                        s_lo_f = (x0 - dx0).min(t_lo);
+                        s_hi_f = (x0 + dx0).max(t_hi);
+                    }
+                    let dy1 = py_c - y1;
+                    if dy1.abs() < solid_r {
+                        let dx1 = (solid_r * solid_r - dy1 * dy1).sqrt();
+                        s_lo_f = s_lo_f.min(x1 - dx1);
+                        s_hi_f = s_hi_f.max(x1 + dx1);
+                    }
                 }
-                let coverage = if !aa || dist_sq <= inner_r_sq {
-                    1.0
-                } else {
-                    (outer_r - dist_sq.sqrt()).clamp(0.0, 1.0)
-                };
-                if coverage > 0.01 {
-                    self.blend_pixel_unchecked(px as u32, py as u32, color, coverage);
+            }
+
+            let uy = py as u32;
+            let (ix0, ix1) = if s_lo_f <= s_hi_f && s_lo_f.is_finite() && s_hi_f.is_finite() {
+                let lo_c = ((s_lo_f - 0.5).ceil() as i32).saturating_add(1).max(min_x);
+                let hi_c = ((s_hi_f - 0.5).floor() as i32).saturating_sub(1).min(max_x);
+                (lo_c, hi_c)
+            } else {
+                (1, 0)
+            };
+
+            if ix0 <= ix1 {
+                for px in min_x..ix0 {
+                    blend_capsule_px(
+                        &mut self.surface,
+                        px,
+                        uy,
+                        py_c,
+                        x0,
+                        y0,
+                        vx,
+                        vy,
+                        inv_len_sq,
+                        outer_r,
+                        outer_r_sq,
+                        inner_r_sq,
+                        aa,
+                        color,
+                    );
+                }
+                self.surface
+                    .with_row_mut(uy, ix0 as u32, (ix1 + 1) as u32, |row| {
+                        blend_span_uniform(row, color)
+                    });
+                for px in (ix1 + 1)..=max_x {
+                    blend_capsule_px(
+                        &mut self.surface,
+                        px,
+                        uy,
+                        py_c,
+                        x0,
+                        y0,
+                        vx,
+                        vy,
+                        inv_len_sq,
+                        outer_r,
+                        outer_r_sq,
+                        inner_r_sq,
+                        aa,
+                        color,
+                    );
+                }
+            } else {
+                for px in min_x..=max_x {
+                    blend_capsule_px(
+                        &mut self.surface,
+                        px,
+                        uy,
+                        py_c,
+                        x0,
+                        y0,
+                        vx,
+                        vy,
+                        inv_len_sq,
+                        outer_r,
+                        outer_r_sq,
+                        inner_r_sq,
+                        aa,
+                        color,
+                    );
                 }
             }
         }
-    }
-
-    fn blend_pixel_checked(
-        &mut self,
-        x: i32,
-        y: i32,
-        color: ColorRgba,
-        clip: DirtyRect,
-        coverage: f32,
-    ) {
-        if x < clip.x as i32
-            || y < clip.y as i32
-            || x >= (clip.x + clip.width) as i32
-            || y >= (clip.y + clip.height) as i32
-        {
-            return;
-        }
-        self.blend_pixel_unchecked(x as u32, y as u32, color, coverage);
     }
 
     #[inline]
@@ -1926,11 +2534,11 @@ fn premultiply_rgba(px: [u8; 4]) -> [u8; 4] {
     } else if a == 0 {
         [0, 0, 0, 0]
     } else {
-        let au = u16::from(a);
+        let au = u32::from(a);
         [
-            ((u16::from(px[0]) * au + 127) / 255) as u8,
-            ((u16::from(px[1]) * au + 127) / 255) as u8,
-            ((u16::from(px[2]) * au + 127) / 255) as u8,
+            div255_round(u32::from(px[0]) * au),
+            div255_round(u32::from(px[1]) * au),
+            div255_round(u32::from(px[2]) * au),
             a,
         ]
     }
@@ -2014,10 +2622,10 @@ pub fn encode_rgba_png(
                 } else if a == 255 {
                     *dst = *src;
                 } else {
-                    let af = f32::from(a) / 255.0;
-                    dst[0] = (f32::from(src[0]) / af).min(255.0) as u8;
-                    dst[1] = (f32::from(src[1]) / af).min(255.0) as u8;
-                    dst[2] = (f32::from(src[2]) / af).min(255.0) as u8;
+                    let recip = UNPREMUL_RECIP[a as usize];
+                    dst[0] = ((u32::from(src[0]) * recip + 32_768) >> 16).min(255) as u8;
+                    dst[1] = ((u32::from(src[1]) * recip + 32_768) >> 16).min(255) as u8;
+                    dst[2] = ((u32::from(src[2]) * recip + 32_768) >> 16).min(255) as u8;
                     dst[3] = a;
                 }
             }
@@ -3329,5 +3937,75 @@ mod tests {
         assert_eq!(s1, s32);
         assert_eq!(r1.rgba_buf, r4.rgba_buf);
         assert_eq!(r1.rgba_buf, r32.rgba_buf);
+    }
+
+    #[test]
+    fn exhaustive_div255_round_and_incremental_vs_full_prng_parity() {
+        use capink_core::{
+            BoardMode, MonitorId, MonitorRect, PenButton, PointerPhase, PointerSource,
+        };
+
+        // 1. Exhaustive verification over all 0..=65025 inputs
+        for v in 0..=65_025u32 {
+            assert_eq!(u32::from(div255_round(v)), (v + 127) / 255, "v={v}");
+        }
+
+        // 2. Deterministic PRNG multi-stroke incremental vs cold full-frame parity
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next_f32 = || -> f32 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            ((seed >> 40) as f32) / ((1u64 << 24) as f32)
+        };
+
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 360, 1.0).unwrap();
+        let mut eng = CapInkEngine::new(mon, EngineConfig::default());
+        eng.set_board_mode(BoardMode::Blackboard);
+        let mut inc_r = SoftwareTiledRenderer::new(640, 360);
+        let palette = ColorRgba::default_palette();
+
+        let _ = inc_r.render_incremental(&mut eng);
+        for s in 0..16u64 {
+            eng.active_color = palette[(s as usize) % palette.len()];
+            eng.active_tool = if s % 4 == 0 {
+                ToolKind::Highlighter
+            } else {
+                ToolKind::Pen
+            };
+            let t0 = s * 100_000 + 1_000;
+            let x0 = 0.08 + next_f32() * 0.84;
+            let y0 = 0.08 + next_f32() * 0.84;
+            eng.handle_pointer(
+                PointerSource::Pen,
+                PenButton::Primary,
+                PointerPhase::Down,
+                capink_core::PointSample::new(x0, y0, 0.5, t0),
+            );
+            for m in 1..=3 {
+                let x = (x0 + (next_f32() - 0.5) * 0.2).clamp(0.05, 0.95);
+                let y = (y0 + (next_f32() - 0.5) * 0.2).clamp(0.05, 0.95);
+                eng.handle_pointer(
+                    PointerSource::Pen,
+                    PenButton::Primary,
+                    PointerPhase::Move,
+                    capink_core::PointSample::new(x, y, 0.7, t0 + m * 5_000),
+                );
+            }
+            let xe = (x0 + (next_f32() - 0.5) * 0.2).clamp(0.05, 0.95);
+            let ye = (y0 + (next_f32() - 0.5) * 0.2).clamp(0.05, 0.95);
+            eng.handle_pointer(
+                PointerSource::Pen,
+                PenButton::Primary,
+                PointerPhase::Up,
+                capink_core::PointSample::new(xe, ye, 0.8, t0 + 25_000),
+            );
+            let _ = inc_r.render_incremental(&mut eng);
+        }
+
+        let mut full_r = SoftwareTiledRenderer::new(640, 360);
+        eng.mark_all_dirty();
+        let _ = full_r.render_incremental(&mut eng);
+        assert_eq!(inc_r.rgba_buf, full_r.rgba_buf);
     }
 }

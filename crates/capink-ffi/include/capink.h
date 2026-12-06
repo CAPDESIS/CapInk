@@ -137,6 +137,18 @@ int32_t capink_engine_set_stroke_style(
 );
 
 /**
+ * Toggles whether closed shapes (Rect/Ellipse) are filled.
+ * Returns 1 if now filled, 0 if unfilled, -1 on null/panic.
+ */
+int32_t capink_engine_toggle_shape_filled(CapInkHandle *handle);
+
+/**
+ * Cycles stroke dash style (0=Solid -> 1=Dashed -> 2=Dotted -> 0=Solid).
+ * Returns new style discriminant (0..=2), or -1 on null/panic.
+ */
+int32_t capink_engine_cycle_stroke_style(CapInkHandle *handle);
+
+/**
  * Sets board mode (0=Transparent, 1=Whiteboard, 2=Blackboard, 3=FrozenScreen).
  * Returns 0 on success, -1 on null/panic, -2 if mode is invalid.
  */

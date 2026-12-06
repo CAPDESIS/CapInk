@@ -22,8 +22,8 @@
   <rect x="28" y="28" width="456" height="456" rx="110" fill="url(#capinkGlow)"/>
   <rect x="31" y="31" width="450" height="450" rx="107" stroke="#60A5FA" stroke-opacity="0.35" stroke-width="5"/>
   <path d="M92 399C159 445 225 348 317 389C369 415 415 369 430 323" stroke="url(#capinkWave)" stroke-width="26" stroke-linecap="round"/>
-  <path d="M182 279L233 330L427 136C434 129 434 117 427 110L390 73C383 66 371 66 364 73L182 279Z" fill="url(#capinkNib)"/>
-  <path d="M368 118L225 261" stroke="#E0F2FE" stroke-opacity="0.58" stroke-width="11" stroke-linecap="round"/>
+  <path d="M182 279L233 330L427 136C434 129 434 117 427 110L402 85C395 78 383 78 376 85L182 279Z" fill="url(#capinkNib)"/>
+  <path d="M368 144L225 287" stroke="#E0F2FE" stroke-opacity="0.58" stroke-width="11" stroke-linecap="round"/>
   <path d="M182 279L233 330L151 361L182 279Z" fill="#E2E8F0"/>
   <path d="M187 274L238 325" stroke="#FFFFFF" stroke-width="12" stroke-linecap="round"/>
   <circle cx="142" cy="370" r="13" fill="#10B981"/>

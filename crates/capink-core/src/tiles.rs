@@ -117,13 +117,24 @@ impl TileGrid {
             return;
         }
         let pad = pad_px.max(0.0);
-        let x0 = (min_x.min(max_x) - pad).floor().max(0.0) as u32;
-        let y0 = (min_y.min(max_y) - pad).floor().max(0.0) as u32;
-        let x1 = (min_x.max(max_x) + pad)
+        let lo_x = min_x.min(max_x) - pad;
+        let hi_x = min_x.max(max_x) + pad;
+        let lo_y = min_y.min(max_y) - pad;
+        let hi_y = min_y.max(max_y) + pad;
+        if hi_x < 0.0
+            || hi_y < 0.0
+            || lo_x >= self.surface_width as f32
+            || lo_y >= self.surface_height as f32
+        {
+            return;
+        }
+        let x0 = lo_x.floor().max(0.0) as u32;
+        let y0 = lo_y.floor().max(0.0) as u32;
+        let x1 = hi_x
             .ceil()
             .min((self.surface_width.saturating_sub(1)) as f32)
             .max(0.0) as u32;
-        let y1 = (min_y.max(max_y) + pad)
+        let y1 = hi_y
             .ceil()
             .min((self.surface_height.saturating_sub(1)) as f32)
             .max(0.0) as u32;

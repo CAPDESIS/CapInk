@@ -27,7 +27,7 @@
   <text x="192" y="149" fill="#F8FAFC" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="36" font-weight="800">CapInk</text>
   <rect x="332" y="122" width="144" height="32" rx="16" fill="#4F7CFF" fill-opacity="0.18" stroke="#4F7CFF" stroke-opacity="0.45"/>
   <text x="404" y="143" text-anchor="middle" fill="#93B4FF" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="15" font-weight="600">capink.pro</text>
-  <text x="112" y="248" fill="#F8FAFC" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="54" font-weight="800">Annotate your screen at 120Hz.</text>
+  <text x="112" y="248" fill="#F8FAFC" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="54" font-weight="800">Annotate your screen at 240Hz+.</text>
   <text x="112" y="314" fill="#93B4FF" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="54" font-weight="800">Zero WebView overhead.</text>
   <text x="112" y="376" fill="#CBD5E1" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="23">Direct2D + DirectWrite + DirectComposition • Stealth OBS Toolbar • x86_64 &amp; ARM64</text>
   <rect x="112" y="432" width="212" height="72" rx="14" fill="#0F172A" stroke="#FFFFFF" stroke-opacity="0.12"/>
@@ -37,7 +37,7 @@
   <text x="368" y="466" fill="#10B981" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="24" font-weight="700">0 Repaints</text>
   <text x="368" y="490" fill="#94A3B8" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="15">0% Idle CPU (256px Tiles)</text>
   <rect x="578" y="432" width="224" height="72" rx="14" fill="#0F172A" stroke="#FFFFFF" stroke-opacity="0.12"/>
-  <text x="602" y="466" fill="#22D3EE" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="24" font-weight="700">~1.5–2.0 MB</text>
+  <text x="602" y="466" fill="#22D3EE" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="24" font-weight="700">&lt; 2.5 MiB</text>
   <text x="602" y="490" fill="#94A3B8" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="15">Win • macOS • Linux ARM/x64</text>
   <path d="M844 472C890 422 930 492 982 438C1018 400 1052 440 1084 398" stroke="url(#accent)" stroke-width="8" stroke-linecap="round"/>
   <circle cx="1084" cy="398" r="10" fill="#10B981"/>

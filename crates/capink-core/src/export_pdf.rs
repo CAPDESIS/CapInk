@@ -255,6 +255,8 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> String {
                 stream.push_str(" S\n");
             }
             StrokeStyleKind::Solid => {
+                let mut cur_w: Option<f32> = None;
+                let mut prev_end: Option<(f32, f32)> = None;
                 for pair in stroke.points.windows(2) {
                     let p0 = &pair[0];
                     let p1 = &pair[1];
@@ -263,7 +265,27 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> String {
                     let x1 = p1.x * w;
                     let y1 = h - (p1.y * h);
                     let width = (pressure_radius_dip(base_width, p1) * 2.0).max(0.5);
-                    let _ = writeln!(stream, "{width:.2} w {x0:.2} {y0:.2} m {x1:.2} {y1:.2} l S");
+                    let start_new_batch = match (cur_w, prev_end) {
+                        (Some(cw), Some((px, py))) => {
+                            (width - cw).abs() > 0.15
+                                || (x0 - px).abs() > 0.01
+                                || (y0 - py).abs() > 0.01
+                        }
+                        _ => true,
+                    };
+                    if start_new_batch {
+                        if cur_w.is_some() {
+                            stream.push_str(" S\n");
+                        }
+                        cur_w = Some(width);
+                        let _ = write!(stream, "{width:.2} w {x0:.2} {y0:.2} m {x1:.2} {y1:.2} l");
+                    } else {
+                        let _ = write!(stream, " {x1:.2} {y1:.2} l");
+                    }
+                    prev_end = Some((x1, y1));
+                }
+                if cur_w.is_some() {
+                    stream.push_str(" S\n");
                 }
             }
         }

@@ -4,7 +4,7 @@
  *
  * Uses exact 4x4 supersampled SDF rasterization + Node.js zlib.deflateSync to
  * produce crisp anti-aliased PNG, Windows multi-frame ICO, Apple ICNS, master SVG,
- * Stream Deck SDK v2 icons, and web/site favicon + OG artwork.
+ * Stream Deck SDK v2 icons, and web/site favicon + raster/vector OG artwork.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -87,10 +87,9 @@ function encodePng(width, height, rgba) {
 }
 
 function buildIco(frames) {
-  // frames: [{ size, png }]
   const count = frames.length;
   const header = Buffer.alloc(6 + count * 16);
-  header.writeUInt16LE(0, 0); // reserved
+  header.writeUInt16LE(0, 0);
   header.writeUInt16LE(1, 2); // type 1 = ICO
   header.writeUInt16LE(count, 4);
   let offset = header.length;
@@ -113,7 +112,6 @@ function buildIco(frames) {
 }
 
 function buildIcns(entries) {
-  // entries: [{ type: 'ic07'|'ic08'|'ic09'|'ic10', png }]
   const chunks = [];
   let totalLen = 8;
   for (const { type, png } of entries) {
@@ -150,6 +148,7 @@ function lerpRgb(c1, c2, t) {
 }
 
 function overPremul(dst, r, g, b, a) {
+  if (a <= 0) return;
   const inv = 1 - a;
   dst[0] = r * a + dst[0] * inv;
   dst[1] = g * a + dst[1] * inv;
@@ -222,7 +221,7 @@ const FULL_INK_WAVE_PTS = [
   ...SECONDARY_SWOOSH_PTS.map(([x, y, t]) => [x, y, 0.6 + t * 0.4]),
 ];
 
-function sampleInkWave(px, py) {
+function sampleInkWave(px, py, boost = 0) {
   let minDist = Infinity;
   let bestT = 0;
   for (let i = 0; i < FULL_INK_WAVE_PTS.length - 1; i++) {
@@ -230,8 +229,8 @@ function sampleInkWave(px, py) {
     const [bx, by, tb] = FULL_INK_WAVE_PTS[i + 1];
     const seg = sdSegment(px, py, ax, ay, bx, by);
     const t = lerp(ta, tb, seg.t);
-    // Smooth swell in the middle, tapered tip and tail
-    const r = t < 0.6 ? lerp(0.02, 0.034, t / 0.6) : lerp(0.034, 0.013, (t - 0.6) / 0.4);
+    const r =
+      (t < 0.6 ? lerp(0.02, 0.034, t / 0.6) : lerp(0.034, 0.013, (t - 0.6) / 0.4)) + boost;
     const d = seg.dist - r;
     if (d < minDist) {
       minDist = d;
@@ -241,7 +240,7 @@ function sampleInkWave(px, py) {
   return { dist: minDist, t: bestT };
 }
 
-// Stylus body polygon (45 deg diagonal) + nib tip polygon
+// Stylus body polygon (exact 45 deg diagonal: (0.735,0.165)-(0.355,0.545) == (+0.38,-0.38))
 const STYLUS_BARREL = [
   [0.735, 0.165],
   [0.835, 0.265],
@@ -275,7 +274,7 @@ function renderSupersampled(size, sampleFn) {
         for (let sx = 0; sx < sub; sx++) {
           const u = (x + (sx + 0.5) * invSub) * pxScale;
           const v = (y + (sy + 0.5) * invSub) * pxScale;
-          const px = sampleFn(u, v, aa);
+          const px = sampleFn(u, v, aa, size);
           sr += px[0] * px[3];
           sg += px[1] * px[3];
           sb += px[2] * px[3];
@@ -295,13 +294,13 @@ function renderSupersampled(size, sampleFn) {
   return out;
 }
 
-function sampleCapInkSquircle(u, v, aa) {
+function sampleCapInkSquircle(u, v, aa, size = 256) {
   const px = [0, 0, 0, 0];
+  const smallBoost = size <= 24 ? 0.008 : 0;
   const dCard = sdRoundRect(u, v, 0.5, 0.5, 0.445, 0.445, 0.215);
   const cardAlpha = 1 - smoothstep(-aa, aa, dCard);
   if (cardAlpha <= 0) return px;
 
-  // Obsidian navy gradient backdrop (#0B1120 -> #15213B) + subtle top-left cobalt aura
   const gradT = clamp01(0.55 * u + 0.45 * v);
   let bg = lerpRgb([11 / 255, 17 / 255, 32 / 255], [20 / 255, 32 / 255, 58 / 255], gradT);
   const glow = Math.exp(-((u - 0.34) ** 2 + (v - 0.28) ** 2) * 5.2) * 0.28;
@@ -312,15 +311,14 @@ function sampleCapInkSquircle(u, v, aa) {
   ];
   overPremul(px, bg[0], bg[1], bg[2], cardAlpha);
 
-  // Subtle crisp glass hairline border
-  const borderMask = (1 - smoothstep(0, aa * 1.4, Math.abs(dCard + 0.008))) * cardAlpha;
+  const rimThick = size <= 24 ? 0.012 : 0.008;
+  const borderMask = (1 - smoothstep(0, aa * 1.4, Math.abs(dCard + rimThick))) * cardAlpha;
   if (borderMask > 0) {
     const rim = lerpRgb([79 / 255, 124 / 255, 1.0], [148 / 255, 163 / 255, 184 / 255], v);
-    overPremul(px, rim[0], rim[1], rim[2], borderMask * 0.48);
+    overPremul(px, rim[0], rim[1], rim[2], borderMask * (size <= 24 ? 0.62 : 0.48));
   }
 
-  // Flowing emerald -> cyan -> cobalt ink curve beneath the stylus nib (single continuous stroke)
-  const wave = sampleInkWave(u, v);
+  const wave = sampleInkWave(u, v, smallBoost);
   const waveAlpha = (1 - smoothstep(-aa, aa, wave.dist)) * cardAlpha;
   if (waveAlpha > 0) {
     const col =
@@ -330,39 +328,36 @@ function sampleCapInkSquircle(u, v, aa) {
     overPremul(px, col[0], col[1], col[2], waveAlpha);
   }
 
-  // Stylus barrel (cobalt -> cyan metallic sheen)
-  const dBarrel = sdPolygon(u, v, STYLUS_BARREL) - 0.018;
+  const dBarrel = sdPolygon(u, v, STYLUS_BARREL) - (0.018 + smallBoost * 0.6);
   const barrelAlpha = (1 - smoothstep(-aa, aa, dBarrel)) * cardAlpha;
   if (barrelAlpha > 0) {
     const bt = clamp01((0.78 - u + v - 0.22) * 0.9);
     const bodyCol = lerpRgb([79 / 255, 124 / 255, 1.0], [56 / 255, 189 / 255, 248 / 255], bt);
     overPremul(px, bodyCol[0], bodyCol[1], bodyCol[2], barrelAlpha);
 
-    // Center ink flute highlight
-    const flute = sdSegment(u, v, 0.72, 0.23, 0.44, 0.51);
-    const fluteAlpha = (1 - smoothstep(0.012 - aa, 0.012 + aa, flute.dist)) * barrelAlpha;
-    if (fluteAlpha > 0) {
-      overPremul(px, 224 / 255, 242 / 255, 1.0, fluteAlpha * 0.55);
+    if (size > 20) {
+      const flute = sdSegment(u, v, 0.72, 0.28, 0.44, 0.56);
+      const fluteAlpha = (1 - smoothstep(0.012 - aa, 0.012 + aa, flute.dist)) * barrelAlpha;
+      if (fluteAlpha > 0) {
+        overPremul(px, 224 / 255, 242 / 255, 1.0, fluteAlpha * 0.55);
+      }
     }
   }
 
-  // Crisp bright white-to-cyan collar ring dividing barrel and tip
   const collar = sdSegment(u, v, 0.365, 0.535, 0.465, 0.635);
-  const collarAlpha = (1 - smoothstep(0.013 - aa, 0.013 + aa, collar.dist)) * cardAlpha;
+  const collarAlpha = (1 - smoothstep(0.013 + smallBoost * 0.5 - aa, 0.013 + smallBoost * 0.5 + aa, collar.dist)) * cardAlpha;
   if (collarAlpha > 0) {
     overPremul(px, 248 / 255, 250 / 255, 252 / 255, collarAlpha);
   }
 
-  // Precision stylus tip
-  const dTip = sdPolygon(u, v, STYLUS_TIP) - 0.008;
+  const dTip = sdPolygon(u, v, STYLUS_TIP) - (0.008 + smallBoost * 0.4);
   const tipAlpha = (1 - smoothstep(-aa, aa, dTip)) * cardAlpha;
   if (tipAlpha > 0) {
     const tipCol = lerpRgb([241 / 255, 245 / 255, 249 / 255], [34 / 255, 211 / 255, 238 / 255], smoothstep(0.29, 0.42, u));
     overPremul(px, tipCol[0], tipCol[1], tipCol[2], tipAlpha);
   }
 
-  // Radiant droplet dot at nib contact point
-  const dotD = Math.hypot(u - 0.278, v - 0.722) - 0.025;
+  const dotD = Math.hypot(u - 0.278, v - 0.722) - (0.025 + smallBoost);
   const dotAlpha = (1 - smoothstep(-aa, aa, dotD)) * cardAlpha;
   if (dotAlpha > 0) {
     overPremul(px, 16 / 255, 185 / 255, 129 / 255, dotAlpha);
@@ -371,7 +366,9 @@ function sampleCapInkSquircle(u, v, aa) {
   return px;
 }
 
-// Stream Deck custom action icons (dark #0B1120 card + crisp minimalist glyph)
+// ---------------------------------------------------------------------------
+// Stream Deck Tile & Action Icon Glyphs (Consistent with Native Toolbar)
+// ---------------------------------------------------------------------------
 function sampleStreamDeckTile(u, v, aa, glyphFn) {
   const px = [0, 0, 0, 0];
   const dCard = sdRoundRect(u, v, 0.5, 0.5, 0.46, 0.46, 0.18);
@@ -396,65 +393,459 @@ function sdPolylineUniform(px, py, pts, r) {
   return minDist;
 }
 
+function drawSeg(px, u, v, aa, mask, ax, ay, bx, by, r, rgb) {
+  const d = sdSegment(u, v, ax, ay, bx, by).dist - r;
+  const a = (1 - smoothstep(-aa, aa, d)) * mask;
+  if (a > 0) overPremul(px, rgb[0], rgb[1], rgb[2], a);
+}
+
+const COL_WHITE = [248 / 255, 250 / 255, 252 / 255];
+const COL_SLATE = [148 / 255, 163 / 255, 184 / 255];
+const COL_COBALT = [79 / 255, 124 / 255, 1.0];
+const COL_CYAN = [34 / 255, 211 / 255, 238 / 255];
+const COL_EMERALD = [16 / 255, 185 / 255, 129 / 255];
+const COL_AMBER = [245 / 255, 158 / 255, 11 / 255];
+const COL_ROSE = [244 / 255, 63 / 255, 94 / 255];
+const COL_SKY = [56 / 255, 189 / 255, 248 / 255];
+
 function glyphPen(px, u, v, aa, mask) {
   const dB = sdPolygon(u, v, STYLUS_BARREL) - 0.016;
   const dT = sdPolygon(u, v, STYLUS_TIP) - 0.008;
   const aB = (1 - smoothstep(-aa, aa, dB)) * mask;
   const aT = (1 - smoothstep(-aa, aa, dT)) * mask;
-  if (aB > 0) overPremul(px, 79 / 255, 124 / 255, 1.0, aB);
-  if (aT > 0) overPremul(px, 248 / 255, 250 / 255, 252 / 255, aT);
+  if (aB > 0) overPremul(px, ...COL_COBALT, aB);
+  if (aT > 0) overPremul(px, ...COL_WHITE, aT);
   const sw = sampleInkWave(u, v);
   const aS = (1 - smoothstep(-aa, aa, sw.dist)) * mask;
-  if (aS > 0) overPremul(px, 16 / 255, 185 / 255, 129 / 255, aS);
+  if (aS > 0) overPremul(px, ...COL_EMERALD, aS);
+}
+
+function glyphHighlighter(px, u, v, aa, mask) {
+  drawSeg(px, u, v, aa, mask, 0.22, 0.74, 0.78, 0.74, 0.032, [250 / 255, 204 / 255, 21 / 255]);
+  const chisel = [
+    [0.54, 0.24],
+    [0.69, 0.39],
+    [0.45, 0.63],
+    [0.30, 0.48],
+  ];
+  const d = sdPolygon(u, v, chisel) - 0.01;
+  const a = (1 - smoothstep(-aa, aa, d)) * mask;
+  if (a > 0) overPremul(px, ...COL_AMBER, a);
+  drawSeg(px, u, v, aa, mask, 0.30, 0.48, 0.45, 0.63, 0.015, COL_WHITE);
+}
+
+function glyphEraser(px, u, v, aa, mask) {
+  drawSeg(px, u, v, aa, mask, 0.22, 0.74, 0.78, 0.74, 0.02, COL_SLATE);
+  const body = [
+    [0.52, 0.25],
+    [0.72, 0.45],
+    [0.50, 0.67],
+    [0.30, 0.47],
+  ];
+  const d = Math.abs(sdPolygon(u, v, body)) - 0.022;
+  const a = (1 - smoothstep(-aa, aa, d)) * mask;
+  if (a > 0) overPremul(px, ...COL_WHITE, a);
+  drawSeg(px, u, v, aa, mask, 0.38, 0.39, 0.58, 0.59, 0.018, COL_ROSE);
+}
+
+function glyphArrow(px, u, v, aa, mask) {
+  drawSeg(px, u, v, aa, mask, 0.24, 0.76, 0.74, 0.26, 0.028, COL_WHITE);
+  drawSeg(px, u, v, aa, mask, 0.48, 0.26, 0.74, 0.26, 0.028, COL_COBALT);
+  drawSeg(px, u, v, aa, mask, 0.74, 0.26, 0.74, 0.52, 0.028, COL_COBALT);
+}
+
+function glyphLaser(px, u, v, aa, mask) {
+  const dc = Math.hypot(u - 0.5, v - 0.5) - 0.11;
+  const ac = (1 - smoothstep(-aa, aa, dc)) * mask;
+  if (ac > 0) overPremul(px, ...COL_ROSE, ac);
+  const rays = [
+    [0.5, 0.16, 0.5, 0.30],
+    [0.5, 0.70, 0.5, 0.84],
+    [0.16, 0.5, 0.30, 0.5],
+    [0.70, 0.5, 0.84, 0.5],
+    [0.26, 0.26, 0.36, 0.36],
+    [0.64, 0.64, 0.74, 0.74],
+    [0.74, 0.26, 0.64, 0.36],
+    [0.36, 0.64, 0.26, 0.74],
+  ];
+  for (const [ax, ay, bx, by] of rays) {
+    drawSeg(px, u, v, aa, mask, ax, ay, bx, by, 0.022, COL_WHITE);
+  }
+}
+
+function glyphSpotlight(px, u, v, aa, mask) {
+  const outer = Math.abs(Math.hypot(u - 0.5, v - 0.5) - 0.29) - 0.024;
+  const aO = (1 - smoothstep(-aa, aa, outer)) * mask;
+  if (aO > 0) overPremul(px, ...COL_SKY, aO);
+  const inner = Math.hypot(u - 0.5, v - 0.5) - 0.14;
+  const aI = (1 - smoothstep(-aa, aa, inner)) * mask;
+  if (aI > 0) overPremul(px, ...COL_AMBER, aI * 0.85);
 }
 
 function glyphClear(px, u, v, aa, mask) {
-  // Minimalist diagonal X + outer clean ring
-  const d1 = sdSegment(u, v, 0.31, 0.31, 0.69, 0.69).dist - 0.04;
-  const d2 = sdSegment(u, v, 0.69, 0.31, 0.31, 0.69).dist - 0.04;
-  const dRing = Math.abs(Math.hypot(u - 0.5, v - 0.5) - 0.32) - 0.024;
-  const a = (1 - smoothstep(-aa, aa, Math.min(d1, d2))) * mask;
-  const ar = (1 - smoothstep(-aa, aa, dRing)) * mask;
-  if (ar > 0) overPremul(px, 244 / 255, 63 / 255, 94 / 255, ar * 0.55);
-  if (a > 0) overPremul(px, 248 / 255, 250 / 255, 252 / 255, a);
+  // Minimalist Trash Can matching native toolbar ClearBoard
+  drawSeg(px, u, v, aa, mask, 0.42, 0.24, 0.58, 0.24, 0.022, COL_ROSE);
+  drawSeg(px, u, v, aa, mask, 0.28, 0.31, 0.72, 0.31, 0.024, COL_WHITE);
+  const dBin = Math.abs(sdRoundRect(u, v, 0.5, 0.56, 0.17, 0.21, 0.04)) - 0.022;
+  const aB = (1 - smoothstep(-aa, aa, dBin)) * mask;
+  if (aB > 0) overPremul(px, ...COL_WHITE, aB);
+  drawSeg(px, u, v, aa, mask, 0.43, 0.44, 0.43, 0.68, 0.018, COL_ROSE);
+  drawSeg(px, u, v, aa, mask, 0.57, 0.44, 0.57, 0.68, 0.018, COL_ROSE);
 }
 
-function glyphStealth(px, u, v, aa, mask) {
-  // Eye almond arc + pupil + diagonal stealth slash
-  const arcPtsTop = sdCubicSamples(0.2, 0.5, 0.35, 0.3, 0.65, 0.3, 0.8, 0.5, 28);
-  const arcPtsBot = sdCubicSamples(0.2, 0.5, 0.35, 0.7, 0.65, 0.7, 0.8, 0.5, 28);
-  const dTop = sdPolylineUniform(u, v, arcPtsTop, 0.026);
-  const dBot = sdPolylineUniform(u, v, arcPtsBot, 0.026);
-  const dEye = Math.min(dTop, dBot);
-  const aEye = (1 - smoothstep(-aa, aa, dEye)) * mask;
-  if (aEye > 0) overPremul(px, 147 / 255, 180 / 255, 1.0, aEye);
-  const dPupil = Math.hypot(u - 0.5, v - 0.5) - 0.075;
-  const aP = (1 - smoothstep(-aa, aa, dPupil)) * mask;
-  if (aP > 0) overPremul(px, 34 / 255, 211 / 255, 238 / 255, aP);
-  const dSlash = sdSegment(u, v, 0.25, 0.75, 0.75, 0.25).dist - 0.028;
-  const aSl = (1 - smoothstep(-aa, aa, dSlash)) * mask;
-  if (aSl > 0) overPremul(px, 16 / 255, 185 / 255, 129 / 255, aSl);
+function glyphUndo(px, u, v, aa, mask) {
+  const arcPts = sdCubicSamples(0.72, 0.66, 0.74, 0.38, 0.44, 0.32, 0.28, 0.48, 28);
+  const d = sdPolylineUniform(u, v, arcPts, 0.026);
+  const a = (1 - smoothstep(-aa, aa, d)) * mask;
+  if (a > 0) overPremul(px, ...COL_WHITE, a);
+  drawSeg(px, u, v, aa, mask, 0.26, 0.34, 0.26, 0.50, 0.025, COL_COBALT);
+  drawSeg(px, u, v, aa, mask, 0.26, 0.50, 0.42, 0.50, 0.025, COL_COBALT);
+}
+
+function glyphRedo(px, u, v, aa, mask) {
+  const arcPts = sdCubicSamples(0.28, 0.66, 0.26, 0.38, 0.56, 0.32, 0.72, 0.48, 28);
+  const d = sdPolylineUniform(u, v, arcPts, 0.026);
+  const a = (1 - smoothstep(-aa, aa, d)) * mask;
+  if (a > 0) overPremul(px, ...COL_WHITE, a);
+  drawSeg(px, u, v, aa, mask, 0.74, 0.34, 0.74, 0.50, 0.025, COL_COBALT);
+  drawSeg(px, u, v, aa, mask, 0.58, 0.50, 0.74, 0.50, 0.025, COL_COBALT);
+}
+
+function glyphWhiteboard(px, u, v, aa, mask) {
+  const outer = sdRoundRect(u, v, 0.5, 0.46, 0.3, 0.21, 0.055);
+  const aFill = (1 - smoothstep(-aa, aa, outer)) * mask;
+  if (aFill > 0) overPremul(px, 241 / 255, 245 / 255, 249 / 255, aFill);
+  const frame = (1 - smoothstep(-aa, aa, Math.abs(outer) - 0.022)) * mask;
+  if (frame > 0) overPremul(px, ...COL_COBALT, frame);
+  drawSeg(px, u, v, aa, mask, 0.33, 0.44, 0.62, 0.44, 0.02, [15 / 255, 23 / 255, 42 / 255]);
+  drawSeg(px, u, v, aa, mask, 0.38, 0.67, 0.31, 0.81, 0.022, COL_SLATE);
+  drawSeg(px, u, v, aa, mask, 0.62, 0.67, 0.69, 0.81, 0.022, COL_SLATE);
 }
 
 function glyphBlackboard(px, u, v, aa, mask) {
   const outer = sdRoundRect(u, v, 0.5, 0.46, 0.3, 0.21, 0.055);
-  const frameDist = Math.abs(outer) - 0.025;
   const aFill = (1 - smoothstep(-aa, aa, outer)) * mask;
   if (aFill > 0) overPremul(px, 18 / 255, 26 / 255, 42 / 255, aFill);
-  const aFrame = (1 - smoothstep(-aa, aa, frameDist)) * mask;
-  if (aFrame > 0) overPremul(px, 79 / 255, 124 / 255, 1.0, aFrame);
-  // Subtle chalk line + stand leg
-  const chalk = sdSegment(u, v, 0.32, 0.44, 0.58, 0.44).dist - 0.02;
-  const aC = (1 - smoothstep(-aa, aa, chalk)) * mask;
-  if (aC > 0) overPremul(px, 248 / 255, 250 / 255, 252 / 255, aC);
-  const leg1 = sdSegment(u, v, 0.38, 0.67, 0.31, 0.81).dist - 0.022;
-  const leg2 = sdSegment(u, v, 0.62, 0.67, 0.69, 0.81).dist - 0.022;
-  const aL = (1 - smoothstep(-aa, aa, Math.min(leg1, leg2))) * mask;
-  if (aL > 0) overPremul(px, 148 / 255, 163 / 255, 184 / 255, aL);
+  const aFrame = (1 - smoothstep(-aa, aa, Math.abs(outer) - 0.025)) * mask;
+  if (aFrame > 0) overPremul(px, ...COL_COBALT, aFrame);
+  drawSeg(px, u, v, aa, mask, 0.32, 0.44, 0.58, 0.44, 0.02, COL_WHITE);
+  drawSeg(px, u, v, aa, mask, 0.38, 0.67, 0.31, 0.81, 0.022, COL_SLATE);
+  drawSeg(px, u, v, aa, mask, 0.62, 0.67, 0.69, 0.81, 0.022, COL_SLATE);
+}
+
+function glyphFreeze(px, u, v, aa, mask) {
+  drawSeg(px, u, v, aa, mask, 0.5, 0.22, 0.5, 0.78, 0.024, COL_AMBER);
+  drawSeg(px, u, v, aa, mask, 0.26, 0.36, 0.74, 0.64, 0.024, COL_AMBER);
+  drawSeg(px, u, v, aa, mask, 0.74, 0.36, 0.26, 0.64, 0.024, COL_AMBER);
+  const c = (1 - smoothstep(-aa, aa, Math.hypot(u - 0.5, v - 0.5) - 0.08)) * mask;
+  if (c > 0) overPremul(px, ...COL_WHITE, c);
+}
+
+function glyphStealth(px, u, v, aa, mask) {
+  const arcPtsTop = sdCubicSamples(0.2, 0.5, 0.35, 0.3, 0.65, 0.3, 0.8, 0.5, 28);
+  const arcPtsBot = sdCubicSamples(0.2, 0.5, 0.35, 0.7, 0.65, 0.7, 0.8, 0.5, 28);
+  const dEye = Math.min(sdPolylineUniform(u, v, arcPtsTop, 0.026), sdPolylineUniform(u, v, arcPtsBot, 0.026));
+  const aEye = (1 - smoothstep(-aa, aa, dEye)) * mask;
+  if (aEye > 0) overPremul(px, 147 / 255, 180 / 255, 1.0, aEye);
+  const aP = (1 - smoothstep(-aa, aa, Math.hypot(u - 0.5, v - 0.5) - 0.075)) * mask;
+  if (aP > 0) overPremul(px, ...COL_CYAN, aP);
+  drawSeg(px, u, v, aa, mask, 0.25, 0.75, 0.75, 0.25, 0.028, COL_EMERALD);
+}
+
+function glyphClickThrough(px, u, v, aa, mask) {
+  const ptr = [
+    [0.34, 0.24],
+    [0.34, 0.70],
+    [0.46, 0.58],
+    [0.64, 0.56],
+  ];
+  const d = sdPolygon(u, v, ptr) - 0.01;
+  const a = (1 - smoothstep(-aa, aa, d)) * mask;
+  if (a > 0) overPremul(px, ...COL_SKY, a);
+  drawSeg(px, u, v, aa, mask, 0.48, 0.57, 0.60, 0.77, 0.028, COL_WHITE);
+}
+
+function glyphToggleFill(px, u, v, aa, mask) {
+  const r1 = sdRoundRect(u, v, 0.44, 0.44, 0.16, 0.16, 0.03);
+  const r2 = sdRoundRect(u, v, 0.56, 0.56, 0.16, 0.16, 0.03);
+  const a1 = (1 - smoothstep(-aa, aa, r1)) * mask;
+  if (a1 > 0) overPremul(px, ...COL_COBALT, a1);
+  const a2 = (1 - smoothstep(-aa, aa, Math.abs(r2) - 0.022)) * mask;
+  if (a2 > 0) overPremul(px, ...COL_WHITE, a2);
+}
+
+function glyphStrokeStyle(px, u, v, aa, mask) {
+  drawSeg(px, u, v, aa, mask, 0.24, 0.34, 0.76, 0.34, 0.024, COL_WHITE);
+  drawSeg(px, u, v, aa, mask, 0.24, 0.50, 0.44, 0.50, 0.024, COL_CYAN);
+  drawSeg(px, u, v, aa, mask, 0.56, 0.50, 0.76, 0.50, 0.024, COL_CYAN);
+  for (const x of [0.26, 0.42, 0.58, 0.74]) {
+    const a = (1 - smoothstep(-aa, aa, Math.hypot(u - x, v - 0.66) - 0.03)) * mask;
+    if (a > 0) overPremul(px, ...COL_EMERALD, a);
+  }
+}
+
+function glyphSavePng(px, u, v, aa, mask) {
+  const dCard = Math.abs(sdRoundRect(u, v, 0.5, 0.52, 0.26, 0.24, 0.05)) - 0.024;
+  const aCard = (1 - smoothstep(-aa, aa, dCard)) * mask;
+  if (aCard > 0) overPremul(px, ...COL_WHITE, aCard);
+  drawSeg(px, u, v, aa, mask, 0.5, 0.26, 0.5, 0.58, 0.025, COL_EMERALD);
+  drawSeg(px, u, v, aa, mask, 0.39, 0.47, 0.5, 0.58, 0.025, COL_EMERALD);
+  drawSeg(px, u, v, aa, mask, 0.61, 0.47, 0.5, 0.58, 0.025, COL_EMERALD);
 }
 
 // ---------------------------------------------------------------------------
-// Master SVGs
+// Raster 1200x630 Open Graph Preview Generator (Zero External Deps)
+// ---------------------------------------------------------------------------
+const FONT_5X7 = {
+  A: [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+  B: [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110],
+  C: [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110],
+  D: [0b11100, 0b10010, 0b10001, 0b10001, 0b10001, 0b10010, 0b11100],
+  E: [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
+  F: [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000],
+  G: [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01111],
+  H: [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+  I: [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+  K: [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001],
+  L: [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
+  M: [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001],
+  N: [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001],
+  O: [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+  P: [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000],
+  R: [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
+  S: [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
+  T: [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
+  U: [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+  V: [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
+  W: [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001],
+  X: [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001],
+  Y: [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100],
+  Z: [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
+  a: [0b00000, 0b00000, 0b01110, 0b00001, 0b01111, 0b10001, 0b01111],
+  b: [0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b11110],
+  c: [0b00000, 0b00000, 0b01110, 0b10000, 0b10000, 0b10000, 0b01110],
+  d: [0b00001, 0b00001, 0b01111, 0b10001, 0b10001, 0b10001, 0b01111],
+  e: [0b00000, 0b00000, 0b01110, 0b10001, 0b11111, 0b10000, 0b01110],
+  f: [0b00110, 0b01001, 0b01000, 0b11100, 0b01000, 0b01000, 0b01000],
+  g: [0b00000, 0b01111, 0b10001, 0b10001, 0b01111, 0b00001, 0b01110],
+  h: [0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b10001],
+  i: [0b00100, 0b00000, 0b01100, 0b00100, 0b00100, 0b00100, 0b01110],
+  k: [0b10000, 0b10000, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010],
+  l: [0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+  m: [0b00000, 0b00000, 0b11010, 0b10101, 0b10101, 0b10001, 0b10001],
+  n: [0b00000, 0b00000, 0b11110, 0b10001, 0b10001, 0b10001, 0b10001],
+  o: [0b00000, 0b00000, 0b01110, 0b10001, 0b10001, 0b10001, 0b01110],
+  p: [0b00000, 0b00000, 0b11110, 0b10001, 0b11110, 0b10000, 0b10000],
+  r: [0b00000, 0b00000, 0b10110, 0b11001, 0b10000, 0b10000, 0b10000],
+  s: [0b00000, 0b00000, 0b01111, 0b10000, 0b01110, 0b00001, 0b11110],
+  t: [0b01000, 0b01000, 0b11100, 0b01000, 0b01000, 0b01001, 0b00110],
+  u: [0b00000, 0b00000, 0b10001, 0b10001, 0b10001, 0b10001, 0b01111],
+  v: [0b00000, 0b00000, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
+  w: [0b00000, 0b00000, 0b10001, 0b10001, 0b10101, 0b10101, 0b01010],
+  x: [0b00000, 0b00000, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001],
+  y: [0b00000, 0b00000, 0b10001, 0b10001, 0b01111, 0b00001, 0b01110],
+  z: [0b00000, 0b00000, 0b11111, 0b00010, 0b00100, 0b01000, 0b11111],
+  0: [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
+  1: [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+  2: [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
+  3: [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
+  4: [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
+  5: [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
+  6: [0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110],
+  8: [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
+  9: [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100],
+  " ": [0, 0, 0, 0, 0, 0, 0],
+  ".": [0, 0, 0, 0, 0, 0b00100, 0b00100],
+  ",": [0, 0, 0, 0, 0, 0b00100, 0b01000],
+  "+": [0, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0],
+  "-": [0, 0, 0, 0b11111, 0, 0, 0],
+  "/": [0b00001, 0b00010, 0b00010, 0b00100, 0b01000, 0b01000, 0b10000],
+  "<": [0, 0b00010, 0b00100, 0b01000, 0b00100, 0b00010, 0],
+  "&": [0b01100, 0b10010, 0b10100, 0b01000, 0b10101, 0b10010, 0b01101],
+  "(": [0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010],
+  ")": [0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000],
+  "|": [0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
+};
+
+function drawTextRaster(buf, w, h, str, x0, y0, scale, rgb) {
+  let cursor = x0;
+  for (const ch of str) {
+    const g = FONT_5X7[ch] || FONT_5X7[" "];
+    for (let r = 0; r < 7; r++) {
+      const bits = g[r];
+      if (!bits) continue;
+      for (let c = 0; c < 5; c++) {
+        if ((bits >> (4 - c)) & 1) {
+          for (let dy = 0; dy < scale; dy++) {
+            const py = y0 + r * scale + dy;
+            if (py < 0 || py >= h) continue;
+            for (let dx = 0; dx < scale; dx++) {
+              const px = cursor + c * scale + dx;
+              if (px < 0 || px >= w) continue;
+              const idx = (py * w + px) * 4;
+              buf[idx] = rgb[0];
+              buf[idx + 1] = rgb[1];
+              buf[idx + 2] = rgb[2];
+              buf[idx + 3] = 255;
+            }
+          }
+        }
+      }
+    }
+    cursor += scale * 6;
+  }
+}
+
+function renderOgPreviewPng() {
+  const W = 1200;
+  const H = 630;
+  const rgba = Buffer.alloc(W * H * 4);
+  const ogWave = [
+    ...sdCubicSamples(844, 472, 890, 422, 930, 492, 982, 438, 32).map((p, idx, arr) => [
+      p[0],
+      p[1],
+      (idx / arr.length) * 0.55,
+    ]),
+    ...sdCubicSamples(982, 438, 1018, 400, 1052, 440, 1084, 398, 28).map((p, idx, arr) => [
+      p[0],
+      p[1],
+      0.55 + (idx / arr.length) * 0.45,
+    ]),
+  ];
+
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const u = x / W;
+      const v = y / H;
+      const t = clamp01(0.5 * u + 0.5 * v);
+      let r = lerp(7, 15, t);
+      let g = lerp(11, 23, t);
+      let b = lerp(20, 42, t);
+      const glow = Math.exp(-((u - 0.24) ** 2 + (v - 0.22) ** 2) * 5.0) * 0.22;
+      r += glow * 79;
+      g += glow * 124;
+      b += glow * 255;
+
+      // Subtle 256/128px grid
+      if (x % 256 === 0 || y % 128 === 0) {
+        r = lerp(r, 79, 0.14);
+        g = lerp(g, 124, 0.14);
+        b = lerp(b, 255, 0.14);
+      }
+
+      // Main obsidian card (64..1136, 64..566)
+      const dCard = sdRoundRect(x, y, 600, 315, 536, 251, 28);
+      if (dCard <= 1.2) {
+        const ca = 1 - smoothstep(-0.8, 0.8, dCard);
+        r = lerp(r, 11, ca * 0.92);
+        g = lerp(g, 17, ca * 0.92);
+        b = lerp(b, 32, ca * 0.92);
+        if (Math.abs(dCard) <= 1.5) {
+          const rim = (1 - smoothstep(0, 1.5, Math.abs(dCard))) * 0.24;
+          r = lerp(r, 96, rim);
+          g = lerp(g, 165, rim);
+          b = lerp(b, 250, rim);
+        }
+      }
+
+      // Metric pills at y=[432..504]
+      for (const pxCenter of [218, 451, 690]) {
+        const dp = sdRoundRect(x, y, pxCenter, 468, 106, 36, 14);
+        if (dp <= 1.2) {
+          const pa = 1 - smoothstep(-0.8, 0.8, dp);
+          r = lerp(r, 15, pa * 0.95);
+          g = lerp(g, 23, pa * 0.95);
+          b = lerp(b, 42, pa * 0.95);
+          if (Math.abs(dp) <= 1.2) {
+            r = lerp(r, 255, 0.14);
+            g = lerp(g, 255, 0.14);
+            b = lerp(b, 255, 0.14);
+          }
+        }
+      }
+
+      // Decorative emerald->cyan->cobalt swoosh (bottom-right)
+      if (x >= 830 && x <= 1100 && y >= 380 && y <= 510) {
+        let minD = Infinity;
+        let bestT = 0;
+        for (let i = 0; i < ogWave.length - 1; i++) {
+          const seg = sdSegment(x, y, ogWave[i][0], ogWave[i][1], ogWave[i + 1][0], ogWave[i + 1][1]);
+          if (seg.dist < minD) {
+            minD = seg.dist;
+            bestT = lerp(ogWave[i][2], ogWave[i + 1][2], seg.t);
+          }
+        }
+        const sa = 1 - smoothstep(3.2, 5.0, minD);
+        if (sa > 0) {
+          const wc =
+            bestT < 0.5
+              ? lerpRgb([16, 185, 129], [34, 211, 238], bestT * 2)
+              : lerpRgb([34, 211, 238], [79, 124, 255], (bestT - 0.5) * 2);
+          r = lerp(r, wc[0], sa);
+          g = lerp(g, wc[1], sa);
+          b = lerp(b, wc[2], sa);
+        }
+        const dotA = 1 - smoothstep(8.5, 10.5, Math.hypot(x - 1084, y - 398));
+        if (dotA > 0) {
+          r = lerp(r, 16, dotA);
+          g = lerp(g, 185, dotA);
+          b = lerp(b, 129, dotA);
+        }
+      }
+
+      const idx = (y * W + x) * 4;
+      rgba[idx] = Math.min(255, Math.round(r));
+      rgba[idx + 1] = Math.min(255, Math.round(g));
+      rgba[idx + 2] = Math.min(255, Math.round(b));
+      rgba[idx + 3] = 255;
+    }
+  }
+
+  // Stamp supersampled 68x68 CapInk squircle mark at (108, 104)
+  const logoSize = 68;
+  const logoRgba = renderSupersampled(logoSize, sampleCapInkSquircle);
+  for (let ly = 0; ly < logoSize; ly++) {
+    for (let lx = 0; lx < logoSize; lx++) {
+      const si = (ly * logoSize + lx) * 4;
+      const a = logoRgba[si + 3] / 255;
+      if (a <= 0) continue;
+      const di = ((104 + ly) * W + (108 + lx)) * 4;
+      rgba[di] = Math.round(lerp(rgba[di], logoRgba[si], a));
+      rgba[di + 1] = Math.round(lerp(rgba[di + 1], logoRgba[si + 1], a));
+      rgba[di + 2] = Math.round(lerp(rgba[di + 2], logoRgba[si + 2], a));
+    }
+  }
+
+  // Crisp bitmap typography on OG card
+  drawTextRaster(rgba, W, H, "CapInk", 196, 118, 5, [248, 250, 252]);
+  drawTextRaster(rgba, W, H, "capink.pro", 412, 128, 3, [147, 180, 255]);
+  drawTextRaster(rgba, W, H, "Annotate your screen at 240Hz+.", 112, 214, 5, [248, 250, 252]);
+  drawTextRaster(rgba, W, H, "Zero WebView overhead.", 112, 274, 5, [147, 180, 255]);
+  drawTextRaster(
+    rgba,
+    W,
+    H,
+    "Direct2D GPU | Stealth OBS Toolbar | Win macOS Linux",
+    112,
+    348,
+    3,
+    [203, 213, 225]
+  );
+
+  drawTextRaster(rgba, W, H, "< 1 ms p95", 132, 444, 3, [248, 250, 252]);
+  drawTextRaster(rgba, W, H, "10k Seg Bench", 132, 476, 2, [148, 163, 184]);
+
+  drawTextRaster(rgba, W, H, "0 Idle CPU", 366, 444, 3, [16, 185, 129]);
+  drawTextRaster(rgba, W, H, "256px Dirty Tiles", 366, 476, 2, [148, 163, 184]);
+
+  drawTextRaster(rgba, W, H, "< 2.5 MiB", 604, 444, 3, [34, 211, 238]);
+  drawTextRaster(rgba, W, H, "MIT / Apache-2.0", 604, 476, 2, [148, 163, 184]);
+
+  return encodePng(W, H, rgba);
+}
+
+// ---------------------------------------------------------------------------
+// Master SVGs (Exact 45 deg parallel geometry, zero skew)
 // ---------------------------------------------------------------------------
 const CAPINK_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
@@ -480,8 +871,8 @@ const CAPINK_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 51
   <rect x="28" y="28" width="456" height="456" rx="110" fill="url(#capinkGlow)"/>
   <rect x="31" y="31" width="450" height="450" rx="107" stroke="#60A5FA" stroke-opacity="0.35" stroke-width="5"/>
   <path d="M92 399C159 445 225 348 317 389C369 415 415 369 430 323" stroke="url(#capinkWave)" stroke-width="26" stroke-linecap="round"/>
-  <path d="M182 279L233 330L427 136C434 129 434 117 427 110L390 73C383 66 371 66 364 73L182 279Z" fill="url(#capinkNib)"/>
-  <path d="M368 118L225 261" stroke="#E0F2FE" stroke-opacity="0.58" stroke-width="11" stroke-linecap="round"/>
+  <path d="M182 279L233 330L427 136C434 129 434 117 427 110L402 85C395 78 383 78 376 85L182 279Z" fill="url(#capinkNib)"/>
+  <path d="M368 144L225 287" stroke="#E0F2FE" stroke-opacity="0.58" stroke-width="11" stroke-linecap="round"/>
   <path d="M182 279L233 330L151 361L182 279Z" fill="#E2E8F0"/>
   <path d="M187 274L238 325" stroke="#FFFFFF" stroke-width="12" stroke-linecap="round"/>
   <circle cx="142" cy="370" r="13" fill="#10B981"/>
@@ -517,7 +908,7 @@ const OG_PREVIEW_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120
   <text x="192" y="149" fill="#F8FAFC" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="36" font-weight="800">CapInk</text>
   <rect x="332" y="122" width="144" height="32" rx="16" fill="#4F7CFF" fill-opacity="0.18" stroke="#4F7CFF" stroke-opacity="0.45"/>
   <text x="404" y="143" text-anchor="middle" fill="#93B4FF" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="15" font-weight="600">capink.pro</text>
-  <text x="112" y="248" fill="#F8FAFC" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="54" font-weight="800">Annotate your screen at 120Hz.</text>
+  <text x="112" y="248" fill="#F8FAFC" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="54" font-weight="800">Annotate your screen at 240Hz+.</text>
   <text x="112" y="314" fill="#93B4FF" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="54" font-weight="800">Zero WebView overhead.</text>
   <text x="112" y="376" fill="#CBD5E1" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="23">Direct2D + DirectWrite + DirectComposition • Stealth OBS Toolbar • x86_64 &amp; ARM64</text>
   <rect x="112" y="432" width="212" height="72" rx="14" fill="#0F172A" stroke="#FFFFFF" stroke-opacity="0.12"/>
@@ -527,7 +918,7 @@ const OG_PREVIEW_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120
   <text x="368" y="466" fill="#10B981" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="24" font-weight="700">0 Repaints</text>
   <text x="368" y="490" fill="#94A3B8" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="15">0% Idle CPU (256px Tiles)</text>
   <rect x="578" y="432" width="224" height="72" rx="14" fill="#0F172A" stroke="#FFFFFF" stroke-opacity="0.12"/>
-  <text x="602" y="466" fill="#22D3EE" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="24" font-weight="700">1.5–1.9 MB</text>
+  <text x="602" y="466" fill="#22D3EE" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="24" font-weight="700">&lt; 2.5 MiB</text>
   <text x="602" y="490" fill="#94A3B8" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="15">Win • macOS • Linux ARM/x64</text>
   <path d="M844 472C890 422 930 492 982 438C1018 400 1052 440 1084 398" stroke="url(#accent)" stroke-width="8" stroke-linecap="round"/>
   <circle cx="1084" cy="398" r="10" fill="#10B981"/>
@@ -536,10 +927,24 @@ const OG_PREVIEW_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120
 
 const SD_SVGS = {
   capink: CAPINK_ICON_SVG,
+  category: CAPINK_ICON_SVG,
   pen: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><path d="M26 112C45 125 63 98 89 109" stroke="#10B981" stroke-width="8" stroke-linecap="round"/><path d="M51 78L66 93L113 46L98 31L51 78Z" fill="#4F7CFF"/><path d="M51 78L66 93L41 103L51 78Z" fill="#F8FAFC"/></svg>`,
-  clear: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><circle cx="72" cy="72" r="44" stroke="#F43F5E" stroke-opacity="0.55" stroke-width="4"/><path d="M46 46L98 98M98 46L46 98" stroke="#F8FAFC" stroke-width="10" stroke-linecap="round"/></svg>`,
+  highlighter: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><path d="M32 106H112" stroke="#FACC15" stroke-width="9" stroke-linecap="round"/><path d="M78 34L100 56L65 91L43 69L78 34Z" fill="#F59E0B"/><path d="M43 69L65 91" stroke="#F8FAFC" stroke-width="5" stroke-linecap="round"/></svg>`,
+  eraser: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><path d="M32 106H112" stroke="#94A3B8" stroke-width="6" stroke-linecap="round"/><path d="M75 36L104 65L72 97L43 68L75 36Z" stroke="#F8FAFC" stroke-width="7" stroke-linejoin="round"/><path d="M55 56L84 85" stroke="#F43F5E" stroke-width="6"/></svg>`,
+  arrow: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><path d="M35 109L107 37" stroke="#F8FAFC" stroke-width="8" stroke-linecap="round"/><path d="M69 37H107V75" stroke="#4F7CFF" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  laser: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><circle cx="72" cy="72" r="16" fill="#F43F5E"/><path d="M72 23V43M72 101V121M23 72H43M101 72H121M37 37L52 52M92 92L107 107M107 37L92 52M52 92L37 107" stroke="#F8FAFC" stroke-width="6" stroke-linecap="round"/></svg>`,
+  spotlight: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><circle cx="72" cy="72" r="42" stroke="#38BDF8" stroke-width="7"/><circle cx="72" cy="72" r="20" fill="#F59E0B"/></svg>`,
+  clear: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><path d="M60 34H84" stroke="#F43F5E" stroke-width="7" stroke-linecap="round"/><path d="M40 45H104" stroke="#F8FAFC" stroke-width="7" stroke-linecap="round"/><rect x="48" y="49" width="48" height="60" rx="8" stroke="#F8FAFC" stroke-width="6"/><path d="M62 63V98M82 63V98" stroke="#F43F5E" stroke-width="6" stroke-linecap="round"/></svg>`,
+  undo: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><path d="M104 95C106 55 64 46 40 69" stroke="#F8FAFC" stroke-width="8" stroke-linecap="round"/><path d="M38 49V72H61" stroke="#4F7CFF" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  redo: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><path d="M40 95C38 55 80 46 104 69" stroke="#F8FAFC" stroke-width="8" stroke-linecap="round"/><path d="M106 49V72H83" stroke="#4F7CFF" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  whiteboard: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><rect x="28" y="36" width="88" height="60" rx="8" fill="#F1F5F9" stroke="#4F7CFF" stroke-width="7"/><path d="M46 63H89" stroke="#0F172A" stroke-width="7" stroke-linecap="round"/><path d="M55 96L45 117M89 96L99 117" stroke="#94A3B8" stroke-width="7" stroke-linecap="round"/></svg>`,
+  blackboard: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><rect x="28" y="36" width="88" height="60" rx="8" fill="#121A2A" stroke="#4F7CFF" stroke-width="7"/><path d="M46 63H84" stroke="#F8FAFC" stroke-width="7" stroke-linecap="round"/><path d="M55 96L45 117M89 96L99 117" stroke="#94A3B8" stroke-width="7" stroke-linecap="round"/></svg>`,
+  freeze: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><path d="M72 32V112M37 52L107 92M107 52L37 92" stroke="#F59E0B" stroke-width="7" stroke-linecap="round"/><circle cx="72" cy="72" r="12" fill="#F8FAFC"/></svg>`,
   stealth: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><path d="M28 72C42 46 102 46 116 72C102 98 42 98 28 72Z" stroke="#93B4FF" stroke-width="7" stroke-linejoin="round"/><circle cx="72" cy="72" r="11" fill="#22D3EE"/><path d="M36 108L108 36" stroke="#10B981" stroke-width="8" stroke-linecap="round"/></svg>`,
-  blackboard: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><rect x="28" y="36" width="88" height="60" rx="8" fill="#121A2A" stroke="#4F7CFF" stroke-width="7"/><path d="M46 63H84M55 96L45 117M89 96L99 117" stroke="#F8FAFC" stroke-width="7" stroke-linecap="round"/></svg>`,
+  clickthrough: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><path d="M49 35V101L66 84L92 81L49 35Z" fill="#38BDF8"/><path d="M69 82L86 111" stroke="#F8FAFC" stroke-width="8" stroke-linecap="round"/></svg>`,
+  togglefill: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><rect x="40" y="40" width="46" height="46" rx="6" fill="#4F7CFF"/><rect x="58" y="58" width="46" height="46" rx="6" stroke="#F8FAFC" stroke-width="6"/></svg>`,
+  strokestyle: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><path d="M34 49H110" stroke="#F8FAFC" stroke-width="7" stroke-linecap="round"/><path d="M34 72H63M81 72H110" stroke="#22D3EE" stroke-width="7" stroke-linecap="round"/><circle cx="37" cy="95" r="5" fill="#10B981"/><circle cx="60" cy="95" r="5" fill="#10B981"/><circle cx="84" cy="95" r="5" fill="#10B981"/><circle cx="107" cy="95" r="5" fill="#10B981"/></svg>`,
+  savepng: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><rect x="34" y="40" width="76" height="69" rx="10" stroke="#F8FAFC" stroke-width="7"/><path d="M72 37V84M56 68L72 84L88 68" stroke="#10B981" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
 };
 
 // ---------------------------------------------------------------------------
@@ -548,27 +953,36 @@ const SD_SVGS = {
 fs.writeFileSync(path.join(ASSETS_ICONS, "capink-icon.svg"), CAPINK_ICON_SVG);
 fs.writeFileSync(path.join(WEB_PUBLIC, "favicon.svg"), CAPINK_ICON_SVG);
 fs.writeFileSync(path.join(WEB_PUBLIC, "og-preview.svg"), OG_PREVIEW_SVG);
+fs.writeFileSync(path.join(WEB_PUBLIC, "og-preview.png"), renderOgPreviewPng());
 
-const APP_SIZES = [16, 24, 32, 48, 64, 128, 256, 512, 1024];
+const APP_SIZES = [16, 24, 32, 48, 64, 128, 180, 256, 512, 1024];
 const pngBySize = new Map();
 for (const size of APP_SIZES) {
   const rgba = renderSupersampled(size, sampleCapInkSquircle);
   const png = encodePng(size, size, rgba);
   pngBySize.set(size, png);
-  fs.writeFileSync(path.join(ASSETS_ICONS, `capink-${size}.png`), png);
+  if (size !== 180) {
+    fs.writeFileSync(path.join(ASSETS_ICONS, `capink-${size}.png`), png);
+  }
 }
+fs.writeFileSync(path.join(WEB_PUBLIC, "apple-touch-icon.png"), pngBySize.get(180));
 
 const icoSizes = [16, 24, 32, 48, 64, 256];
-fs.writeFileSync(
-  path.join(ASSETS_ICONS, "capink.ico"),
-  buildIco(icoSizes.map((size) => ({ size, png: pngBySize.get(size) })))
-);
+const icoBuf = buildIco(icoSizes.map((size) => ({ size, png: pngBySize.get(size) })));
+fs.writeFileSync(path.join(ASSETS_ICONS, "capink.ico"), icoBuf);
+fs.writeFileSync(path.join(WEB_PUBLIC, "favicon.ico"), icoBuf);
 
 fs.writeFileSync(
   path.join(ASSETS_ICONS, "capink.icns"),
   buildIcns([
+    { type: "icp4", png: pngBySize.get(16) },
+    { type: "icp5", png: pngBySize.get(32) },
+    { type: "ic11", png: pngBySize.get(32) },
+    { type: "ic12", png: pngBySize.get(64) },
     { type: "ic07", png: pngBySize.get(128) },
+    { type: "ic13", png: pngBySize.get(256) },
     { type: "ic08", png: pngBySize.get(256) },
+    { type: "ic14", png: pngBySize.get(512) },
     { type: "ic09", png: pngBySize.get(512) },
     { type: "ic10", png: pngBySize.get(1024) },
   ])
@@ -576,33 +990,81 @@ fs.writeFileSync(
 
 const sdGlyphs = {
   capink: (px, u, v, aa, mask) => {
-    const c = sampleCapInkSquircle(u, v, aa);
+    const c = sampleCapInkSquircle(u, v, aa, 144);
+    overPremul(px, c[0], c[1], c[2], c[3] * mask);
+  },
+  category: (px, u, v, aa, mask) => {
+    const c = sampleCapInkSquircle(u, v, aa, 56);
     overPremul(px, c[0], c[1], c[2], c[3] * mask);
   },
   pen: glyphPen,
+  highlighter: glyphHighlighter,
+  eraser: glyphEraser,
+  arrow: glyphArrow,
+  laser: glyphLaser,
+  spotlight: glyphSpotlight,
   clear: glyphClear,
-  stealth: glyphStealth,
+  undo: glyphUndo,
+  redo: glyphRedo,
+  whiteboard: glyphWhiteboard,
   blackboard: glyphBlackboard,
+  freeze: glyphFreeze,
+  stealth: glyphStealth,
+  clickthrough: glyphClickThrough,
+  togglefill: glyphToggleFill,
+  strokestyle: glyphStrokeStyle,
+  savepng: glyphSavePng,
 };
 
 for (const [name, fn] of Object.entries(sdGlyphs)) {
   fs.writeFileSync(path.join(STREAMDECK_ICONS, `${name}.svg`), SD_SVGS[name]);
-  const png72 = encodePng(
+  if (name === "capink") {
+    fs.writeFileSync(path.join(STREAMDECK_ICONS, "capink.png"), pngBySize.get(256));
+    fs.writeFileSync(path.join(STREAMDECK_ICONS, "capink@2x.png"), pngBySize.get(512));
+    continue;
+  }
+  if (name === "category") {
+    const png28 = encodePng(
+      28,
+      28,
+      renderSupersampled(28, (u, v, aa) => sampleCapInkSquircle(u, v, aa, 28))
+    );
+    const png56 = encodePng(
+      56,
+      56,
+      renderSupersampled(56, (u, v, aa) => sampleCapInkSquircle(u, v, aa, 56))
+    );
+    fs.writeFileSync(path.join(STREAMDECK_ICONS, "category.png"), png28);
+    fs.writeFileSync(path.join(STREAMDECK_ICONS, "category@2x.png"), png56);
+    continue;
+  }
+
+  const key72 = encodePng(
     72,
     72,
-    renderSupersampled(72, (u, v, aa) =>
-      name === "capink" ? sampleCapInkSquircle(u, v, aa) : sampleStreamDeckTile(u, v, aa, fn)
-    )
+    renderSupersampled(72, (u, v, aa) => sampleStreamDeckTile(u, v, aa, fn))
   );
-  const png144 = encodePng(
+  const key144 = encodePng(
     144,
     144,
-    renderSupersampled(144, (u, v, aa) =>
-      name === "capink" ? sampleCapInkSquircle(u, v, aa) : sampleStreamDeckTile(u, v, aa, fn)
-    )
+    renderSupersampled(144, (u, v, aa) => sampleStreamDeckTile(u, v, aa, fn))
   );
-  fs.writeFileSync(path.join(STREAMDECK_ICONS, `${name}.png`), png72);
-  fs.writeFileSync(path.join(STREAMDECK_ICONS, `${name}@2x.png`), png144);
+  const act20 = encodePng(
+    20,
+    20,
+    renderSupersampled(20, (u, v, aa) => sampleStreamDeckTile(u, v, aa, fn))
+  );
+  const act40 = encodePng(
+    40,
+    40,
+    renderSupersampled(40, (u, v, aa) => sampleStreamDeckTile(u, v, aa, fn))
+  );
+  fs.writeFileSync(path.join(STREAMDECK_ICONS, `${name}.png`), key72);
+  fs.writeFileSync(path.join(STREAMDECK_ICONS, `${name}@2x.png`), key144);
+  fs.writeFileSync(path.join(STREAMDECK_ICONS, `${name}-action.png`), act20);
+  fs.writeFileSync(path.join(STREAMDECK_ICONS, `${name}-action@2x.png`), act40);
 }
 
-console.log("Generated CapInk icons cleanly in assets/icons, Stream Deck plugin, and web/site/public.");
+console.log(
+  "Generated CapInk icons cleanly in assets/icons, Stream Deck plugin, and web/site/public."
+);

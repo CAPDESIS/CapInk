@@ -9,6 +9,7 @@ pub enum HostEffect {
     SyncOverlay,
     CaptureFreezeZoom,
     ScreenshotClipboard,
+    SaveSnapshotPng,
     ExportPdf,
     SwitchMonitor(usize),
     Quit,
@@ -86,7 +87,20 @@ pub fn apply_action(eng: &mut CapInkEngine, palette: &[ColorRgba], action: Actio
             eng.fading_ink_enabled = !eng.fading_ink_enabled;
             HostEffect::SyncOverlay
         }
+        Action::ToggleShapeFilled => {
+            eng.shape_filled = !eng.shape_filled;
+            HostEffect::SyncOverlay
+        }
+        Action::CycleStrokeStyle => {
+            eng.stroke_style = match eng.stroke_style {
+                crate::model::StrokeStyleKind::Solid => crate::model::StrokeStyleKind::Dashed,
+                crate::model::StrokeStyleKind::Dashed => crate::model::StrokeStyleKind::Dotted,
+                crate::model::StrokeStyleKind::Dotted => crate::model::StrokeStyleKind::Solid,
+            };
+            HostEffect::SyncOverlay
+        }
         Action::ScreenshotClipboard => HostEffect::ScreenshotClipboard,
+        Action::SaveSnapshotPng => HostEffect::SaveSnapshotPng,
         Action::ExportPdf => HostEffect::ExportPdf,
         Action::NextPage => {
             let _ = eng.next_page();
@@ -101,12 +115,70 @@ pub fn apply_action(eng: &mut CapInkEngine, palette: &[ColorRgba], action: Actio
             HostEffect::SyncOverlay
         }
         Action::IncreaseWidth => {
-            eng.config.base_pen_width_dip = (eng.config.base_pen_width_dip + 1.0).clamp(0.5, 64.0);
+            adjust_active_tool_width(eng, 1.0);
             HostEffect::SyncOverlay
         }
         Action::DecreaseWidth => {
-            eng.config.base_pen_width_dip = (eng.config.base_pen_width_dip - 1.0).clamp(0.5, 64.0);
+            adjust_active_tool_width(eng, -1.0);
             HostEffect::SyncOverlay
+        }
+    }
+}
+
+fn adjust_active_tool_width(eng: &mut CapInkEngine, delta_steps: f32) {
+    let tool = eng.active_tool;
+    match tool {
+        ToolKind::Highlighter => {
+            if let Some(ov) = eng.get_tool_width_dip(tool) {
+                let next = (ov + delta_steps * 2.0).clamp(2.0, 96.0);
+                eng.set_tool_width_dip(tool, next);
+                eng.config.highlighter_width_dip = next;
+            } else {
+                eng.config.highlighter_width_dip =
+                    (eng.config.highlighter_width_dip + delta_steps * 2.0).clamp(2.0, 96.0);
+            }
+        }
+        ToolKind::Laser => {
+            if let Some(ov) = eng.get_tool_width_dip(tool) {
+                let next = (ov + delta_steps).clamp(1.0, 64.0);
+                eng.set_tool_width_dip(tool, next);
+                eng.set_laser_width_dip(next);
+            } else {
+                let next = (eng.laser_width_dip() + delta_steps).clamp(1.0, 64.0);
+                eng.set_laser_width_dip(next);
+            }
+        }
+        ToolKind::Line | ToolKind::Arrow | ToolKind::Rect | ToolKind::Ellipse => {
+            if let Some(ov) = eng.get_tool_width_dip(tool) {
+                let next = (ov + delta_steps).clamp(1.0, 64.0);
+                eng.set_tool_width_dip(tool, next);
+                eng.set_shape_width_dip(next);
+            } else {
+                let next = (eng.shape_width_dip() + delta_steps).clamp(1.0, 64.0);
+                eng.set_shape_width_dip(next);
+            }
+        }
+        ToolKind::EraserStroke | ToolKind::EraserArea => {
+            let next = (eng.eraser_radius_norm() + delta_steps * 0.005).clamp(0.005, 0.15);
+            eng.set_eraser_radius_norm(next);
+        }
+        ToolKind::TextBlock => {
+            let next = (eng.text_font_size_dip() + delta_steps * 2.0).clamp(8.0, 128.0);
+            eng.set_text_font_size_dip(next);
+        }
+        ToolKind::StepBadge => {
+            let next = (eng.step_badge_radius_dip() + delta_steps).clamp(6.0, 64.0);
+            eng.set_step_badge_radius_dip(next);
+        }
+        ToolKind::Pen | ToolKind::Spotlight => {
+            if let Some(ov) = eng.get_tool_width_dip(ToolKind::Pen) {
+                let next = (ov + delta_steps).clamp(0.5, 64.0);
+                eng.set_tool_width_dip(ToolKind::Pen, next);
+                eng.config.base_pen_width_dip = next;
+            } else {
+                eng.config.base_pen_width_dip =
+                    (eng.config.base_pen_width_dip + delta_steps).clamp(0.5, 64.0);
+            }
         }
     }
 }
@@ -293,6 +365,53 @@ mod tests {
             apply_action(&mut eng, &palette, Action::ExportPdf),
             HostEffect::ExportPdf
         );
+        assert_eq!(
+            apply_action(&mut eng, &palette, Action::SaveSnapshotPng),
+            HostEffect::SaveSnapshotPng
+        );
+    }
+
+    #[test]
+    fn width_adjustment_and_shape_style_actions_work_for_all_tools() {
+        let mut eng = test_engine();
+        let palette = ColorRgba::default_palette();
+
+        // Highlighter width scales by 2 DIP (fallback path & explicit per_tool_widths override path)
+        eng.active_tool = ToolKind::Highlighter;
+        let orig_hi = eng.config.highlighter_width_dip;
+        apply_action(&mut eng, &palette, Action::IncreaseWidth);
+        assert_eq!(eng.config.highlighter_width_dip, orig_hi + 2.0);
+        assert_eq!(eng.get_tool_width_dip(ToolKind::Highlighter), None);
+        apply_action(&mut eng, &palette, Action::DecreaseWidth);
+        assert_eq!(eng.config.highlighter_width_dip, orig_hi);
+
+        eng.set_tool_width_dip(ToolKind::Highlighter, 24.0);
+        apply_action(&mut eng, &palette, Action::IncreaseWidth);
+        assert_eq!(eng.get_tool_width_dip(ToolKind::Highlighter), Some(26.0));
+
+        // Laser & Shape widths
+        eng.active_tool = ToolKind::Laser;
+        let orig_laser = eng.laser_width_dip();
+        apply_action(&mut eng, &palette, Action::IncreaseWidth);
+        assert_eq!(eng.laser_width_dip(), orig_laser + 1.0);
+
+        eng.active_tool = ToolKind::Rect;
+        let orig_shape = eng.shape_width_dip();
+        apply_action(&mut eng, &palette, Action::IncreaseWidth);
+        assert_eq!(eng.shape_width_dip(), orig_shape + 1.0);
+
+        // Toggle fill and cycle stroke style
+        assert!(!eng.shape_filled);
+        apply_action(&mut eng, &palette, Action::ToggleShapeFilled);
+        assert!(eng.shape_filled);
+
+        assert_eq!(eng.stroke_style, crate::model::StrokeStyleKind::Solid);
+        apply_action(&mut eng, &palette, Action::CycleStrokeStyle);
+        assert_eq!(eng.stroke_style, crate::model::StrokeStyleKind::Dashed);
+        apply_action(&mut eng, &palette, Action::CycleStrokeStyle);
+        assert_eq!(eng.stroke_style, crate::model::StrokeStyleKind::Dotted);
+        apply_action(&mut eng, &palette, Action::CycleStrokeStyle);
+        assert_eq!(eng.stroke_style, crate::model::StrokeStyleKind::Solid);
     }
 
     #[test]

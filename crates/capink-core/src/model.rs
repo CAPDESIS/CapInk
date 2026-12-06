@@ -636,51 +636,78 @@ pub struct MarkdownBlock {
     pub lines: Vec<MarkdownLine>,
 }
 
-/// Lightweight deterministic Markdown parser supporting headings, bullets, and fenced code blocks.
-pub fn parse_markdown_lines(source: &str) -> MarkdownBlock {
-    let mut lines = Vec::new();
-    let mut in_code_fence = false;
+/// Zero-copy borrowed Markdown line emitted by [`iter_markdown_lines`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MarkdownLineRef<'a> {
+    Heading { level: u8, text: &'a str },
+    Bullet { text: &'a str },
+    CodeLine { text: &'a str },
+    Paragraph { text: std::borrow::Cow<'a, str> },
+}
 
-    for raw in source.lines() {
+/// Zero-allocation Markdown line iterator supporting headings, bullets, and fenced code blocks.
+pub fn iter_markdown_lines<'a>(source: &'a str) -> impl Iterator<Item = MarkdownLineRef<'a>> {
+    let mut in_code_fence = false;
+    source.lines().filter_map(move |raw| {
         let trimmed = raw.trim_start();
         if trimmed.starts_with("```") {
             in_code_fence = !in_code_fence;
-            continue;
+            return None;
         }
         if in_code_fence {
-            lines.push(MarkdownLine::CodeLine {
-                text: raw.to_owned(),
-            });
-            continue;
+            return Some(MarkdownLineRef::CodeLine { text: raw });
         }
         if let Some(rest) = trimmed.strip_prefix("### ") {
-            lines.push(MarkdownLine::Heading {
+            Some(MarkdownLineRef::Heading {
                 level: 3,
-                text: rest.to_owned(),
-            });
+                text: rest,
+            })
         } else if let Some(rest) = trimmed.strip_prefix("## ") {
-            lines.push(MarkdownLine::Heading {
+            Some(MarkdownLineRef::Heading {
                 level: 2,
-                text: rest.to_owned(),
-            });
+                text: rest,
+            })
         } else if let Some(rest) = trimmed.strip_prefix("# ") {
-            lines.push(MarkdownLine::Heading {
+            Some(MarkdownLineRef::Heading {
                 level: 1,
-                text: rest.to_owned(),
-            });
+                text: rest,
+            })
         } else if let Some(rest) = trimmed
             .strip_prefix("- ")
             .or_else(|| trimmed.strip_prefix("* "))
         {
-            lines.push(MarkdownLine::Bullet {
-                text: rest.to_owned(),
-            });
+            Some(MarkdownLineRef::Bullet { text: rest })
+        } else if raw.as_bytes().contains(&b'`') {
+            Some(MarkdownLineRef::Paragraph {
+                text: std::borrow::Cow::Owned(raw.replace('`', "")),
+            })
         } else {
-            let cleaned = raw.replace('`', "");
-            lines.push(MarkdownLine::Paragraph { text: cleaned });
+            Some(MarkdownLineRef::Paragraph {
+                text: std::borrow::Cow::Borrowed(raw),
+            })
         }
-    }
+    })
+}
 
+/// Lightweight deterministic Markdown parser supporting headings, bullets, and fenced code blocks.
+pub fn parse_markdown_lines(source: &str) -> MarkdownBlock {
+    let lines = iter_markdown_lines(source)
+        .map(|item| match item {
+            MarkdownLineRef::Heading { level, text } => MarkdownLine::Heading {
+                level,
+                text: text.to_owned(),
+            },
+            MarkdownLineRef::Bullet { text } => MarkdownLine::Bullet {
+                text: text.to_owned(),
+            },
+            MarkdownLineRef::CodeLine { text } => MarkdownLine::CodeLine {
+                text: text.to_owned(),
+            },
+            MarkdownLineRef::Paragraph { text } => MarkdownLine::Paragraph {
+                text: text.into_owned(),
+            },
+        })
+        .collect();
     MarkdownBlock { lines }
 }
 

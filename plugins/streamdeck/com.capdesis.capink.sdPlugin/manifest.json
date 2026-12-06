@@ -2,9 +2,11 @@
   "SDKVersion": 2,
   "Author": "CAPDESIS S.A. de C.V.",
   "CodePath": "bridge.js",
+  "PropertyInspectorPath": "pi.html",
   "Description": "CapInk ultra-low-latency teaching & live-coding screen annotation overlay controls.",
   "Name": "CapInk",
   "Category": "CapInk",
+  "CategoryIcon": "icons/category",
   "Icon": "icons/capink",
   "URL": "https://capink.pro",
   "Version": "0.1.0",
@@ -20,24 +22,106 @@
   ],
   "Actions": [
     {
-      "Icon": "icons/pen",
+      "Icon": "icons/pen-action",
       "Name": "Select Pen",
-      "UUID": "com.capdesis.capink.pen"
+      "UUID": "com.capdesis.capink.pen",
+      "States": [{ "Image": "icons/pen" }]
     },
     {
-      "Icon": "icons/clear",
+      "Icon": "icons/highlighter-action",
+      "Name": "Select Highlighter",
+      "UUID": "com.capdesis.capink.highlighter",
+      "States": [{ "Image": "icons/highlighter" }]
+    },
+    {
+      "Icon": "icons/eraser-action",
+      "Name": "Select Eraser",
+      "UUID": "com.capdesis.capink.eraser",
+      "States": [{ "Image": "icons/eraser" }]
+    },
+    {
+      "Icon": "icons/arrow-action",
+      "Name": "Select Arrow",
+      "UUID": "com.capdesis.capink.arrow",
+      "States": [{ "Image": "icons/arrow" }]
+    },
+    {
+      "Icon": "icons/laser-action",
+      "Name": "Select Laser Pointer",
+      "UUID": "com.capdesis.capink.laser",
+      "States": [{ "Image": "icons/laser" }]
+    },
+    {
+      "Icon": "icons/spotlight-action",
+      "Name": "Select Spotlight",
+      "UUID": "com.capdesis.capink.spotlight",
+      "States": [{ "Image": "icons/spotlight" }]
+    },
+    {
+      "Icon": "icons/clear-action",
       "Name": "Clear Board",
-      "UUID": "com.capdesis.capink.clear"
+      "UUID": "com.capdesis.capink.clear",
+      "States": [{ "Image": "icons/clear" }]
     },
     {
-      "Icon": "icons/stealth",
-      "Name": "Toggle Toolbar Capture Visibility",
-      "UUID": "com.capdesis.capink.stealth"
+      "Icon": "icons/undo-action",
+      "Name": "Undo",
+      "UUID": "com.capdesis.capink.undo",
+      "States": [{ "Image": "icons/undo" }]
     },
     {
-      "Icon": "icons/blackboard",
+      "Icon": "icons/redo-action",
+      "Name": "Redo",
+      "UUID": "com.capdesis.capink.redo",
+      "States": [{ "Image": "icons/redo" }]
+    },
+    {
+      "Icon": "icons/whiteboard-action",
+      "Name": "Toggle Whiteboard",
+      "UUID": "com.capdesis.capink.whiteboard",
+      "States": [{ "Image": "icons/whiteboard" }]
+    },
+    {
+      "Icon": "icons/blackboard-action",
       "Name": "Toggle Blackboard",
-      "UUID": "com.capdesis.capink.blackboard"
+      "UUID": "com.capdesis.capink.blackboard",
+      "States": [{ "Image": "icons/blackboard" }]
+    },
+    {
+      "Icon": "icons/freeze-action",
+      "Name": "Toggle Freeze + Zoom",
+      "UUID": "com.capdesis.capink.freeze",
+      "States": [{ "Image": "icons/freeze" }]
+    },
+    {
+      "Icon": "icons/stealth-action",
+      "Name": "Toggle Toolbar Capture Visibility",
+      "UUID": "com.capdesis.capink.stealth",
+      "States": [{ "Image": "icons/stealth" }]
+    },
+    {
+      "Icon": "icons/clickthrough-action",
+      "Name": "Toggle Click-Through",
+      "UUID": "com.capdesis.capink.clickthrough",
+      "States": [{ "Image": "icons/clickthrough" }]
+    },
+    {
+      "Icon": "icons/togglefill-action",
+      "Name": "Toggle Shape Fill",
+      "UUID": "com.capdesis.capink.togglefill",
+      "States": [{ "Image": "icons/togglefill" }]
+    },
+    {
+      "Icon": "icons/strokestyle-action",
+      "Name": "Cycle Stroke Style",
+      "UUID": "com.capdesis.capink.strokestyle",
+      "States": [{ "Image": "icons/strokestyle" }]
+    },
+    {
+      "Icon": "icons/savepng-action",
+      "Name": "Save Snapshot PNG",
+      "UUID": "com.capdesis.capink.savepng",
+      "States": [{ "Image": "icons/savepng" }]
     }
   ]
 }

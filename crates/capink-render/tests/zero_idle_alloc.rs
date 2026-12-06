@@ -255,3 +255,37 @@ fn idle_render_with_text_shape_step_badge_allocates_zero_bytes() {
         "expected 0 heap allocations during idle tick + render with Stroke/ShapeItem/TextItem/StepBadgeItem, got {allocs}"
     );
 }
+
+#[test]
+fn hot_parallel_software_tile_rasterization_with_spotlight_grid_and_text_is_zero_alloc_warmed() {
+    let mon = MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap();
+    let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+    engine.doc.grid = capink_core::GridStyle::Grid;
+    engine.doc.texts.push(TextItem {
+        id: 201,
+        color: ColorRgba::CHALK_WHITE,
+        pos: (0.1, 0.2),
+        font_size_dip: 16.0,
+        markdown: "# Heading\n- Zero-alloc bullet\nPlain line".to_owned(),
+        bounds: Aabb2D::from_points(0.1, 0.2, 0.5, 0.4),
+    });
+    engine.spotlight_pos = Some((0.5, 0.5));
+
+    let mut renderer = SoftwareTiledRenderer::new(1280, 720);
+    // Warm up persistent worker pool & internal dirty_buf on a full-screen frame.
+    engine.mark_all_dirty();
+    assert!(renderer.render_incremental(&mut engine).repainted_tiles >= 4);
+
+    // Steady-state full-screen parallel re-render via persistent pool + span/iter loops -> 0 allocs
+    let hot_allocs = measure_allocs(|| {
+        for _ in 0..4 {
+            engine.mark_all_dirty();
+            let stats = renderer.render_incremental(&mut engine);
+            assert!(stats.repainted_tiles >= 4);
+        }
+    });
+    assert_eq!(
+        hot_allocs, 0,
+        "expected 0 heap allocations in warmed multi-core software frame, got {hot_allocs}"
+    );
+}

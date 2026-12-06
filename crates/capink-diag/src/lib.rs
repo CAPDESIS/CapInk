@@ -126,12 +126,34 @@ const STRUCTURAL_DELIMITERS: &[char] = &[
     '"', '\'', ',', '}', ']', ')', ';', '\r', '\n', '\t', '<', '>',
 ];
 
+/// Zero-allocation case-insensitive ASCII substring search (`needle_lower` must be lowercase ASCII).
+#[inline]
+fn find_ascii_ci(haystack: &[u8], needle_lower: &[u8]) -> Option<usize> {
+    if needle_lower.is_empty() || haystack.len() < needle_lower.len() {
+        return None;
+    }
+    let first = needle_lower[0];
+    let first_upper = first.to_ascii_uppercase();
+    let limit = haystack.len() - needle_lower.len();
+    let mut i = 0usize;
+    while i <= limit {
+        let b = haystack[i];
+        if (b == first || b == first_upper)
+            && haystack[i..i + needle_lower.len()].eq_ignore_ascii_case(needle_lower)
+        {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
 fn redact_home_paths(s: &mut String) {
     let mut cursor = 0usize;
     loop {
-        let lower = s.to_ascii_lowercase();
-        let next_users = lower[cursor..].find("users").map(|i| (cursor + i, 5usize));
-        let next_home = lower[cursor..].find("home").map(|i| (cursor + i, 4usize));
+        let tail = &s.as_bytes()[cursor..];
+        let next_users = find_ascii_ci(tail, b"users").map(|i| (cursor + i, 5usize));
+        let next_home = find_ascii_ci(tail, b"home").map(|i| (cursor + i, 4usize));
         let Some((kw_pos, kw_len)) = (match (next_users, next_home) {
             (Some(u), Some(h)) => Some(if u.0 <= h.0 { u } else { h }),
             (Some(u), None) => Some(u),
@@ -209,11 +231,10 @@ fn find_rust_debug_some_end(bytes: &[u8]) -> Option<usize> {
 }
 
 fn redact_auth_tokens(s: &mut String) {
-    const KEY: &str = "auth_token";
+    const KEY: &[u8] = b"auth_token";
     let mut cursor = 0usize;
     while cursor < s.len() {
-        let lower = s.to_ascii_lowercase();
-        let Some(rel) = lower[cursor..].find(KEY) else {
+        let Some(rel) = find_ascii_ci(&s.as_bytes()[cursor..], KEY) else {
             break;
         };
         let tok_pos = cursor + rel;
@@ -488,8 +509,7 @@ fn redact_emails(s: &mut String) {
 fn redact_license_tokens(s: &mut String) {
     let mut tok_cursor = 0usize;
     while tok_cursor < s.len() {
-        let lower = s.to_ascii_lowercase();
-        let Some(rel) = lower[tok_cursor..].find("capink") else {
+        let Some(rel) = find_ascii_ci(&s.as_bytes()[tok_cursor..], b"capink") else {
             break;
         };
         let pos = tok_cursor + rel;
@@ -1838,5 +1858,22 @@ mod tests {
         };
         zero_logger.cap_active_file(&nl_file).unwrap();
         assert_eq!(fs::read_to_string(&nl_file).unwrap(), "");
+    }
+
+    #[test]
+    fn scrub_sensitive_scales_linearly_on_large_payload() {
+        let mut payload = String::with_capacity(128 * 1024);
+        for i in 0..400 {
+            payload.push_str(&format!(
+                "path=C:\\Users\\alice{i}\\doc.txt auth_token=\"tok_{i}\" CAPINK99.secret_{i} user{i}@example.com\n"
+            ));
+        }
+        let scrubbed = scrub_sensitive(&payload);
+        assert!(!scrubbed.contains("alice0"));
+        assert!(!scrubbed.contains("tok_399"));
+        assert!(!scrubbed.contains("secret_399"));
+        assert!(!scrubbed.contains("@example.com"));
+        assert!(scrubbed.contains("C:\\Users\\<USER>\\doc.txt"));
+        assert!(scrubbed.contains("CAPINK99.<REDACTED>"));
     }
 }

@@ -34,7 +34,7 @@ pub enum HistoryOp {
 #[derive(Debug, Clone)]
 pub struct HistoryStack {
     undo_stack: VecDeque<HistoryOp>,
-    redo_stack: Vec<HistoryOp>,
+    redo_stack: VecDeque<HistoryOp>,
     max_depth: usize,
 }
 
@@ -48,7 +48,7 @@ impl HistoryStack {
     pub fn new(max_depth: usize) -> Self {
         Self {
             undo_stack: VecDeque::new(),
-            redo_stack: Vec::new(),
+            redo_stack: VecDeque::new(),
             max_depth: max_depth.max(16),
         }
     }
@@ -78,15 +78,14 @@ impl HistoryStack {
     }
 
     pub fn push_redo(&mut self, op: HistoryOp) {
-        if self.redo_stack.len() >= self.max_depth {
-            let excess = self.redo_stack.len() + 1 - self.max_depth;
-            self.redo_stack.drain(0..excess);
+        while self.redo_stack.len() >= self.max_depth {
+            self.redo_stack.pop_front();
         }
-        self.redo_stack.push(op);
+        self.redo_stack.push_back(op);
     }
 
     pub fn pop_redo(&mut self) -> Option<HistoryOp> {
-        self.redo_stack.pop()
+        self.redo_stack.pop_back()
     }
 
     pub fn push_undo_direct(&mut self, op: HistoryOp) {

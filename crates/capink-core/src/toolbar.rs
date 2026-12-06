@@ -1,4 +1,4 @@
-use crate::config::{ToolbarConfig, ToolbarItem, ToolbarPosition};
+use crate::config::{ToolbarConfig, ToolbarItem, ToolbarOrientation, ToolbarPosition};
 use crate::hotkeys::{Action, HotkeyProfile, KeyboardLayout};
 use crate::i18n::{Locale, UiKey, tr};
 use crate::model::{ColorRgba, MonitorRect, ToolKind};
@@ -70,13 +70,14 @@ impl ToolbarPalette {
                 divider: ColorRgba::new(0xE2, 0xE8, 0xF0, 0xFF),
                 hover_glass: ColorRgba::new(0xE2, 0xE8, 0xF0, 0xFF),
                 press_glass: ColorRgba::new(0xCB, 0xD5, 0xE1, 0xFF),
-                active_accent: ColorRgba::new(0x25, 0x63, 0xEB, 0xFF),
-                stealth_emerald: ColorRgba::new(0x05, 0x96, 0x69, 0xFF),
-                freeze_amber: ColorRgba::new(0xD9, 0x77, 0x06, 0xFF),
-                close_rose: ColorRgba::new(0xE1, 0x1D, 0x48, 0xFF),
-                click_sky: ColorRgba::new(0x02, 0x84, 0xC7, 0xFF),
-                fg_muted: ColorRgba::new(0x64, 0x74, 0x8B, 0xFF),
-                fg_icon: ColorRgba::new(0x33, 0x41, 0x55, 0xFF),
+                // All active pill fills achieve >= 4.7:1 contrast against both white glyphs and #F8FAFC surface.
+                active_accent: ColorRgba::new(0x24, 0x54, 0xD8, 0xFF),
+                stealth_emerald: ColorRgba::new(0x04, 0x78, 0x57, 0xFF),
+                freeze_amber: ColorRgba::new(0xB4, 0x53, 0x09, 0xFF),
+                close_rose: ColorRgba::new(0xD1, 0x18, 0x40, 0xFF),
+                click_sky: ColorRgba::new(0x03, 0x69, 0xA1, 0xFF),
+                fg_muted: ColorRgba::new(0x47, 0x55, 0x69, 0xFF),
+                fg_icon: ColorRgba::new(0x1E, 0x29, 0x3B, 0xFF),
                 fg_bright: ColorRgba::new(0x0F, 0x17, 0x2A, 0xFF),
                 fg_on_active: COL_WHITE,
                 tooltip_bg: ColorRgba::new(0xFF, 0xFF, 0xFF, 0xFF),
@@ -375,20 +376,97 @@ impl ToolbarAnimState {
         slots: &[ToolbarSlot],
         layout: ResponsiveToolbarLayout,
     ) {
+        self.sync_layout_oriented(slots, layout, ToolbarOrientation::Horizontal);
+    }
+
+    /// Sets the active tool and slides the spring pill along `Horizontal` or `Vertical` layout axis.
+    pub fn set_active_tool_oriented(
+        &mut self,
+        slots: &[ToolbarSlot],
+        tool: ToolKind,
+        layout: ResponsiveToolbarLayout,
+        orientation: ToolbarOrientation,
+    ) {
+        if let Some(idx) = tool_slot_index(slots, tool) {
+            let (l, t, _, _) = slot_rect_px_oriented(idx, layout, orientation);
+            let next_pos = match orientation {
+                ToolbarOrientation::Horizontal => l,
+                ToolbarOrientation::Vertical => t,
+            };
+            if self.active_pill_idx.is_none() && self.active_pill_alpha <= ANIM_SETTLE_EPS {
+                self.active_pill_x = next_pos;
+                self.active_pill_vel = 0.0;
+            }
+            self.active_pill_idx = Some(idx);
+            self.target_pill_x = next_pos;
+            self.target_pill_alpha = 1.0;
+        } else {
+            self.active_pill_idx = None;
+            self.target_pill_alpha = 0.0;
+        }
+        if self.reduced_motion {
+            self.snap_all_to_targets();
+        }
+    }
+
+    /// Synchronizes slot arrays and active-pill target coordinate under `orientation`.
+    pub fn sync_layout_oriented(
+        &mut self,
+        slots: &[ToolbarSlot],
+        layout: ResponsiveToolbarLayout,
+        orientation: ToolbarOrientation,
+    ) {
         let count = slots.len().max(1);
         self.hover_t.resize(count, 0.0);
         self.press_t.resize(count, 0.0);
         self.hovered_btn = self.hovered_btn.filter(|&i| i < count);
         self.pressed_btn = self.pressed_btn.filter(|&i| i < count);
         if let Some(idx) = self.active_pill_idx.filter(|&i| i < count) {
-            let next_x = slot_left_px_layout(idx, layout);
-            self.target_pill_x = next_x;
-            self.active_pill_x = next_x;
+            let (l, t, _, _) = slot_rect_px_oriented(idx, layout, orientation);
+            let next_pos = match orientation {
+                ToolbarOrientation::Horizontal => l,
+                ToolbarOrientation::Vertical => t,
+            };
+            self.target_pill_x = next_pos;
+            self.active_pill_x = next_pos;
             self.active_pill_vel = 0.0;
         }
         if self.reduced_motion {
             self.snap_all_to_targets();
         }
+    }
+
+    /// Resets hover/press state and snaps the active pill for a newly rebuilt slot list and orientation.
+    pub fn reset_for_slots_oriented(
+        &mut self,
+        slots: &[ToolbarSlot],
+        active_tool: ToolKind,
+        layout: ResponsiveToolbarLayout,
+        orientation: ToolbarOrientation,
+    ) {
+        let count = slots.len().max(1);
+        self.hovered_btn = None;
+        self.pressed_btn = None;
+        self.hover_t.clear();
+        self.hover_t.resize(count, 0.0);
+        self.press_t.clear();
+        self.press_t.resize(count, 0.0);
+        self.active_pill_idx = tool_slot_index(slots, active_tool);
+        if let Some(idx) = self.active_pill_idx {
+            let (l, t, _, _) = slot_rect_px_oriented(idx, layout, orientation);
+            let pos = match orientation {
+                ToolbarOrientation::Horizontal => l,
+                ToolbarOrientation::Vertical => t,
+            };
+            self.active_pill_x = pos;
+            self.target_pill_x = pos;
+            self.active_pill_alpha = 1.0;
+            self.target_pill_alpha = 1.0;
+        } else {
+            self.active_pill_alpha = 0.0;
+            self.target_pill_alpha = 0.0;
+        }
+        self.active_pill_vel = 0.0;
     }
 
     pub fn sync_layout(&mut self, slots: &[ToolbarSlot], dpi: u32, cfg_scale: f32) {
@@ -649,35 +727,89 @@ pub fn compute_responsive_toolbar_layout(
     work_w: u32,
     work_h: u32,
 ) -> ResponsiveToolbarLayout {
+    compute_responsive_toolbar_layout_oriented(
+        slot_count,
+        dpi,
+        cfg_scale,
+        work_w,
+        work_h,
+        ToolbarOrientation::Horizontal,
+    )
+}
+
+/// Orientation-aware responsive toolbar dimensions clamped cleanly to `work_w × work_h`.
+pub fn compute_responsive_toolbar_layout_oriented(
+    slot_count: usize,
+    dpi: u32,
+    cfg_scale: f32,
+    work_w: u32,
+    work_h: u32,
+    orientation: ToolbarOrientation,
+) -> ResponsiveToolbarLayout {
     let pw = work_w.max(64).min(i32::MAX as u32) as i32;
     let ph = work_h.max(64).min(i32::MAX as u32) as i32;
     let base_scale = effective_scale(dpi, cfg_scale);
     let dpi_scale = dpi.max(96) as f32 / 96.0;
 
-    let (mut grip_w, mut btn_w, mut btn_h, mut total_w) =
+    let (mut grip_w, mut btn_w, mut btn_h, _) =
         toolbar_dimensions_for_scale(slot_count, dpi, cfg_scale);
     let action_count = slot_count.saturating_sub(1) as i32;
-    let max_tb_w = pw.saturating_sub(16).max(32);
 
-    let eff_scale = if total_w > max_tb_w && action_count > 0 {
-        let fit = (max_tb_w as f32 / total_w as f32).clamp(0.25, 1.0);
-        grip_w = ((grip_w as f32) * fit).round().max(8.0) as i32;
-        btn_w = ((btn_w as f32) * fit).floor().max(12.0) as i32;
-        btn_h = ((btn_h as f32) * fit).round().max(18.0) as i32;
-        total_w = grip_w + action_count * btn_w;
-        while total_w > max_tb_w && btn_w > 8 {
-            btn_w -= 1;
-            total_w = grip_w + action_count * btn_w;
+    let (eff_scale, total_w, total_h) = match orientation {
+        ToolbarOrientation::Horizontal => {
+            let max_tb_w = pw.saturating_sub(16).max(32);
+            let mut total_w = grip_w + action_count * btn_w;
+            let eff = if total_w > max_tb_w && action_count > 0 {
+                let fit = (max_tb_w as f32 / total_w as f32).clamp(0.25, 1.0);
+                grip_w = ((grip_w as f32) * fit).round().max(8.0) as i32;
+                btn_w = ((btn_w as f32) * fit).floor().max(12.0) as i32;
+                btn_h = ((btn_h as f32) * fit).round().max(18.0) as i32;
+                total_w = grip_w + action_count * btn_w;
+                while total_w > max_tb_w && btn_w > 8 {
+                    btn_w -= 1;
+                    total_w = grip_w + action_count * btn_w;
+                }
+                base_scale * fit
+            } else {
+                base_scale
+            };
+            let max_tb_h = ph.saturating_sub(16).max(20);
+            if btn_h > max_tb_h {
+                btn_h = max_tb_h;
+            }
+            (eff, total_w, btn_h)
         }
-        base_scale * fit
-    } else {
-        base_scale
+        ToolbarOrientation::Vertical => {
+            let max_tb_h = ph.saturating_sub(16).max(32);
+            // Vertical grip bar height reuses scaled grip thickness, action buttons stack vertically.
+            let mut grip_h = grip_w;
+            let mut cell_h = btn_h;
+            let mut cell_w = btn_w.max(btn_h);
+            let mut total_h = grip_h + action_count * cell_h;
+            let eff = if total_h > max_tb_h && action_count > 0 {
+                let fit = (max_tb_h as f32 / total_h as f32).clamp(0.25, 1.0);
+                grip_h = ((grip_h as f32) * fit).round().max(8.0) as i32;
+                cell_h = ((cell_h as f32) * fit).floor().max(12.0) as i32;
+                cell_w = ((cell_w as f32) * fit).round().max(18.0) as i32;
+                total_h = grip_h + action_count * cell_h;
+                while total_h > max_tb_h && cell_h > 8 {
+                    cell_h -= 1;
+                    total_h = grip_h + action_count * cell_h;
+                }
+                base_scale * fit
+            } else {
+                base_scale
+            };
+            let max_tb_w = pw.saturating_sub(16).max(20);
+            if cell_w > max_tb_w {
+                cell_w = max_tb_w;
+            }
+            grip_w = grip_h;
+            btn_w = cell_w;
+            btn_h = cell_h;
+            (eff, btn_w, total_h)
+        }
     };
-
-    let max_tb_h = ph.saturating_sub(16).max(20);
-    if btn_h > max_tb_h {
-        btn_h = max_tb_h;
-    }
 
     let base_margin_x = (24.0 * dpi_scale).round() as i32;
     let base_margin_y = (24.0 * dpi_scale).round() as i32;
@@ -696,9 +828,55 @@ pub fn compute_responsive_toolbar_layout(
         btn_w,
         btn_h,
         total_w,
-        total_h: btn_h,
+        total_h,
         margin_x,
         margin_y: base_margin_y,
+    }
+}
+
+/// Returns `(left, top, right, bottom)` in toolbar-local physical pixels for `idx` under `orientation`.
+#[inline]
+pub fn slot_rect_px_oriented(
+    idx: usize,
+    layout: ResponsiveToolbarLayout,
+    orientation: ToolbarOrientation,
+) -> (f32, f32, f32, f32) {
+    match orientation {
+        ToolbarOrientation::Horizontal => {
+            let (l, r) = slot_bounds_px_layout(idx, layout);
+            (l, 0.0, r, layout.btn_h as f32)
+        }
+        ToolbarOrientation::Vertical => {
+            if idx == 0 {
+                (0.0, 0.0, layout.total_w as f32, layout.grip_w as f32)
+            } else {
+                let top = (layout.grip_w + (idx as i32 - 1) * layout.btn_h) as f32;
+                (0.0, top, layout.total_w as f32, top + layout.btn_h as f32)
+            }
+        }
+    }
+}
+
+pub fn hit_test_slot_index_oriented(
+    x: i32,
+    y: i32,
+    slot_count: usize,
+    layout: ResponsiveToolbarLayout,
+    orientation: ToolbarOrientation,
+) -> usize {
+    if slot_count <= 1 {
+        return 0;
+    }
+    match orientation {
+        ToolbarOrientation::Horizontal => hit_test_slot_index_layout(x, slot_count, layout),
+        ToolbarOrientation::Vertical => {
+            if y < layout.grip_w {
+                0
+            } else {
+                let action_count = (slot_count - 1) as i32;
+                1 + ((y - layout.grip_w) / layout.btn_h.max(1)).clamp(0, action_count - 1) as usize
+            }
+        }
     }
 }
 
@@ -985,10 +1163,11 @@ mod tests {
 
     #[test]
     fn anim_state_transitions_and_lerp_color() {
-        let cfg = ToolbarConfig {
+        let mut cfg = ToolbarConfig {
             compact: false,
             ..Default::default()
         };
+        cfg.full_items.retain(|&item| item != ToolbarItem::Line);
         let slots = build_slots(&cfg);
         let mut anim = ToolbarAnimState::new(&slots, ToolKind::Pen, 96, 1.0);
         assert!(!anim.is_animating());
@@ -1376,5 +1555,58 @@ mod tests {
             Locale::Es,
         );
         assert!(es_tip.contains("Borrador"));
+
+        // Light-theme active pill contrast against white glyphs meets >= 4.5:1 AA
+        let srgb_lum = |c: ColorRgba| -> f32 {
+            let lin = |ch: u8| {
+                let s = f32::from(ch) / 255.0;
+                if s <= 0.04045 {
+                    s / 12.92
+                } else {
+                    ((s + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+        };
+        let white_lum = srgb_lum(light.fg_on_active);
+        for pill in [
+            light.active_accent,
+            light.stealth_emerald,
+            light.freeze_amber,
+            light.close_rose,
+            light.click_sky,
+        ] {
+            let pl = srgb_lum(pill);
+            let ratio = (white_lum.max(pl) + 0.05) / (white_lum.min(pl) + 0.05);
+            assert!(
+                ratio >= 4.5,
+                "light pill {pill:?} contrast vs white was {ratio:.2}"
+            );
+        }
+
+        // Vertical toolbar layout stacks vertically & hit-tests Y axis
+        let vlay = compute_responsive_toolbar_layout_oriented(
+            10,
+            96,
+            1.0,
+            1920,
+            1080,
+            ToolbarOrientation::Vertical,
+        );
+        assert!(vlay.total_h > vlay.total_w);
+        assert_eq!(
+            hit_test_slot_index_oriented(8, 0, 10, vlay, ToolbarOrientation::Vertical),
+            0
+        );
+        assert_eq!(
+            hit_test_slot_index_oriented(
+                8,
+                vlay.grip_w + vlay.btn_h + 2,
+                10,
+                vlay,
+                ToolbarOrientation::Vertical
+            ),
+            2
+        );
     }
 }

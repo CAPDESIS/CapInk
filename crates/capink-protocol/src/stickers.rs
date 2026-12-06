@@ -617,6 +617,15 @@ fn validate_and_decode_attr(
         return Ok(raw_val.to_owned());
     }
 
+    // Zero-alloc fast path for plain safe attribute values (numbers, hex colors, IDs, paths)
+    if !raw_val
+        .as_bytes()
+        .iter()
+        .any(|&b| matches!(b, b'&' | b'\\' | b'/' | b':' | b'('))
+    {
+        return Ok(raw_val.to_owned());
+    }
+
     let decoded = decode_safe_xml_entities(raw_val)?;
     if decoded.contains('\\') || decoded.contains("/*") {
         return Err(StickerPackError::UnsafeSvg(

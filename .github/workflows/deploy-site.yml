@@ -41,7 +41,10 @@ jobs:
           test -f web/site/dist/robots.txt
           test -f web/site/dist/sitemap-index.xml
           test -f web/site/dist/sitemap-0.xml
+          test -f web/site/dist/favicon.ico
           test -f web/site/dist/favicon.svg
+          test -f web/site/dist/apple-touch-icon.png
+          test -f web/site/dist/og-preview.png
           test -f web/site/dist/og-preview.svg
           grep -Fq "https://capink.pro/" web/site/dist/index.html
           grep -Fq '<meta http-equiv="Content-Security-Policy"' web/site/dist/index.html

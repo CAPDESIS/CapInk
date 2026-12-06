@@ -227,7 +227,9 @@ pub unsafe extern "C" fn capink_engine_set_tool(handle: *mut CapInkHandle, tool_
             _ => return -2,
         };
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
-        unsafe { &(*handle).engine }.lock().active_tool = tool;
+        let mut eng = unsafe { &(*handle).engine }.lock();
+        eng.active_tool = tool;
+        eng.click_through = false;
         0
     }))
     .unwrap_or(-1)
@@ -314,6 +316,49 @@ pub unsafe extern "C" fn capink_engine_set_stroke_style(
         engine.stroke_style = kind;
         engine.shape_filled = shape_filled != 0;
         0
+    }))
+    .unwrap_or(-1)
+}
+
+/// Toggles whether closed shapes (Rect/Ellipse) are filled.
+/// Returns `1` if filled after toggle, `0` if unfilled, `-1` on null/panic.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_toggle_shape_filled(handle: *mut CapInkHandle) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return -1;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        let mut engine = unsafe { &(*handle).engine }.lock();
+        engine.shape_filled = !engine.shape_filled;
+        i32::from(engine.shape_filled)
+    }))
+    .unwrap_or(-1)
+}
+
+/// Cycles stroke dash style (`0=Solid` -> `1=Dashed` -> `2=Dotted` -> `0=Solid`).
+/// Returns the new style discriminant (`0`, `1`, or `2`), or `-1` on null/panic.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_cycle_stroke_style(handle: *mut CapInkHandle) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return -1;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        let mut engine = unsafe { &(*handle).engine }.lock();
+        let (next, code) = match engine.stroke_style {
+            StrokeStyleKind::Solid => (StrokeStyleKind::Dashed, 1),
+            StrokeStyleKind::Dashed => (StrokeStyleKind::Dotted, 2),
+            StrokeStyleKind::Dotted => (StrokeStyleKind::Solid, 0),
+        };
+        engine.stroke_style = next;
+        code
     }))
     .unwrap_or(-1)
 }
@@ -1534,6 +1579,87 @@ mod tests {
             assert_eq!((*h).engine.lock().doc.monitor.height, 1080);
 
             capink_engine_free(h);
+        }
+    }
+
+    #[test]
+    fn eight_thread_mixed_mutation_and_export_contention_is_safe() {
+        // SAFETY: Allocates an isolated test handle validated non-null immediately below.
+        let h_usize = unsafe { capink_engine_new(1920, 1080, 1.0) as usize };
+        assert_ne!(h_usize, 0);
+
+        // Null-pointer safety on new toggle/cycle exports
+        // SAFETY: Passes explicit null pointers and the live handle on this single thread before spawning workers.
+        unsafe {
+            assert_eq!(capink_engine_toggle_shape_filled(std::ptr::null_mut()), -1);
+            assert_eq!(capink_engine_cycle_stroke_style(std::ptr::null_mut()), -1);
+            assert_eq!(
+                capink_engine_set_click_through(h_usize as *mut CapInkHandle, 1),
+                0
+            );
+            assert_eq!(capink_engine_set_tool(h_usize as *mut CapInkHandle, 5), 0);
+            assert!(
+                !(*(h_usize as *mut CapInkHandle))
+                    .engine
+                    .lock()
+                    .click_through
+            );
+        }
+
+        let workers: Vec<_> = (0..8)
+            .map(|tid| {
+                std::thread::spawn(move || {
+                    let h = h_usize as *mut CapInkHandle;
+                    for step in 0..16u64 {
+                        // SAFETY: `h` stays live until all worker threads join; FFI exports synchronize via `parking_lot::Mutex`,
+                        // and returned C strings / buffers are freed with matching deallocators below.
+                        unsafe {
+                            let phase = if step == 0 {
+                                0
+                            } else if step == 15 {
+                                2
+                            } else {
+                                1
+                            };
+                            let _ = capink_engine_pointer_event(
+                                h,
+                                0,
+                                0,
+                                phase,
+                                0.1 + (tid as f32) * 0.1,
+                                0.1 + (step as f32) * 0.04,
+                                0.6,
+                                0.0,
+                                0.0,
+                                tid * 20_000 + step * 500,
+                            );
+                            let tool = ((tid + step) % 12) as u8;
+                            assert_eq!(capink_engine_set_tool(h, tool), 0);
+                            assert!(capink_engine_toggle_shape_filled(h) >= 0);
+                            assert!(capink_engine_cycle_stroke_style(h) >= 0);
+                            if step % 5 == 0 {
+                                let _ = capink_engine_undo(h);
+                                let _ = capink_engine_redo(h);
+                            }
+                            let json = capink_engine_export_json(h);
+                            assert!(!json.is_null());
+                            capink_string_free(json);
+                            let mut pdf_len = 0usize;
+                            let pdf = capink_engine_export_pdf(h, &mut pdf_len);
+                            assert!(!pdf.is_null() && pdf_len > 16);
+                            capink_bytes_free(pdf, pdf_len);
+                        }
+                    }
+                })
+            })
+            .collect();
+
+        for w in workers {
+            w.join().unwrap();
+        }
+        // SAFETY: All worker threads joined above, so `h_usize` has exclusive ownership for final release.
+        unsafe {
+            capink_engine_free(h_usize as *mut CapInkHandle);
         }
     }
 }
