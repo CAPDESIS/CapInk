@@ -1,6 +1,13 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub const CHUNK_SIZE: usize = 64;
+
+#[inline]
+fn finite_or(value: f32, fallback: f32) -> f32 {
+    if value.is_finite() { value } else { fallback }
+}
+
 #[derive(Debug, Error)]
 pub enum ModelError {
     #[error("invalid hex color '{0}'")]
@@ -11,6 +18,111 @@ pub enum ModelError {
         height: u32,
         dpi_scale: f32,
     },
+}
+
+/// Axis-aligned bounding box in normalized monitor coordinates `[0.0..1.0]`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Aabb2D {
+    pub min_x: f32,
+    pub min_y: f32,
+    pub max_x: f32,
+    pub max_y: f32,
+}
+
+impl Default for Aabb2D {
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+
+impl Aabb2D {
+    /// Finite inverted sentinel representing an empty/uninitialized bounding box.
+    pub const EMPTY: Self = Self {
+        min_x: 1.0,
+        min_y: 1.0,
+        max_x: 0.0,
+        max_y: 0.0,
+    };
+
+    pub const fn new(min_x: f32, min_y: f32, max_x: f32, max_y: f32) -> Self {
+        Self {
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+        }
+    }
+
+    pub fn from_points(x0: f32, y0: f32, x1: f32, y1: f32) -> Self {
+        if !x0.is_finite() || !y0.is_finite() || !x1.is_finite() || !y1.is_finite() {
+            return Self::EMPTY;
+        }
+        Self {
+            min_x: x0.min(x1),
+            min_y: y0.min(y1),
+            max_x: x0.max(x1),
+            max_y: y0.max(y1),
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.min_x.is_finite()
+            && self.min_y.is_finite()
+            && self.max_x.is_finite()
+            && self.max_y.is_finite()
+            && self.min_x <= self.max_x
+            && self.min_y <= self.max_y
+    }
+
+    pub fn expand_point(&mut self, x: f32, y: f32) {
+        if !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        if !self.is_valid() {
+            self.min_x = x;
+            self.min_y = y;
+            self.max_x = x;
+            self.max_y = y;
+        } else {
+            self.min_x = self.min_x.min(x);
+            self.min_y = self.min_y.min(y);
+            self.max_x = self.max_x.max(x);
+            self.max_y = self.max_y.max(y);
+        }
+    }
+
+    pub fn expand_aabb(&mut self, other: Aabb2D) {
+        if !other.is_valid() {
+            return;
+        }
+        self.expand_point(other.min_x, other.min_y);
+        self.expand_point(other.max_x, other.max_y);
+    }
+
+    pub fn intersects(&self, other: Aabb2D) -> bool {
+        self.is_valid()
+            && other.is_valid()
+            && self.min_x <= other.max_x
+            && self.max_x >= other.min_x
+            && self.min_y <= other.max_y
+            && self.max_y >= other.min_y
+    }
+
+    pub fn contains_point(&self, x: f32, y: f32, pad: f32) -> bool {
+        if !self.is_valid() || !x.is_finite() || !y.is_finite() || !pad.is_finite() {
+            return false;
+        }
+        let p = pad.max(0.0);
+        x >= self.min_x - p && x <= self.max_x + p && y >= self.min_y - p && y <= self.max_y + p
+    }
+}
+
+/// Chunked spatial index for long strokes (`CHUNK_SIZE = 64`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SegmentChunk {
+    pub start_idx: u32,
+    pub end_idx: u32,
+    pub bounds: Aabb2D,
 }
 
 /// Premultiplied-ready sRGBA color (`0..=255`).
@@ -105,11 +217,17 @@ pub struct MonitorRect {
     pub x: i32,
     /// Origin Y in virtual-desktop DIPs.
     pub y: i32,
-    /// Logical width in DIPs (`>= 1`).
+    /// Exact virtual-desktop physical pixel X origin (avoids 1px rounding drift on mixed DPI).
+    #[serde(default)]
+    pub phys_x: i32,
+    /// Exact virtual-desktop physical pixel Y origin (avoids 1px rounding drift on mixed DPI).
+    #[serde(default)]
+    pub phys_y: i32,
+    /// Logical width in DIPs (`1..=16384`).
     pub width: u32,
-    /// Logical height in DIPs (`>= 1`).
+    /// Logical height in DIPs (`1..=16384`).
     pub height: u32,
-    /// Scale factor (`> 0.0`), e.g. `1.0`, `1.25`, `1.5`, `2.0`.
+    /// Scale factor (`0.25..=8.0`), e.g. `1.0`, `1.25`, `1.5`, `2.0`.
     pub dpi_scale: f32,
 }
 
@@ -122,7 +240,29 @@ impl MonitorRect {
         height: u32,
         dpi_scale: f32,
     ) -> Result<Self, ModelError> {
-        if width == 0 || height == 0 || !dpi_scale.is_finite() || dpi_scale <= 0.0 {
+        let phys_x = ((f64::from(x)) * f64::from(dpi_scale)).round() as i32;
+        let phys_y = ((f64::from(y)) * f64::from(dpi_scale)).round() as i32;
+        Self::with_physical_origin(id, x, y, phys_x, phys_y, width, height, dpi_scale)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_physical_origin(
+        id: MonitorId,
+        x: i32,
+        y: i32,
+        phys_x: i32,
+        phys_y: i32,
+        width: u32,
+        height: u32,
+        dpi_scale: f32,
+    ) -> Result<Self, ModelError> {
+        if width == 0
+            || height == 0
+            || width > 16_384
+            || height > 16_384
+            || !dpi_scale.is_finite()
+            || !(0.25..=8.0).contains(&dpi_scale)
+        {
             return Err(ModelError::InvalidMonitor {
                 width,
                 height,
@@ -133,6 +273,8 @@ impl MonitorRect {
             id,
             x,
             y,
+            phys_x,
+            phys_y,
             width,
             height,
             dpi_scale,
@@ -206,9 +348,9 @@ pub struct PointSample {
 impl PointSample {
     pub fn new(x: f32, y: f32, pressure: f32, timestamp_us: u64) -> Self {
         Self {
-            x,
-            y,
-            pressure: pressure.clamp(0.05, 1.0),
+            x: finite_or(x, 0.0),
+            y: finite_or(y, 0.0),
+            pressure: finite_or(pressure, 0.5).clamp(0.05, 1.0),
             tilt_x: 0.0,
             tilt_y: 0.0,
             timestamp_us,
@@ -216,8 +358,8 @@ impl PointSample {
     }
 
     pub fn with_tilt(mut self, tilt_x: f32, tilt_y: f32) -> Self {
-        self.tilt_x = tilt_x.clamp(-90.0, 90.0);
-        self.tilt_y = tilt_y.clamp(-90.0, 90.0);
+        self.tilt_x = finite_or(tilt_x, 0.0).clamp(-90.0, 90.0);
+        self.tilt_y = finite_or(tilt_y, 0.0).clamp(-90.0, 90.0);
         self
     }
 }
@@ -233,16 +375,35 @@ pub enum ToolKind {
     Rect,
     Ellipse,
     TextBlock,
+    StepBadge,
     Laser,
     Spotlight,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum BoardMode {
+    #[default]
     Transparent,
     Whiteboard,
     Blackboard,
     FrozenScreen,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum GridStyle {
+    #[default]
+    Blank,
+    Dots,
+    Ruled,
+    Grid,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum StrokeStyleKind {
+    #[default]
+    Solid,
+    Dashed,
+    Dotted,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -257,6 +418,54 @@ pub struct Stroke {
     /// Remaining opacity multiplier `[0.0..=1.0]` for fading ink / laser.
     pub opacity: f32,
     pub created_at_us: u64,
+    #[serde(default)]
+    pub style: StrokeStyleKind,
+    #[serde(skip)]
+    pub bounds: Aabb2D,
+    #[serde(skip)]
+    pub chunks: Vec<SegmentChunk>,
+}
+
+impl Stroke {
+    /// Recomputes normalized bounding box and `CHUNK_SIZE`-point spatial chunks.
+    pub fn recompute_bounds(&mut self) {
+        self.bounds = Aabb2D::EMPTY;
+        self.chunks.clear();
+        let len = self.points.len();
+        if len == 0 {
+            return;
+        }
+        if len == 1 {
+            let p = &self.points[0];
+            self.bounds.expand_point(p.x, p.y);
+            self.chunks.push(SegmentChunk {
+                start_idx: 0,
+                end_idx: 1,
+                bounds: self.bounds,
+            });
+            return;
+        }
+
+        let step = CHUNK_SIZE.saturating_sub(1).max(1);
+        let mut start = 0usize;
+        while start + 1 < len {
+            let end = (start + CHUNK_SIZE).min(len);
+            let mut chunk_bounds = Aabb2D::EMPTY;
+            for p in &self.points[start..end] {
+                chunk_bounds.expand_point(p.x, p.y);
+                self.bounds.expand_point(p.x, p.y);
+            }
+            self.chunks.push(SegmentChunk {
+                start_idx: start as u32,
+                end_idx: end as u32,
+                bounds: chunk_bounds,
+            });
+            if end == len {
+                break;
+            }
+            start += step;
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -278,6 +487,16 @@ pub struct ShapeItem {
     /// End point in normalized monitor coordinates.
     pub end: (f32, f32),
     pub filled: bool,
+    #[serde(default)]
+    pub style: StrokeStyleKind,
+    #[serde(default)]
+    pub bounds: Aabb2D,
+}
+
+impl ShapeItem {
+    pub fn recompute_bounds(&mut self) {
+        self.bounds = Aabb2D::from_points(self.start.0, self.start.1, self.end.0, self.end.1);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -349,29 +568,162 @@ pub struct TextItem {
     pub pos: (f32, f32),
     pub font_size_dip: f32,
     pub markdown: String,
+    #[serde(default)]
+    pub bounds: Aabb2D,
+}
+
+impl TextItem {
+    /// Computes an approximate normalized bounding box using monitor DIP dimensions.
+    pub fn estimate_bounds(
+        pos: (f32, f32),
+        font_size_dip: f32,
+        text: &str,
+        viewport_width_dip: f32,
+        viewport_height_dip: f32,
+    ) -> Aabb2D {
+        let w = viewport_width_dip.max(1.0);
+        let h = viewport_height_dip.max(1.0);
+        let size = font_size_dip.max(8.0);
+        let line_count = text.lines().count().max(1);
+        let max_chars = text
+            .lines()
+            .map(|l| l.chars().count())
+            .max()
+            .unwrap_or(1)
+            .max(1);
+        let width_norm = ((max_chars as f32) * size * 0.62 + size * 0.6) / w;
+        let height_norm = ((line_count as f32) * size * 1.35 + size * 0.4) / h;
+        let x0 = finite_or(pos.0, 0.0);
+        let y0 = finite_or(pos.1, 0.0) - (size / h);
+        Aabb2D::new(
+            x0.clamp(0.0, 1.0),
+            y0.clamp(0.0, 1.0),
+            (x0 + width_norm).clamp(0.0, 1.0),
+            (y0 + height_norm + (size / h)).clamp(0.0, 1.0),
+        )
+    }
+
+    pub fn recompute_bounds(&mut self, viewport_width_dip: f32, viewport_height_dip: f32) {
+        self.bounds = Self::estimate_bounds(
+            self.pos,
+            self.font_size_dip,
+            &self.markdown,
+            viewport_width_dip,
+            viewport_height_dip,
+        );
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StepBadgeItem {
+    pub id: u64,
+    pub number: u32,
+    pub pos: (f32, f32),
+    pub color: ColorRgba,
+    pub radius_dip: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActiveTextSession {
+    pub pos: (f32, f32),
+    pub buffer: String,
+    pub font_size_dip: f32,
+    pub color: ColorRgba,
+    pub cursor_char_idx: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrozenFrame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BoardDocument {
+    #[serde(default = "BoardDocument::current_schema_version")]
     pub schema_version: u32,
     pub monitor: MonitorRect,
+    #[serde(default)]
     pub mode: BoardMode,
+    #[serde(default)]
+    pub grid: GridStyle,
+    #[serde(default)]
     pub strokes: Vec<Stroke>,
+    #[serde(default)]
     pub shapes: Vec<ShapeItem>,
+    #[serde(default)]
     pub texts: Vec<TextItem>,
+    #[serde(default)]
+    pub steps: Vec<StepBadgeItem>,
 }
 
 impl BoardDocument {
     pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+
+    const fn current_schema_version() -> u32 {
+        Self::CURRENT_SCHEMA_VERSION
+    }
 
     pub fn new(monitor: MonitorRect) -> Self {
         Self {
             schema_version: Self::CURRENT_SCHEMA_VERSION,
             monitor,
             mode: BoardMode::Transparent,
+            grid: GridStyle::Blank,
             strokes: Vec::new(),
             shapes: Vec::new(),
             texts: Vec::new(),
+            steps: Vec::new(),
+        }
+    }
+
+    /// Recomputes cached spatial bounds across strokes, shapes, and text items.
+    pub fn recompute_all_bounds(&mut self) {
+        let w = self.monitor.width as f32;
+        let h = self.monitor.height as f32;
+        for stroke in &mut self.strokes {
+            stroke.recompute_bounds();
+        }
+        for shape in &mut self.shapes {
+            if !shape.bounds.is_valid() {
+                shape.recompute_bounds();
+            }
+        }
+        for text in &mut self.texts {
+            if !text.bounds.is_valid() {
+                text.recompute_bounds(w, h);
+            }
+        }
+    }
+}
+
+/// Multi-page deck of boards with metadata.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BoardDeck {
+    #[serde(default = "BoardDeck::current_schema_version")]
+    pub schema_version: u32,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub active_page_index: usize,
+    #[serde(default)]
+    pub pages: Vec<BoardDocument>,
+}
+
+impl BoardDeck {
+    pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+
+    const fn current_schema_version() -> u32 {
+        Self::CURRENT_SCHEMA_VERSION
+    }
+
+    pub fn new(title: impl Into<String>, pages: Vec<BoardDocument>) -> Self {
+        Self {
+            schema_version: Self::CURRENT_SCHEMA_VERSION,
+            title: title.into(),
+            active_page_index: 0,
+            pages,
         }
     }
 }
@@ -400,6 +752,67 @@ mod tests {
 
         assert!(mon_100.contains_virtual_dip(2500.0, 500.0));
         assert!(!mon_100.contains_virtual_dip(100.0, 500.0));
+    }
+
+    #[test]
+    fn monitor_rect_validation_and_physical_origin() {
+        assert!(MonitorRect::new(MonitorId(1), 0, 0, 0, 1080, 1.0).is_err());
+        assert!(MonitorRect::new(MonitorId(1), 0, 0, 20000, 1080, 1.0).is_err());
+        assert!(MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, f32::NAN).is_err());
+        assert!(MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 0.1).is_err());
+        assert!(MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 9.0).is_err());
+
+        let m = MonitorRect::with_physical_origin(MonitorId(2), 1280, 0, 1920, 0, 1920, 1080, 1.5)
+            .unwrap();
+        assert_eq!(m.phys_x, 1920);
+        assert_eq!(m.phys_y, 0);
+    }
+
+    #[test]
+    fn point_sample_sanitizes_nan_and_inf() {
+        let p = PointSample::new(f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 42)
+            .with_tilt(f32::NAN, 150.0);
+        assert_eq!(p.x, 0.0);
+        assert_eq!(p.y, 0.0);
+        assert_eq!(p.pressure, 0.5);
+        assert_eq!(p.tilt_x, 0.0);
+        assert_eq!(p.tilt_y, 90.0);
+    }
+
+    #[test]
+    fn aabb_and_stroke_chunk_recompute_bounds() {
+        let mut a = Aabb2D::default();
+        assert!(!a.is_valid());
+        a.expand_point(0.2, 0.3);
+        a.expand_point(0.6, 0.8);
+        assert!(a.is_valid());
+        assert!(a.intersects(Aabb2D::new(0.5, 0.5, 0.9, 0.9)));
+        assert!(!a.intersects(Aabb2D::new(0.7, 0.5, 0.9, 0.9)));
+
+        let pts: Vec<PointSample> = (0..130)
+            .map(|i| {
+                let t = (i as f32) / 130.0;
+                PointSample::new(t, t * 0.5, 0.5, i as u64 * 1000)
+            })
+            .collect();
+        let mut s = Stroke {
+            id: 1,
+            tool: ToolKind::Pen,
+            color: ColorRgba::BLUE_ACCENT,
+            base_width_dip: 4.0,
+            points: pts,
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::EMPTY,
+            chunks: Vec::new(),
+        };
+        s.recompute_bounds();
+        assert!(s.bounds.is_valid());
+        assert!(s.chunks.len() >= 2);
+        assert_eq!(s.chunks[0].start_idx, 0);
+        assert_eq!(s.chunks[0].end_idx, CHUNK_SIZE as u32);
     }
 
     #[test]

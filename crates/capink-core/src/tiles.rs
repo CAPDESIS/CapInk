@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 /// Fixed 256×256 physical/logical pixel tile dimension for incremental invalidation.
 pub const TILE_SIZE: u32 = 256;
 
@@ -40,26 +38,30 @@ impl DirtyTile {
     }
 }
 
-/// Tracks 256×256 dirty tiles so idle frames perform 0 repaints and active strokes repaint only touched regions.
+/// Tracks 256×256 dirty tiles using a zero-allocation compact bitset so idle frames
+/// perform 0 repaints and active strokes repaint only touched regions.
 #[derive(Debug, Clone)]
 pub struct TileGrid {
     surface_width: u32,
     surface_height: u32,
     cols: u32,
     rows: u32,
-    dirty: BTreeSet<DirtyTile>,
+    bits: Vec<u64>,
 }
 
 impl TileGrid {
     pub fn new(surface_width: u32, surface_height: u32) -> Self {
         let w = surface_width.max(1);
         let h = surface_height.max(1);
+        let cols = w.div_ceil(TILE_SIZE);
+        let rows = h.div_ceil(TILE_SIZE);
+        let total = (cols as usize).saturating_mul(rows as usize);
         Self {
             surface_width: w,
             surface_height: h,
-            cols: w.div_ceil(TILE_SIZE),
-            rows: h.div_ceil(TILE_SIZE),
-            dirty: BTreeSet::new(),
+            cols,
+            rows,
+            bits: vec![0; total.div_ceil(64)],
         }
     }
 
@@ -70,6 +72,8 @@ impl TileGrid {
         self.surface_height = h;
         self.cols = w.div_ceil(TILE_SIZE);
         self.rows = h.div_ceil(TILE_SIZE);
+        let total = (self.cols as usize).saturating_mul(self.rows as usize);
+        self.bits.resize(total.div_ceil(64), 0);
         self.mark_all_dirty();
     }
 
@@ -82,29 +86,44 @@ impl TileGrid {
     }
 
     pub fn has_dirty(&self) -> bool {
-        !self.dirty.is_empty()
+        self.bits.iter().any(|&w| w != 0)
     }
 
     pub fn mark_all_dirty(&mut self) {
-        for ty in 0..self.rows {
-            for tx in 0..self.cols {
-                self.dirty.insert(DirtyTile { tx, ty });
-            }
+        let total = (self.cols as usize).saturating_mul(self.rows as usize);
+        if total == 0 {
+            return;
+        }
+        let full_words = total / 64;
+        let rem = total % 64;
+        for w in &mut self.bits[..full_words] {
+            *w = u64::MAX;
+        }
+        if rem > 0 {
+            self.bits[full_words] = (1u64 << rem) - 1;
         }
     }
 
     /// Marks all tiles intersecting a pixel-space AABB expanded by `pad_px`.
     pub fn mark_rect_f32(&mut self, min_x: f32, min_y: f32, max_x: f32, max_y: f32, pad_px: f32) {
-        if self.cols == 0 || self.rows == 0 {
+        if self.cols == 0
+            || self.rows == 0
+            || !min_x.is_finite()
+            || !min_y.is_finite()
+            || !max_x.is_finite()
+            || !max_y.is_finite()
+            || !pad_px.is_finite()
+        {
             return;
         }
-        let x0 = (min_x.min(max_x) - pad_px).floor().max(0.0) as u32;
-        let y0 = (min_y.min(max_y) - pad_px).floor().max(0.0) as u32;
-        let x1 = (min_x.max(max_x) + pad_px)
+        let pad = pad_px.max(0.0);
+        let x0 = (min_x.min(max_x) - pad).floor().max(0.0) as u32;
+        let y0 = (min_y.min(max_y) - pad).floor().max(0.0) as u32;
+        let x1 = (min_x.max(max_x) + pad)
             .ceil()
             .min((self.surface_width.saturating_sub(1)) as f32)
             .max(0.0) as u32;
-        let y1 = (min_y.max(max_y) + pad_px)
+        let y1 = (min_y.max(max_y) + pad)
             .ceil()
             .min((self.surface_height.saturating_sub(1)) as f32)
             .max(0.0) as u32;
@@ -113,10 +132,13 @@ impl TileGrid {
         let ty0 = (y0 / TILE_SIZE).min(self.rows - 1);
         let tx1 = (x1 / TILE_SIZE).min(self.cols - 1);
         let ty1 = (y1 / TILE_SIZE).min(self.rows - 1);
+        let cols = self.cols as usize;
 
         for ty in ty0..=ty1 {
+            let row_base = (ty as usize) * cols;
             for tx in tx0..=tx1 {
-                self.dirty.insert(DirtyTile { tx, ty });
+                let idx = row_base + (tx as usize);
+                self.bits[idx / 64] |= 1u64 << (idx % 64);
             }
         }
     }
@@ -126,10 +148,40 @@ impl TileGrid {
         self.mark_rect_f32(x0, y0, x1, y1, radius_px + 2.0);
     }
 
+    /// Drains dirty tiles into `out` without allocating if `out` already has capacity.
+    pub fn take_dirty_tiles_into(&mut self, out: &mut Vec<DirtyTile>) {
+        out.clear();
+        let total = (self.cols as usize).saturating_mul(self.rows as usize);
+        let cols = self.cols as usize;
+        if cols == 0 || total == 0 {
+            self.bits.fill(0);
+            return;
+        }
+        for (word_idx, word) in self.bits.iter_mut().enumerate() {
+            let mut w = *word;
+            if w == 0 {
+                continue;
+            }
+            *word = 0;
+            let base = word_idx * 64;
+            while w != 0 {
+                let bit = w.trailing_zeros() as usize;
+                w &= w - 1;
+                let idx = base + bit;
+                if idx < total {
+                    out.push(DirtyTile {
+                        tx: (idx % cols) as u32,
+                        ty: (idx / cols) as u32,
+                    });
+                }
+            }
+        }
+    }
+
     /// Drains dirty tiles for rendering. Returns empty vec on idle frames (`0 repaints`).
     pub fn take_dirty_tiles(&mut self) -> Vec<DirtyTile> {
-        let out: Vec<DirtyTile> = self.dirty.iter().copied().collect();
-        self.dirty.clear();
+        let mut out = Vec::new();
+        self.take_dirty_tiles_into(&mut out);
         out
     }
 }
@@ -150,5 +202,19 @@ mod tests {
 
         // Subsequent idle frame must return 0 tiles
         assert!(grid.take_dirty_tiles().is_empty());
+    }
+
+    #[test]
+    fn mark_all_dirty_and_reuse_buffer_zero_extra_bits() {
+        let mut grid = TileGrid::new(1920, 1080);
+        grid.mark_all_dirty();
+        let mut buf = Vec::with_capacity(64);
+        grid.take_dirty_tiles_into(&mut buf);
+        assert_eq!(buf.len(), grid.total_tiles() as usize);
+        assert!(!grid.has_dirty());
+
+        // Non-finite coords are safely ignored
+        grid.mark_rect_f32(f32::NAN, 0.0, 10.0, 10.0, 2.0);
+        assert!(!grid.has_dirty());
     }
 }

@@ -1,4 +1,4 @@
-use crate::model::{ShapeItem, Stroke, TextItem};
+use crate::model::{ShapeItem, StepBadgeItem, Stroke, TextItem};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum HistoryOp {
@@ -8,11 +8,25 @@ pub enum HistoryOp {
         stroke: Stroke,
     },
     AddShape(ShapeItem),
+    RemoveShape {
+        index: usize,
+        shape: ShapeItem,
+    },
     AddText(TextItem),
+    RemoveText {
+        index: usize,
+        text: TextItem,
+    },
+    AddStep(StepBadgeItem),
+    RemoveStep {
+        index: usize,
+        step: StepBadgeItem,
+    },
     ClearBoard {
         strokes: Vec<Stroke>,
         shapes: Vec<ShapeItem>,
         texts: Vec<TextItem>,
+        steps: Vec<StepBadgeItem>,
     },
 }
 
@@ -29,6 +43,14 @@ impl HistoryStack {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             max_depth: max_depth.max(16),
+        }
+    }
+
+    pub fn set_max_depth(&mut self, max_depth: usize) {
+        self.max_depth = max_depth.max(16);
+        if self.undo_stack.len() > self.max_depth {
+            let excess = self.undo_stack.len() - self.max_depth;
+            self.undo_stack.drain(0..excess);
         }
     }
 

@@ -2,6 +2,8 @@ use crate::PlatformCapabilities;
 use capink_core::{MonitorId, MonitorRect};
 
 /// Detects Linux X11 vs Wayland compositor capabilities (`KDE KWin` / `wlroots` / `GNOME Mutter`).
+/// Reports truthful `gpu_available: false` and `capture_exclusion_supported: false`
+/// until native Wayland/X11 backends are built.
 pub fn probe_capabilities() -> PlatformCapabilities {
     let wayland = std::env::var("WAYLAND_DISPLAY").ok();
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
@@ -12,18 +14,18 @@ pub fn probe_capabilities() -> PlatformCapabilities {
         if lower.contains("kde") || lower.contains("hyprland") || lower.contains("sway") {
             (
                 format!("wayland ({desktop})"),
-                vec!["Supports zwlr_layer_shell_v1 + wl_surface.set_input_region + zwp_tablet_manager_v2.".to_owned()],
+                vec!["Planned: zwlr_layer_shell_v1 + wl_surface.set_input_region + zwp_tablet_manager_v2.".to_owned()],
             )
         } else if lower.contains("gnome") {
             (
                 format!("wayland ({desktop})"),
-                vec!["GNOME Mutter omits wlr-layer-shell; use XWayland fallback or CapInk GNOME Shell bridge.".to_owned()],
+                vec!["GNOME Mutter omits wlr-layer-shell; planned XWayland fallback or CapInk GNOME Shell bridge.".to_owned()],
             )
         } else {
             (
                 format!("wayland ({desktop})"),
                 vec![
-                    "Using wlr-layer-shell when compositor advertises zwlr_layer_shell_v1."
+                    "Planned: wlr-layer-shell when compositor advertises zwlr_layer_shell_v1."
                         .to_owned(),
                 ],
             )
@@ -31,7 +33,9 @@ pub fn probe_capabilities() -> PlatformCapabilities {
     } else {
         (
             format!("x11 ({desktop})"),
-            vec!["Uses ARGB visual + XShape click-through + XInput2 tablet support.".to_owned()],
+            vec![
+                "Planned: ARGB visual + XShape click-through + XInput2 tablet support.".to_owned(),
+            ],
         )
     };
 

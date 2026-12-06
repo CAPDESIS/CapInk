@@ -29,13 +29,16 @@ jobs:
             asset: capink-macos-arm64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
       - run: cargo build --release --target ${{ matrix.target }} --bin capink
+      - name: Verify release binary (P01–P08 smoke & benchmark)
+        shell: bash
+        run: ./target/${{ matrix.target }}/release/capink${{ matrix.ext }} --smoke --bench --json
       - name: Stage release asset
         shell: bash
         run: |

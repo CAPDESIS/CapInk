@@ -1,6 +1,46 @@
 use crate::filter::pressure_radius_dip;
-use crate::model::{BoardDocument, BoardMode, ColorRgba, ShapeKind};
+use crate::model::{BoardDocument, BoardMode, ColorRgba, GridStyle, ShapeKind, StrokeStyleKind};
 use std::fmt::Write as _;
+
+fn unicode_to_winansi(ch: char) -> Option<u8> {
+    let cp = ch as u32;
+    if (0x20..=0x7E).contains(&cp) {
+        return Some(cp as u8);
+    }
+    if (0xA0..=0xFF).contains(&cp) {
+        return Some(cp as u8);
+    }
+    match ch {
+        '\u{20AC}' => Some(0x80), // €
+        '\u{201A}' => Some(0x82), // ‚
+        '\u{0192}' => Some(0x83), // ƒ
+        '\u{201E}' => Some(0x84), // „
+        '\u{2026}' => Some(0x85), // …
+        '\u{2020}' => Some(0x86), // †
+        '\u{2021}' => Some(0x87), // ‡
+        '\u{02C6}' => Some(0x88), // ˆ
+        '\u{2030}' => Some(0x89), // ‰
+        '\u{0160}' => Some(0x8A), // Š
+        '\u{2039}' => Some(0x8B), // ‹
+        '\u{0152}' => Some(0x8C), // Œ
+        '\u{017D}' => Some(0x8E), // Ž
+        '\u{2018}' => Some(0x91), // ‘
+        '\u{2019}' => Some(0x92), // ’
+        '\u{201C}' => Some(0x93), // “
+        '\u{201D}' => Some(0x94), // ”
+        '\u{2022}' => Some(0x95), // •
+        '\u{2013}' => Some(0x96), // –
+        '\u{2014}' => Some(0x97), // —
+        '\u{02DC}' => Some(0x98), // ˜
+        '\u{2122}' => Some(0x99), // ™
+        '\u{0161}' => Some(0x9A), // š
+        '\u{203A}' => Some(0x9B), // ›
+        '\u{0153}' => Some(0x9C), // œ
+        '\u{017E}' => Some(0x9E), // ž
+        '\u{0178}' => Some(0x9F), // Ÿ
+        _ => None,
+    }
+}
 
 fn escape_pdf_text(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
@@ -10,7 +50,13 @@ fn escape_pdf_text(input: &str) -> String {
             '(' => out.push_str("\\("),
             ')' => out.push_str("\\)"),
             c if c.is_ascii() && !c.is_ascii_control() => out.push(c),
-            _ => out.push('?'),
+            c => {
+                if let Some(byte) = unicode_to_winansi(c) {
+                    let _ = write!(&mut out, "\\{byte:03o}");
+                } else {
+                    out.push('?');
+                }
+            }
         }
     }
     out
@@ -26,14 +72,107 @@ fn push_rgb_fill(stream: &mut String, color: ColorRgba) {
     let _ = writeln!(stream, "{r:.3} {g:.3} {b:.3} rg");
 }
 
-/// Exports a `BoardDocument` to a valid, self-contained vector PDF 1.4 byte buffer.
-pub fn export_board_to_pdf(
-    doc: &BoardDocument,
-    page_width_pt: f32,
-    page_height_pt: f32,
-) -> Vec<u8> {
-    let w = page_width_pt.max(72.0);
-    let h = page_height_pt.max(72.0);
+fn push_dash_style(stream: &mut String, style: StrokeStyleKind, width_pt: f32) {
+    let w = width_pt.max(1.0);
+    match style {
+        StrokeStyleKind::Solid => stream.push_str("[] 0 d\n"),
+        StrokeStyleKind::Dashed => {
+            let dash = (w * 3.0).max(6.0);
+            let gap = (w * 2.0).max(4.0);
+            let _ = writeln!(stream, "[{dash:.2} {gap:.2}] 0 d");
+        }
+        StrokeStyleKind::Dotted => {
+            let gap = (w * 2.2).max(4.0);
+            let _ = writeln!(stream, "[0.10 {gap:.2}] 0 d");
+        }
+    }
+}
+
+fn push_circle_path(stream: &mut String, cx: f32, cy: f32, rx: f32, ry: f32) {
+    let k = 0.552_284_8_f32;
+    let kx = rx * k;
+    let ky = ry * k;
+    let _ = write!(
+        stream,
+        "{:.2} {:.2} m {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c ",
+        cx + rx,
+        cy,
+        cx + rx,
+        cy + ky,
+        cx + kx,
+        cy + ry,
+        cx,
+        cy + ry,
+        cx - kx,
+        cy + ry,
+        cx - rx,
+        cy + ky,
+        cx - rx,
+        cy,
+        cx - rx,
+        cy - ky,
+        cx - kx,
+        cy - ry,
+        cx,
+        cy - ry,
+        cx + kx,
+        cy - ry,
+        cx + rx,
+        cy - ky,
+        cx + rx,
+        cy,
+    );
+}
+
+fn render_grid(stream: &mut String, mode: BoardMode, grid: GridStyle, w: f32, h: f32) {
+    if grid == GridStyle::Blank {
+        return;
+    }
+    let spacing = 24.0_f32;
+    let is_dark = matches!(mode, BoardMode::Blackboard);
+    if is_dark {
+        stream.push_str("0.220 0.260 0.340 RG 0.220 0.260 0.340 rg\n");
+    } else {
+        stream.push_str("0.820 0.850 0.900 RG 0.780 0.810 0.860 rg\n");
+    }
+    stream.push_str("0.60 w [] 0 d\n");
+
+    match grid {
+        GridStyle::Blank => {}
+        GridStyle::Dots => {
+            let mut y = spacing;
+            while y < h {
+                let mut x = spacing;
+                while x < w {
+                    let _ = writeln!(stream, "{:.2} {:.2} 1.40 1.40 re f", x - 0.7, y - 0.7);
+                    x += spacing;
+                }
+                y += spacing;
+            }
+        }
+        GridStyle::Ruled => {
+            let mut y = spacing;
+            while y < h {
+                let _ = writeln!(stream, "0 {y:.2} m {w:.2} {y:.2} l S");
+                y += spacing;
+            }
+        }
+        GridStyle::Grid => {
+            let mut y = spacing;
+            while y < h {
+                let _ = writeln!(stream, "0 {y:.2} m {w:.2} {y:.2} l S");
+                y += spacing;
+            }
+            let mut x = spacing;
+            while x < w {
+                let _ = writeln!(stream, "{x:.2} 0 m {x:.2} {h:.2} l S");
+                x += spacing;
+            }
+        }
+    }
+}
+
+fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> String {
     let mut stream = String::with_capacity(4096);
 
     // Optional solid background for Whiteboard / Blackboard exports
@@ -49,7 +188,8 @@ pub fn export_board_to_pdf(
         BoardMode::Transparent | BoardMode::FrozenScreen => {}
     }
 
-    stream.push_str("1 J 1 j\n");
+    render_grid(&mut stream, doc.mode, doc.grid, w, h);
+    stream.push_str("1 J 1 j [] 0 d\n");
 
     // Vector strokes
     for stroke in &doc.strokes {
@@ -57,6 +197,7 @@ pub fn export_board_to_pdf(
             continue;
         }
         push_rgb_stroke(&mut stream, stroke.color);
+        push_dash_style(&mut stream, stroke.style, stroke.base_width_dip);
         if stroke.points.len() == 1 {
             let p = &stroke.points[0];
             let x = p.x * w;
@@ -80,7 +221,13 @@ pub fn export_board_to_pdf(
     // Vector shapes
     for shape in &doc.shapes {
         push_rgb_stroke(&mut stream, shape.color);
-        let _ = writeln!(stream, "{:.2} w", shape.width_dip.max(1.0));
+        if shape.filled {
+            push_rgb_fill(&mut stream, shape.color);
+        }
+        let width = shape.width_dip.max(1.0);
+        let _ = writeln!(stream, "{width:.2} w");
+        push_dash_style(&mut stream, shape.style, width);
+
         let x0 = shape.start.0 * w;
         let y0 = h - (shape.start.1 * h);
         let x1 = shape.end.0 * w;
@@ -92,6 +239,7 @@ pub fn export_board_to_pdf(
             }
             ShapeKind::Arrow => {
                 let _ = writeln!(stream, "{x0:.2} {y0:.2} m {x1:.2} {y1:.2} l S");
+                stream.push_str("[] 0 d\n");
                 let dx = x1 - x0;
                 let dy = y1 - y0;
                 let len = (dx * dx + dy * dy).sqrt().max(1.0);
@@ -114,48 +262,50 @@ pub fn export_board_to_pdf(
                 let ry = y0.min(y1);
                 let rw = (x1 - x0).abs();
                 let rh = (y1 - y0).abs();
-                let _ = writeln!(stream, "{rx:.2} {ry:.2} {rw:.2} {rh:.2} re S");
+                let op = if shape.filled { "B" } else { "S" };
+                let _ = writeln!(stream, "{rx:.2} {ry:.2} {rw:.2} {rh:.2} re {op}");
             }
             ShapeKind::Ellipse => {
                 let cx = (x0 + x1) * 0.5;
                 let cy = (y0 + y1) * 0.5;
                 let rx = (x1 - x0).abs() * 0.5;
                 let ry = (y1 - y0).abs() * 0.5;
-                let k = 0.552_284_8_f32;
-                let kx = rx * k;
-                let ky = ry * k;
-                let _ = writeln!(
-                    stream,
-                    "{:.2} {:.2} m {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} c S",
-                    cx + rx,
-                    cy,
-                    cx + rx,
-                    cy + ky,
-                    cx + kx,
-                    cy + ry,
-                    cx,
-                    cy + ry,
-                    cx - kx,
-                    cy + ry,
-                    cx - rx,
-                    cy + ky,
-                    cx - rx,
-                    cy,
-                    cx - rx,
-                    cy - ky,
-                    cx - kx,
-                    cy - ry,
-                    cx,
-                    cy - ry,
-                    cx + kx,
-                    cy - ry,
-                    cx + rx,
-                    cy - ky,
-                    cx + rx,
-                    cy,
-                );
+                push_circle_path(&mut stream, cx, cy, rx, ry);
+                let op = if shape.filled { "B" } else { "S" };
+                let _ = writeln!(stream, "{op}");
             }
         }
+    }
+
+    stream.push_str("[] 0 d\n");
+
+    // Step badges (numbered filled circles)
+    for step in &doc.steps {
+        let cx = step.pos.0 * w;
+        let cy = h - (step.pos.1 * h);
+        let r = step.radius_dip.max(6.0);
+        push_rgb_fill(&mut stream, step.color);
+        push_circle_path(&mut stream, cx, cy, r, r);
+        stream.push_str("f\n");
+
+        let luma = 0.299 * f32::from(step.color.r)
+            + 0.587 * f32::from(step.color.g)
+            + 0.114 * f32::from(step.color.b);
+        let text_color = if luma > 160.0 {
+            ColorRgba::INK_BLACK
+        } else {
+            ColorRgba::CHALK_WHITE
+        };
+        push_rgb_fill(&mut stream, text_color);
+        let label = step.number.to_string();
+        let font_size = (r * 1.15).max(8.0);
+        let approx_w = (label.len() as f32) * font_size * 0.52;
+        let tx = cx - approx_w * 0.5;
+        let ty = cy - font_size * 0.35;
+        let _ = writeln!(
+            stream,
+            "BT /F1 {font_size:.1} Tf {tx:.2} {ty:.2} Td ({label}) Tj ET"
+        );
     }
 
     // Text blocks
@@ -174,11 +324,39 @@ pub fn export_board_to_pdf(
         }
     }
 
-    let content_bytes = stream.as_bytes();
-    let mut pdf = Vec::with_capacity(content_bytes.len() + 1024);
+    stream
+}
+
+/// Exports a single `BoardDocument` to a valid, self-contained vector PDF 1.4 byte buffer.
+pub fn export_board_to_pdf(
+    doc: &BoardDocument,
+    page_width_pt: f32,
+    page_height_pt: f32,
+) -> Vec<u8> {
+    export_deck_to_pdf(std::slice::from_ref(doc), page_width_pt, page_height_pt)
+}
+
+/// Exports a multi-page deck of `BoardDocument`s to a valid vector PDF 1.4 byte buffer.
+pub fn export_deck_to_pdf(
+    pages: &[BoardDocument],
+    page_width_pt: f32,
+    page_height_pt: f32,
+) -> Vec<u8> {
+    let w = page_width_pt.max(72.0);
+    let h = page_height_pt.max(72.0);
+    let rendered_pages: Vec<String> = if pages.is_empty() {
+        vec![String::new()]
+    } else {
+        pages.iter().map(|d| render_page_content(d, w, h)).collect()
+    };
+
+    let page_count = rendered_pages.len();
+    let total_objs = 3 + page_count * 2;
+    let estimated_bytes: usize = rendered_pages.iter().map(|s| s.len() + 256).sum();
+    let mut pdf = Vec::with_capacity(estimated_bytes + 512);
     pdf.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
 
-    let mut offsets: Vec<usize> = Vec::with_capacity(6);
+    let mut offsets: Vec<usize> = Vec::with_capacity(total_objs + 1);
     offsets.push(0); // obj 0 free
 
     // 1: Catalog
@@ -187,29 +365,46 @@ pub fn export_board_to_pdf(
 
     // 2: Pages
     offsets.push(pdf.len());
-    pdf.extend_from_slice(b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+    let mut kids = String::new();
+    for i in 0..page_count {
+        let page_obj_id = 4 + i * 2;
+        if i > 0 {
+            kids.push(' ');
+        }
+        let _ = write!(&mut kids, "{page_obj_id} 0 R");
+    }
+    let pages_obj =
+        format!("2 0 obj\n<< /Type /Pages /Kids [{kids}] /Count {page_count} >>\nendobj\n");
+    pdf.extend_from_slice(pages_obj.as_bytes());
 
-    // 3: Page
-    offsets.push(pdf.len());
-    let page_obj = format!(
-        "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n"
-    );
-    pdf.extend_from_slice(page_obj.as_bytes());
-
-    // 4: Font
+    // 3: Shared Helvetica Font with WinAnsiEncoding
     offsets.push(pdf.len());
     pdf.extend_from_slice(
-        b"4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+        b"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n",
     );
 
-    // 5: Content stream
-    offsets.push(pdf.len());
-    let stream_header = format!("5 0 obj\n<< /Length {} >>\nstream\n", content_bytes.len());
-    pdf.extend_from_slice(stream_header.as_bytes());
-    pdf.extend_from_slice(content_bytes);
-    pdf.extend_from_slice(b"\nendstream\nendobj\n");
+    // 4.. : Page + Content pairs
+    for (i, stream) in rendered_pages.iter().enumerate() {
+        let page_obj_id = 4 + i * 2;
+        let content_obj_id = 5 + i * 2;
 
-    // xref
+        offsets.push(pdf.len());
+        let page_obj = format!(
+            "{page_obj_id} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << /Font << /F1 3 0 R >> >> /Contents {content_obj_id} 0 R >>\nendobj\n"
+        );
+        pdf.extend_from_slice(page_obj.as_bytes());
+
+        offsets.push(pdf.len());
+        let content_bytes = stream.as_bytes();
+        let stream_header = format!(
+            "{content_obj_id} 0 obj\n<< /Length {} >>\nstream\n",
+            content_bytes.len()
+        );
+        pdf.extend_from_slice(stream_header.as_bytes());
+        pdf.extend_from_slice(content_bytes);
+        pdf.extend_from_slice(b"\nendstream\nendobj\n");
+    }
+
     let xref_offset = pdf.len();
     let _ = write_pdf_xref(&mut pdf, &offsets, xref_offset);
     pdf
@@ -235,7 +430,8 @@ fn write_pdf_xref(pdf: &mut Vec<u8>, offsets: &[usize], xref_offset: usize) -> s
 mod tests {
     use super::*;
     use crate::model::{
-        MonitorId, MonitorRect, PointSample, ShapeItem, Stroke, TextItem, ToolKind,
+        Aabb2D, MonitorId, MonitorRect, PointSample, ShapeItem, StepBadgeItem, Stroke, TextItem,
+        ToolKind,
     };
 
     #[test]
@@ -243,6 +439,7 @@ mod tests {
         let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
         let mut doc = BoardDocument::new(mon);
         doc.mode = BoardMode::Blackboard;
+        doc.grid = GridStyle::Grid;
         doc.strokes.push(Stroke {
             id: 1,
             tool: ToolKind::Pen,
@@ -255,6 +452,9 @@ mod tests {
             fading: false,
             opacity: 1.0,
             created_at_us: 0,
+            style: StrokeStyleKind::Dashed,
+            bounds: Aabb2D::EMPTY,
+            chunks: Vec::new(),
         });
         doc.shapes.push(ShapeItem {
             id: 2,
@@ -264,21 +464,62 @@ mod tests {
             start: (0.2, 0.8),
             end: (0.7, 0.3),
             filled: false,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::EMPTY,
+        });
+        doc.shapes.push(ShapeItem {
+            id: 3,
+            kind: ShapeKind::Rect,
+            color: ColorRgba::EMERALD,
+            width_dip: 2.0,
+            start: (0.1, 0.1),
+            end: (0.2, 0.2),
+            filled: true,
+            style: StrokeStyleKind::Dotted,
+            bounds: Aabb2D::EMPTY,
+        });
+        doc.steps.push(StepBadgeItem {
+            id: 4,
+            number: 1,
+            pos: (0.5, 0.5),
+            color: ColorRgba::AMBER,
+            radius_dip: 14.0,
         });
         doc.texts.push(TextItem {
-            id: 3,
+            id: 5,
             color: ColorRgba::CHALK_WHITE,
             pos: (0.1, 0.1),
             font_size_dip: 16.0,
-            markdown: "O(log n) lookup".to_owned(),
+            markdown: "O(log n) lookup — áéíóúÁÉÍÓÚñÑ¿¡".to_owned(),
+            bounds: Aabb2D::EMPTY,
         });
 
         let pdf = export_board_to_pdf(&doc, 960.0, 540.0);
         let text = String::from_utf8_lossy(&pdf);
         assert!(text.starts_with("%PDF-1.4"));
         assert!(text.contains("/Type /Catalog"));
+        assert!(text.contains("/Encoding /WinAnsiEncoding"));
         assert!(text.contains("xref\n0 6"));
         assert!(text.contains("O\\(log n\\) lookup"));
+        assert!(text.contains("\\341\\351\\355\\363\\372"));
+        assert!(text.contains("\\361\\321\\277\\241"));
+        assert!(text.contains("re B"));
+        assert!(text.trim_end().ends_with("%%EOF"));
+    }
+
+    #[test]
+    fn pdf_deck_export_renders_multiple_pages() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap();
+        let mut p1 = BoardDocument::new(mon);
+        p1.mode = BoardMode::Whiteboard;
+        p1.grid = GridStyle::Dots;
+        let mut p2 = BoardDocument::new(mon);
+        p2.grid = GridStyle::Ruled;
+
+        let pdf = export_deck_to_pdf(&[p1, p2], 960.0, 540.0);
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/Kids [4 0 R 6 0 R] /Count 2"));
+        assert!(text.contains("xref\n0 8"));
         assert!(text.trim_end().ends_with("%%EOF"));
     }
 }

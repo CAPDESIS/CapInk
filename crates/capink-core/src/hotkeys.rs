@@ -19,6 +19,11 @@ pub enum Action {
     ToggleFadingInk,
     ScreenshotClipboard,
     ExportPdf,
+    NextPage,
+    PrevPage,
+    NewPage,
+    IncreaseWidth,
+    DecreaseWidth,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -74,6 +79,7 @@ pub enum KeyCode {
     K,
     L,
     M,
+    N,
     O,
     P,
     R,
@@ -90,6 +96,12 @@ pub enum KeyCode {
     Digit4,
     Digit5,
     Digit6,
+    Digit7,
+    Digit8,
+    BracketLeft,
+    BracketRight,
+    PageUp,
+    PageDown,
     F8,
     F9,
     F10,
@@ -222,6 +234,14 @@ impl HotkeyProfile {
             HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Digit6),
         );
         bindings.insert(
+            Action::SelectTool(ToolKind::TextBlock),
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::T),
+        );
+        bindings.insert(
+            Action::SelectTool(ToolKind::StepBadge),
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Digit7),
+        );
+        bindings.insert(
             Action::CycleColor,
             HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::C),
         );
@@ -248,6 +268,26 @@ impl HotkeyProfile {
         bindings.insert(
             Action::ExportPdf,
             HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::E),
+        );
+        bindings.insert(
+            Action::NewPage,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::N),
+        );
+        bindings.insert(
+            Action::NextPage,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::PageDown),
+        );
+        bindings.insert(
+            Action::PrevPage,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::PageUp),
+        );
+        bindings.insert(
+            Action::IncreaseWidth,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::BracketRight),
+        );
+        bindings.insert(
+            Action::DecreaseWidth,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::BracketLeft),
         );
 
         let name = match layout {
@@ -357,5 +397,17 @@ mod tests {
                 action: Action::ToggleClickThrough
             })
         );
+    }
+
+    #[test]
+    fn duplicate_binding_and_invalid_json_are_rejected() {
+        let mut profile = HotkeyProfile::default_for(KeyboardLayout::UsAnsi);
+        let existing = profile.bindings[&Action::Undo];
+        profile.bindings.insert(Action::Redo, existing);
+        let err = profile.validate().unwrap_err();
+        assert!(matches!(err, HotkeyError::DuplicateBinding { .. }));
+
+        let json_err = HotkeyProfile::from_json("{ not valid json").unwrap_err();
+        assert!(matches!(json_err, HotkeyError::InvalidJson(_)));
     }
 }

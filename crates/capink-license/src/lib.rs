@@ -72,7 +72,8 @@ pub fn sign_token(payload: &LicensePayload, seed_32: &[u8; 32]) -> Result<String
     let json =
         serde_json::to_vec(payload).map_err(|e| LicenseError::InvalidPayload(e.to_string()))?;
     let payload_b64 = URL_SAFE_NO_PAD.encode(&json);
-    let sig = ed25519::sign(seed_32, payload_b64.as_bytes());
+    let signing_input = format!("{TOKEN_PREFIX}.{payload_b64}");
+    let sig = ed25519::sign(seed_32, signing_input.as_bytes());
     let sig_b64 = URL_SAFE_NO_PAD.encode(sig);
     Ok(format!("{TOKEN_PREFIX}.{payload_b64}.{sig_b64}"))
 }
@@ -83,8 +84,11 @@ pub fn verify_token(
     pubkey_32: &[u8; 32],
     now_unix: u64,
 ) -> Result<VerifiedLicense, LicenseError> {
+    if token.len() > 16_384 {
+        return Err(LicenseError::MalformedFormat);
+    }
     let parts: Vec<&str> = token.trim().split('.').collect();
-    if parts.len() != 3 || parts[0] != TOKEN_PREFIX {
+    if parts.len() != 3 || parts[0] != TOKEN_PREFIX || parts[1].is_empty() || parts[2].len() != 86 {
         return Err(LicenseError::MalformedFormat);
     }
 
@@ -96,7 +100,12 @@ pub fn verify_token(
         .try_into()
         .map_err(|_| LicenseError::InvalidSignature)?;
 
-    if !ed25519::verify(pubkey_32, payload_b64.as_bytes(), &sig_arr) {
+    if !ed25519::is_valid_public_key(pubkey_32) {
+        return Err(LicenseError::InvalidKey);
+    }
+
+    let signing_input = format!("{TOKEN_PREFIX}.{payload_b64}");
+    if !ed25519::verify(pubkey_32, signing_input.as_bytes(), &sig_arr) {
         return Err(LicenseError::InvalidSignature);
     }
 
@@ -180,6 +189,142 @@ mod tests {
 
         assert_eq!(
             verify_token(&token, &pk, 1_750_000_000 + 20 * 86_400),
+            Err(LicenseError::Expired)
+        );
+    }
+
+    #[test]
+    fn rejects_malformed_format_and_oversized_tokens() {
+        let seed = [7u8; 32];
+        let pk = public_key_from_seed(&seed).unwrap();
+        let valid_sig = "A".repeat(86);
+
+        assert_eq!(
+            verify_token("not-a-token", &pk, 0),
+            Err(LicenseError::MalformedFormat)
+        );
+        assert_eq!(
+            verify_token(&format!("CAPINK2.e30.{valid_sig}"), &pk, 0),
+            Err(LicenseError::MalformedFormat)
+        );
+        assert_eq!(
+            verify_token(&format!("{TOKEN_PREFIX}..{valid_sig}"), &pk, 0),
+            Err(LicenseError::MalformedFormat)
+        );
+        // Signature part length != 86 must fail before base64 decoding
+        assert_eq!(
+            verify_token(&format!("{TOKEN_PREFIX}.e30.!!!!"), &pk, 0),
+            Err(LicenseError::MalformedFormat)
+        );
+        assert_eq!(
+            verify_token(&format!("{TOKEN_PREFIX}.e30.{}", "A".repeat(85)), &pk, 0),
+            Err(LicenseError::MalformedFormat)
+        );
+        assert_eq!(
+            verify_token(&format!("{TOKEN_PREFIX}.e30.{}", "A".repeat(87)), &pk, 0),
+            Err(LicenseError::MalformedFormat)
+        );
+
+        let oversized = format!("{TOKEN_PREFIX}.{}.{valid_sig}", "A".repeat(16_385));
+        assert!(oversized.len() > 16_384);
+        assert_eq!(
+            verify_token(&oversized, &pk, 0),
+            Err(LicenseError::MalformedFormat)
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_base64_and_binds_prefix() {
+        let seed = [7u8; 32];
+        let pk = public_key_from_seed(&seed).unwrap();
+
+        // 86-char invalid base64 in signature
+        let bad_sig_tok = format!("{TOKEN_PREFIX}.e30.{}", "!".repeat(86));
+        assert_eq!(
+            verify_token(&bad_sig_tok, &pk, 0),
+            Err(LicenseError::InvalidBase64)
+        );
+
+        // Signature over payload_b64 WITHOUT TOKEN_PREFIX must fail verification
+        let json = serde_json::to_vec(&test_payload(None)).unwrap();
+        let payload_b64 = URL_SAFE_NO_PAD.encode(&json);
+        let raw_sig = ed25519::sign(&seed, payload_b64.as_bytes());
+        let unbound_tok = format!(
+            "{TOKEN_PREFIX}.{payload_b64}.{}",
+            URL_SAFE_NO_PAD.encode(raw_sig)
+        );
+        assert_eq!(
+            verify_token(&unbound_tok, &pk, 1_700_000_001),
+            Err(LicenseError::InvalidSignature)
+        );
+
+        // Valid signature over invalid base64 payload hits InvalidBase64 on payload decode
+        let bad_payload_b64 = "not!valid!base64";
+        let signed_bad_payload = format!("{TOKEN_PREFIX}.{bad_payload_b64}");
+        let sig = ed25519::sign(&seed, signed_bad_payload.as_bytes());
+        let tok = format!("{signed_bad_payload}.{}", URL_SAFE_NO_PAD.encode(sig));
+        assert_eq!(verify_token(&tok, &pk, 0), Err(LicenseError::InvalidBase64));
+    }
+
+    #[test]
+    fn rejects_wrong_product_and_invalid_key() {
+        let seed = [13u8; 32];
+        let pk = public_key_from_seed(&seed).unwrap();
+        let mut wrong_prod = test_payload(None);
+        wrong_prod.product = "other-product".to_owned();
+        let wrong_tok = sign_token(&wrong_prod, &seed).unwrap();
+        assert_eq!(
+            verify_token(&wrong_tok, &pk, 1_700_000_001),
+            Err(LicenseError::WrongProduct("other-product".to_owned()))
+        );
+
+        let valid_tok = sign_token(&test_payload(None), &seed).unwrap();
+        let mut identity_pk = [0u8; 32];
+        identity_pk[0] = 1;
+        assert_eq!(
+            verify_token(&valid_tok, &identity_pk, 1_700_000_001),
+            Err(LicenseError::InvalidKey)
+        );
+        assert_eq!(
+            verify_token(&valid_tok, &[0xffu8; 32], 1_700_000_001),
+            Err(LicenseError::InvalidKey)
+        );
+    }
+
+    #[test]
+    fn exact_expiration_and_grace_boundaries() {
+        let seed = [19u8; 32];
+        let pk = public_key_from_seed(&seed).unwrap();
+        let exp = 1_750_000_000u64;
+        let payload = test_payload(Some(exp));
+        let grace_secs = u64::from(payload.offline_grace_days) * 86_400;
+        let token = sign_token(&payload, &seed).unwrap();
+
+        // now == exp -> valid, not in grace period
+        let at_exp = verify_token(&token, &pk, exp).unwrap();
+        assert!(!at_exp.in_grace_period);
+
+        // now == exp + 1 -> valid, in grace period
+        let just_after_exp = verify_token(&token, &pk, exp + 1).unwrap();
+        assert!(just_after_exp.in_grace_period);
+
+        // now == exp + grace -> valid, still in grace period
+        let at_grace_end = verify_token(&token, &pk, exp + grace_secs).unwrap();
+        assert!(at_grace_end.in_grace_period);
+
+        // now == exp + grace + 1 -> expired
+        assert_eq!(
+            verify_token(&token, &pk, exp + grace_secs + 1),
+            Err(LicenseError::Expired)
+        );
+
+        // offline_grace_days == 0 -> valid at exp, expired at exp + 1
+        let mut zero_grace = test_payload(Some(exp));
+        zero_grace.offline_grace_days = 0;
+        let zero_tok = sign_token(&zero_grace, &seed).unwrap();
+        assert!(!verify_token(&zero_tok, &pk, exp).unwrap().in_grace_period);
+        assert_eq!(
+            verify_token(&zero_tok, &pk, exp + 1),
             Err(LicenseError::Expired)
         );
     }

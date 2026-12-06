@@ -1,6 +1,6 @@
-# CapInk — Plan Maestro de Arquitectura, Producto y Ejecución (v2.0)
+# CapInk — Plan Maestro de Arquitectura, Producto y Ejecución (v2.1)
 
-**Fecha:** 2026-12-06 | **Estado:** Aprobado para ejecución | **Organización:** `CAPDESIS` (`CAPDESIS S.A. de C.V.`, México)  
+**Fecha:** 2026-12-06 | **Estado:** v2.1 Implementado (Windows Native GPU Live; macOS/Linux Core/CLI Ready; Mobile FFI Ready) | **Organización:** `CAPDESIS` (`CAPDESIS S.A. de C.V.`, México)  
 **Repositorio público primario:** `https://github.com/CAPDESIS/CapInk` (mirror automático a Bitbucket)  
 **Sitio oficial y landing:** `https://capink.com` | **Licencia:** Dual `MIT` OR `Apache-2.0`
 
@@ -19,79 +19,76 @@
 
 ---
 
-## 2. Arquitectura 100% Rust Nativo (Justificación frente a Tauri 2 / Electron)
+## 2. Arquitectura 100% Rust Nativo (v2.1 frente a Tauri 2 / Electron)
 
 En la versión v1.0 del plan existía una contradicción crítica: se proponía Tauri 2 (WebView2/WebKitGTK) con una latencia inherente de 30–90 ms y se exigían presupuestos de `<25 ms p95` y `<150 MB RAM` multi-monitor.
 
-**Decisión v2.0 (máximo rendimiento sin concesiones):**
+**Arquitectura v2.1 (máximo rendimiento sin concesiones + suite docente completa):**
 1. **Eliminación total del WebView en la capa de overlay y UI en vivo.**
    - *Justificación:* En Windows, cada ventana transparente fullscreen de WebView2 (Chromium multi-proceso) consume 80–180 MB base más superficies DWM; en configuraciones de 2–3 monitores supera fácilmente 250–500 MB en reposo y añade 2–4 frames de composición (30–90 ms).
    - Con **Rust nativo puro**, la app logra `<10 ms` en 120 Hz, `~20–45 MB` RAM total, `0%` CPU en reposo (`dirty_tiles == 0` -> 0 repaints) y un binario de `<15 MB` sin runtime externo.
 2. **Motor único compartido entre 5 plataformas:**
-   - `crates/capink-core` (`#![forbid(unsafe_code)]`): modelo vectorial normalizado, filtro One-Euro, teselación de presión/tilt, palm rejection estricto, dirty tiles `256×256`, controlador de calidad `Q3→Q0`, perfiles de hotkeys US/LATAM, Undo/Redo, export PDF 1.4 vectorial.
+   - `crates/capink-core` (`#![forbid(unsafe_code)]`): modelo vectorial normalizado, filtro One-Euro, teselación de presión/tilt, palm rejection estricto, dirty tiles `256×256`, controlador de calidad `Q3→Q0`, figuras geométricas con restricción `Shift` y estilos **rellenos/punteados (filled/dashed)**, **Step callouts numerados (`1, 2, 3`)**, **fondos con cuadrícula (Grid backgrounds)**, multi-pizarra **`BoardDeck`**, perfiles de hotkeys US/LATAM, Undo/Redo y **exportación PDF 1.4 multipágina WinAnsi**.
    - `crates/capink-ffi`: fachada C-ABI estable (`extern "C"`) lista para compilar a Android (`.so` vía `cargo-ndk` + JNI/UniFFI) e iOS/iPadOS (`.xcframework` + Swift/PencilKit).
    - `crates/capink-render`:
-     - **Windows GPU:** `Direct2D 1.1 + Direct3D 11 + DirectComposition` con `DXGI_ALPHA_MODE_PREMULTIPLIED` (latencia mínima en Intel Arc 140V / NVIDIA / AMD, con fallback automático a WARP y al renderer tiled software si el driver falla).
+     - **Windows GPU:** `Direct2D 1.1 + DirectWrite + Direct3D 11 + DirectComposition` con `DXGI_ALPHA_MODE_PREMULTIPLIED`, texto interactivo en pantalla y bloques Markdown/código vía **DirectWrite**, y **Freeze+Live Zoom real** (`ID2D1Bitmap1` + `Matrix3x2`), con fallback automático a WARP y al renderer tiled software.
      - **Fallback / Cross-OS / Headless:** `SoftwareTiledRenderer` incremental por dirty tiles `256×256` con cápsulas anti-aliased por presión, blending premultiplicado, fuente bitmap embebida nítida y export PNG.
-   - `crates/capink-platform`: adaptadores nativos por OS (Win32 `WM_POINTER` + `Wintab32`, macOS `NSWindow`/`NSEvent`, Linux X11 `XShape` + Wayland `zwlr_layer_shell_v1`).
-   - `crates/capink-license`: verificación **Ed25519 offline-first** unificada para Stripe, Microsoft Store, Apple IAP y Google Play.
-   - `crates/capink-protocol`: parser/serializador **OSC 1.0**, protocolo JSON-RPC para Stream Deck / Bitfocus Companion / Mobile Companion LAN, y sanitizador estricto de packs SVG/PNG.
-   - `crates/capink-diag`: telemetría en anillo (`p50/p95/p99`, `idle_repaints`), logger rotativo diario (7 días / 20 MB) y exportador `diag.zip` con scrubber de privacidad.
-   - `apps/desktop`: binario `capink` con system tray, hotkeys globales, listeners OSC/TCP, modo overlay + mini-toolbar, y suite determinista `--smoke --bench --check-env --diag-zip`.
+   - `crates/capink-platform`: adaptadores nativos por OS (Win32 `GetPointerPenInfoHistory` + `Wintab32` + `WM_POINTERLEAVE`, `DWMWA_CLOAK`, `BitBlt`, `RegisterHotKey`, `Shell_NotifyIconW`, toolbar arrastrable DPI-aware con `WDA_EXCLUDEFROMCAPTURE`, y adaptadores base macOS/Linux).
+   - `crates/capink-license`: verificador **RFC 8032 Ed25519 en tiempo constante en Rust puro** con **rechazo de puntos de orden pequeño (small-order rejection)**, offline-first para Stripe, Microsoft Store, Apple IAP y Google Play.
+   - `crates/capink-protocol`: parser/serializador **OSC 1.0** endurecido, plano de control **TCP JSON-RPC** endurecido para Stream Deck / Bitfocus Companion / Mobile Companion LAN, y **sanitizador SVG por allowlist de AST XML**.
+   - `crates/capink-diag`: telemetría en anillo (`p50/p95/p99`, `idle_repaints`), logger rotativo diario (7 días / 20 MB) y exportador `diag.zip` con scrubber de privacidad (**redacción de correos electrónicos y rutas JSON / tokens**).
+   - `apps/desktop`: binario `capink` con **persistencia `AppConfig`**, system tray (`Shell_NotifyIconW`), hotkeys globales (`RegisterHotKey`), listeners OSC/TCP endurecidos, modo overlay + mini-toolbar arrastrable, y suite determinista `--smoke --bench --check-env --diag-zip`.
 
 ---
 
-## 3. Correcciones Críticas por Sistema Operativo (con Justificación)
+## 3. Correcciones Críticas y Estado Honesto por Sistema Operativo
 
-### 3.1 Windows 10 / 11 (Lab validado: ASUS Zenbook S 14 UX5406SA, 32 GB, Intel Arc 140V, ELAN9008 MPP + Touch + Wacom externa)
+### 3.1 Windows 10 / 11 — **Estado: Native GPU Live** (Lab validado: ASUS Zenbook S 14 UX5406SA, 32 GB, Intel Arc 140V, ELAN9008 MPP + Touch + Wacom externa)
 - **Ventana Overlay GPU transparente sin bugs DWM:**
   - *Corrección:* Se **elimina** la combinación `WS_EX_LAYERED + DwmEnableBlurBehindWindow` con `DirectComposition`, ya que mezclar ventanas layered GDI/legacy con DirectComposition flip-model provoca pantallas negras, flickering y bloqueos a 30 fps en Intel Arc / HDR.
-  - *Solución correcta:* `WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` + `WS_EX_TRANSPARENT` (conmutable para click-through) + `DirectComposition` (`DXGI_ALPHA_MODE_PREMULTIPLIED`) + **`DWMWA_CLOAK`** para ocultar/mostrar sin parpadeos blancos.
-- **Ventana separada para Mini-Toolbar + Modo Invisible en Captura:**
-  - *Justificación:* Si el overlay está en click-through (`WS_EX_TRANSPARENT`), la mini-toolbar no recibiría clics si compartiera HWND. Además, con una ventana independiente (`WS_EX_NOACTIVATE`) se cambia de color/herramienta **sin robar foco a VS Code o PowerPoint**, y se habilita el toggle **Visible / Invisible en OBS/Zoom/Teams** mediante `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE | WDA_NONE)`.
+  - *Solución v2.1:* `WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` + `WS_EX_TRANSPARENT` (conmutable para click-through) + `Direct2D 1.1 + DirectWrite + DirectComposition` (`DXGI_ALPHA_MODE_PREMULTIPLIED`) + **`DWMWA_CLOAK`** para ocultar/mostrar sin parpadeos blancos.
+- **Freeze + Live Zoom real (`BitBlt` + `ID2D1Bitmap1` + `Matrix3x2`):**
+  - Captura real del escritorio vía `BitBlt` a buffer RGBA -> carga en `ID2D1Bitmap1` en GPU -> transformación conjunta de fondo congelado y anotaciones vectoriales mediante `Matrix3x2`.
+- **Texto interactivo DirectWrite & Markdown/Código + Toolkit v2.1:**
+  - Edición interactiva de texto en pantalla y bloques Markdown/código renderizados con DirectWrite; formas con restricción `Shift` (rellenas/punteadas), callouts numerados (`1, 2, 3`), fondos de cuadrícula (`Grid`) y `BoardDeck` multipágina.
+- **Mini-Toolbar arrastrable DPI-aware + Modo Invisible en Captura + Tray + Global Hotkeys:**
+  - Ventana independiente (`WS_EX_NOACTIVATE`), escalada por monitor (Per-Monitor DPI v2) y **arrastrable**, que cambia de color/herramienta/pizarra **sin robar foco a VS Code o PowerPoint**, con toggle `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE | WDA_NONE)` para OBS/Zoom/Teams.
+  - Atajos globales reales vía **`RegisterHotKey`**, icono en bandeja del sistema vía **`Shell_NotifyIconW`**, y configuración persistente vía **`AppConfig`**.
 - **Entrada dual de Lápiz (ELAN9008 MPP + Wacom externa) + Palm Rejection estricto:**
-  - Captura nativa de `WM_POINTERDOWN/UPDATE/UP` vía `GetPointerInfo`, `GetPointerPenInfo` y `GetPointerFramePenInfoHistory` (alta frecuencia, presión y tilt).
+  - Captura nativa de `WM_POINTERDOWN/UPDATE/UP/LEAVE` vía `GetPointerInfo`, `GetPointerPenInfo` y **`GetPointerPenInfoHistory`** (alta frecuencia, presión y tilt).
   - Carga dinámica segura de `Wintab32.dll` (`WintabLoader`) para tabletas Wacom/Huion cuando el usuario desactiva Windows Ink.
-  - **Palm Rejection estricto:** solo dibuja `PT_PEN` por defecto; `PT_TOUCH` queda bloqueado durante proximidad + ventana de guardia configurable (`350 ms` tras levantar el lápiz). Respuesta a `WM_TABLET_QUERYSYSTEMGESTURESTATUS` para suprimir gestos/hold-right-click del sistema durante el trazo.
-  - Enrutamiento automático del extremo borrador (`PEN_FLAG_ERASER`) a `EraserStroke`.
+  - **Fix `WM_POINTERLEAVE` de proximidad de palma:** al salir el lápiz del rango del digitalizador (`WM_POINTERLEAVE`), se limpia inmediatamente el estado de proximidad activa antes de aplicar la ventana de guardia (`350 ms`) para `PT_TOUCH`; respuesta a `WM_TABLET_QUERYSYSTEMGESTURESTATUS` y enrutamiento automático de `PEN_FLAG_ERASER` a `EraserStroke`.
 
 ### 3.2 Teclados US ANSI + LATAM (`AltGr`)
 - *Corrección crítica:* En Windows con distribución Español/LATAM, `AltGr` genera internamente `Ctrl + RightAlt`. Usar `Alt` solo como modificador de click-through por defecto bloquea escribir `{ } [ ] @ \ | ~` en vivo durante clases de programación y choca con `Alt+Click` / `Alt+Flechas` de VS Code.
-- *Solución:* Perfiles separados **US ANSI** y **LATAM (`AltGr`-safe)** con validador automático en `capink-core::hotkeys` que rechaza combinaciones que colisionen con `AltGr` en distribución LATAM; 100% remapeables e importables/exportables en JSON.
+- *Solución:* Perfiles separados **US ANSI** y **LATAM (`AltGr`-safe)** con validador automático en `capink-core::hotkeys` que rechaza combinaciones que colisionen con `AltGr` en distribución LATAM; vinculados en Windows a `RegisterHotKey` y 100% remapeables/persistentes en `AppConfig`.
 
-### 3.3 macOS (Validación física en Mac Apple Silicon / Intel)
-- `NSApplicationActivationPolicyAccessory` + `collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]` para dibujar sobre apps en Fullscreen Spaces (Keynote, VS Code) sin robar foco.
-- `NSWindow.sharingType = .none` para ocultar la mini-toolbar en Zoom/OBS/ScreenCaptureKit manteniendo visibles los trazos.
-- Lectura nativa de `NSEvent` tablet (`pressure`, `tilt`, `pointingDeviceType`) para Wacom/Sidecar.
-- Cumplimiento de **App Sandbox (Mac App Store)**: hotkeys vía `RegisterEventHotKey` (sin `CGEventTap`) y sin auto-updater interno en el build de App Store.
+### 3.3 macOS — **Estado: Core / CLI Ready · Native Overlay In Progress**
+- *Estado actual:* `capink-core`, `capink-render::software`, `capink-license`, `capink-protocol`, `capink-diag`, `AppConfig`, exportación PDF multipágina/PNG y la suite `--smoke --bench --json` compilan y pasan en CI (`macos-latest`).
+- *En progreso (capa nativa `NSWindow` / `NSEvent`):* `NSApplicationActivationPolicyAccessory` + `collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]`, `NSWindow.sharingType = .none`, lectura `NSEvent` tablet para Wacom/Sidecar, y hotkeys App-Sandbox vía `RegisterEventHotKey` (sin `CGEventTap`).
 
-### 3.4 Linux (Validación física en Linux + compilación en WSL2)
-- *Corrección:* **KDE Plasma 6 (KWin) SÍ soporta `zwlr_layer_shell_v1`** junto con `wl_surface.set_input_region` vacío para click-through nativo real.
-- *Postura oficial:* Soporte de primera clase para **X11** (`XShape` + `XInput2` Wacom/libinput) y **Wayland KDE Plasma / wlroots (Hyprland/Sway)** con `zwp_tablet_manager_v2`. En **GNOME (Mutter)** —que rechaza `wlr-layer-shell` por diseño— se documenta explícitamente la sesión vía XWayland o extensión puente de GNOME Shell sin promesas falsas.
-- *WSL2:* Se usa únicamente para compilación cruzada/headless Linux y `cargo test`; toda validación de latencia GPU, Wacom y compositor va en el equipo Linux físico.
+### 3.4 Linux — **Estado: Core / CLI Ready · Native Overlay In Progress**
+- *Estado actual:* `capink-core`, `capink-render::software`, `capink-license`, `capink-protocol`, `capink-diag`, `AppConfig`, exportación PDF multipágina/PNG y `--smoke --bench --json` compilan y pasan en CI (`ubuntu-latest`).
+- *En progreso (capa nativa X11 / Wayland):* Soporte para **X11** (`XShape` + `XInput2` Wacom/libinput) y **Wayland KDE Plasma 6 / wlroots** (`zwlr_layer_shell_v1` + `wl_surface.set_input_region` + `zwp_tablet_manager_v2`), documentando explícitamente XWayland/extensión puente para GNOME (Mutter). *WSL2* se restringe a compilación y pruebas headless.
 
-### 3.5 Android e iOS / iPadOS (Compartiendo `capink-core` vía `capink-ffi`)
-- **Android:** Soporta overlay real del sistema (`SYSTEM_ALERT_WINDOW` / `TYPE_APPLICATION_OVERLAY` + `FLAG_NOT_TOUCHABLE` conmutable + `MotionEvent.TOOL_TYPE_STYLUS` con palm rejection estricto) + modo **Companion inalámbrico** → Desktop + Pizarra local.
-- **iOS / iPadOS:** Apple prohíbe overlays sobre apps de terceros con APIs públicas; por ello ofrece:
-  1. **Companion inalámbrico 120 Hz con Apple Pencil (`PencilKit` → `capink-protocol`)** para controlar y dibujar en baja latencia sobre el Desktop.
-  2. **Pizarra y anotador de PDFs/slides** para presentar por AirPlay, HDMI o Zoom.
+### 3.5 Android e iOS / iPadOS — **Estado: FFI Ready**
+- *Estado actual:* `crates/capink-ffi` expone la fachada C-ABI estable lista para enlazarse con wrappers móviles.
+- **Android:** Overlay del sistema (`SYSTEM_ALERT_WINDOW` / `TYPE_APPLICATION_OVERLAY` + `FLAG_NOT_TOUCHABLE` + `MotionEvent.TOOL_TYPE_STYLUS`) + Companion inalámbrico + Pizarra local.
+- **iOS / iPadOS:** Companion inalámbrico 120 Hz con Apple Pencil (`PencilKit` → `capink-protocol`) + Pizarra y anotador de PDFs/slides para AirPlay/HDMI/Zoom.
 
 ---
 
-## 4. Modelo Open Source, Cobros (Stripe MX + Tiendas) y Firma Digital
+## 4. Modelo Open Source, Cobros (Stripe MX + Tiendas), Seguridad y Firma Digital
 
-- **Licencia:** Dual `MIT` OR `Apache-2.0` (`CAPDESIS S.A. de C.V.`). Todo el motor, UI y grabador usan librerías compatibles; grabación MP4 vía **encoders hardware del OS** (`Windows.Graphics.Capture` + Media Foundation, macOS `ScreenCaptureKit` + VideoToolbox, Linux PipeWire + GStreamer/VAAPI) para no introducir `libx264` GPL.
-- **Modelo comercial sin suscripciones:**
-  - Código abierto gratuito para compilar desde fuente (`cargo build --release`).
-  - Binarios oficiales firmados, instaladores y actualizaciones: **pago único** sin suscripción.
-  - **Canales de cobro:**
-    - **Web Direct (LATAM + EE. UU.):** **Stripe** desde México (`CAPDESIS S.A. de C.V.`, MXN/USD, Stripe Tax / Managed Payments) conectado a la infraestructura CAPDESIS (`capdesis-billing` / `capdesis-auth` / `capdesis-r2`).
-    - **Microsoft Store:** MSIX firmado gratis por Microsoft (0% comisión en apps non-gaming con checkout propio o 15% con MS Commerce).
-    - **Apple App Store (macOS / iOS) y Google Play (Android):** Apple StoreKit 2 / Google Play Billing (IAP obligatorio dentro de apps móviles).
-  - **Licencias offline-first:** Token firmado con **Ed25519** (`CAPINK1.<payload>.<sig>`) guardado localmente; un docente nunca queda bloqueado en clase sin internet.
-- **Firma digital en Windows:**
-  - *Corrección:* Azure Trusted Signing no acepta cuentas individuales/organizaciones en México para Public Trust, y SignPath Foundation gratuito prohíbe software con distribución comercial paga.
-  - *Estrategia:* Canal Store vía **Microsoft Store (MSIX firmado por Microsoft sin costo)**; canal descarga directa Stripe con certificado **OV/EV en cloud HSM** a nombre de `CAPDESIS S.A. de C.V.` (y builds comunitarios reproducibles en GitHub Actions con attestations + SHA-256).
+- **Licencia:** Dual `MIT` OR `Apache-2.0` (`CAPDESIS S.A. de C.V.`). Grabación futura vía **encoders hardware del OS** (`Windows.Graphics.Capture` + Media Foundation, macOS `ScreenCaptureKit` + VideoToolbox, Linux PipeWire + GStreamer/VAAPI) sin dependencias GPL.
+- **Endurecimiento de Seguridad v2.1:**
+  - **Criptografía Ed25519 (`capink-license`):** Implementación RFC 8032 en Rust puro, tiempo constante (`subtle`/`zeroize`) con rechazo explícito de puntos de orden pequeño (`small-order rejection`) en verificación de tokens `CAPINK1.<payload>.<sig>`.
+  - **Sanitización SVG (`capink-protocol`):** Parser XML-AST con allowlist estricta de elementos y atributos seguros (bloqueo de `<script>`, atributos `on*`, `<foreignObject>` y URIs externas).
+  - **Control Plane TCP/OSC (`capink-protocol` + `apps/desktop`):** Límites de trama, validación de PIN en `PairingChallenge`, y bindings locales seguros.
+  - **Scrubber `diag.zip` (`capink-diag`):** Redacción automática de correos electrónicos, rutas JSON sensibles y tokens/secretos.
+- **Canales de cobro y firma digital:**
+  - Código abierto gratuito desde fuente; binarios oficiales firmados de pago único (sin suscripción) vía **Stripe MX** (`CAPDESIS S.A. de C.V.`), **Microsoft Store (MSIX)**, **Apple App Store** y **Google Play**.
+  - Builds reproducibles y verificados en GitHub Actions (`ci.yml`, `release.yml` con `--smoke --bench --json` previo al empaquetado + SHA-256).
 
 ---
 
@@ -104,9 +101,10 @@ En la versión v1.0 del plan existía una contradicción crítica: se proponía 
 | Stress 10,000 segmentos | `< 16 ms` último batch incremental, `< 250 MB` RAM | Test P03 (`--smoke --bench`) |
 | Multi-monitor DPI mixto (150% + 100%) | Error geométrico `< 0.5 px` en conversión DIP/norm | Test P04 + P08 |
 | Cambio de calidad adaptativo (`Q3 → Q0`) | Histéresis sin oscilación + modo batería forzado | Test P06 |
-| Palm rejection estricto | 100% bloqueo `Touch` durante `Pen` + guarda 350 ms | Tests `capink-core::palm` |
+| Palm rejection estricto | 100% bloqueo `Touch` durante `Pen` + `WM_POINTERLEAVE` + guarda 350 ms | Tests `capink-core::palm` |
 | Teclado LATAM `AltGr` | 0 colisiones con `Ctrl+RAlt` en perfil por defecto | Tests `capink-core::hotkeys` |
-| Export PDF 1.4 / PNG / `diag.zip` | Estructura válida verificada + scrubbing de secretos | Tests `export_pdf`, `software`, `diag` |
+| Export PDF 1.4 multipágina / PNG / `diag.zip` | WinAnsi + `BoardDeck` multipágina + scrubbing email/JSON-path | Tests `export_pdf`, `software`, `diag` |
+| Ed25519 & SVG AST | Tiempo constante + rechazo small-order + allowlist XML-AST | Tests `capink-license`, `capink-protocol` |
 | Tamaño binario release | `< 15 MB` | Build `--release` medido |
 
 ---
@@ -116,29 +114,29 @@ En la versión v1.0 del plan existía una contradicción crítica: se proponía 
 ```text
 CapInk/
 ├── Cargo.toml                  # Workspace Rust (resolver = "2")
-├── rust-toolchain.toml         # rustc 1.100.1 + rustfmt + clippy
+├── rust-toolchain.toml         # stable + rustfmt + clippy (MSRV 1.90)
 ├── LICENSE-MIT / LICENSE-APACHE
 ├── README.md / AGENTS.md / CONTRIBUTING.md / CODE_OF_CONDUCT.md / SECURITY.md
 ├── .github/
 │   ├── FUNDING.yml
 │   ├── ISSUE_TEMPLATE/
-│   └── workflows/              # ci.yml, release.yml, mirror.yml
+│   └── workflows/              # ci.yml (clippy Win+Linux), release.yml (smoke+bench gate), mirror.yml
 ├── crates/
-│   ├── capink-core/            # Motor vectorial, One-Euro, palm, dirty tiles, PDF, hotkeys
-│   ├── capink-render/          # Direct2D+DirectComposition (Win) + SoftwareTiledRenderer (256px)
-│   ├── capink-platform/        # Win32 WM_POINTER/Wintab/DWM/Toolbar + adapters macOS/Linux
-│   ├── capink-license/         # Verificador Ed25519 offline-first multi-canal
-│   ├── capink-protocol/        # OSC 1.0, Stream Deck/Companion JSON-RPC, Mobile sync, SVG sanitizer
-│   ├── capink-diag/            # Telemetría p50/p95/p99, logger rotativo, diag.zip scrubbed
+│   ├── capink-core/            # BoardDeck, One-Euro, palm, dirty tiles, shapes/callouts/grid, PDF multipágina, hotkeys
+│   ├── capink-render/          # Direct2D+DirectWrite+DirectComposition+FreezeZoom (Win) + SoftwareTiledRenderer
+│   ├── capink-platform/        # Win32 GetPointerPenInfoHistory/Wintab/WM_POINTERLEAVE/Tray/Hotkeys/Toolbar + macOS/Linux
+│   ├── capink-license/         # Verificador RFC 8032 Ed25519 tiempo constante + small-order rejection
+│   ├── capink-protocol/        # OSC 1.0 & TCP JSON-RPC endurecidos, Mobile sync, sanitizador SVG XML-AST
+│   ├── capink-diag/            # Telemetría p50/p95/p99, logger rotativo, diag.zip (scrubber email + JSON-path)
 │   └── capink-ffi/             # C-ABI estable para Android (JNI/UniFFI) e iOS (XCFramework)
 ├── apps/
-│   └── desktop/                # Binario `capink` (tray, hotkeys, OSC/TCP, --smoke --bench --check-env)
+│   └── desktop/                # Binario `capink` (AppConfig, tray, hotkeys, OSC/TCP, --smoke --bench --check-env)
 ├── plugins/
 │   └── streamdeck/             # com.capdesis.capink.sdPlugin (manifest v2 + iconos + bridge)
 ├── web/
 │   └── site/                   # Landing oficial https://capink.com (Astro + Tailwind v4 + demo canvas)
 └── docs/
-    ├── PLAN.md                 # Este plan maestro v2.0
-    ├── ARCHITECTURE.md         # Detalle técnico de pipelines
+    ├── PLAN.md                 # Este plan maestro v2.1
+    ├── ARCHITECTURE.md         # Detalle técnico de pipelines y matriz de estado por plataforma
     └── MOBILE_FFI.md           # Integración Android Overlay/Companion e iOS PencilKit
 ```

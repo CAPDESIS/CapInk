@@ -62,3 +62,54 @@ pub fn probe_platform_capabilities() -> PlatformCapabilities {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn macos_and_linux_capability_probes_report_truthful_stub_flags() {
+        let mac = macos::probe_capabilities();
+        assert_eq!(mac.os, "macos");
+        assert!(!mac.gpu_available);
+        assert!(!mac.capture_exclusion_supported);
+        assert!(!mac.wintab_dll_present);
+        assert!(!mac.monitors.is_empty());
+
+        let lin = linux::probe_capabilities();
+        assert_eq!(lin.os, "linux");
+        assert!(!lin.gpu_available);
+        assert!(!lin.capture_exclusion_supported);
+        assert!(!lin.wintab_dll_present);
+        assert!(!lin.monitors.is_empty());
+    }
+
+    #[test]
+    fn platform_capabilities_monitors_have_valid_dimensions_and_dpi() {
+        for caps in [macos::probe_capabilities(), linux::probe_capabilities()] {
+            assert!(!caps.monitors.is_empty());
+            for mon in &caps.monitors {
+                assert!(mon.width > 0);
+                assert!(mon.height > 0);
+                assert!(mon.dpi_scale.is_finite() && (0.25..=8.0).contains(&mon.dpi_scale));
+            }
+        }
+        assert_ne!(
+            CaptureVisibility::VisibleInCapture,
+            CaptureVisibility::ExcludedFromCapture
+        );
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn host_platform_probe_returns_non_empty_monitors_and_valid_dpi() {
+        let caps = probe_platform_capabilities();
+        assert!(!caps.os.is_empty());
+        assert!(!caps.monitors.is_empty());
+        for mon in &caps.monitors {
+            assert!(mon.width > 0);
+            assert!(mon.height > 0);
+            assert!(mon.dpi_scale.is_finite() && (0.25..=8.0).contains(&mon.dpi_scale));
+        }
+    }
+}

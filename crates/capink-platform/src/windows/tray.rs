@@ -1,0 +1,216 @@
+use crate::PlatformError;
+use std::mem::size_of;
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::UI::Shell::{
+    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, IDI_APPLICATION, LoadIconW,
+    MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, PostMessageW, SetForegroundWindow,
+    TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
+};
+use windows::core::w;
+
+/// Custom window message dispatched when the user interacts with the CapInk system tray icon.
+pub const WM_APP_TRAY: u32 = WM_APP + 100;
+
+const TRAY_ICON_ID: u32 = 1;
+
+const IDM_TOGGLE_OVERLAY: usize = 4001;
+const IDM_TOGGLE_CLICK_THROUGH: usize = 4002;
+const IDM_TOGGLE_TOOLBAR_CAPTURE: usize = 4003;
+const IDM_FREEZE_ZOOM: usize = 4004;
+const IDM_SCREENSHOT: usize = 4005;
+const IDM_EXPORT_PDF: usize = 4006;
+const IDM_CLEAR_BOARD: usize = 4007;
+const IDM_QUIT: usize = 4008;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayAction {
+    ToggleOverlay,
+    ToggleClickThrough,
+    ToggleToolbarCaptureVisibility,
+    ToggleFreezeZoom,
+    ScreenshotClipboard,
+    ExportPdf,
+    ClearBoard,
+    Quit,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct TrayMenuState {
+    pub overlay_visible: bool,
+    pub click_through: bool,
+    pub toolbar_excluded_from_capture: bool,
+    pub frozen: bool,
+}
+
+pub struct TrayIcon {
+    nid: NOTIFYICONDATAW,
+    added: bool,
+}
+
+impl TrayIcon {
+    /// Registers a Win32 system tray icon bound to `hwnd` (`WM_APP_TRAY`).
+    pub fn create(hwnd: HWND) -> Result<Self, PlatformError> {
+        let mut nid = NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: hwnd,
+            uID: TRAY_ICON_ID,
+            uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+            uCallbackMessage: WM_APP_TRAY,
+            // SAFETY: Loading standard Win32 application icon handle for tray icon display.
+            hIcon: unsafe { LoadIconW(None, IDI_APPLICATION) }.unwrap_or_default(),
+            ..Default::default()
+        };
+
+        let tip: Vec<u16> = "CapInk — Screen Annotation\0".encode_utf16().collect();
+        let copy_len = tip.len().min(nid.szTip.len());
+        nid.szTip[..copy_len].copy_from_slice(&tip[..copy_len]);
+        if let Some(last) = nid.szTip.last_mut() {
+            *last = 0;
+        }
+
+        // SAFETY: `nid` is fully initialized with `cbSize`, valid `hWnd`, and null-terminated `szTip`.
+        let added = unsafe { Shell_NotifyIconW(NIM_ADD, &nid) }.as_bool();
+        if !added {
+            return Err(PlatformError::Os(
+                "Shell_NotifyIconW(NIM_ADD) failed".into(),
+            ));
+        }
+
+        Ok(Self { nid, added })
+    }
+
+    /// Displays the Win32 context menu at the cursor position and returns the chosen `TrayAction`.
+    pub fn show_context_menu(hwnd: HWND, state: TrayMenuState) -> Option<TrayAction> {
+        // SAFETY: Creating, populating, tracking, and destroying a transient Win32 popup menu.
+        unsafe {
+            let Ok(hmenu) = CreatePopupMenu() else {
+                return None;
+            };
+
+            let check_flag =
+                |checked: bool| MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED };
+
+            let _ = AppendMenuW(
+                hmenu,
+                check_flag(state.overlay_visible),
+                IDM_TOGGLE_OVERLAY,
+                w!("Toggle Overlay"),
+            );
+            let _ = AppendMenuW(
+                hmenu,
+                check_flag(state.click_through),
+                IDM_TOGGLE_CLICK_THROUGH,
+                w!("Toggle Click-Through"),
+            );
+            let _ = AppendMenuW(
+                hmenu,
+                check_flag(state.toolbar_excluded_from_capture),
+                IDM_TOGGLE_TOOLBAR_CAPTURE,
+                w!("Hide Toolbar from Capture"),
+            );
+            let _ = AppendMenuW(
+                hmenu,
+                check_flag(state.frozen),
+                IDM_FREEZE_ZOOM,
+                w!("Freeze + Zoom"),
+            );
+            let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
+            let _ = AppendMenuW(
+                hmenu,
+                MF_STRING,
+                IDM_SCREENSHOT,
+                w!("Screenshot to Clipboard"),
+            );
+            let _ = AppendMenuW(hmenu, MF_STRING, IDM_EXPORT_PDF, w!("Export PDF"));
+            let _ = AppendMenuW(hmenu, MF_STRING, IDM_CLEAR_BOARD, w!("Clear Board"));
+            let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
+            let _ = AppendMenuW(hmenu, MF_STRING, IDM_QUIT, w!("Quit CapInk"));
+
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&mut pt);
+            let _ = SetForegroundWindow(hwnd);
+            let cmd = TrackPopupMenu(
+                hmenu,
+                TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+                pt.x,
+                pt.y,
+                None,
+                hwnd,
+                None,
+            );
+            let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+            let _ = DestroyMenu(hmenu);
+
+            map_menu_id_to_action(cmd.0 as usize)
+        }
+    }
+}
+
+pub(crate) fn map_menu_id_to_action(cmd_id: usize) -> Option<TrayAction> {
+    match cmd_id {
+        IDM_TOGGLE_OVERLAY => Some(TrayAction::ToggleOverlay),
+        IDM_TOGGLE_CLICK_THROUGH => Some(TrayAction::ToggleClickThrough),
+        IDM_TOGGLE_TOOLBAR_CAPTURE => Some(TrayAction::ToggleToolbarCaptureVisibility),
+        IDM_FREEZE_ZOOM => Some(TrayAction::ToggleFreezeZoom),
+        IDM_SCREENSHOT => Some(TrayAction::ScreenshotClipboard),
+        IDM_EXPORT_PDF => Some(TrayAction::ExportPdf),
+        IDM_CLEAR_BOARD => Some(TrayAction::ClearBoard),
+        IDM_QUIT => Some(TrayAction::Quit),
+        _ => None,
+    }
+}
+
+impl Drop for TrayIcon {
+    fn drop(&mut self) {
+        if self.added {
+            // SAFETY: Removing previously added system tray icon before HWND teardown.
+            unsafe {
+                let _ = Shell_NotifyIconW(NIM_DELETE, &self.nid);
+            }
+            self.added = false;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tray_menu_id_mapping_covers_all_actions_and_rejects_unknown() {
+        assert_eq!(
+            map_menu_id_to_action(IDM_TOGGLE_OVERLAY),
+            Some(TrayAction::ToggleOverlay)
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_TOGGLE_CLICK_THROUGH),
+            Some(TrayAction::ToggleClickThrough)
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_TOGGLE_TOOLBAR_CAPTURE),
+            Some(TrayAction::ToggleToolbarCaptureVisibility)
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_FREEZE_ZOOM),
+            Some(TrayAction::ToggleFreezeZoom)
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_SCREENSHOT),
+            Some(TrayAction::ScreenshotClipboard)
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_EXPORT_PDF),
+            Some(TrayAction::ExportPdf)
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_CLEAR_BOARD),
+            Some(TrayAction::ClearBoard)
+        );
+        assert_eq!(map_menu_id_to_action(IDM_QUIT), Some(TrayAction::Quit));
+        assert_eq!(map_menu_id_to_action(0), None);
+        assert_eq!(map_menu_id_to_action(9999), None);
+    }
+}

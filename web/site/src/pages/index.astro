@@ -11,67 +11,199 @@ import "../styles/global.css";
       name="description"
       content="Open-source, ultra-low-latency native Rust screen annotation overlay for live coding, teaching, and technical presentations on Windows, macOS, Linux, Android, and iOS."
     />
+    <link rel="canonical" href="https://capink.com/" />
     <meta property="og:title" content="CapInk — Native Rust Screen Annotation Overlay" />
     <meta
       property="og:description"
       content="Draw over VS Code, terminals, slides, and OBS/Zoom at 120Hz with zero WebView overhead, strict palm rejection, and stealth toolbar capture hiding."
     />
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://capink.com" />
+    <meta property="og:url" content="https://capink.com/" />
+    <meta property="og:image" content="https://capink.com/og-preview.svg" />
+    <meta property="og:image:alt" content="CapInk — Sub-10ms Native Rust Screen Annotation Overlay" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="CapInk — Sub-10ms Native Rust Screen Annotation Overlay" />
+    <meta
+      name="twitter:description"
+      content="Pure Rust + Direct2D/DirectComposition screen annotation overlay with strict palm rejection, 256px dirty-tile rendering, and OBS-invisible toolbar."
+    />
+    <meta name="twitter:image" content="https://capink.com/og-preview.svg" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>
   <body class="antialiased selection:bg-[#4F7CFF]/30 selection:text-white">
-    <header class="sticky top-0 z-40 border-b border-white/10 bg-[#090d16]/85 backdrop-blur">
-      <div class="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
-        <a href="#" class="flex items-center gap-3 font-semibold tracking-tight text-white">
+    <a
+      href="#main-content"
+      data-i18n="skip_to_content"
+      class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-[#4F7CFF] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-white"
+    >
+      Skip to content
+    </a>
+
+    <header class="sticky top-0 z-40 border-b border-white/10 bg-[#090d16]/90 backdrop-blur">
+      <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-4">
+        <a
+          href="#"
+          class="flex items-center gap-3 rounded-lg font-semibold tracking-tight text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF] focus-visible:ring-offset-2 focus-visible:ring-offset-[#090d16]"
+        >
           <img src="/favicon.svg" alt="CapInk Logo" class="h-8 w-8" />
           <span class="text-lg">CapInk</span>
-          <span class="rounded-full border border-[#4F7CFF]/40 bg-[#4F7CFF]/15 px-2 py-0.5 text-xs text-[#93B4FF]">
+          <span
+            data-i18n="brand_badge"
+            class="rounded-full border border-[#4F7CFF]/40 bg-[#4F7CFF]/15 px-2 py-0.5 text-xs text-[#93B4FF]"
+          >
             Rust Native
           </span>
         </a>
-        <nav class="hidden items-center gap-6 text-sm text-slate-300 md:flex">
-          <a href="#demo" class="hover:text-white">Live Demo</a>
-          <a href="#architecture" class="hover:text-white">Performance</a>
-          <a href="#platforms" class="hover:text-white">5 Platforms</a>
-          <a href="#pricing" class="hover:text-white">Pricing</a>
+
+        <nav aria-label="Primary navigation" class="hidden items-center gap-6 text-sm text-slate-300 md:flex">
+          <a
+            href="#demo"
+            data-i18n="nav_demo"
+            class="rounded px-1 py-0.5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+          >
+            Live Demo
+          </a>
+          <a
+            href="#architecture"
+            data-i18n="nav_perf"
+            class="rounded px-1 py-0.5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+          >
+            Performance
+          </a>
+          <a
+            href="#platforms"
+            data-i18n="nav_platforms"
+            class="rounded px-1 py-0.5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+          >
+            5 Platforms
+          </a>
+          <a
+            href="#pricing"
+            data-i18n="nav_pricing"
+            class="rounded px-1 py-0.5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+          >
+            Pricing
+          </a>
           <a
             href="https://github.com/CAPDESIS/CapInk"
             target="_blank"
             rel="noopener noreferrer"
-            class="rounded-lg border border-white/15 px-3 py-1.5 text-white hover:border-[#4F7CFF]"
+            data-i18n="nav_github"
+            class="rounded-lg border border-white/15 px-3 py-1.5 text-white hover:border-[#4F7CFF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
           >
             GitHub
           </a>
         </nav>
-        <button
-          id="lang-toggle"
-          type="button"
-          class="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-[#4F7CFF]"
-        >
-          ES / EN
-        </button>
+
+        <div class="flex items-center gap-2">
+          <div
+            role="group"
+            aria-label="Language selector"
+            class="inline-flex items-center rounded-lg border border-white/15 bg-white/5 p-0.5 text-xs font-medium"
+          >
+            <button
+              type="button"
+              data-lang-btn="en"
+              aria-pressed="true"
+              aria-label="Switch language to English"
+              class="lang-btn rounded-md bg-[#4F7CFF] px-2.5 py-1 text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              EN
+            </button>
+            <button
+              type="button"
+              data-lang-btn="es"
+              aria-pressed="false"
+              aria-label="Cambiar idioma a Español"
+              class="lang-btn rounded-md px-2.5 py-1 text-slate-300 transition hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+            >
+              ES
+            </button>
+          </div>
+
+          <button
+            id="mobile-menu-toggle"
+            type="button"
+            aria-expanded="false"
+            aria-controls="mobile-nav"
+            aria-label="Open navigation menu"
+            class="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-slate-200 hover:border-[#4F7CFF] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF] md:hidden"
+          >
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path id="mobile-menu-icon-open" stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+              <path id="mobile-menu-icon-close" class="hidden" stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
       </div>
+
+      <!-- Mobile Navigation Panel -->
+      <nav
+        id="mobile-nav"
+        aria-label="Mobile navigation"
+        class="hidden border-t border-white/10 bg-[#090d16] px-6 py-4 md:hidden"
+      >
+        <div class="flex flex-col gap-3 text-sm text-slate-300">
+          <a
+            href="#demo"
+            data-i18n="nav_demo"
+            class="mobile-nav-link rounded-lg px-3 py-2 hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+          >
+            Live Demo
+          </a>
+          <a
+            href="#architecture"
+            data-i18n="nav_perf"
+            class="mobile-nav-link rounded-lg px-3 py-2 hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+          >
+            Performance
+          </a>
+          <a
+            href="#platforms"
+            data-i18n="nav_platforms"
+            class="mobile-nav-link rounded-lg px-3 py-2 hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+          >
+            5 Platforms
+          </a>
+          <a
+            href="#pricing"
+            data-i18n="nav_pricing"
+            class="mobile-nav-link rounded-lg px-3 py-2 hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+          >
+            Pricing
+          </a>
+          <a
+            href="https://github.com/CAPDESIS/CapInk"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-i18n="nav_github"
+            class="mobile-nav-link rounded-lg border border-white/15 px-3 py-2 text-center font-medium text-white hover:border-[#4F7CFF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+          >
+            GitHub
+          </a>
+        </div>
+      </nav>
     </header>
 
-    <main>
+    <main id="main-content">
       <!-- Hero -->
       <section class="mx-auto max-w-6xl px-6 pb-16 pt-14">
-        <div class="grid items-center gap-10 lg:grid-cols-2">
-          <div>
-            <p class="mb-3 inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
-              MIT OR Apache-2.0 • Zero Subscriptions • By CAPDESIS
+        <div class="grid items-center gap-10 lg:grid-cols-12">
+          <div class="lg:col-span-5">
+            <p
+              data-i18n="hero_badge"
+              class="mb-3 inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300"
+            >
+              MIT OR Apache-2.0 • Early Access • By CAPDESIS
             </p>
             <h1
-              data-en="Annotate your screen at 120Hz. Zero WebView lag."
-              data-es="Anota tu pantalla a 120Hz. Cero lag de WebView."
+              data-i18n="hero_title"
               class="text-4xl font-bold tracking-tight text-white sm:text-5xl"
             >
               Annotate your screen at 120Hz. Zero WebView lag.
             </h1>
             <p
-              data-en="Pure Rust + Direct2D/DirectComposition overlay built for live coding, systems architecture classes, and technical talks. Strict stylus palm rejection, AltGr-safe LATAM/US hotkeys, and an OBS-invisible mini-toolbar."
-              data-es="Overlay nativo en Rust + Direct2D/DirectComposition diseñado para live coding, clases de sistemas y charlas técnicas. Palm rejection estricto, atajos seguros para teclado LATAM/US y mini-toolbar invisible en OBS/Zoom."
+              data-i18n="hero_subtitle"
               class="mt-5 text-base leading-relaxed text-slate-300"
             >
               Pure Rust + Direct2D/DirectComposition overlay built for live coding, systems architecture classes, and technical talks. Strict stylus palm rejection, AltGr-safe LATAM/US hotkeys, and an OBS-invisible mini-toolbar.
@@ -79,64 +211,260 @@ import "../styles/global.css";
 
             <div class="mt-8 flex flex-wrap gap-3">
               <a
-                href="#pricing"
-                class="rounded-xl bg-[#4F7CFF] px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-[#4F7CFF]/25 hover:bg-[#3e6bff]"
+                href="https://github.com/CAPDESIS/CapInk/releases"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-i18n="hero_cta_download"
+                class="rounded-xl bg-[#4F7CFF] px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-[#4F7CFF]/25 hover:bg-[#3e6bff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#090d16]"
               >
-                Get CapInk (One-Time)
+                Download Preview (GitHub Releases)
               </a>
               <a
                 href="https://github.com/CAPDESIS/CapInk"
                 target="_blank"
                 rel="noopener noreferrer"
-                class="rounded-xl border border-white/15 bg-white/5 px-5 py-3 text-sm font-semibold text-white hover:border-white/30"
+                data-i18n="hero_cta_source"
+                class="rounded-xl border border-white/15 bg-white/5 px-5 py-3 text-sm font-semibold text-white hover:border-white/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF] focus-visible:ring-offset-2 focus-visible:ring-offset-[#090d16]"
               >
                 Build Free from Source
+              </a>
+              <a
+                href="https://github.com/sponsors/chochy2001"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-i18n="hero_cta_sponsor"
+                class="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-4 py-3 text-sm font-semibold text-emerald-300 hover:border-emerald-400/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#090d16]"
+              >
+                Sponsor CAPDESIS
               </a>
             </div>
 
             <div class="mt-8 grid grid-cols-3 gap-4 border-t border-white/10 pt-6 text-center">
               <div>
-                <div class="text-xl font-bold text-white">&lt;10 ms</div>
-                <div class="text-xs text-slate-400">120Hz GPU Ink</div>
+                <div data-i18n="kpi_ink_val" class="text-xl font-bold text-white">&lt;10 ms</div>
+                <div data-i18n="kpi_ink_label" class="text-xs text-slate-400">120Hz GPU Ink</div>
               </div>
               <div>
-                <div class="text-xl font-bold text-white">0 Repaints</div>
-                <div class="text-xs text-slate-400">Idle CPU &lt; 1%</div>
+                <div data-i18n="kpi_idle_val" class="text-xl font-bold text-white">0 Repaints</div>
+                <div data-i18n="kpi_idle_label" class="text-xs text-slate-400">Idle CPU &lt; 1%</div>
               </div>
               <div>
-                <div class="text-xl font-bold text-white">&lt;15 MB</div>
-                <div class="text-xs text-slate-400">Native Binary</div>
+                <div data-i18n="kpi_bin_val" class="text-xl font-bold text-white">&lt;15 MB</div>
+                <div data-i18n="kpi_bin_label" class="text-xs text-slate-400">Native Binary</div>
               </div>
             </div>
           </div>
 
-          <!-- Interactive Canvas Demo -->
-          <div id="demo" class="rounded-2xl border border-white/15 bg-[#0f1624] p-4 shadow-2xl">
-            <div class="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
-              <div class="flex flex-wrap gap-1.5 text-xs">
-                <button data-tool="pen" class="demo-tool rounded-md bg-[#4F7CFF] px-2.5 py-1 font-medium text-white">Pen</button>
-                <button data-tool="highlighter" class="demo-tool rounded-md bg-white/10 px-2.5 py-1 text-slate-200">Highlight</button>
-                <button data-tool="arrow" class="demo-tool rounded-md bg-white/10 px-2.5 py-1 text-slate-200">Arrow</button>
-                <button data-tool="laser" class="demo-tool rounded-md bg-white/10 px-2.5 py-1 text-slate-200">Laser</button>
-                <button id="demo-board" class="rounded-md bg-white/10 px-2.5 py-1 text-slate-200">Code / Board</button>
-                <button id="demo-clear" class="rounded-md bg-rose-500/20 px-2.5 py-1 text-rose-300">Clear</button>
+          <!-- Interactive Vector Canvas Demo -->
+          <div id="demo" class="rounded-2xl border border-white/15 bg-[#0f1624] p-4 shadow-2xl lg:col-span-7">
+            <!-- Row 1: Drawing Tools -->
+            <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+              <div class="flex flex-wrap gap-1.5 text-xs" role="toolbar" aria-label="Annotation tools">
+                <button
+                  type="button"
+                  data-tool="pen"
+                  data-i18n="tool_pen"
+                  aria-pressed="true"
+                  class="demo-tool rounded-md bg-[#4F7CFF] px-2.5 py-1 font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                >
+                  Pen
+                </button>
+                <button
+                  type="button"
+                  data-tool="highlighter"
+                  data-i18n="tool_highlighter"
+                  aria-pressed="false"
+                  class="demo-tool rounded-md bg-white/10 px-2.5 py-1 text-slate-200 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+                >
+                  Highlight
+                </button>
+                <button
+                  type="button"
+                  data-tool="eraser"
+                  data-i18n="tool_eraser"
+                  aria-pressed="false"
+                  class="demo-tool rounded-md bg-white/10 px-2.5 py-1 text-slate-200 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+                >
+                  Eraser
+                </button>
+                <button
+                  type="button"
+                  data-tool="arrow"
+                  data-i18n="tool_arrow"
+                  aria-pressed="false"
+                  class="demo-tool rounded-md bg-white/10 px-2.5 py-1 text-slate-200 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+                >
+                  Arrow
+                </button>
+                <button
+                  type="button"
+                  data-tool="rect"
+                  data-i18n="tool_rect"
+                  aria-pressed="false"
+                  class="demo-tool rounded-md bg-white/10 px-2.5 py-1 text-slate-200 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+                >
+                  Rect
+                </button>
+                <button
+                  type="button"
+                  data-tool="text"
+                  data-i18n="tool_text"
+                  aria-pressed="false"
+                  class="demo-tool rounded-md bg-white/10 px-2.5 py-1 text-slate-200 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+                >
+                  Text
+                </button>
+                <button
+                  type="button"
+                  data-tool="step"
+                  data-i18n="tool_step"
+                  aria-pressed="false"
+                  class="demo-tool rounded-md bg-white/10 px-2.5 py-1 text-slate-200 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+                >
+                  Step 1,2,3
+                </button>
+                <button
+                  type="button"
+                  data-tool="laser"
+                  data-i18n="tool_laser"
+                  aria-pressed="false"
+                  class="demo-tool rounded-md bg-white/10 px-2.5 py-1 text-slate-200 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+                >
+                  Laser
+                </button>
               </div>
-              <span id="demo-latency" class="font-mono text-xs text-emerald-300">idle (0 repaints)</span>
+              <span id="demo-latency" aria-live="polite" class="font-mono text-xs text-emerald-300">
+                idle (0 repaints)
+              </span>
             </div>
 
-            <div class="relative overflow-hidden rounded-xl border border-white/10 bg-[#0b101b]">
-              <pre id="code-backdrop" class="pointer-events-none select-none p-5 font-mono text-xs leading-6 text-slate-400"><code>fn render_dirty_tiles(grid: &amp;mut TileGrid) -&gt; usize &#123;
+            <!-- Row 2: Colors, Board Modes, 256px Dirty Tiles, Undo & Clear -->
+            <div class="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div class="flex items-center gap-2" role="group" aria-label="Ink palette">
+                <button
+                  type="button"
+                  data-color="#4F7CFF"
+                  aria-label="CapInk Blue"
+                  aria-pressed="true"
+                  class="color-swatch h-5 w-5 rounded-full bg-[#4F7CFF] ring-2 ring-white ring-offset-2 ring-offset-[#0f1624] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                ></button>
+                <button
+                  type="button"
+                  data-color="#FF4B5C"
+                  aria-label="Coral Red"
+                  aria-pressed="false"
+                  class="color-swatch h-5 w-5 rounded-full bg-[#FF4B5C] transition hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                ></button>
+                <button
+                  type="button"
+                  data-color="#FACC15"
+                  aria-label="Amber Gold"
+                  aria-pressed="false"
+                  class="color-swatch h-5 w-5 rounded-full bg-[#FACC15] transition hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                ></button>
+                <button
+                  type="button"
+                  data-color="#10B981"
+                  aria-label="Emerald Green"
+                  aria-pressed="false"
+                  class="color-swatch h-5 w-5 rounded-full bg-[#10B981] transition hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                ></button>
+                <button
+                  type="button"
+                  data-color="#A855F7"
+                  aria-label="Violet Purple"
+                  aria-pressed="false"
+                  class="color-swatch h-5 w-5 rounded-full bg-[#A855F7] transition hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                ></button>
+                <button
+                  type="button"
+                  data-color="#06B6D4"
+                  aria-label="Cyan"
+                  aria-pressed="false"
+                  class="color-swatch h-5 w-5 rounded-full bg-[#06B6D4] transition hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                ></button>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button
+                  id="demo-board"
+                  type="button"
+                  data-i18n="board_code"
+                  class="rounded-md bg-white/10 px-2.5 py-1 text-slate-200 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+                >
+                  Board: Code
+                </button>
+                <button
+                  id="demo-tiles"
+                  type="button"
+                  aria-pressed="false"
+                  data-i18n="demo_tiles"
+                  class="rounded-md bg-white/10 px-2.5 py-1 text-slate-200 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+                >
+                  256px Dirty Tiles
+                </button>
+                <button
+                  id="demo-undo"
+                  type="button"
+                  data-i18n="demo_undo"
+                  aria-label="Undo last annotation (Ctrl+Z)"
+                  class="rounded-md bg-white/10 px-2.5 py-1 text-slate-200 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+                >
+                  Undo
+                </button>
+                <button
+                  id="demo-clear"
+                  type="button"
+                  data-i18n="demo_clear"
+                  class="rounded-md bg-rose-500/20 px-2.5 py-1 text-rose-300 hover:bg-rose-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+
+            <!-- Interactive Canvas Stage -->
+            <div
+              id="demo-stage"
+              class="relative h-[272px] overflow-hidden rounded-xl border border-white/10 bg-[#0b101b] transition-colors"
+            >
+              <pre
+                id="code-backdrop"
+                class="pointer-events-none select-none p-5 font-mono text-xs leading-6 text-slate-300"
+              ><code>fn render_dirty_tiles(grid: &amp;mut TileGrid) -&gt; usize &#123;
     let dirty = grid.take_dirty_tiles();
     if dirty.is_empty() &#123;
         return 0; // 0% idle CPU &amp; GPU cost
     &#125;
-    dirty.len() // draw with Pen, Highlight, Arrow, or Laser!
+    for tile in &amp;dirty &#123;
+        blit_256px_tile(tile); // Pen, Highlight, Arrow, Rect, Text, Step
+    &#125;
+    dirty.len()
 &#125;</code></pre>
+
+              <div
+                id="board-overlay-label"
+                class="pointer-events-none hidden select-none p-4 font-mono text-xs font-medium"
+              ></div>
+
               <canvas
                 id="ink-canvas"
+                aria-label="Interactive vector annotation canvas"
                 class="absolute inset-0 h-full w-full cursor-crosshair touch-none"
               ></canvas>
+
+              <!-- Live Text Tool Input -->
+              <input
+                id="canvas-text-input"
+                type="text"
+                aria-label="Live canvas text annotation"
+                class="hidden absolute z-10 min-w-[160px] rounded border border-[#4F7CFF] bg-[#090d16]/90 px-2 py-0.5 font-sans text-sm font-semibold text-white shadow-lg focus:outline-none"
+              />
             </div>
+
+            <p data-i18n="demo_hint" class="mt-2.5 text-[11px] text-slate-400">
+              Tip: Resize window without losing ink • Ctrl+Z to Undo • Text: Enter to place, Esc to cancel
+            </p>
           </div>
         </div>
       </section>
@@ -144,29 +472,29 @@ import "../styles/global.css";
       <!-- Engineering Pillars -->
       <section id="architecture" class="border-t border-white/10 bg-[#0c1220] py-16">
         <div class="mx-auto max-w-6xl px-6">
-          <h2 class="text-2xl font-bold text-white sm:text-3xl">
+          <h2 data-i18n="arch_title" class="text-2xl font-bold text-white sm:text-3xl">
             Engineered without shortcuts
           </h2>
-          <p class="mt-2 max-w-2xl text-sm text-slate-300">
+          <p data-i18n="arch_subtitle" class="mt-2 max-w-2xl text-sm text-slate-300">
             Every OS integration bug that plagues screen annotation tools is solved at the architecture level.
           </p>
           <div class="mt-8 grid gap-6 md:grid-cols-3">
             <div class="rounded-2xl border border-white/10 bg-[#090d16] p-6">
-              <h3 class="font-semibold text-white">Direct2D + DirectComposition</h3>
+              <h3 data-i18n="pillar1_title" class="font-semibold text-white">Direct2D + DirectComposition</h3>
               <p class="mt-2 text-sm text-slate-300">
-                Uses <code class="text-[#93B4FF]">WS_EX_NOREDIRECTIONBITMAP</code>, <code class="text-[#93B4FF]">DXGI_ALPHA_MODE_PREMULTIPLIED</code>, and <code class="text-[#93B4FF]">DWMWA_CLOAK</code>—zero white flashes, zero Chromium multi-process bloat.
+                <span data-i18n="pillar1_p1">Uses </span><code class="text-[#93B4FF]">WS_EX_NOREDIRECTIONBITMAP</code><span data-i18n="pillar1_p2">, </span><code class="text-[#93B4FF]">DXGI_ALPHA_MODE_PREMULTIPLIED</code><span data-i18n="pillar1_p3">, and </span><code class="text-[#93B4FF]">DWMWA_CLOAK</code><span data-i18n="pillar1_p4">—zero white flashes, zero Chromium multi-process bloat.</span>
               </p>
             </div>
             <div class="rounded-2xl border border-white/10 bg-[#090d16] p-6">
-              <h3 class="font-semibold text-white">ELAN MPP + Wacom + Palm Rejection</h3>
+              <h3 data-i18n="pillar2_title" class="font-semibold text-white">ELAN MPP + Wacom + Palm Rejection</h3>
               <p class="mt-2 text-sm text-slate-300">
-                Dual <code class="text-[#93B4FF]">WM_POINTER</code> and dynamic <code class="text-[#93B4FF]">Wintab32</code> capture with strict <code class="text-[#93B4FF]">PT_PEN</code> isolation, 350ms post-lift guard, and automatic eraser-tip routing.
+                <span data-i18n="pillar2_p1">Dual </span><code class="text-[#93B4FF]">WM_POINTER</code><span data-i18n="pillar2_p2"> and dynamic </span><code class="text-[#93B4FF]">Wintab32</code><span data-i18n="pillar2_p3"> capture with strict </span><code class="text-[#93B4FF]">PT_PEN</code><span data-i18n="pillar2_p4"> isolation, 350ms post-lift guard, and automatic eraser-tip routing.</span>
               </p>
             </div>
             <div class="rounded-2xl border border-white/10 bg-[#090d16] p-6">
-              <h3 class="font-semibold text-white">OBS-Invisible Toolbar &amp; AltGr Safe</h3>
+              <h3 data-i18n="pillar3_title" class="font-semibold text-white">OBS-Invisible Toolbar &amp; AltGr Safe</h3>
               <p class="mt-2 text-sm text-slate-300">
-                Hide the floating <code class="text-[#93B4FF]">WS_EX_NOACTIVATE</code> toolbar from OBS/Zoom with one toggle while annotations stay visible. LATAM <code class="text-[#93B4FF]">AltGr</code> braces <code class="text-[#93B4FF]">&#123; &#125; [ ]</code> never break.
+                <span data-i18n="pillar3_p1">Hide the floating </span><code class="text-[#93B4FF]">WS_EX_NOACTIVATE</code><span data-i18n="pillar3_p2"> toolbar from OBS/Zoom with one toggle while annotations stay visible. LATAM </span><code class="text-[#93B4FF]">AltGr</code><span data-i18n="pillar3_p3"> braces </span><code class="text-[#93B4FF]">&#123; &#125; [ ]</code><span data-i18n="pillar3_p4"> never break.</span>
               </p>
             </div>
           </div>
@@ -175,27 +503,76 @@ import "../styles/global.css";
 
       <!-- 5 Platforms -->
       <section id="platforms" class="mx-auto max-w-6xl px-6 py-16">
-        <h2 class="text-2xl font-bold text-white sm:text-3xl">One Rust Core. Five Platforms.</h2>
+        <h2 data-i18n="platforms_title" class="text-2xl font-bold text-white sm:text-3xl">
+          One Rust Core. Five Platforms.
+        </h2>
+        <p data-i18n="platforms_subtitle" class="mt-2 max-w-2xl text-sm text-slate-300">
+          Transparent maturity status across desktop and mobile targets.
+        </p>
         <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          <div class="rounded-xl border border-white/10 bg-[#0f1624] p-5">
-            <div class="text-sm font-semibold text-white">Windows 10/11</div>
-            <p class="mt-2 text-xs text-slate-300">Direct2D + DirectComposition, MPP &amp; Wacom, MSIX &amp; signed installer.</p>
+          <div class="flex flex-col rounded-xl border border-emerald-400/30 bg-[#0f1624] p-5">
+            <div data-i18n="plat_win_name" class="text-sm font-semibold text-white">Windows 10/11</div>
+            <span
+              data-i18n="plat_win_badge"
+              class="mt-2 inline-block self-start rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300"
+            >
+              Available / Preview
+            </span>
+            <p class="mt-3 text-xs leading-relaxed text-slate-300">
+              <span data-i18n="plat_win_p1">Native Direct2D 1.1 + DirectComposition, </span><code class="text-[#93B4FF]">WM_POINTER</code><span data-i18n="plat_win_p2"> MPP + Wintab32, strict palm rejection, stealth OBS-hidden toolbar, system tray &amp; global hotkeys.</span>
+            </p>
           </div>
-          <div class="rounded-xl border border-white/10 bg-[#0f1624] p-5">
-            <div class="text-sm font-semibold text-white">macOS</div>
-            <p class="mt-2 text-xs text-slate-300">Fullscreen Spaces overlay, <code class="text-[#93B4FF]">sharingType = .none</code>, NSEvent tablet.</p>
+
+          <div class="flex flex-col rounded-xl border border-amber-400/25 bg-[#0f1624] p-5">
+            <div data-i18n="plat_mac_name" class="text-sm font-semibold text-white">macOS</div>
+            <span
+              data-i18n="plat_mac_badge"
+              class="mt-2 inline-block self-start rounded-full border border-amber-400/30 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-300"
+            >
+              Core &amp; CLI Verified in CI / Native Overlay In Progress
+            </span>
+            <p class="mt-3 text-xs leading-relaxed text-slate-300">
+              <span data-i18n="plat_mac_p1">Shared Rust core &amp; </span><code class="text-[#93B4FF]">--smoke --bench</code><span data-i18n="plat_mac_p2"> green on macOS; Cocoa/Metal overlay in active development.</span>
+            </p>
           </div>
-          <div class="rounded-xl border border-white/10 bg-[#0f1624] p-5">
-            <div class="text-sm font-semibold text-white">Linux</div>
-            <p class="mt-2 text-xs text-slate-300">X11 XShape/XInput2 + KDE Plasma &amp; wlroots <code class="text-[#93B4FF]">wlr-layer-shell</code>.</p>
+
+          <div class="flex flex-col rounded-xl border border-amber-400/25 bg-[#0f1624] p-5">
+            <div data-i18n="plat_lin_name" class="text-sm font-semibold text-white">Linux</div>
+            <span
+              data-i18n="plat_lin_badge"
+              class="mt-2 inline-block self-start rounded-full border border-amber-400/30 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-300"
+            >
+              Core &amp; CLI Verified in CI / Native Overlay In Progress
+            </span>
+            <p class="mt-3 text-xs leading-relaxed text-slate-300">
+              <span data-i18n="plat_lin_p1">Shared Rust core &amp; </span><code class="text-[#93B4FF]">--smoke --bench</code><span data-i18n="plat_lin_p2"> green on Linux; Wayland/X11 overlays in active development.</span>
+            </p>
           </div>
-          <div class="rounded-xl border border-white/10 bg-[#0f1624] p-5">
-            <div class="text-sm font-semibold text-white">Android</div>
-            <p class="mt-2 text-xs text-slate-300">System overlay (<code class="text-[#93B4FF]">SYSTEM_ALERT_WINDOW</code>) + stylus palm rejection + Companion.</p>
+
+          <div class="flex flex-col rounded-xl border border-[#4F7CFF]/25 bg-[#0f1624] p-5">
+            <div data-i18n="plat_and_name" class="text-sm font-semibold text-white">Android</div>
+            <span
+              data-i18n="plat_and_badge"
+              class="mt-2 inline-block self-start rounded-full border border-[#4F7CFF]/35 bg-[#4F7CFF]/15 px-2 py-0.5 text-[11px] font-medium text-[#93B4FF]"
+            >
+              FFI Bridge Ready / Mobile Apps Roadmap
+            </span>
+            <p class="mt-3 text-xs leading-relaxed text-slate-300">
+              <span data-i18n="plat_and_p1">C-ABI </span><code class="text-[#93B4FF]">capink-ffi</code><span data-i18n="plat_and_p2"> + 120Hz protocol packets ready; Kotlin (</span><code class="text-[#93B4FF]">SYSTEM_ALERT_WINDOW</code><span data-i18n="plat_and_p3">) app coming next.</span>
+            </p>
           </div>
-          <div class="rounded-xl border border-white/10 bg-[#0f1624] p-5">
-            <div class="text-sm font-semibold text-white">iOS / iPadOS</div>
-            <p class="mt-2 text-xs text-slate-300">120Hz Apple Pencil Companion → Desktop + AirPlay Whiteboard/PDF.</p>
+
+          <div class="flex flex-col rounded-xl border border-[#4F7CFF]/25 bg-[#0f1624] p-5">
+            <div data-i18n="plat_ios_name" class="text-sm font-semibold text-white">iOS / iPadOS</div>
+            <span
+              data-i18n="plat_ios_badge"
+              class="mt-2 inline-block self-start rounded-full border border-[#4F7CFF]/35 bg-[#4F7CFF]/15 px-2 py-0.5 text-[11px] font-medium text-[#93B4FF]"
+            >
+              FFI Bridge Ready / Mobile Apps Roadmap
+            </span>
+            <p class="mt-3 text-xs leading-relaxed text-slate-300">
+              <span data-i18n="plat_ios_p1">C-ABI </span><code class="text-[#93B4FF]">capink-ffi</code><span data-i18n="plat_ios_p2"> + 120Hz protocol packets ready; Swift (</span><code class="text-[#93B4FF]">PencilKit</code><span data-i18n="plat_ios_p3">) companion coming next.</span>
+            </p>
           </div>
         </div>
       </section>
@@ -203,46 +580,85 @@ import "../styles/global.css";
       <!-- Pricing -->
       <section id="pricing" class="border-t border-white/10 bg-[#0c1220] py-16">
         <div class="mx-auto max-w-6xl px-6">
-          <h2 class="text-2xl font-bold text-white sm:text-3xl">Open Source. Pay Once for Signed Releases.</h2>
-          <p class="mt-2 text-sm text-slate-300">
-            No subscriptions. Offline-first Ed25519 license keys never lock you out mid-lecture.
+          <p
+            data-i18n="pricing_badge"
+            class="mb-3 inline-flex items-center rounded-full border border-amber-400/30 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-300"
+          >
+            Early Access / Planned Pricing
+          </p>
+          <h2 data-i18n="pricing_title" class="text-2xl font-bold text-white sm:text-3xl">
+            Open Source. Pay Once for Signed Releases.
+          </h2>
+          <p data-i18n="pricing_subtitle" class="mt-2 max-w-2xl text-sm text-slate-300">
+            No subscriptions. Build free from source anytime, or support development for upcoming signed builds and offline-first Ed25519 license keys.
           </p>
           <div class="mt-8 grid gap-6 md:grid-cols-3">
-            <div class="rounded-2xl border border-white/10 bg-[#090d16] p-6">
-              <div class="text-sm font-semibold text-slate-300">Source / Community</div>
-              <div class="mt-2 text-3xl font-bold text-white">$0</div>
-              <p class="mt-2 text-xs text-slate-400">Dual MIT / Apache-2.0. Build yourself with Cargo on any platform.</p>
+            <div class="flex flex-col rounded-2xl border border-white/10 bg-[#090d16] p-6">
+              <div data-i18n="tier1_name" class="text-sm font-semibold text-slate-300">Source &amp; Preview Builds</div>
+              <div data-i18n="tier1_price" class="mt-2 text-3xl font-bold text-white">$0</div>
+              <p data-i18n="tier1_desc" class="mt-2 flex-1 text-xs leading-relaxed text-slate-400">
+                Dual MIT / Apache-2.0. Build yourself with Cargo or download Windows preview binaries from GitHub Releases.
+              </p>
               <a
-                href="https://github.com/CAPDESIS/CapInk"
+                href="https://github.com/CAPDESIS/CapInk/releases"
                 target="_blank"
                 rel="noopener noreferrer"
-                class="mt-6 block rounded-lg border border-white/15 py-2.5 text-center text-sm font-semibold text-white hover:border-[#4F7CFF]"
+                data-i18n="tier1_cta"
+                class="mt-6 block rounded-lg border border-white/15 py-2.5 text-center text-sm font-semibold text-white hover:border-[#4F7CFF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
               >
-                Clone on GitHub
+                Download on GitHub Releases
               </a>
             </div>
-            <div class="rounded-2xl border border-[#4F7CFF] bg-[#0f172a] p-6 shadow-xl shadow-[#4F7CFF]/10">
-              <div class="text-sm font-semibold text-[#93B4FF]">All-Platforms Pro (Stripe)</div>
-              <div class="mt-2 text-3xl font-bold text-white">$19 <span class="text-xs font-normal text-slate-400">one-time</span></div>
-              <p class="mt-2 text-xs text-slate-300">Signed Win/Mac/Linux installers + Stream Deck plugin + offline Ed25519 key.</p>
-              <a
-                href="https://capdesis.com"
-                class="mt-6 block rounded-lg bg-[#4F7CFF] py-2.5 text-center text-sm font-semibold text-white hover:bg-[#3e6bff]"
-              >
-                Checkout via Stripe
-              </a>
-            </div>
-            <div class="rounded-2xl border border-white/10 bg-[#090d16] p-6">
-              <div class="text-sm font-semibold text-slate-300">App Stores &amp; Teams</div>
-              <div class="mt-2 text-3xl font-bold text-white">$9–$29</div>
-              <p class="mt-2 text-xs text-slate-400">Microsoft Store (MSIX), Apple App Store, Google Play &amp; 5-seat Team bundles.</p>
+
+            <div class="flex flex-col rounded-2xl border border-[#4F7CFF] bg-[#0f172a] p-6 shadow-xl shadow-[#4F7CFF]/10">
+              <div class="flex items-center justify-between gap-2">
+                <div data-i18n="tier2_name" class="text-sm font-semibold text-[#93B4FF]">All-Platforms Pro (Planned)</div>
+                <span
+                  data-i18n="tier2_badge"
+                  class="rounded-full border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300"
+                >
+                  Early Access / Planned
+                </span>
+              </div>
+              <div class="mt-2 text-3xl font-bold text-white">
+                $19 <span data-i18n="tier2_price_unit" class="text-xs font-normal text-slate-400">one-time (planned)</span>
+              </div>
+              <p data-i18n="tier2_desc" class="mt-2 flex-1 text-xs leading-relaxed text-slate-300">
+                Upcoming signed Win/Mac/Linux installers + Stream Deck plugin + offline Ed25519 key. Back the roadmap via GitHub Sponsors.
+              </p>
               <a
                 href="https://github.com/sponsors/chochy2001"
                 target="_blank"
                 rel="noopener noreferrer"
-                class="mt-6 block rounded-lg border border-white/15 py-2.5 text-center text-sm font-semibold text-white hover:border-[#4F7CFF]"
+                data-i18n="tier2_cta"
+                class="mt-6 block rounded-lg bg-[#4F7CFF] py-2.5 text-center text-sm font-semibold text-white hover:bg-[#3e6bff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               >
-                Sponsor CAPDESIS
+                Sponsor &amp; Get Early Access
+              </a>
+            </div>
+
+            <div class="flex flex-col rounded-2xl border border-white/10 bg-[#090d16] p-6">
+              <div class="flex items-center justify-between gap-2">
+                <div data-i18n="tier3_name" class="text-sm font-semibold text-slate-300">App Stores &amp; Teams (Planned)</div>
+                <span
+                  data-i18n="tier3_badge"
+                  class="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] font-medium text-slate-300"
+                >
+                  Planned
+                </span>
+              </div>
+              <div class="mt-2 text-3xl font-bold text-white">$9–$29</div>
+              <p data-i18n="tier3_desc" class="mt-2 flex-1 text-xs leading-relaxed text-slate-400">
+                Future Microsoft Store (MSIX), Apple App Store, Google Play &amp; 5-seat Team bundles once native apps ship.
+              </p>
+              <a
+                href="https://github.com/CAPDESIS/CapInk"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-i18n="tier3_cta"
+                class="mt-6 block rounded-lg border border-white/15 py-2.5 text-center text-sm font-semibold text-white hover:border-[#4F7CFF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+              >
+                View Source &amp; Roadmap
               </a>
             </div>
           </div>
@@ -251,30 +667,721 @@ import "../styles/global.css";
     </main>
 
     <footer class="border-t border-white/10 py-8 text-center text-xs text-slate-400">
-      © 2026 CAPDESIS S.A. de C.V. • CapInk is dual-licensed under MIT OR Apache-2.0 •
-      <a href="https://github.com/CAPDESIS/CapInk" class="text-[#93B4FF] hover:underline">github.com/CAPDESIS/CapInk</a>
+      <span data-i18n="footer_copy">© 2026 CAPDESIS S.A. de C.V. • CapInk is dual-licensed under MIT OR Apache-2.0 •</span>
+      <a
+        href="https://github.com/CAPDESIS/CapInk"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="ml-1 rounded text-[#93B4FF] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4F7CFF]"
+      >
+        github.com/CAPDESIS/CapInk
+      </a>
     </footer>
 
     <script>
-      const langBtn = document.getElementById("lang-toggle");
-      let lang = "en";
-      langBtn?.addEventListener("click", () => {
-        lang = lang === "en" ? "es" : "en";
-        document.querySelectorAll<HTMLElement>("[data-en]").forEach((el) => {
-          const val = el.getAttribute(lang === "es" ? "data-es" : "data-en");
-          if (val) el.textContent = val;
+      type Lang = "en" | "es";
+
+      const i18n: Record<Lang, Record<string, string>> = {
+        en: {
+          page_title: "CapInk — Sub-10ms Native Rust Screen Annotation Overlay",
+          skip_to_content: "Skip to content",
+          brand_badge: "Rust Native",
+          nav_demo: "Live Demo",
+          nav_perf: "Performance",
+          nav_platforms: "5 Platforms",
+          nav_pricing: "Pricing",
+          nav_github: "GitHub",
+          nav_menu_open: "Open navigation menu",
+          nav_menu_close: "Close navigation menu",
+          hero_badge: "MIT OR Apache-2.0 • Early Access • By CAPDESIS",
+          hero_title: "Annotate your screen at 120Hz. Zero WebView lag.",
+          hero_subtitle:
+            "Pure Rust + Direct2D/DirectComposition overlay built for live coding, systems architecture classes, and technical talks. Strict stylus palm rejection, AltGr-safe LATAM/US hotkeys, and an OBS-invisible mini-toolbar.",
+          hero_cta_download: "Download Preview (GitHub Releases)",
+          hero_cta_source: "Build Free from Source",
+          hero_cta_sponsor: "Sponsor CAPDESIS",
+          kpi_ink_val: "<10 ms",
+          kpi_ink_label: "120Hz GPU Ink",
+          kpi_idle_val: "0 Repaints",
+          kpi_idle_label: "Idle CPU < 1%",
+          kpi_bin_val: "<15 MB",
+          kpi_bin_label: "Native Binary",
+          tool_pen: "Pen",
+          tool_highlighter: "Highlight",
+          tool_eraser: "Eraser",
+          tool_arrow: "Arrow",
+          tool_rect: "Rect",
+          tool_text: "Text",
+          tool_step: "Step 1,2,3",
+          tool_laser: "Laser",
+          board_code: "Board: Code",
+          board_whiteboard: "Board: Whiteboard",
+          board_blackboard: "Board: Blackboard",
+          board_dotgrid: "Board: Dot-Grid",
+          board_label_whiteboard: "Whiteboard Mode — Clean High-Contrast Surface",
+          board_label_blackboard: "Blackboard Mode — Studio Dark Surface",
+          board_label_dotgrid: "Dot-Grid Mode — Architecture & Diagrams",
+          demo_tiles: "256px Dirty Tiles",
+          demo_undo: "Undo",
+          demo_clear: "Clear",
+          status_idle: "idle (0 repaints)",
+          demo_hint: "Tip: Resize window without losing ink • Ctrl+Z to Undo • Text: Enter to place, Esc to cancel",
+          text_placeholder: "Type note, Enter commits...",
+          arch_title: "Engineered without shortcuts",
+          arch_subtitle:
+            "Every OS integration bug that plagues screen annotation tools is solved at the architecture level.",
+          pillar1_title: "Direct2D + DirectComposition",
+          pillar1_p1: "Uses ",
+          pillar1_p2: ", ",
+          pillar1_p3: ", and ",
+          pillar1_p4: "—zero white flashes, zero Chromium multi-process bloat.",
+          pillar2_title: "ELAN MPP + Wacom + Palm Rejection",
+          pillar2_p1: "Dual ",
+          pillar2_p2: " and dynamic ",
+          pillar2_p3: " capture with strict ",
+          pillar2_p4: " isolation, 350ms post-lift guard, and automatic eraser-tip routing.",
+          pillar3_title: "OBS-Invisible Toolbar & AltGr Safe",
+          pillar3_p1: "Hide the floating ",
+          pillar3_p2: " toolbar from OBS/Zoom with one toggle while annotations stay visible. LATAM ",
+          pillar3_p3: " braces ",
+          pillar3_p4: " never break.",
+          platforms_title: "One Rust Core. Five Platforms.",
+          platforms_subtitle: "Transparent maturity status across desktop and mobile targets.",
+          plat_win_name: "Windows 10/11",
+          plat_win_badge: "Available / Preview",
+          plat_win_p1: "Native Direct2D 1.1 + DirectComposition, ",
+          plat_win_p2:
+            " MPP + Wintab32, strict palm rejection, stealth OBS-hidden toolbar, system tray & global hotkeys.",
+          plat_mac_name: "macOS",
+          plat_mac_badge: "Core & CLI Verified in CI / Native Overlay In Progress",
+          plat_mac_p1: "Shared Rust core & ",
+          plat_mac_p2: " green on macOS; Cocoa/Metal overlay in active development.",
+          plat_lin_name: "Linux",
+          plat_lin_badge: "Core & CLI Verified in CI / Native Overlay In Progress",
+          plat_lin_p1: "Shared Rust core & ",
+          plat_lin_p2: " green on Linux; Wayland/X11 overlays in active development.",
+          plat_and_name: "Android",
+          plat_and_badge: "FFI Bridge Ready / Mobile Apps Roadmap",
+          plat_and_p1: "C-ABI ",
+          plat_and_p2: " + 120Hz protocol packets ready; Kotlin (",
+          plat_and_p3: ") app coming next.",
+          plat_ios_name: "iOS / iPadOS",
+          plat_ios_badge: "FFI Bridge Ready / Mobile Apps Roadmap",
+          plat_ios_p1: "C-ABI ",
+          plat_ios_p2: " + 120Hz protocol packets ready; Swift (",
+          plat_ios_p3: ") companion coming next.",
+          pricing_badge: "Early Access / Planned Pricing",
+          pricing_title: "Open Source. Pay Once for Signed Releases.",
+          pricing_subtitle:
+            "No subscriptions. Build free from source anytime, or support development for upcoming signed builds and offline-first Ed25519 license keys.",
+          tier1_name: "Source & Preview Builds",
+          tier1_price: "$0",
+          tier1_desc:
+            "Dual MIT / Apache-2.0. Build yourself with Cargo or download Windows preview binaries from GitHub Releases.",
+          tier1_cta: "Download on GitHub Releases",
+          tier2_name: "All-Platforms Pro (Planned)",
+          tier2_badge: "Early Access / Planned",
+          tier2_price_unit: "one-time (planned)",
+          tier2_desc:
+            "Upcoming signed Win/Mac/Linux installers + Stream Deck plugin + offline Ed25519 key. Back the roadmap via GitHub Sponsors.",
+          tier2_cta: "Sponsor & Get Early Access",
+          tier3_name: "App Stores & Teams (Planned)",
+          tier3_badge: "Planned",
+          tier3_desc:
+            "Future Microsoft Store (MSIX), Apple App Store, Google Play & 5-seat Team bundles once native apps ship.",
+          tier3_cta: "View Source & Roadmap",
+          footer_copy: "© 2026 CAPDESIS S.A. de C.V. • CapInk is dual-licensed under MIT OR Apache-2.0 •",
+        },
+        es: {
+          page_title: "CapInk — Overlay Nativo en Rust para Anotar tu Pantalla (<10ms)",
+          skip_to_content: "Saltar al contenido",
+          brand_badge: "Nativo en Rust",
+          nav_demo: "Demo en Vivo",
+          nav_perf: "Rendimiento",
+          nav_platforms: "5 Plataformas",
+          nav_pricing: "Precios",
+          nav_github: "GitHub",
+          nav_menu_open: "Abrir menú de navegación",
+          nav_menu_close: "Cerrar menú de navegación",
+          hero_badge: "MIT O Apache-2.0 • Acceso Anticipado • Por CAPDESIS",
+          hero_title: "Anota tu pantalla a 120Hz. Cero lag de WebView.",
+          hero_subtitle:
+            "Overlay nativo en Rust + Direct2D/DirectComposition diseñado para live coding, clases de arquitectura y charlas técnicas. Palm rejection estricto, atajos seguros para teclado LATAM/US y mini-toolbar invisible en OBS.",
+          hero_cta_download: "Descargar Preview (GitHub Releases)",
+          hero_cta_source: "Compilar Gratis desde Código",
+          hero_cta_sponsor: "Patrocinar a CAPDESIS",
+          kpi_ink_val: "<10 ms",
+          kpi_ink_label: "Tinta GPU 120Hz",
+          kpi_idle_val: "0 Repintados",
+          kpi_idle_label: "CPU en Reposo < 1%",
+          kpi_bin_val: "<15 MB",
+          kpi_bin_label: "Binario Nativo",
+          tool_pen: "Lápiz",
+          tool_highlighter: "Resaltador",
+          tool_eraser: "Borrador",
+          tool_arrow: "Flecha",
+          tool_rect: "Rectángulo",
+          tool_text: "Texto",
+          tool_step: "Paso 1,2,3",
+          tool_laser: "Láser",
+          board_code: "Fondo: Código",
+          board_whiteboard: "Fondo: Pizarrón Blanco",
+          board_blackboard: "Fondo: Pizarrón Negro",
+          board_dotgrid: "Fondo: Cuadrícula",
+          board_label_whiteboard: "Modo Pizarrón Blanco — Superficie de Alto Contraste",
+          board_label_blackboard: "Modo Pizarrón Negro — Superficie Oscura de Estudio",
+          board_label_dotgrid: "Modo Cuadrícula de Puntos — Arquitectura y Diagramas",
+          demo_tiles: "Tiles Sucios 256px",
+          demo_undo: "Deshacer",
+          demo_clear: "Limpiar",
+          status_idle: "reposo (0 repintados)",
+          demo_hint: "Tip: Redimensiona sin perder trazos • Ctrl+Z deshace • Texto: Enter confirma, Esc cancela",
+          text_placeholder: "Escribe nota, Enter confirma...",
+          arch_title: "Diseñado sin atajos",
+          arch_subtitle:
+            "Cada fallo de integración con el sistema operativo que arruina otras herramientas de anotación se resuelve desde la arquitectura.",
+          pillar1_title: "Direct2D + DirectComposition",
+          pillar1_p1: "Usa ",
+          pillar1_p2: ", ",
+          pillar1_p3: " y ",
+          pillar1_p4: "—cero destellos blancos, cero sobrecarga multi-proceso de Chromium.",
+          pillar2_title: "ELAN MPP + Wacom + Palm Rejection",
+          pillar2_p1: "Captura dual ",
+          pillar2_p2: " y ",
+          pillar2_p3: " dinámico con aislamiento estricto ",
+          pillar2_p4: ", guarda post-levantamiento de 350ms y detección automática de borrador.",
+          pillar3_title: "Toolbar Invisible en OBS y Seguro para AltGr",
+          pillar3_p1: "Oculta la barra flotante ",
+          pillar3_p2: " de OBS/Zoom con un toque mientras tus anotaciones siguen visibles. Las llaves ",
+          pillar3_p3: " con ",
+          pillar3_p4: " nunca se bloquean.",
+          platforms_title: "Un Núcleo Rust. Cinco Plataformas.",
+          platforms_subtitle: "Estado transparente de madurez en escritorio y dispositivos móviles.",
+          plat_win_name: "Windows 10/11",
+          plat_win_badge: "Disponible / Preview",
+          plat_win_p1: "Direct2D 1.1 + DirectComposition nativo, ",
+          plat_win_p2:
+            " MPP + Wintab32, palm rejection estricto, barra oculta en OBS, bandeja del sistema y atajos globales.",
+          plat_mac_name: "macOS",
+          plat_mac_badge: "Core y CLI Verificados en CI / Overlay Nativo en Progreso",
+          plat_mac_p1: "Núcleo Rust compartido y ",
+          plat_mac_p2: " en verde en macOS; overlay Cocoa/Metal en desarrollo activo.",
+          plat_lin_name: "Linux",
+          plat_lin_badge: "Core y CLI Verificados en CI / Overlay Nativo en Progreso",
+          plat_lin_p1: "Núcleo Rust compartido y ",
+          plat_lin_p2: " en verde en Linux; overlays Wayland/X11 en desarrollo activo.",
+          plat_and_name: "Android",
+          plat_and_badge: "Puente FFI Listo / Apps Móviles en Roadmap",
+          plat_and_p1: "Paquetes C-ABI ",
+          plat_and_p2: " + protocolo 120Hz listos; app Kotlin (",
+          plat_and_p3: ") en camino.",
+          plat_ios_name: "iOS / iPadOS",
+          plat_ios_badge: "Puente FFI Listo / Apps Móviles en Roadmap",
+          plat_ios_p1: "Paquetes C-ABI ",
+          plat_ios_p2: " + protocolo 120Hz listos; app Swift (",
+          plat_ios_p3: ") companion en camino.",
+          pricing_badge: "Acceso Anticipado / Precios Planificados",
+          pricing_title: "Código Abierto. Pago Único por Binarios Firmados.",
+          pricing_subtitle:
+            "Sin suscripciones. Compila gratis desde el código fuente cuando quieras, o apoya el desarrollo para los próximos instaladores firmados y llaves Ed25519 offline.",
+          tier1_name: "Código Fuente y Previews",
+          tier1_price: "$0",
+          tier1_desc:
+            "Licencia dual MIT / Apache-2.0. Compila con Cargo o descarga binarios preview de Windows en GitHub Releases.",
+          tier1_cta: "Descargar en GitHub Releases",
+          tier2_name: "All-Platforms Pro (Planificado)",
+          tier2_badge: "Acceso Anticipado / Planificado",
+          tier2_price_unit: "pago único (planificado)",
+          tier2_desc:
+            "Próximos instaladores firmados Win/Mac/Linux + plugin Stream Deck + llave Ed25519 offline. Apoya el roadmap en GitHub Sponsors.",
+          tier2_cta: "Patrocinar y Acceso Anticipado",
+          tier3_name: "Tiendas y Equipos (Planificado)",
+          tier3_badge: "Planificado",
+          tier3_desc:
+            "Futuros paquetes en Microsoft Store (MSIX), Apple App Store, Google Play y licencias de 5 equipos al lanzar las apps.",
+          tier3_cta: "Ver Código y Roadmap",
+          footer_copy: "© 2026 CAPDESIS S.A. de C.V. • CapInk tiene licencia dual MIT O Apache-2.0 •",
+        },
+      };
+
+      const STORAGE_KEY = "capink-lang";
+      let currentLang: Lang = "en";
+
+      function detectInitialLang(): Lang {
+        try {
+          const saved = localStorage.getItem(STORAGE_KEY);
+          if (saved === "en" || saved === "es") return saved;
+        } catch {
+          // ignore storage access issues
+        }
+        return navigator.language.toLowerCase().startsWith("es") ? "es" : "en";
+      }
+
+      // ---- Mobile Menu ----
+      const mobileToggle = document.getElementById("mobile-menu-toggle") as HTMLButtonElement | null;
+      const mobileNav = document.getElementById("mobile-nav");
+      const iconOpen = document.getElementById("mobile-menu-icon-open");
+      const iconClose = document.getElementById("mobile-menu-icon-close");
+      let mobileMenuOpen = false;
+
+      function setMobileMenu(open: boolean) {
+        mobileMenuOpen = open;
+        mobileNav?.classList.toggle("hidden", !open);
+        iconOpen?.classList.toggle("hidden", open);
+        iconClose?.classList.toggle("hidden", !open);
+        mobileToggle?.setAttribute("aria-expanded", String(open));
+        mobileToggle?.setAttribute(
+          "aria-label",
+          open ? i18n[currentLang].nav_menu_close : i18n[currentLang].nav_menu_open
+        );
+      }
+
+      mobileToggle?.addEventListener("click", () => setMobileMenu(!mobileMenuOpen));
+      document.querySelectorAll(".mobile-nav-link").forEach((link) => {
+        link.addEventListener("click", () => setMobileMenu(false));
+      });
+
+      // ---- Vector Canvas State & Types ----
+      type Tool = "pen" | "highlighter" | "eraser" | "arrow" | "rect" | "text" | "step" | "laser";
+      type BoardMode = "code" | "whiteboard" | "blackboard" | "dotgrid";
+
+      interface Point {
+        x: number;
+        y: number;
+        p: number;
+      }
+
+      interface BBox {
+        minX: number;
+        minY: number;
+        maxX: number;
+        maxY: number;
+      }
+
+      type DrawItem =
+        | { kind: "pen"; color: string; pts: Point[] }
+        | { kind: "highlighter"; color: string; pts: Point[] }
+        | { kind: "arrow"; color: string; x1: number; y1: number; x2: number; y2: number }
+        | { kind: "rect"; color: string; x1: number; y1: number; x2: number; y2: number }
+        | { kind: "text"; color: string; x: number; y: number; text: string }
+        | { kind: "step"; color: string; x: number; y: number; num: number };
+
+      interface LaserStroke {
+        pts: Point[];
+        createdAt: number;
+      }
+
+      interface DirtyTile {
+        tx: number;
+        ty: number;
+      }
+
+      const TILE_SIZE = 256;
+      const LASER_TTL_MS = 1200;
+
+      const canvas = document.getElementById("ink-canvas") as HTMLCanvasElement | null;
+      const ctx = canvas?.getContext("2d") ?? null;
+      const latencyEl = document.getElementById("demo-latency");
+      const stageEl = document.getElementById("demo-stage");
+      const backdropEl = document.getElementById("code-backdrop");
+      const boardLabelEl = document.getElementById("board-overlay-label");
+      const boardBtn = document.getElementById("demo-board") as HTMLButtonElement | null;
+      const tilesBtn = document.getElementById("demo-tiles") as HTMLButtonElement | null;
+      const textInput = document.getElementById("canvas-text-input") as HTMLInputElement | null;
+
+      let activeTool: Tool = "pen";
+      let activeColor = "#4F7CFF";
+      let boardMode: BoardMode = "code";
+      let showDirtyTiles = false;
+
+      let items: DrawItem[] = [];
+      let laserStrokes: LaserStroke[] = [];
+      let activeDirtyTiles: DirtyTile[] = [];
+      let laserRafId: number | null = null;
+
+      let drawing = false;
+      let startPos: Point = { x: 0, y: 0, p: 0.6 };
+      let currentPos: Point = { x: 0, y: 0, p: 0.6 };
+      let currentStrokePts: Point[] = [];
+      let activeLaserStroke: LaserStroke | null = null;
+      let pendingTextPos: { x: number; y: number } | null = null;
+
+      const BOARD_MODES: BoardMode[] = ["code", "whiteboard", "blackboard", "dotgrid"];
+
+      function applyBoardMode() {
+        if (!stageEl || !backdropEl || !boardLabelEl || !boardBtn) return;
+        const dict = i18n[currentLang];
+        const keyMap: Record<BoardMode, string> = {
+          code: "board_code",
+          whiteboard: "board_whiteboard",
+          blackboard: "board_blackboard",
+          dotgrid: "board_dotgrid",
+        };
+        boardBtn.setAttribute("data-i18n", keyMap[boardMode]);
+        boardBtn.textContent = dict[keyMap[boardMode]];
+
+        stageEl.classList.remove("bg-[#0b101b]", "bg-[#f8fafc]", "bg-[#0b0f17]");
+        stageEl.style.backgroundImage = "";
+
+        if (boardMode === "code") {
+          stageEl.classList.add("bg-[#0b101b]");
+          backdropEl.classList.remove("hidden");
+          boardLabelEl.classList.add("hidden");
+        } else if (boardMode === "whiteboard") {
+          stageEl.classList.add("bg-[#f8fafc]");
+          backdropEl.classList.add("hidden");
+          boardLabelEl.className =
+            "pointer-events-none select-none p-4 font-mono text-xs font-medium text-slate-700";
+          boardLabelEl.setAttribute("data-i18n", "board_label_whiteboard");
+          boardLabelEl.textContent = dict.board_label_whiteboard;
+        } else if (boardMode === "blackboard") {
+          stageEl.classList.add("bg-[#0b0f17]");
+          backdropEl.classList.add("hidden");
+          boardLabelEl.className =
+            "pointer-events-none select-none p-4 font-mono text-xs font-medium text-slate-300";
+          boardLabelEl.setAttribute("data-i18n", "board_label_blackboard");
+          boardLabelEl.textContent = dict.board_label_blackboard;
+        } else {
+          stageEl.classList.add("bg-[#0b101b]");
+          stageEl.style.backgroundImage = "radial-gradient(rgba(148, 163, 184, 0.3) 1px, transparent 1px)";
+          stageEl.style.backgroundSize = "20px 20px";
+          backdropEl.classList.add("hidden");
+          boardLabelEl.className =
+            "pointer-events-none select-none p-4 font-mono text-xs font-medium text-slate-300";
+          boardLabelEl.setAttribute("data-i18n", "board_label_dotgrid");
+          boardLabelEl.textContent = dict.board_label_dotgrid;
+        }
+      }
+
+      function applyLanguage(lang: Lang) {
+        currentLang = lang;
+        document.documentElement.lang = lang;
+        const dict = i18n[lang];
+        document.title = dict.page_title;
+
+        document.querySelectorAll<HTMLElement>("[data-i18n]").forEach((el) => {
+          const key = el.getAttribute("data-i18n");
+          if (key && dict[key] !== undefined) {
+            el.textContent = dict[key];
+          }
+        });
+
+        if (textInput) {
+          textInput.placeholder = dict.text_placeholder;
+        }
+
+        document.querySelectorAll<HTMLButtonElement>("[data-lang-btn]").forEach((btn) => {
+          const isActive = btn.dataset.langBtn === lang;
+          btn.setAttribute("aria-pressed", String(isActive));
+          btn.classList.toggle("bg-[#4F7CFF]", isActive);
+          btn.classList.toggle("text-white", isActive);
+          btn.classList.toggle("text-slate-300", !isActive);
+        });
+
+        mobileToggle?.setAttribute("aria-label", mobileMenuOpen ? dict.nav_menu_close : dict.nav_menu_open);
+
+        if (laserStrokes.length === 0 && !drawing && latencyEl) {
+          latencyEl.textContent = dict.status_idle;
+        }
+
+        applyBoardMode();
+
+        try {
+          localStorage.setItem(STORAGE_KEY, lang);
+        } catch {
+          // ignore storage access issues
+        }
+      }
+
+      document.querySelectorAll<HTMLButtonElement>("[data-lang-btn]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const next = btn.dataset.langBtn === "es" ? "es" : "en";
+          applyLanguage(next);
         });
       });
 
-      const canvas = document.getElementById("ink-canvas") as HTMLCanvasElement | null;
-      const latencyEl = document.getElementById("demo-latency");
-      const backdrop = document.getElementById("code-backdrop");
-      const ctx = canvas?.getContext("2d");
-      let activeTool = "pen";
-      let drawing = false;
-      let startPos = { x: 0, y: 0 };
-      let lastPos = { x: 0, y: 0 };
-      let boardMode = 0;
+      function setIdleStatus() {
+        if (latencyEl) {
+          latencyEl.textContent = i18n[currentLang].status_idle;
+        }
+      }
+
+      function setActiveStatus(dtMs: number, pointerType: string) {
+        if (!latencyEl) return;
+        const tileNote = showDirtyTiles && activeDirtyTiles.length > 0 ? ` • ${activeDirtyTiles.length} tile(s)` : "";
+        latencyEl.textContent = `${Math.max(0.2, dtMs).toFixed(2)} ms (${pointerType}${tileNote})`;
+      }
+
+      function computeItemBBox(item: DrawItem): BBox {
+        if (item.kind === "pen" || item.kind === "highlighter") {
+          const pad = item.kind === "highlighter" ? 10 : 6;
+          let minX = Infinity,
+            minY = Infinity,
+            maxX = -Infinity,
+            maxY = -Infinity;
+          for (const pt of item.pts) {
+            if (pt.x < minX) minX = pt.x;
+            if (pt.y < minY) minY = pt.y;
+            if (pt.x > maxX) maxX = pt.x;
+            if (pt.y > maxY) maxY = pt.y;
+          }
+          return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
+        }
+        if (item.kind === "arrow" || item.kind === "rect") {
+          const pad = 14;
+          return {
+            minX: Math.min(item.x1, item.x2) - pad,
+            minY: Math.min(item.y1, item.y2) - pad,
+            maxX: Math.max(item.x1, item.x2) + pad,
+            maxY: Math.max(item.y1, item.y2) + pad,
+          };
+        }
+        if (item.kind === "step") {
+          return { minX: item.x - 16, minY: item.y - 16, maxX: item.x + 16, maxY: item.y + 16 };
+        }
+        const width = Math.max(24, item.text.length * 8.5);
+        return { minX: item.x - 4, minY: item.y - 18, maxX: item.x + width + 4, maxY: item.y + 8 };
+      }
+
+      function updateDirtyTilesForBBox(bbox: BBox) {
+        if (!canvas) return;
+        const rect = canvas.getBoundingClientRect();
+        const maxTx = Math.max(0, Math.floor((rect.width - 1) / TILE_SIZE));
+        const maxTy = Math.max(0, Math.floor((rect.height - 1) / TILE_SIZE));
+        const tx0 = Math.max(0, Math.floor(bbox.minX / TILE_SIZE));
+        const ty0 = Math.max(0, Math.floor(bbox.minY / TILE_SIZE));
+        const tx1 = Math.min(maxTx, Math.floor(bbox.maxX / TILE_SIZE));
+        const ty1 = Math.min(maxTy, Math.floor(bbox.maxY / TILE_SIZE));
+        const tiles: DirtyTile[] = [];
+        for (let ty = ty0; ty <= ty1; ty++) {
+          for (let tx = tx0; tx <= tx1; tx++) {
+            tiles.push({ tx, ty });
+          }
+        }
+        activeDirtyTiles = tiles;
+      }
+
+      function drawPenStroke(pts: Point[], color: string) {
+        if (!ctx || pts.length === 0) return;
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        if (pts.length === 1) {
+          const r = (2 + pts[0].p * 5.5) / 2;
+          ctx.beginPath();
+          ctx.arc(pts[0].x, pts[0].y, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+          return;
+        }
+        for (let i = 1; i < pts.length; i++) {
+          const prev = pts[i - 1];
+          const curr = pts[i];
+          ctx.lineWidth = 2 + ((prev.p + curr.p) * 0.5) * 5.5;
+          ctx.beginPath();
+          ctx.moveTo(prev.x, prev.y);
+          ctx.lineTo(curr.x, curr.y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      function drawHighlighterStroke(pts: Point[], color: string) {
+        if (!ctx || pts.length === 0) return;
+        ctx.save();
+        ctx.globalAlpha = 0.35;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 18;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        if (pts.length === 1) {
+          ctx.lineTo(pts[0].x + 0.01, pts[0].y + 0.01);
+        } else {
+          for (let i = 1; i < pts.length; i++) {
+            ctx.lineTo(pts[i].x, pts[i].y);
+          }
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawArrow(x1: number, y1: number, x2: number, y2: number, color: string) {
+        if (!ctx) return;
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = 3;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        const angle = Math.atan2(y2 - y1, x2 - x1);
+        const head = 13;
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
+        ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawRect(x1: number, y1: number, x2: number, y2: number, color: string) {
+        if (!ctx) return;
+        const x = Math.min(x1, x2);
+        const y = Math.min(y1, y2);
+        const w = Math.abs(x2 - x1);
+        const h = Math.abs(y2 - y1);
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.5;
+        ctx.lineJoin = "round";
+        ctx.fillStyle = color;
+        ctx.globalAlpha = 0.08;
+        ctx.fillRect(x, y, w, h);
+        ctx.globalAlpha = 1;
+        ctx.strokeRect(x, y, w, h);
+        ctx.restore();
+      }
+
+      function drawTextItem(x: number, y: number, text: string, color: string) {
+        if (!ctx) return;
+        ctx.save();
+        ctx.font = "600 15px Inter, ui-sans-serif, system-ui, sans-serif";
+        ctx.textBaseline = "alphabetic";
+        ctx.fillStyle = color;
+        ctx.fillText(text, x, y);
+        ctx.restore();
+      }
+
+      function drawStepBadge(x: number, y: number, num: number, color: string) {
+        if (!ctx) return;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x, y, 13, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#090d16";
+        ctx.stroke();
+
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "700 12px Inter, ui-sans-serif, system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(String(num), x, y + 0.5);
+        ctx.restore();
+      }
+
+      function drawDirtyTilesOverlay(width: number, height: number) {
+        if (!ctx || !showDirtyTiles) return;
+        ctx.save();
+        ctx.strokeStyle = boardMode === "whiteboard" ? "rgba(79, 124, 255, 0.25)" : "rgba(147, 180, 255, 0.2)";
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 4]);
+        for (let x = TILE_SIZE; x < width; x += TILE_SIZE) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, height);
+          ctx.stroke();
+        }
+        for (let y = TILE_SIZE; y < height; y += TILE_SIZE) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(width, y);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        for (const tile of activeDirtyTiles) {
+          const rx = tile.tx * TILE_SIZE;
+          const ry = tile.ty * TILE_SIZE;
+          const rw = Math.min(TILE_SIZE, width - rx);
+          const rh = Math.min(TILE_SIZE, height - ry);
+          if (rw <= 0 || rh <= 0) continue;
+          ctx.fillStyle = "rgba(16, 185, 129, 0.12)";
+          ctx.fillRect(rx, ry, rw, rh);
+          ctx.strokeStyle = "rgba(16, 185, 129, 0.75)";
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(rx + 0.75, ry + 0.75, rw - 1.5, rh - 1.5);
+          ctx.fillStyle = boardMode === "whiteboard" ? "#047857" : "#6ee7b7";
+          ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.fillText(`256px tile (${tile.tx},${tile.ty})`, rx + 8, ry + 16);
+        }
+        ctx.restore();
+      }
+
+      function renderAll(now = performance.now()) {
+        if (!canvas || !ctx) return;
+        const rect = canvas.getBoundingClientRect();
+        ctx.clearRect(0, 0, rect.width, rect.height);
+
+        for (const item of items) {
+          if (item.kind === "pen") drawPenStroke(item.pts, item.color);
+          else if (item.kind === "highlighter") drawHighlighterStroke(item.pts, item.color);
+          else if (item.kind === "arrow") drawArrow(item.x1, item.y1, item.x2, item.y2, item.color);
+          else if (item.kind === "rect") drawRect(item.x1, item.y1, item.x2, item.y2, item.color);
+          else if (item.kind === "text") drawTextItem(item.x, item.y, item.text, item.color);
+          else if (item.kind === "step") drawStepBadge(item.x, item.y, item.num, item.color);
+        }
+
+        // Live preview for active stroke/shape
+        if (drawing) {
+          if (activeTool === "pen") drawPenStroke(currentStrokePts, activeColor);
+          else if (activeTool === "highlighter") drawHighlighterStroke(currentStrokePts, activeColor);
+          else if (activeTool === "arrow") drawArrow(startPos.x, startPos.y, currentPos.x, currentPos.y, activeColor);
+          else if (activeTool === "rect") drawRect(startPos.x, startPos.y, currentPos.x, currentPos.y, activeColor);
+        }
+
+        // Demand-driven fading laser strokes
+        for (const ls of laserStrokes) {
+          const age = now - ls.createdAt;
+          const alpha = Math.max(0, 1 - age / LASER_TTL_MS);
+          if (alpha <= 0 || ls.pts.length === 0) continue;
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.strokeStyle = "#FF2D55";
+          ctx.shadowColor = "#FF2D55";
+          ctx.shadowBlur = 10;
+          ctx.lineWidth = 4.5;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.beginPath();
+          ctx.moveTo(ls.pts[0].x, ls.pts[0].y);
+          for (let i = 1; i < ls.pts.length; i++) {
+            ctx.lineTo(ls.pts[i].x, ls.pts[i].y);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        drawDirtyTilesOverlay(rect.width, rect.height);
+      }
+
+      function tickLaser(now: number) {
+        laserStrokes = laserStrokes.filter((ls) => now - ls.createdAt < LASER_TTL_MS);
+        renderAll(now);
+        if (laserStrokes.length > 0 || (drawing && activeTool === "laser")) {
+          laserRafId = requestAnimationFrame(tickLaser);
+        } else {
+          laserRafId = null;
+          if (!drawing) {
+            setIdleStatus();
+          }
+        }
+      }
+
+      function ensureLaserLoop() {
+        if (laserRafId === null) {
+          laserRafId = requestAnimationFrame(tickLaser);
+        }
+      }
 
       function fitCanvas() {
         if (!canvas || !ctx) return;
@@ -283,95 +1390,391 @@ import "../styles/global.css";
         canvas.width = Math.max(1, Math.floor(rect.width * dpr));
         canvas.height = Math.max(1, Math.floor(rect.height * dpr));
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        renderAll();
       }
-      window.addEventListener("resize", fitCanvas);
-      fitCanvas();
 
+      window.addEventListener("resize", fitCanvas);
+
+      // ---- Hit Testing for Eraser ----
+      function distToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const lenSq = dx * dx + dy * dy;
+        if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+        const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+        return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+      }
+
+      function hitsItem(item: DrawItem, px: number, py: number, radius = 14): boolean {
+        if (item.kind === "pen" || item.kind === "highlighter") {
+          const hitR = item.kind === "highlighter" ? radius + 6 : radius;
+          if (item.pts.length === 1) {
+            return Math.hypot(px - item.pts[0].x, py - item.pts[0].y) <= hitR;
+          }
+          for (let i = 1; i < item.pts.length; i++) {
+            if (distToSegment(px, py, item.pts[i - 1].x, item.pts[i - 1].y, item.pts[i].x, item.pts[i].y) <= hitR) {
+              return true;
+            }
+          }
+          return false;
+        }
+        if (item.kind === "arrow") {
+          return distToSegment(px, py, item.x1, item.y1, item.x2, item.y2) <= radius;
+        }
+        if (item.kind === "rect") {
+          const minX = Math.min(item.x1, item.x2);
+          const maxX = Math.max(item.x1, item.x2);
+          const minY = Math.min(item.y1, item.y2);
+          const maxY = Math.max(item.y1, item.y2);
+          return (
+            distToSegment(px, py, minX, minY, maxX, minY) <= radius ||
+            distToSegment(px, py, maxX, minY, maxX, maxY) <= radius ||
+            distToSegment(px, py, maxX, maxY, minX, maxY) <= radius ||
+            distToSegment(px, py, minX, maxY, minX, minY) <= radius
+          );
+        }
+        if (item.kind === "step") {
+          return Math.hypot(px - item.x, py - item.y) <= 18;
+        }
+        const w = Math.max(24, item.text.length * 8.5);
+        return px >= item.x - 8 && px <= item.x + w + 8 && py >= item.y - 20 && py <= item.y + 10;
+      }
+
+      function eraseAt(px: number, py: number): boolean {
+        const removed: DrawItem[] = [];
+        items = items.filter((item) => {
+          if (hitsItem(item, px, py)) {
+            removed.push(item);
+            return false;
+          }
+          return true;
+        });
+        if (removed.length > 0) {
+          updateDirtyTilesForBBox(computeItemBBox(removed[0]));
+          return true;
+        }
+        return false;
+      }
+
+      // ---- Inline Text Tool ----
+      function commitPendingText() {
+        if (!textInput || !pendingTextPos) return;
+        const val = textInput.value.trim();
+        if (val.length > 0) {
+          const item: DrawItem = {
+            kind: "text",
+            color: activeColor,
+            x: pendingTextPos.x,
+            y: pendingTextPos.y + 12,
+            text: val,
+          };
+          items.push(item);
+          updateDirtyTilesForBBox(computeItemBBox(item));
+          renderAll();
+        }
+        textInput.value = "";
+        textInput.classList.add("hidden");
+        pendingTextPos = null;
+      }
+
+      function cancelPendingText() {
+        if (!textInput) return;
+        textInput.value = "";
+        textInput.classList.add("hidden");
+        pendingTextPos = null;
+      }
+
+      function openTextInputAt(x: number, y: number) {
+        if (!textInput || !canvas) return;
+        commitPendingText();
+        const rect = canvas.getBoundingClientRect();
+        const clampedX = Math.max(8, Math.min(rect.width - 170, x));
+        const clampedY = Math.max(8, Math.min(rect.height - 34, y - 12));
+        pendingTextPos = { x: clampedX, y: clampedY };
+        textInput.style.left = `${clampedX}px`;
+        textInput.style.top = `${clampedY}px`;
+        textInput.style.color = activeColor;
+        textInput.value = "";
+        textInput.classList.remove("hidden");
+        textInput.focus();
+      }
+
+      textInput?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          commitPendingText();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          cancelPendingText();
+        }
+      });
+
+      textInput?.addEventListener("blur", () => {
+        commitPendingText();
+      });
+
+      // ---- Tool & Swatch Controls ----
       document.querySelectorAll<HTMLButtonElement>(".demo-tool").forEach((btn) => {
         btn.addEventListener("click", () => {
-          activeTool = btn.dataset.tool || "pen";
-          document.querySelectorAll(".demo-tool").forEach((b) => {
-            b.classList.remove("bg-[#4F7CFF]", "text-white");
-            b.classList.add("bg-white/10", "text-slate-200");
+          commitPendingText();
+          activeTool = (btn.dataset.tool as Tool) || "pen";
+          document.querySelectorAll<HTMLButtonElement>(".demo-tool").forEach((b) => {
+            const active = b === btn;
+            b.setAttribute("aria-pressed", String(active));
+            b.classList.toggle("bg-[#4F7CFF]", active);
+            b.classList.toggle("text-white", active);
+            b.classList.toggle("font-medium", active);
+            b.classList.toggle("bg-white/10", !active);
+            b.classList.toggle("text-slate-200", !active);
           });
-          btn.classList.remove("bg-white/10", "text-slate-200");
-          btn.classList.add("bg-[#4F7CFF]", "text-white");
         });
       });
 
+      document.querySelectorAll<HTMLButtonElement>(".color-swatch").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activeColor = btn.dataset.color || "#4F7CFF";
+          document.querySelectorAll<HTMLButtonElement>(".color-swatch").forEach((b) => {
+            const active = b === btn;
+            b.setAttribute("aria-pressed", String(active));
+            b.classList.toggle("ring-2", active);
+            b.classList.toggle("ring-white", active);
+            b.classList.toggle("ring-offset-2", active);
+            b.classList.toggle("ring-offset-[#0f1624]", active);
+          });
+          if (textInput && !textInput.classList.contains("hidden")) {
+            textInput.style.color = activeColor;
+          }
+        });
+      });
+
+      boardBtn?.addEventListener("click", () => {
+        const idx = BOARD_MODES.indexOf(boardMode);
+        boardMode = BOARD_MODES[(idx + 1) % BOARD_MODES.length];
+        applyBoardMode();
+        renderAll();
+      });
+
+      tilesBtn?.addEventListener("click", () => {
+        showDirtyTiles = !showDirtyTiles;
+        tilesBtn.setAttribute("aria-pressed", String(showDirtyTiles));
+        tilesBtn.classList.toggle("bg-emerald-500/25", showDirtyTiles);
+        tilesBtn.classList.toggle("text-emerald-300", showDirtyTiles);
+        tilesBtn.classList.toggle("bg-white/10", !showDirtyTiles);
+        tilesBtn.classList.toggle("text-slate-200", !showDirtyTiles);
+        renderAll();
+      });
+
+      function undoLast() {
+        const popped = items.pop();
+        if (!popped) return;
+        updateDirtyTilesForBBox(computeItemBBox(popped));
+        renderAll();
+      }
+
+      document.getElementById("demo-undo")?.addEventListener("click", undoLast);
+
       document.getElementById("demo-clear")?.addEventListener("click", () => {
-        if (!canvas || !ctx) return;
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        if (latencyEl) latencyEl.textContent = "idle (0 repaints)";
+        cancelPendingText();
+        items = [];
+        laserStrokes = [];
+        activeDirtyTiles = [];
+        if (laserRafId !== null) {
+          cancelAnimationFrame(laserRafId);
+          laserRafId = null;
+        }
+        renderAll();
+        setIdleStatus();
       });
 
-      document.getElementById("demo-board")?.addEventListener("click", () => {
-        boardMode = (boardMode + 1) % 3;
-        if (!backdrop) return;
-        backdrop.className =
-          boardMode === 0
-            ? "pointer-events-none select-none p-5 font-mono text-xs leading-6 text-slate-400"
-            : boardMode === 1
-              ? "pointer-events-none select-none bg-[#f8fafc] p-5 font-mono text-xs leading-6 text-slate-400"
-              : "pointer-events-none select-none bg-[#0b0f17] p-5 font-mono text-xs leading-6 text-slate-700";
+      window.addEventListener("keydown", (e) => {
+        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
+          if (document.activeElement === textInput && textInput?.value) return;
+          e.preventDefault();
+          undoLast();
+        }
       });
 
-      function relPos(e: PointerEvent) {
+      // ---- Pointer Events ----
+      function relPos(e: PointerEvent): Point {
         const rect = canvas!.getBoundingClientRect();
-        return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+        return {
+          x: e.clientX - rect.left,
+          y: e.clientY - rect.top,
+          p: e.pressure > 0 ? e.pressure : 0.6,
+        };
+      }
+
+      function nextStepNumber(): number {
+        let max = 0;
+        for (const item of items) {
+          if (item.kind === "step" && item.num > max) max = item.num;
+        }
+        return max + 1;
       }
 
       canvas?.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0 && e.pointerType === "mouse") return;
+        const pos = relPos(e);
+
+        if (activeTool === "text") {
+          e.preventDefault();
+          openTextInputAt(pos.x, pos.y);
+          return;
+        }
+        commitPendingText();
+
+        if (activeTool === "step") {
+          const t0 = performance.now();
+          const item: DrawItem = {
+            kind: "step",
+            color: activeColor,
+            x: pos.x,
+            y: pos.y,
+            num: nextStepNumber(),
+          };
+          items.push(item);
+          updateDirtyTilesForBBox(computeItemBBox(item));
+          renderAll();
+          setActiveStatus(performance.now() - t0, e.pointerType);
+          return;
+        }
+
         drawing = true;
         canvas.setPointerCapture(e.pointerId);
-        startPos = relPos(e);
-        lastPos = startPos;
+        startPos = pos;
+        currentPos = pos;
+
+        if (activeTool === "eraser") {
+          const t0 = performance.now();
+          if (eraseAt(pos.x, pos.y)) {
+            renderAll();
+          }
+          setActiveStatus(performance.now() - t0, e.pointerType);
+          return;
+        }
+
+        if (activeTool === "laser") {
+          activeLaserStroke = { pts: [pos], createdAt: performance.now() };
+          laserStrokes.push(activeLaserStroke);
+          ensureLaserLoop();
+          setActiveStatus(0.4, e.pointerType);
+          return;
+        }
+
+        currentStrokePts = [pos];
+        if (activeTool === "pen" || activeTool === "highlighter") {
+          updateDirtyTilesForBBox({ minX: pos.x - 10, minY: pos.y - 10, maxX: pos.x + 10, maxY: pos.y + 10 });
+          renderAll();
+        }
       });
 
       canvas?.addEventListener("pointermove", (e) => {
-        if (!drawing || !ctx || activeTool === "arrow") return;
+        if (!drawing) return;
         const t0 = performance.now();
         const pos = relPos(e);
-        const pressure = e.pressure > 0 ? e.pressure : 0.6;
-        ctx.lineCap = "round";
-        ctx.lineJoin = "round";
-        if (activeTool === "highlighter") {
-          ctx.strokeStyle = "rgba(250, 204, 21, 0.35)";
-          ctx.lineWidth = 16;
-        } else if (activeTool === "laser") {
-          ctx.strokeStyle = "rgba(255, 45, 85, 0.9)";
-          ctx.lineWidth = 5;
-        } else {
-          ctx.strokeStyle = "#4F7CFF";
-          ctx.lineWidth = 2 + pressure * 6;
+        currentPos = pos;
+
+        if (activeTool === "eraser") {
+          if (eraseAt(pos.x, pos.y)) {
+            renderAll();
+          }
+          setActiveStatus(performance.now() - t0, e.pointerType);
+          return;
         }
-        ctx.beginPath();
-        ctx.moveTo(lastPos.x, lastPos.y);
-        ctx.lineTo(pos.x, pos.y);
-        ctx.stroke();
-        lastPos = pos;
-        const dt = Math.max(0.2, performance.now() - t0).toFixed(2);
-        if (latencyEl) latencyEl.textContent = `${dt} ms (${e.pointerType})`;
+
+        if (activeTool === "laser" && activeLaserStroke) {
+          activeLaserStroke.pts.push(pos);
+          activeLaserStroke.createdAt = performance.now();
+          ensureLaserLoop();
+          setActiveStatus(performance.now() - t0, e.pointerType);
+          return;
+        }
+
+        if (activeTool === "pen" || activeTool === "highlighter") {
+          currentStrokePts.push(pos);
+          const tempItem: DrawItem = {
+            kind: activeTool,
+            color: activeColor,
+            pts: currentStrokePts,
+          };
+          updateDirtyTilesForBBox(computeItemBBox(tempItem));
+          renderAll();
+          setActiveStatus(performance.now() - t0, e.pointerType);
+          return;
+        }
+
+        if (activeTool === "arrow" || activeTool === "rect") {
+          updateDirtyTilesForBBox({
+            minX: Math.min(startPos.x, pos.x) - 14,
+            minY: Math.min(startPos.y, pos.y) - 14,
+            maxX: Math.max(startPos.x, pos.x) + 14,
+            maxY: Math.max(startPos.y, pos.y) + 14,
+          });
+          renderAll();
+          setActiveStatus(performance.now() - t0, e.pointerType);
+        }
       });
 
-      canvas?.addEventListener("pointerup", (e) => {
-        if (!drawing || !ctx) return;
+      function finishStroke(e: PointerEvent) {
+        if (!drawing) return;
         drawing = false;
-        if (activeTool === "arrow") {
-          const end = relPos(e);
-          ctx.strokeStyle = "#FF4B5C";
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          ctx.moveTo(startPos.x, startPos.y);
-          ctx.lineTo(end.x, end.y);
-          const angle = Math.atan2(end.y - startPos.y, end.x - startPos.x);
-          const head = 12;
-          ctx.lineTo(end.x - head * Math.cos(angle - Math.PI / 6), end.y - head * Math.sin(angle - Math.PI / 6));
-          ctx.moveTo(end.x, end.y);
-          ctx.lineTo(end.x - head * Math.cos(angle + Math.PI / 6), end.y - head * Math.sin(angle + Math.PI / 6));
-          ctx.stroke();
+        const pos = relPos(e);
+        const t0 = performance.now();
+
+        if (activeTool === "pen" || activeTool === "highlighter") {
+          if (currentStrokePts.length > 0) {
+            const item: DrawItem = {
+              kind: activeTool,
+              color: activeColor,
+              pts: [...currentStrokePts],
+            };
+            items.push(item);
+            updateDirtyTilesForBBox(computeItemBBox(item));
+          }
+          currentStrokePts = [];
+          renderAll();
+          setActiveStatus(performance.now() - t0, e.pointerType);
+        } else if (activeTool === "arrow") {
+          if (Math.hypot(pos.x - startPos.x, pos.y - startPos.y) >= 4) {
+            const item: DrawItem = {
+              kind: "arrow",
+              color: activeColor,
+              x1: startPos.x,
+              y1: startPos.y,
+              x2: pos.x,
+              y2: pos.y,
+            };
+            items.push(item);
+            updateDirtyTilesForBBox(computeItemBBox(item));
+          }
+          renderAll();
+          setActiveStatus(performance.now() - t0, e.pointerType);
+        } else if (activeTool === "rect") {
+          if (Math.abs(pos.x - startPos.x) >= 4 || Math.abs(pos.y - startPos.y) >= 4) {
+            const item: DrawItem = {
+              kind: "rect",
+              color: activeColor,
+              x1: startPos.x,
+              y1: startPos.y,
+              x2: pos.x,
+              y2: pos.y,
+            };
+            items.push(item);
+            updateDirtyTilesForBBox(computeItemBBox(item));
+          }
+          renderAll();
+          setActiveStatus(performance.now() - t0, e.pointerType);
+        } else if (activeTool === "laser") {
+          activeLaserStroke = null;
         }
-      });
+      }
+
+      canvas?.addEventListener("pointerup", finishStroke);
+      canvas?.addEventListener("pointercancel", finishStroke);
+
+      // Initialize i18n and canvas
+      applyLanguage(detectInitialLang());
+      fitCanvas();
     </script>
   </body>
 </html>

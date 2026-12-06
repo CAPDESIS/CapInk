@@ -125,14 +125,46 @@ pub struct StrokeRibbon {
     pub indices: Vec<u32>,
 }
 
-/// Computes effective stroke radius in DIPs factoring in pressure and optional tilt shading.
-pub fn pressure_radius_dip(base_width_dip: f32, sample: &PointSample) -> f32 {
-    let p = sample.pressure.clamp(0.05, 1.0);
+/// Computes effective stroke radius in DIPs factoring in customizable pressure curve and tilt shading.
+pub fn pressure_radius_dip_with(
+    base_width_dip: f32,
+    sample: &PointSample,
+    pressure_gamma: f32,
+    min_width_ratio: f32,
+    tilt_strength: f32,
+) -> f32 {
+    let base = if base_width_dip.is_finite() {
+        base_width_dip.max(0.0)
+    } else {
+        4.0
+    };
+    let gamma = if pressure_gamma.is_finite() {
+        pressure_gamma.clamp(0.2, 4.0)
+    } else {
+        1.0
+    };
+    let min_ratio = if min_width_ratio.is_finite() {
+        min_width_ratio.clamp(0.05, 1.0)
+    } else {
+        0.25
+    };
+    let tilt_k = if tilt_strength.is_finite() {
+        tilt_strength.clamp(0.0, 2.0)
+    } else {
+        0.25
+    };
+
+    let p = sample.pressure.clamp(0.05, 1.0).powf(gamma);
     let tilt_mag = (sample.tilt_x * sample.tilt_x + sample.tilt_y * sample.tilt_y)
         .sqrt()
         .min(60.0);
-    let tilt_boost = 1.0 + (tilt_mag / 60.0) * 0.25;
-    (base_width_dip * 0.5) * (0.25 + 0.75 * p) * tilt_boost
+    let tilt_boost = 1.0 + (tilt_mag / 60.0) * tilt_k;
+    (base * 0.5) * (min_ratio + (1.0 - min_ratio) * p) * tilt_boost
+}
+
+/// Computes effective stroke radius in DIPs factoring in pressure and optional tilt shading.
+pub fn pressure_radius_dip(base_width_dip: f32, sample: &PointSample) -> f32 {
+    pressure_radius_dip_with(base_width_dip, sample, 1.0, 0.25, 0.25)
 }
 
 /// Tessellates normalized stroke points into a variable-width triangle-mesh ribbon in DIP space.
@@ -242,18 +274,39 @@ mod tests {
     #[test]
     fn one_euro_filter_suppresses_jitter_while_tracking_step() {
         let mut filter = OneEuroFilter2D::default();
-        let mut outputs = Vec::new();
+        let mut jitter_outputs = Vec::new();
         for i in 0..20 {
             let jitter = if i % 2 == 0 { 0.004 } else { -0.004 };
-            let (fx, fy) = filter.filter_point(0.5 + jitter, 0.5 - jitter, (i as u64) * 8_333);
-            outputs.push((fx, fy));
+            let (fx, fy) = filter.filter_point(0.1 + jitter, 0.1 - jitter, (i as u64) * 8_333);
+            jitter_outputs.push((fx, fy));
         }
-        let max_dev = outputs
+        let max_dev = jitter_outputs
             .iter()
             .skip(4)
-            .map(|(x, _)| (x - 0.5).abs())
+            .map(|(x, _)| (x - 0.1).abs())
             .fold(0.0_f32, f32::max);
         assert!(max_dev < 0.004, "expected jitter damping, got {max_dev}");
+
+        // Step from 0.1 to 0.9 and verify fast convergence
+        let mut last = (0.0_f32, 0.0_f32);
+        for i in 20..50 {
+            last = filter.filter_point(0.9, 0.9, (i as u64) * 8_333);
+        }
+        assert!(
+            (last.0 - 0.9).abs() < 0.02 && (last.1 - 0.9).abs() < 0.02,
+            "expected step convergence near (0.9, 0.9), got {last:?}"
+        );
+    }
+
+    #[test]
+    fn pressure_radius_dip_with_custom_gamma_and_tilt() {
+        let s = PointSample::new(0.5, 0.5, 0.5, 0).with_tilt(60.0, 0.0);
+        let default_r = pressure_radius_dip(10.0, &s);
+        let custom_r = pressure_radius_dip_with(10.0, &s, 1.0, 0.25, 0.25);
+        assert!((default_r - custom_r).abs() < 1e-5);
+
+        let stiff = pressure_radius_dip_with(10.0, &s, 2.0, 0.1, 0.0);
+        assert!(stiff < default_r);
     }
 
     #[test]

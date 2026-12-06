@@ -15,6 +15,7 @@ pub enum PenButton {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PalmRejectionConfig {
     /// When `true` (default), touch input never draws on the canvas.
     pub strict_stylus_only: bool,

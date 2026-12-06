@@ -1,7 +1,29 @@
 use serde::{Deserialize, Serialize};
+use std::path::{Component, Path};
 use thiserror::Error;
 
 pub const MAX_SVG_BYTES: usize = 2 * 1024 * 1024;
+const MAX_SVG_DEPTH: usize = 64;
+const MAX_SVG_ELEMENTS: usize = 10_000;
+const MAX_SVG_ATTRS: usize = 64;
+
+const ALLOWED_ELEMENTS: &[&str] = &[
+    "svg",
+    "g",
+    "path",
+    "circle",
+    "ellipse",
+    "rect",
+    "line",
+    "polyline",
+    "polygon",
+    "defs",
+    "linearGradient",
+    "radialGradient",
+    "stop",
+    "title",
+    "desc",
+];
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum StickerPackError {
@@ -60,49 +82,478 @@ pub fn validate_manifest(m: &StickerManifest) -> Result<(), StickerPackError> {
         return Err(StickerPackError::DisallowedLicense(m.license.clone()));
     }
     for item in &m.items {
-        if item.path.contains("..") || item.path.starts_with('/') || item.path.starts_with('\\') {
-            return Err(StickerPackError::UnsafeSvg("path traversal in item.path"));
-        }
+        validate_sticker_path(&item.path)?;
     }
     Ok(())
 }
 
-/// Strict SVG sanitizer rejecting scripts, foreignObject, inline event handlers (`on*`), `javascript:` URIs,
-/// and external `http://` / `https://` references.
+fn validate_sticker_path(raw_path: &str) -> Result<(), StickerPackError> {
+    if raw_path.is_empty()
+        || raw_path.contains('\0')
+        || raw_path.contains(':')
+        || raw_path.contains("..")
+        || raw_path.starts_with('/')
+        || raw_path.starts_with('\\')
+    {
+        return Err(StickerPackError::UnsafeSvg("unsafe sticker item.path"));
+    }
+
+    let path = Path::new(raw_path);
+    let mut component_count = 0usize;
+    for comp in path.components() {
+        match comp {
+            Component::Normal(seg) if !seg.is_empty() => {
+                component_count += 1;
+            }
+            _ => return Err(StickerPackError::UnsafeSvg("path traversal in item.path")),
+        }
+    }
+    if component_count == 0 {
+        return Err(StickerPackError::UnsafeSvg("empty sticker item.path"));
+    }
+
+    let has_svg_ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg"));
+    if !has_svg_ext || !raw_path.to_ascii_lowercase().ends_with(".svg") {
+        return Err(StickerPackError::UnsafeSvg("item.path must end in .svg"));
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
+struct SvgElement {
+    name: String,
+    attrs: Vec<(String, String)>,
+    children: Vec<SvgChild>,
+}
+
+#[derive(Debug)]
+enum SvgChild {
+    Element(SvgElement),
+    Text(String),
+}
+
+struct XmlParser<'a> {
+    src: &'a str,
+    pos: usize,
+    element_count: usize,
+}
+
+impl<'a> XmlParser<'a> {
+    fn new(src: &'a str) -> Self {
+        Self {
+            src,
+            pos: 0,
+            element_count: 0,
+        }
+    }
+
+    fn rest(&self) -> &'a str {
+        &self.src[self.pos..]
+    }
+
+    fn is_eof(&self) -> bool {
+        self.pos >= self.src.len()
+    }
+
+    fn skip_ws(&mut self) {
+        let rest = self.rest();
+        let trimmed = rest.trim_start_matches(|c: char| c.is_ascii_whitespace());
+        self.pos = self.src.len() - trimmed.len();
+    }
+
+    fn starts_with(&self, pat: &str) -> bool {
+        self.rest().starts_with(pat)
+    }
+
+    fn read_name(&mut self) -> &'a str {
+        let start = self.pos;
+        for (idx, ch) in self.rest().char_indices() {
+            if !(ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | ':' | '.')) {
+                self.pos = start + idx;
+                return &self.src[start..self.pos];
+            }
+        }
+        self.pos = self.src.len();
+        &self.src[start..self.pos]
+    }
+
+    fn reject_prolog_or_comment(&self) -> Result<(), StickerPackError> {
+        if self.starts_with("<!") {
+            return Err(StickerPackError::UnsafeSvg(
+                "DOCTYPE, ENTITY, comment, or CDATA is disallowed",
+            ));
+        }
+        if self.starts_with("<?") {
+            return Err(StickerPackError::UnsafeSvg(
+                "processing instruction is disallowed",
+            ));
+        }
+        Ok(())
+    }
+
+    fn parse_document(&mut self) -> Result<SvgElement, StickerPackError> {
+        self.skip_ws();
+        if self.is_eof() {
+            return Err(StickerPackError::NotSvg);
+        }
+        self.reject_prolog_or_comment()?;
+        if !self.starts_with("<") {
+            return Err(StickerPackError::NotSvg);
+        }
+
+        let root = self.parse_element(0)?;
+        self.skip_ws();
+        if !self.is_eof() {
+            self.reject_prolog_or_comment()?;
+            return Err(StickerPackError::UnsafeSvg(
+                "trailing content after root </svg>",
+            ));
+        }
+        Ok(root)
+    }
+
+    fn parse_element(&mut self, depth: usize) -> Result<SvgElement, StickerPackError> {
+        if depth > MAX_SVG_DEPTH {
+            return Err(StickerPackError::UnsafeSvg("SVG nesting exceeds limit"));
+        }
+        self.element_count += 1;
+        if self.element_count > MAX_SVG_ELEMENTS {
+            return Err(StickerPackError::UnsafeSvg(
+                "SVG element count exceeds limit",
+            ));
+        }
+
+        self.reject_prolog_or_comment()?;
+        if !self.starts_with("<") || self.starts_with("</") {
+            return Err(StickerPackError::NotSvg);
+        }
+        self.pos += 1; // '<'
+
+        let name = self.read_name();
+        if name.is_empty() {
+            return Err(StickerPackError::NotSvg);
+        }
+        if !ALLOWED_ELEMENTS.contains(&name) {
+            return Err(StickerPackError::UnsafeSvg("disallowed SVG element"));
+        }
+        if depth == 0 && name != "svg" {
+            return Err(StickerPackError::NotSvg);
+        }
+
+        let mut attrs: Vec<(String, String)> = Vec::new();
+        let mut seen_attr_names: Vec<String> = Vec::new();
+        let mut self_closing = false;
+
+        loop {
+            let before_ws = self.pos;
+            self.skip_ws();
+            let had_ws = self.pos > before_ws;
+
+            if self.starts_with("/>") {
+                self.pos += 2;
+                self_closing = true;
+                break;
+            }
+            if self.starts_with(">") {
+                self.pos += 1;
+                break;
+            }
+            if self.is_eof() {
+                return Err(StickerPackError::NotSvg);
+            }
+            if !had_ws {
+                return Err(StickerPackError::UnsafeSvg("malformed element attribute"));
+            }
+
+            if attrs.len() >= MAX_SVG_ATTRS {
+                return Err(StickerPackError::UnsafeSvg(
+                    "too many attributes on element",
+                ));
+            }
+
+            let attr_name = self.read_name();
+            if attr_name.is_empty() {
+                return Err(StickerPackError::UnsafeSvg("malformed attribute name"));
+            }
+            self.skip_ws();
+            if !self.starts_with("=") {
+                return Err(StickerPackError::UnsafeSvg("missing '=' after attribute"));
+            }
+            self.pos += 1;
+            self.skip_ws();
+
+            let quote = match self.rest().as_bytes().first().copied() {
+                Some(b'"') => '"',
+                Some(b'\'') => '\'',
+                _ => return Err(StickerPackError::UnsafeSvg("unquoted attribute value")),
+            };
+            self.pos += 1;
+
+            let val_start = self.pos;
+            let Some(rel_end) = self.rest().find(quote) else {
+                return Err(StickerPackError::NotSvg);
+            };
+            let raw_val = &self.src[val_start..val_start + rel_end];
+            if raw_val.contains('<') {
+                return Err(StickerPackError::UnsafeSvg("raw '<' in attribute value"));
+            }
+            self.pos = val_start + rel_end + 1;
+
+            let lower_name = attr_name.to_ascii_lowercase();
+            if seen_attr_names.contains(&lower_name) {
+                return Err(StickerPackError::UnsafeSvg("duplicate attribute name"));
+            }
+            seen_attr_names.push(lower_name.clone());
+
+            let clean_val = validate_and_decode_attr(&lower_name, raw_val)?;
+            attrs.push((attr_name.to_owned(), clean_val));
+        }
+
+        if self_closing {
+            return Ok(SvgElement {
+                name: name.to_owned(),
+                attrs,
+                children: Vec::new(),
+            });
+        }
+
+        let mut children = Vec::new();
+        let allow_text = matches!(name, "title" | "desc");
+
+        loop {
+            if self.is_eof() {
+                return Err(StickerPackError::NotSvg);
+            }
+            if let Some(rel_lt) = self.rest().find('<') {
+                if rel_lt > 0 {
+                    let raw_text = &self.src[self.pos..self.pos + rel_lt];
+                    self.pos += rel_lt;
+                    if !raw_text.trim().is_empty() {
+                        if !allow_text {
+                            return Err(StickerPackError::UnsafeSvg("disallowed text content"));
+                        }
+                        let decoded = decode_safe_xml_entities(raw_text)?;
+                        children.push(SvgChild::Text(decoded));
+                    }
+                }
+
+                self.reject_prolog_or_comment()?;
+                if self.starts_with("</") {
+                    self.pos += 2;
+                    let close_name = self.read_name();
+                    self.skip_ws();
+                    if !self.starts_with(">") || close_name != name {
+                        return Err(StickerPackError::NotSvg);
+                    }
+                    self.pos += 1;
+                    break;
+                }
+
+                let child = self.parse_element(depth + 1)?;
+                children.push(SvgChild::Element(child));
+            } else {
+                return Err(StickerPackError::NotSvg);
+            }
+        }
+
+        Ok(SvgElement {
+            name: name.to_owned(),
+            attrs,
+            children,
+        })
+    }
+}
+
+fn decode_safe_xml_entities(raw: &str) -> Result<String, StickerPackError> {
+    if !raw.contains('&') {
+        return Ok(raw.to_owned());
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(amp_idx) = rest.find('&') {
+        out.push_str(&rest[..amp_idx]);
+        let after_amp = &rest[amp_idx..];
+        if after_amp.starts_with("&#") {
+            return Err(StickerPackError::UnsafeSvg(
+                "numeric XML character entity is disallowed",
+            ));
+        }
+        let Some(semi_idx) = after_amp.find(';') else {
+            return Err(StickerPackError::UnsafeSvg("malformed XML entity"));
+        };
+        let entity = &after_amp[..=semi_idx];
+        match entity {
+            "&amp;" => out.push('&'),
+            "&lt;" => out.push('<'),
+            "&gt;" => out.push('>'),
+            "&quot;" => out.push('"'),
+            "&apos;" => out.push('\''),
+            _ => {
+                return Err(StickerPackError::UnsafeSvg(
+                    "unknown named XML entity is disallowed",
+                ));
+            }
+        }
+        rest = &after_amp[semi_idx + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+fn validate_and_decode_attr(lower_name: &str, raw_val: &str) -> Result<String, StickerPackError> {
+    let local_name = lower_name
+        .rsplit_once(':')
+        .map(|(_, local)| local)
+        .unwrap_or(lower_name);
+
+    if lower_name.starts_with("on") || local_name.starts_with("on") {
+        return Err(StickerPackError::UnsafeSvg(
+            "inline event handler attribute",
+        ));
+    }
+    if matches!(
+        local_name,
+        "style" | "src" | "action" | "formaction" | "background" | "poster" | "data"
+    ) {
+        return Err(StickerPackError::UnsafeSvg("disallowed attribute"));
+    }
+
+    if lower_name == "xmlns" {
+        if raw_val != "http://www.w3.org/2000/svg" {
+            return Err(StickerPackError::UnsafeSvg("disallowed xmlns namespace"));
+        }
+        return Ok(raw_val.to_owned());
+    }
+    if lower_name == "xmlns:xlink" {
+        if raw_val != "http://www.w3.org/1999/xlink" {
+            return Err(StickerPackError::UnsafeSvg(
+                "disallowed xmlns:xlink namespace",
+            ));
+        }
+        return Ok(raw_val.to_owned());
+    }
+    if lower_name.starts_with("xmlns:") {
+        return Err(StickerPackError::UnsafeSvg("disallowed XML namespace"));
+    }
+
+    if local_name == "href" {
+        if raw_val.contains('&') {
+            return Err(StickerPackError::UnsafeSvg(
+                "XML entities are disallowed in href",
+            ));
+        }
+        if !raw_val.starts_with('#') || raw_val.len() < 2 {
+            return Err(StickerPackError::UnsafeSvg(
+                "href must reference a local #id fragment",
+            ));
+        }
+        if !raw_val[1..]
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        {
+            return Err(StickerPackError::UnsafeSvg("invalid href fragment id"));
+        }
+        return Ok(raw_val.to_owned());
+    }
+
+    let decoded = decode_safe_xml_entities(raw_val)?;
+    let compact_lower: String = decoded
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace() && !c.is_control())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+
+    for forbidden_scheme in [
+        "javascript:",
+        "vbscript:",
+        "data:",
+        "http://",
+        "https://",
+        "file:",
+    ] {
+        if compact_lower.contains(forbidden_scheme) {
+            return Err(StickerPackError::UnsafeSvg(
+                "forbidden URI scheme in attribute",
+            ));
+        }
+    }
+
+    if let Some(url_idx) = compact_lower.find("url(") {
+        let rest_url = &compact_lower[url_idx + 4..];
+        let unquoted = rest_url.trim_start_matches(['"', '\'']);
+        if !unquoted.starts_with('#') {
+            return Err(StickerPackError::UnsafeSvg("external url() reference"));
+        }
+    }
+
+    Ok(decoded)
+}
+
+fn push_escaped_attr(out: &mut String, val: &str) {
+    for ch in val.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(ch),
+        }
+    }
+}
+
+fn push_escaped_text(out: &mut String, val: &str) {
+    for ch in val.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(ch),
+        }
+    }
+}
+
+fn serialize_element(el: &SvgElement, out: &mut String) {
+    out.push('<');
+    out.push_str(&el.name);
+    for (k, v) in &el.attrs {
+        out.push(' ');
+        out.push_str(k);
+        out.push_str("=\"");
+        push_escaped_attr(out, v);
+        out.push('"');
+    }
+
+    if el.children.is_empty() && el.name != "svg" {
+        out.push_str("/>");
+        return;
+    }
+
+    out.push('>');
+    for child in &el.children {
+        match child {
+            SvgChild::Element(sub) => serialize_element(sub, out),
+            SvgChild::Text(t) => push_escaped_text(out, t),
+        }
+    }
+    out.push_str("</");
+    out.push_str(&el.name);
+    out.push('>');
+}
+
+/// Strict pure-Rust XML tokenizer/AST allowlist SVG sanitizer and canonical re-serializer.
 pub fn sanitize_svg(raw: &str) -> Result<String, StickerPackError> {
     if raw.len() > MAX_SVG_BYTES {
         return Err(StickerPackError::SvgTooLarge(raw.len()));
     }
-    let lower = raw.to_ascii_lowercase();
-    if !lower.contains("<svg") || !lower.contains("</svg>") {
-        return Err(StickerPackError::NotSvg);
-    }
-
-    let check = lower
-        .replace("http://www.w3.org/2000/svg", "")
-        .replace("http://www.w3.org/1999/xlink", "");
-
-    let forbidden = [
-        ("<script", "<script>"),
-        ("</script", "</script>"),
-        ("<foreignobject", "<foreignObject>"),
-        ("javascript:", "javascript: URI"),
-        ("data:text/html", "data:text/html URI"),
-        ("http://", "external http:// reference"),
-        ("https://", "external https:// reference"),
-        ("onload=", "onload attribute"),
-        ("onerror=", "onerror attribute"),
-        ("onclick=", "onclick attribute"),
-        ("onmouseover=", "onmouseover attribute"),
-        ("onfocus=", "onfocus attribute"),
-    ];
-    for (needle, label) in forbidden {
-        if check.contains(needle) {
-            return Err(StickerPackError::UnsafeSvg(label));
-        }
-    }
-
-    Ok(raw.trim().to_owned())
+    let trimmed = raw.trim_start_matches('\u{FEFF}');
+    let mut parser = XmlParser::new(trimmed);
+    let ast = parser.parse_document()?;
+    let mut out = String::with_capacity(trimmed.len());
+    serialize_element(&ast, &mut out);
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -112,13 +563,58 @@ mod tests {
     #[test]
     fn svg_sanitizer_blocks_xss_and_allows_clean_vector() {
         let clean = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 12h20"/></svg>"#;
-        assert!(sanitize_svg(clean).is_ok());
+        assert_eq!(sanitize_svg(clean).unwrap(), clean);
+
+        let gradient = concat!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 24 24">"#,
+            r##"<defs><linearGradient id="g"><stop offset="0%" stop-color="#4F7CFF"/></linearGradient></defs>"##,
+            r##"<g><rect width="20" height="20" fill="url(#g)"/><circle cx="10" cy="10" r="4"/><title>Icon &amp; Badge</title><desc>Safe</desc></g></svg>"##
+        );
+        assert_eq!(sanitize_svg(gradient).unwrap(), gradient);
 
         let xss = r#"<svg onload="alert(1)"><script>fetch('https://evil.test')</script></svg>"#;
         assert!(matches!(
             sanitize_svg(xss),
             Err(StickerPackError::UnsafeSvg(_))
         ));
+    }
+
+    #[test]
+    fn svg_sanitizer_blocks_all_known_bypasses() {
+        let bypasses = [
+            // Whitespace around '=' on event handler
+            r#"<svg viewBox="0 0 10 10" onload = "alert(1)"><path d="M0 0"/></svg>"#,
+            // Namespaced script tag
+            r#"<svg xmlns:svg="http://www.w3.org/2000/svg"><svg:script>alert(1)</svg:script></svg>"#,
+            // Disallowed SMIL animation and foreignObject
+            r#"<svg><animate attributeName="href" to="javascript:alert(1)"/></svg>"#,
+            r#"<svg><foreignObject><body xmlns="http://www.w3.org/1999/xhtml"/></foreignObject></svg>"#,
+            // Namespace prefix spoofing
+            r#"<svg xmlns="http://www.w3.org/2000/svg.evil.test"><path d="M0 0"/></svg>"#,
+            // Entity-encoded javascript: URI
+            r#"<svg><path href="&#x6a;avascript:alert(1)" d="M0 0"/></svg>"#,
+            r#"<svg xmlns:xlink="http://www.w3.org/1999/xlink"><rect xlink:href="&#106;avascript:alert(1)"/></svg>"#,
+            // External href / style / src
+            r#"<svg><path href="https://evil.test/#id" d="M0 0"/></svg>"#,
+            r#"<svg><path style="fill:url(https://evil.test/x)" d="M0 0"/></svg>"#,
+            r#"<svg><rect src="https://evil.test/x"/></svg>"#,
+            r#"<svg><rect fill="url(https://evil.test/x)"/></svg>"#,
+            // XML prolog / DOCTYPE / ENTITY / comment
+            r#"<!DOCTYPE svg><svg><path d="M0 0"/></svg>"#,
+            r#"<!ENTITY xxe SYSTEM "file:///etc/passwd"><svg/>"#,
+            r#"<?xml version="1.0"?><svg><path d="M0 0"/></svg>"#,
+            r#"<svg><!-- comment --><path d="M0 0"/></svg>"#,
+            // Non-svg root
+            r#"<g><path d="M0 0"/></g>"#,
+            r#"<div><svg><path d="M0 0"/></svg></div>"#,
+        ];
+
+        for payload in bypasses {
+            assert!(
+                sanitize_svg(payload).is_err(),
+                "expected sanitizer to reject payload: {payload}"
+            );
+        }
     }
 
     #[test]
@@ -140,11 +636,25 @@ mod tests {
         };
         assert!(validate_manifest(&ok).is_ok());
 
-        let mut bad = ok;
-        bad.items[0].path = "../../etc/passwd".to_owned();
-        assert!(matches!(
-            validate_manifest(&bad),
-            Err(StickerPackError::UnsafeSvg(_))
-        ));
+        let bad_paths = [
+            "../../etc/passwd",
+            "icons/../../secret.svg",
+            "/etc/passwd.svg",
+            "\\windows\\system32.svg",
+            "C:evil.svg",
+            "C:\\evil.svg",
+            "icons/evil.svg\0.png",
+            "icons/not_svg.png",
+            ".svg",
+            "",
+        ];
+        for path in bad_paths {
+            let mut bad = ok.clone();
+            bad.items[0].path = path.to_owned();
+            assert!(
+                matches!(validate_manifest(&bad), Err(StickerPackError::UnsafeSvg(_))),
+                "expected manifest validator to reject path: {path:?}"
+            );
+        }
     }
 }

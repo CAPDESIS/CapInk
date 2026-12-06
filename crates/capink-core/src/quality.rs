@@ -13,6 +13,7 @@ pub enum QualityTier {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct QualityPolicy {
     /// Target frame budget in microseconds (default `8_333` for 120Hz or `16_000` for 60Hz).
     pub target_frame_budget_us: u64,

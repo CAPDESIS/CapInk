@@ -1,7 +1,8 @@
 //! Pure-Rust, `#![forbid(unsafe_code)]` RFC 8032 Ed25519 implementation (TweetNaCl / Ref10 field arithmetic).
 
 use sha2::{Digest, Sha512};
-use subtle::ConstantTimeEq;
+use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
+use zeroize::Zeroize as _;
 
 type Fe = [i64; 16];
 
@@ -95,11 +96,9 @@ fn fe_sq(a: &Fe) -> Fe {
 }
 
 fn fe_cswap(p: &mut Fe, q: &mut Fe, b: u8) {
-    let c = !(i64::from(b) - 1);
+    let choice = Choice::from(b & 1);
     for i in 0..16 {
-        let t = c & (p[i] ^ q[i]);
-        p[i] ^= t;
-        q[i] ^= t;
+        i64::conditional_swap(&mut p[i], &mut q[i], choice);
     }
 }
 
@@ -128,13 +127,20 @@ fn fe_pack(n: &Fe) -> [u8; 32] {
     o
 }
 
-fn fe_unpack(n: &[u8; 32]) -> Fe {
+fn fe_unpack(n: &[u8; 32]) -> Option<Fe> {
     let mut o = FE_ZERO;
     for i in 0..16 {
         o[i] = i64::from(n[2 * i]) + (i64::from(n[2 * i + 1]) << 8);
     }
     o[15] &= 0x7fff;
-    o
+
+    // Enforce canonical y < p (p = 2^255 - 19 = [0xffed, 0xffff, ..., 0xffff, 0x7fff]).
+    let hi_all_ones = o[15] == 0x7fff && o[1..15].iter().all(|&limb| limb == 0xffff);
+    if hi_all_ones && o[0] >= 0xffed {
+        return None;
+    }
+
+    Some(o)
 }
 
 fn fe_inv(i: &Fe) -> Fe {
@@ -217,7 +223,7 @@ fn pt_pack(p: &Point) -> [u8; 32] {
 }
 
 fn pt_unpack_neg(p_bytes: &[u8; 32]) -> Option<Point> {
-    let y = fe_unpack(p_bytes);
+    let y = fe_unpack(p_bytes)?;
     let z = FE_ONE;
     let mut u = fe_sq(&y);
     let mut v = fe_mul(&u, &D);
@@ -237,6 +243,11 @@ fn pt_unpack_neg(p_bytes: &[u8; 32]) -> Option<Point> {
             return None;
         }
         x = fe_mul(&x, &I_CONST);
+    }
+
+    // RFC 8032 §5.1.3: reject non-canonical encoding where x == 0 and sign bit == 1.
+    if fe_pack(&x) == [0u8; 32] && (p_bytes[31] >> 7) == 1 {
+        return None;
     }
 
     if par25519(&x) == (p_bytes[31] >> 7) {
@@ -291,16 +302,18 @@ fn clamp_scalar(s: &mut [u8; 32]) {
 }
 
 pub fn public_key_from_seed(seed: &[u8; 32]) -> [u8; 32] {
-    let d = Sha512::digest(seed);
+    let mut d: [u8; 64] = Sha512::digest(seed).into();
     let mut a = [0u8; 32];
     a.copy_from_slice(&d[0..32]);
     clamp_scalar(&mut a);
     let pt = pt_scalarbase(&a);
+    d.zeroize();
+    a.zeroize();
     pt_pack(&pt)
 }
 
 pub fn sign(seed: &[u8; 32], message: &[u8]) -> [u8; 64] {
-    let d = Sha512::digest(seed);
+    let mut d: [u8; 64] = Sha512::digest(seed).into();
     let mut a = [0u8; 32];
     a.copy_from_slice(&d[0..32]);
     clamp_scalar(&mut a);
@@ -310,8 +323,8 @@ pub fn sign(seed: &[u8; 32], message: &[u8]) -> [u8; 64] {
     let mut hasher = Sha512::new();
     hasher.update(&d[32..64]);
     hasher.update(message);
-    let r_hash: [u8; 64] = hasher.finalize().into();
-    let r = reduce(&r_hash);
+    let mut r_hash: [u8; 64] = hasher.finalize().into();
+    let mut r = reduce(&r_hash);
 
     let r_pt = pt_scalarbase(&r);
     let r_packed = pt_pack(&r_pt);
@@ -334,14 +347,40 @@ pub fn sign(seed: &[u8; 32], message: &[u8]) -> [u8; 64] {
     }
     let s = mod_l(&mut x);
 
+    d.zeroize();
+    a.zeroize();
+    r_hash.zeroize();
+    r.zeroize();
+    x.zeroize();
+
     let mut sig = [0u8; 64];
     sig[0..32].copy_from_slice(&r_packed);
     sig[32..64].copy_from_slice(&s);
     sig
 }
 
+fn unpack_valid_pubkey(pubkey: &[u8; 32]) -> Option<Point> {
+    let p = pt_unpack_neg(pubkey)?;
+    // Reject all 8 small-order torsion points: 8 * A == identity iff A is in E[8].
+    let mut doubled = p;
+    for _ in 0..3 {
+        let copy = doubled;
+        pt_add(&mut doubled, &copy);
+    }
+    let mut identity = [0u8; 32];
+    identity[0] = 1;
+    if bool::from(pt_pack(&doubled).ct_eq(&identity)) {
+        return None;
+    }
+    Some(p)
+}
+
+pub fn is_valid_public_key(pubkey: &[u8; 32]) -> bool {
+    unpack_valid_pubkey(pubkey).is_some()
+}
+
 pub fn verify(pubkey: &[u8; 32], message: &[u8], sig: &[u8; 64]) -> bool {
-    let p = match pt_unpack_neg(pubkey) {
+    let p = match unpack_valid_pubkey(pubkey) {
         Some(p) => p,
         None => return false,
     };
@@ -375,15 +414,15 @@ pub fn verify(pubkey: &[u8; 32], message: &[u8], sig: &[u8; 64]) -> bool {
 }
 
 fn is_canonical_scalar(s: &[u8; 32]) -> bool {
-    for i in (0..32).rev() {
-        if s[i] < L[i] {
-            return true;
-        }
-        if s[i] > L[i] {
-            return false;
-        }
+    // Constant-time borrow subtraction: s < L iff final borrow == 1.
+    let mut borrow: u16 = 0;
+    for i in 0..32 {
+        let lhs = u16::from(s[i]);
+        let rhs = u16::from(L[i]) + borrow;
+        let diff = lhs.wrapping_sub(rhs);
+        borrow = (diff >> 8) & 1;
     }
-    false
+    borrow == 1
 }
 
 #[cfg(test)]
@@ -450,5 +489,133 @@ mod tests {
         assert_eq!(sig, expected_sig);
         assert!(verify(&pk, &[0x72], &sig));
         assert!(!verify(&pk, &[0x73], &sig));
+    }
+
+    #[test]
+    fn rfc8032_section_7_1_test_vector_3_two_bytes() {
+        let seed: [u8; 32] =
+            decode_hex("c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7")
+                .try_into()
+                .unwrap();
+        let expected_pk: [u8; 32] =
+            decode_hex("fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025")
+                .try_into()
+                .unwrap();
+        let expected_sig: [u8; 64] = decode_hex(
+            "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a",
+        )
+        .try_into()
+        .unwrap();
+
+        let pk = public_key_from_seed(&seed);
+        assert_eq!(pk, expected_pk);
+        assert!(is_valid_public_key(&pk));
+        let sig = sign(&seed, &[0xaf, 0x82]);
+        assert_eq!(sig, expected_sig);
+        assert!(verify(&pk, &[0xaf, 0x82], &sig));
+        assert!(!verify(&pk, &[0xaf, 0x83], &sig));
+    }
+
+    #[test]
+    fn rejects_malleable_s_equals_l_and_s_above_l() {
+        let seed = [11u8; 32];
+        let pk = public_key_from_seed(&seed);
+        let msg = b"capink-malleability";
+        let sig = sign(&seed, msg);
+        assert!(verify(&pk, msg, &sig));
+
+        assert!(!is_canonical_scalar(&L));
+        let mut l_minus_one = L;
+        l_minus_one[0] -= 1;
+        assert!(is_canonical_scalar(&l_minus_one));
+        let mut l_plus_one = L;
+        l_plus_one[0] += 1;
+        assert!(!is_canonical_scalar(&l_plus_one));
+
+        let mut sig_l = sig;
+        sig_l[32..64].copy_from_slice(&L);
+        assert!(!verify(&pk, msg, &sig_l));
+
+        let mut sig_max = sig;
+        sig_max[32..64].fill(0xff);
+        assert!(!verify(&pk, msg, &sig_max));
+    }
+
+    #[test]
+    fn rejects_non_canonical_y_ge_p_and_x_zero_sign_one() {
+        let seed = [21u8; 32];
+        let pk = public_key_from_seed(&seed);
+        let msg = b"capink-canonical";
+        let sig = sign(&seed, msg);
+
+        // y = p = 2^255 - 19
+        let mut y_eq_p = [0xffu8; 32];
+        y_eq_p[0] = 0xed;
+        y_eq_p[31] = 0x7f;
+        assert!(fe_unpack(&y_eq_p).is_none());
+        assert!(pt_unpack_neg(&y_eq_p).is_none());
+        assert!(!is_valid_public_key(&y_eq_p));
+        assert!(!verify(&y_eq_p, msg, &sig));
+
+        // y = 2^255 - 1 (all 0xff)
+        let y_max = [0xffu8; 32];
+        assert!(fe_unpack(&y_max).is_none());
+        assert!(!is_valid_public_key(&y_max));
+        assert!(!verify(&y_max, msg, &sig));
+
+        // Signature R with non-canonical y >= p must also be rejected
+        let mut sig_bad_r = sig;
+        sig_bad_r[0..32].copy_from_slice(&y_eq_p);
+        assert!(!verify(&pk, msg, &sig_bad_r));
+
+        // y = p - 1 IS canonical for fe_unpack
+        let mut y_p_minus_1 = y_eq_p;
+        y_p_minus_1[0] = 0xec;
+        assert!(fe_unpack(&y_p_minus_1).is_some());
+
+        // x == 0 with sign bit == 1 for (0, 1) and (0, -1)
+        let mut id_neg_sign = [0u8; 32];
+        id_neg_sign[0] = 1;
+        id_neg_sign[31] = 0x80;
+        assert!(pt_unpack_neg(&id_neg_sign).is_none());
+        assert!(!is_valid_public_key(&id_neg_sign));
+        assert!(!verify(&id_neg_sign, msg, &sig));
+
+        let mut order2_neg_sign = y_p_minus_1;
+        order2_neg_sign[31] |= 0x80;
+        assert!(pt_unpack_neg(&order2_neg_sign).is_none());
+        assert!(!is_valid_public_key(&order2_neg_sign));
+
+        let mut sig_x0_sign1 = sig;
+        sig_x0_sign1[0..32].copy_from_slice(&id_neg_sign);
+        assert!(!verify(&pk, msg, &sig_x0_sign1));
+    }
+
+    #[test]
+    fn rejects_small_order_torsion_public_keys() {
+        let seed = [5u8; 32];
+        let msg = b"torsion-test";
+        let sig = sign(&seed, msg);
+
+        // Order 1 (identity): (0, 1)
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        assert!(pt_unpack_neg(&identity).is_some());
+        assert!(!is_valid_public_key(&identity));
+        assert!(!verify(&identity, msg, &sig));
+
+        // Order 2: (0, -1) = (0, p - 1)
+        let mut order2 = [0xffu8; 32];
+        order2[0] = 0xec;
+        order2[31] = 0x7f;
+        assert!(pt_unpack_neg(&order2).is_some());
+        assert!(!is_valid_public_key(&order2));
+        assert!(!verify(&order2, msg, &sig));
+
+        // Order 4: (±sqrt(-1), 0) -> y = 0, sign = 0 or 1
+        let order4 = [0u8; 32];
+        assert!(pt_unpack_neg(&order4).is_some());
+        assert!(!is_valid_public_key(&order4));
+        assert!(!verify(&order4, msg, &sig));
     }
 }

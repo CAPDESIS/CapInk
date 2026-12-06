@@ -1,0 +1,726 @@
+use crate::hotkeys::{Action, HotkeyBinding, HotkeyError, HotkeyProfile, KeyboardLayout};
+use crate::model::{BoardMode, ColorRgba, GridStyle, StrokeStyleKind, ToolKind};
+use crate::palm::PalmRejectionConfig;
+use crate::quality::QualityPolicy;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use thiserror::Error;
+
+#[inline]
+fn clamp_finite(value: f32, default: f32, min: f32, max: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(min, max)
+    } else {
+        default
+    }
+}
+
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    #[error("config I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("config JSON error: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PaletteConfig {
+    pub colors: Vec<ColorRgba>,
+    pub active_index: usize,
+}
+
+impl Default for PaletteConfig {
+    fn default() -> Self {
+        Self {
+            colors: ColorRgba::default_palette().to_vec(),
+            active_index: 0,
+        }
+    }
+}
+
+impl PaletteConfig {
+    pub const MIN_COLORS: usize = 6;
+    pub const MAX_COLORS: usize = 24;
+
+    pub fn sanitize(&mut self) {
+        if self.colors.len() < Self::MIN_COLORS {
+            let defaults = ColorRgba::default_palette();
+            while self.colors.len() < Self::MIN_COLORS {
+                let idx = self.colors.len() % defaults.len();
+                self.colors.push(defaults[idx]);
+            }
+        } else if self.colors.len() > Self::MAX_COLORS {
+            self.colors.truncate(Self::MAX_COLORS);
+        }
+        if self.active_index >= self.colors.len() {
+            self.active_index = 0;
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToolsConfig {
+    pub base_pen_width_dip: f32,
+    pub highlighter_width_dip: f32,
+    pub laser_width_dip: f32,
+    pub shape_width_dip: f32,
+    pub eraser_radius_norm: f32,
+    pub highlighter_opacity: f32,
+    pub shape_filled_default: bool,
+    pub default_stroke_style: StrokeStyleKind,
+    pub snap_angle_deg: f32,
+    pub text_font_size_dip: f32,
+    pub step_badge_radius_dip: f32,
+    pub per_tool_widths: BTreeMap<ToolKind, f32>,
+    pub per_tool_opacities: BTreeMap<ToolKind, f32>,
+}
+
+impl Default for ToolsConfig {
+    fn default() -> Self {
+        Self {
+            base_pen_width_dip: 4.0,
+            highlighter_width_dip: 18.0,
+            laser_width_dip: 5.6,
+            shape_width_dip: 4.0,
+            eraser_radius_norm: 0.02,
+            highlighter_opacity: 0.533,
+            shape_filled_default: false,
+            default_stroke_style: StrokeStyleKind::Solid,
+            snap_angle_deg: 15.0,
+            text_font_size_dip: 18.0,
+            step_badge_radius_dip: 14.0,
+            per_tool_widths: BTreeMap::new(),
+            per_tool_opacities: BTreeMap::new(),
+        }
+    }
+}
+
+impl ToolsConfig {
+    pub fn sanitize(&mut self) {
+        self.base_pen_width_dip = clamp_finite(self.base_pen_width_dip, 4.0, 0.5, 64.0);
+        self.highlighter_width_dip = clamp_finite(self.highlighter_width_dip, 18.0, 2.0, 128.0);
+        self.laser_width_dip = clamp_finite(self.laser_width_dip, 5.6, 0.5, 64.0);
+        self.shape_width_dip = clamp_finite(self.shape_width_dip, 4.0, 0.5, 64.0);
+        self.eraser_radius_norm = clamp_finite(self.eraser_radius_norm, 0.02, 0.002, 0.2);
+        self.highlighter_opacity = clamp_finite(self.highlighter_opacity, 0.533, 0.05, 1.0);
+        self.snap_angle_deg = clamp_finite(self.snap_angle_deg, 15.0, 1.0, 90.0);
+        self.text_font_size_dip = clamp_finite(self.text_font_size_dip, 18.0, 8.0, 96.0);
+        self.step_badge_radius_dip = clamp_finite(self.step_badge_radius_dip, 14.0, 6.0, 48.0);
+
+        for width in self.per_tool_widths.values_mut() {
+            *width = clamp_finite(*width, 4.0, 0.5, 128.0);
+        }
+        for opacity in self.per_tool_opacities.values_mut() {
+            *opacity = clamp_finite(*opacity, 1.0, 0.05, 1.0);
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum TabletBackend {
+    #[default]
+    Auto,
+    WindowsInk,
+    Wintab,
+    PointerEvents,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InputConfig {
+    pub pressure_gamma: f32,
+    pub pressure_min_width_ratio: f32,
+    pub tilt_shading_strength: f32,
+    pub smoothing_enabled: bool,
+    pub min_cutoff_hz: f32,
+    pub beta: f32,
+    pub d_cutoff_hz: f32,
+    pub palm_rejection: PalmRejectionConfig,
+    pub eraser_tip_enabled: bool,
+    pub tablet_backend: TabletBackend,
+}
+
+impl Default for InputConfig {
+    fn default() -> Self {
+        Self {
+            pressure_gamma: 1.0,
+            pressure_min_width_ratio: 0.25,
+            tilt_shading_strength: 0.25,
+            smoothing_enabled: true,
+            min_cutoff_hz: 1.5,
+            beta: 0.05,
+            d_cutoff_hz: 1.0,
+            palm_rejection: PalmRejectionConfig::default(),
+            eraser_tip_enabled: true,
+            tablet_backend: TabletBackend::Auto,
+        }
+    }
+}
+
+impl InputConfig {
+    pub fn sanitize(&mut self) {
+        self.pressure_gamma = clamp_finite(self.pressure_gamma, 1.0, 0.2, 4.0);
+        self.pressure_min_width_ratio =
+            clamp_finite(self.pressure_min_width_ratio, 0.25, 0.05, 1.0);
+        self.tilt_shading_strength = clamp_finite(self.tilt_shading_strength, 0.25, 0.0, 2.0);
+        self.min_cutoff_hz = clamp_finite(self.min_cutoff_hz, 1.5, 0.1, 30.0);
+        self.beta = clamp_finite(self.beta, 0.05, 0.0, 5.0);
+        self.d_cutoff_hz = clamp_finite(self.d_cutoff_hz, 1.0, 0.1, 30.0);
+        self.palm_rejection.post_lift_guard_ms = self.palm_rejection.post_lift_guard_ms.min(5_000);
+    }
+}
+
+mod overrides_as_vec {
+    use crate::hotkeys::{Action, HotkeyBinding};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::collections::BTreeMap;
+
+    #[derive(Serialize, Deserialize)]
+    struct OverrideEntry {
+        action: Action,
+        binding: HotkeyBinding,
+    }
+
+    pub fn serialize<S>(
+        map: &BTreeMap<Action, HotkeyBinding>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let entries: Vec<OverrideEntry> = map
+            .iter()
+            .map(|(&action, &binding)| OverrideEntry { action, binding })
+            .collect();
+        entries.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<BTreeMap<Action, HotkeyBinding>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let entries = Vec::<OverrideEntry>::deserialize(deserializer)?;
+        let mut map = BTreeMap::new();
+        for entry in entries {
+            map.insert(entry.action, entry.binding);
+        }
+        Ok(map)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HotkeysConfig {
+    pub layout: KeyboardLayout,
+    pub global_enabled: bool,
+    #[serde(with = "overrides_as_vec")]
+    pub overrides: BTreeMap<Action, HotkeyBinding>,
+}
+
+impl Default for HotkeysConfig {
+    fn default() -> Self {
+        Self {
+            layout: KeyboardLayout::UsAnsi,
+            global_enabled: true,
+            overrides: BTreeMap::new(),
+        }
+    }
+}
+
+impl HotkeysConfig {
+    pub fn sanitize(&mut self) {}
+
+    /// Builds a validated `HotkeyProfile` by applying `overrides` onto the layout's defaults.
+    pub fn resolve_profile(&self) -> Result<HotkeyProfile, HotkeyError> {
+        let mut profile = HotkeyProfile::default_for(self.layout);
+        for (&action, &binding) in &self.overrides {
+            profile.bindings.insert(action, binding);
+        }
+        profile.validate()?;
+        Ok(profile)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub enum ToolbarPosition {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    BottomLeft,
+    #[default]
+    BottomCenter,
+    BottomRight,
+    Custom {
+        x_norm: f32,
+        y_norm: f32,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum ToolbarOrientation {
+    #[default]
+    Horizontal,
+    Vertical,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum ToolbarTheme {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToolbarConfig {
+    pub visible: bool,
+    pub position: ToolbarPosition,
+    pub orientation: ToolbarOrientation,
+    pub theme: ToolbarTheme,
+    pub opacity: f32,
+    pub scale: f32,
+    pub excluded_from_capture: bool,
+    pub auto_hide_while_drawing: bool,
+}
+
+impl Default for ToolbarConfig {
+    fn default() -> Self {
+        Self {
+            visible: true,
+            position: ToolbarPosition::BottomCenter,
+            orientation: ToolbarOrientation::Horizontal,
+            theme: ToolbarTheme::Dark,
+            opacity: 0.94,
+            scale: 1.0,
+            excluded_from_capture: true,
+            auto_hide_while_drawing: false,
+        }
+    }
+}
+
+impl ToolbarConfig {
+    pub fn sanitize(&mut self) {
+        self.opacity = clamp_finite(self.opacity, 0.94, 0.25, 1.0);
+        self.scale = clamp_finite(self.scale, 1.0, 0.6, 2.5);
+        if let ToolbarPosition::Custom { x_norm, y_norm } = &mut self.position {
+            *x_norm = clamp_finite(*x_norm, 0.5, 0.0, 1.0);
+            *y_norm = clamp_finite(*y_norm, 0.9, 0.0, 1.0);
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpotlightConfig {
+    pub enabled: bool,
+    pub radius_norm: f32,
+    pub dim_opacity: f32,
+}
+
+impl Default for SpotlightConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            radius_norm: 0.14,
+            dim_opacity: 0.65,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FadingInkConfig {
+    pub enabled: bool,
+    pub lifetime_ms: u64,
+}
+
+impl Default for FadingInkConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            lifetime_ms: 2_200,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CanvasConfig {
+    pub default_board_mode: BoardMode,
+    pub grid_style: GridStyle,
+    pub cursor_ring: bool,
+    pub spotlight: SpotlightConfig,
+    pub fading_ink: FadingInkConfig,
+}
+
+impl Default for CanvasConfig {
+    fn default() -> Self {
+        Self {
+            default_board_mode: BoardMode::Transparent,
+            grid_style: GridStyle::Blank,
+            cursor_ring: true,
+            spotlight: SpotlightConfig::default(),
+            fading_ink: FadingInkConfig::default(),
+        }
+    }
+}
+
+impl CanvasConfig {
+    pub fn sanitize(&mut self) {
+        self.spotlight.radius_norm = clamp_finite(self.spotlight.radius_norm, 0.14, 0.03, 0.5);
+        self.spotlight.dim_opacity = clamp_finite(self.spotlight.dim_opacity, 0.65, 0.1, 0.95);
+        self.fading_ink.lifetime_ms = self.fading_ink.lifetime_ms.clamp(250, 30_000);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum RendererBackend {
+    #[default]
+    Auto,
+    Direct2D,
+    Software,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PerformanceConfig {
+    pub quality_policy: QualityPolicy,
+    pub max_undo_depth: usize,
+    pub renderer: RendererBackend,
+}
+
+impl Default for PerformanceConfig {
+    fn default() -> Self {
+        Self {
+            quality_policy: QualityPolicy::default(),
+            max_undo_depth: 256,
+            renderer: RendererBackend::Auto,
+        }
+    }
+}
+
+impl PerformanceConfig {
+    pub fn sanitize(&mut self) {
+        self.quality_policy.target_frame_budget_us = self
+            .quality_policy
+            .target_frame_budget_us
+            .clamp(1_000, 100_000);
+        self.max_undo_depth = self.max_undo_depth.clamp(16, 4_096);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NetworkControlConfig {
+    pub osc_enabled: bool,
+    pub osc_bind_addr: String,
+    pub osc_port: u16,
+    pub tcp_enabled: bool,
+    pub tcp_bind_addr: String,
+    pub tcp_port: u16,
+    pub require_auth: bool,
+    pub auth_token: String,
+}
+
+impl Default for NetworkControlConfig {
+    fn default() -> Self {
+        Self {
+            osc_enabled: false,
+            osc_bind_addr: "127.0.0.1".to_owned(),
+            osc_port: 9001,
+            tcp_enabled: false,
+            tcp_bind_addr: "127.0.0.1".to_owned(),
+            tcp_port: 9002,
+            require_auth: true,
+            auth_token: String::new(),
+        }
+    }
+}
+
+impl NetworkControlConfig {
+    pub fn sanitize(&mut self) {
+        if self.osc_bind_addr.trim().is_empty() {
+            self.osc_bind_addr = "127.0.0.1".to_owned();
+        }
+        if self.tcp_bind_addr.trim().is_empty() {
+            self.tcp_bind_addr = "127.0.0.1".to_owned();
+        }
+        if self.osc_port == 0 {
+            self.osc_port = 9001;
+        }
+        if self.tcp_port == 0 {
+            self.tcp_port = 9002;
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SystemConfig {
+    pub autostart: bool,
+    pub language: String,
+}
+
+impl Default for SystemConfig {
+    fn default() -> Self {
+        Self {
+            autostart: false,
+            language: "en-US".to_owned(),
+        }
+    }
+}
+
+impl SystemConfig {
+    pub fn sanitize(&mut self) {
+        let trimmed = self.language.trim();
+        if trimmed.is_empty() {
+            self.language = "en-US".to_owned();
+        } else if trimmed.len() != self.language.len() {
+            self.language = trimmed.to_owned();
+        }
+    }
+}
+
+/// Top-level persistent configuration for CapInk.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppConfig {
+    pub schema_version: u32,
+    pub palette: PaletteConfig,
+    pub tools: ToolsConfig,
+    pub input: InputConfig,
+    pub hotkeys: HotkeysConfig,
+    pub toolbar: ToolbarConfig,
+    pub canvas: CanvasConfig,
+    pub performance: PerformanceConfig,
+    pub network: NetworkControlConfig,
+    pub system: SystemConfig,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            schema_version: Self::CURRENT_SCHEMA_VERSION,
+            palette: PaletteConfig::default(),
+            tools: ToolsConfig::default(),
+            input: InputConfig::default(),
+            hotkeys: HotkeysConfig::default(),
+            toolbar: ToolbarConfig::default(),
+            canvas: CanvasConfig::default(),
+            performance: PerformanceConfig::default(),
+            network: NetworkControlConfig::default(),
+            system: SystemConfig::default(),
+        }
+    }
+}
+
+impl AppConfig {
+    pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+
+    /// Returns the OS-conventional configuration path for CapInk.
+    pub fn default_path() -> PathBuf {
+        #[cfg(target_os = "windows")]
+        {
+            if let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+                return PathBuf::from(appdata).join("CapInk").join("config.json");
+            }
+            if let Some(profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
+                return PathBuf::from(profile)
+                    .join("AppData")
+                    .join("Roaming")
+                    .join("CapInk")
+                    .join("config.json");
+            }
+            PathBuf::from("CapInk").join("config.json")
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+                return PathBuf::from(home)
+                    .join("Library")
+                    .join("Application Support")
+                    .join("CapInk")
+                    .join("config.json");
+            }
+            PathBuf::from("CapInk").join("config.json")
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        {
+            if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+                return PathBuf::from(xdg).join("capink").join("config.json");
+            }
+            if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+                return PathBuf::from(home)
+                    .join(".config")
+                    .join("capink")
+                    .join("config.json");
+            }
+            PathBuf::from("capink").join("config.json")
+        }
+    }
+
+    /// Clamps and validates every field in place so out-of-range or NaN values are safe.
+    pub fn sanitize(&mut self) {
+        self.schema_version = Self::CURRENT_SCHEMA_VERSION;
+        self.palette.sanitize();
+        self.tools.sanitize();
+        self.input.sanitize();
+        self.hotkeys.sanitize();
+        self.toolbar.sanitize();
+        self.canvas.sanitize();
+        self.performance.sanitize();
+        self.network.sanitize();
+        self.system.sanitize();
+    }
+
+    /// Loads config from `path`, falling back to `Self::default()` if missing or malformed,
+    /// and always runs `sanitize()`.
+    pub fn load_or_default(path: impl AsRef<Path>) -> Self {
+        let Ok(raw) = fs::read_to_string(path.as_ref()) else {
+            return Self::default();
+        };
+        let mut cfg: Self = serde_json::from_str(&raw).unwrap_or_default();
+        cfg.sanitize();
+        cfg
+    }
+
+    /// Atomically saves a sanitized copy of this config using `<path>.tmp` -> `sync_all()` -> `rename`.
+    pub fn save_atomic(&self, path: impl AsRef<Path>) -> Result<(), ConfigError> {
+        let path = path.as_ref();
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
+        }
+
+        let mut clean = self.clone();
+        clean.sanitize();
+        let json = serde_json::to_string_pretty(&clean)?;
+
+        let mut tmp_os = path.as_os_str().to_os_string();
+        tmp_os.push(".tmp");
+        let tmp_path = PathBuf::from(tmp_os);
+
+        {
+            let mut file = File::create(&tmp_path)?;
+            file.write_all(json.as_bytes())?;
+            file.sync_all()?;
+        }
+
+        if let Err(err) = fs::rename(&tmp_path, path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err.into());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hotkeys::{KeyCode, Modifiers};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_config_path(name: &str) -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let base = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+            .unwrap_or_else(std::env::temp_dir);
+        base.join(format!("capink_cfg_test_{nonce}_{name}"))
+            .join("config.json")
+    }
+
+    #[test]
+    fn sanitize_clamps_out_of_range_and_non_finite_values() {
+        let mut cfg = AppConfig {
+            schema_version: 999,
+            ..Default::default()
+        };
+        cfg.palette.colors = vec![ColorRgba::BLUE_ACCENT];
+        cfg.palette.active_index = 42;
+        cfg.tools.base_pen_width_dip = f32::NAN;
+        cfg.tools.snap_angle_deg = 200.0;
+        cfg.input.pressure_gamma = -5.0;
+        cfg.input.pressure_min_width_ratio = f32::INFINITY;
+        cfg.input.palm_rejection.post_lift_guard_ms = 999_999;
+        cfg.toolbar.opacity = 0.01;
+        cfg.toolbar.scale = 99.0;
+        cfg.canvas.spotlight.radius_norm = 5.0;
+        cfg.canvas.fading_ink.lifetime_ms = 10;
+        cfg.performance.max_undo_depth = 2;
+        cfg.network.osc_port = 0;
+        cfg.network.tcp_bind_addr = "   ".to_owned();
+        cfg.system.language = "  ".to_owned();
+
+        cfg.sanitize();
+        assert_eq!(cfg.schema_version, 1);
+        assert_eq!(cfg.palette.colors.len(), PaletteConfig::MIN_COLORS);
+        assert_eq!(cfg.palette.active_index, 0);
+        assert_eq!(cfg.tools.base_pen_width_dip, 4.0);
+        assert_eq!(cfg.tools.snap_angle_deg, 90.0);
+        assert_eq!(cfg.input.pressure_gamma, 0.2);
+        assert_eq!(cfg.input.pressure_min_width_ratio, 0.25);
+        assert_eq!(cfg.input.palm_rejection.post_lift_guard_ms, 5_000);
+        assert_eq!(cfg.toolbar.opacity, 0.25);
+        assert_eq!(cfg.toolbar.scale, 2.5);
+        assert_eq!(cfg.canvas.spotlight.radius_norm, 0.5);
+        assert_eq!(cfg.canvas.fading_ink.lifetime_ms, 250);
+        assert_eq!(cfg.performance.max_undo_depth, 16);
+        assert_eq!(cfg.network.osc_port, 9001);
+        assert_eq!(cfg.network.tcp_bind_addr, "127.0.0.1");
+        assert_eq!(cfg.system.language, "en-US");
+    }
+
+    #[test]
+    fn atomic_save_and_load_or_default_roundtrip() {
+        let path = temp_config_path("roundtrip");
+        let mut cfg = AppConfig::default();
+        cfg.hotkeys.overrides.insert(
+            Action::SelectTool(ToolKind::Pen),
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::F9),
+        );
+        cfg.tools.shape_filled_default = true;
+        cfg.canvas.grid_style = GridStyle::Dots;
+
+        cfg.save_atomic(&path)
+            .unwrap_or_else(|e| panic!("save_atomic({path:?}) failed: {e}"));
+        let loaded = AppConfig::load_or_default(&path);
+        assert_eq!(cfg, loaded);
+        assert!(loaded.hotkeys.resolve_profile().is_ok());
+
+        // Overwrite existing file atomically and ensure no .tmp file remains
+        cfg.toolbar.auto_hide_while_drawing = true;
+        cfg.save_atomic(&path).unwrap();
+        let reloaded = AppConfig::load_or_default(&path);
+        assert_eq!(reloaded, cfg);
+        let mut tmp_os = path.as_os_str().to_os_string();
+        tmp_os.push(".tmp");
+        assert!(!PathBuf::from(tmp_os).exists());
+
+        // Partial / invalid JSON safely falls back
+        let bad_path = temp_config_path("malformed");
+        fs::create_dir_all(bad_path.parent().unwrap()).unwrap();
+        fs::write(&bad_path, "{ bad json").unwrap();
+        let fallback = AppConfig::load_or_default(&bad_path);
+        assert_eq!(fallback, AppConfig::default());
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+        let _ = fs::remove_dir_all(bad_path.parent().unwrap());
+    }
+
+    #[test]
+    fn default_path_is_populated() {
+        let p = AppConfig::default_path();
+        assert!(p.ends_with("config.json"));
+    }
+}

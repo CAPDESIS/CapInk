@@ -1,6 +1,10 @@
 use capink_core::filter::pressure_radius_dip;
-use capink_core::model::{BoardMode, ColorRgba, ShapeItem, ShapeKind, Stroke, TextItem, ToolKind};
-use capink_core::{CapInkEngine, DirtyRect, QualityTier};
+use capink_core::model::{
+    Aabb2D, ActiveTextSession, BoardMode, ColorRgba, FrozenFrame, GridStyle, MarkdownLine,
+    ShapeItem, ShapeKind, StepBadgeItem, Stroke, StrokeStyleKind, TextItem, ToolKind,
+    parse_markdown_lines,
+};
+use capink_core::{CapInkEngine, DirtyRect, DirtyTile, QualityTier};
 use std::io::Cursor;
 use thiserror::Error;
 
@@ -16,6 +20,88 @@ pub struct RenderStats {
     pub total_dirty_pixels: usize,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct ZoomXform {
+    scale: f32,
+    cx_norm: f32,
+    cy_norm: f32,
+    width: f32,
+    height: f32,
+}
+
+impl ZoomXform {
+    #[inline]
+    fn new(scale: f32, center_norm: (f32, f32), width: u32, height: u32) -> Self {
+        Self {
+            scale: if scale.is_finite() {
+                scale.clamp(1.0, 8.0)
+            } else {
+                1.0
+            },
+            cx_norm: center_norm.0.clamp(0.0, 1.0),
+            cy_norm: center_norm.1.clamp(0.0, 1.0),
+            width: width as f32,
+            height: height as f32,
+        }
+    }
+
+    #[inline]
+    fn is_identity(self) -> bool {
+        (self.scale - 1.0).abs() <= 1e-4
+    }
+
+    #[inline]
+    fn map_norm_to_px(self, nx: f32, ny: f32) -> (f32, f32) {
+        if self.is_identity() {
+            (nx * self.width, ny * self.height)
+        } else {
+            let sx = (nx - self.cx_norm) * self.scale + self.cx_norm;
+            let sy = (ny - self.cy_norm) * self.scale + self.cy_norm;
+            (sx * self.width, sy * self.height)
+        }
+    }
+
+    #[inline]
+    fn screen_px_to_doc_norm(self, px: f32, py: f32) -> (f32, f32) {
+        let sx = px / self.width;
+        let sy = py / self.height;
+        if self.is_identity() {
+            (sx, sy)
+        } else {
+            (
+                self.cx_norm + (sx - self.cx_norm) / self.scale,
+                self.cy_norm + (sy - self.cy_norm) / self.scale,
+            )
+        }
+    }
+
+    #[inline]
+    fn rect_to_doc_aabb(self, rect: DirtyRect) -> Aabb2D {
+        let (min_x, min_y) = self.screen_px_to_doc_norm(rect.x as f32, rect.y as f32);
+        let (max_x, max_y) =
+            self.screen_px_to_doc_norm((rect.x + rect.width) as f32, (rect.y + rect.height) as f32);
+        Aabb2D::new(min_x, min_y, max_x, max_y)
+    }
+
+    #[inline]
+    fn pad_px_to_doc_norm(self, pad_px: f32) -> (f32, f32) {
+        (
+            pad_px / (self.width * self.scale),
+            pad_px / (self.height * self.scale),
+        )
+    }
+}
+
+#[inline]
+fn aabb_intersects_padded(a: Aabb2D, b: Aabb2D, pad_x: f32, pad_y: f32) -> bool {
+    a.is_valid()
+        && b.is_valid()
+        && a.min_x <= b.max_x + pad_x
+        && a.max_x >= b.min_x - pad_x
+        && a.min_y <= b.max_y + pad_y
+        && a.max_y >= b.min_y - pad_y
+}
+
 /// Incremental 256×256 dirty-tile software renderer storing premultiplied RGBA8 pixels.
 /// Used for headless verification, screenshots, cross-OS fallback, and non-GPU VMs.
 pub struct SoftwareTiledRenderer {
@@ -23,6 +109,7 @@ pub struct SoftwareTiledRenderer {
     height: u32,
     /// Premultiplied RGBA8 framebuffer (`width * height * 4`).
     pub rgba_buf: Vec<u8>,
+    dirty_buf: Vec<DirtyTile>,
 }
 
 impl SoftwareTiledRenderer {
@@ -33,6 +120,7 @@ impl SoftwareTiledRenderer {
             width: w,
             height: h,
             rgba_buf: vec![0u8; (w as usize) * (h as usize) * 4],
+            dirty_buf: Vec::with_capacity(64),
         }
     }
 
@@ -58,13 +146,23 @@ impl SoftwareTiledRenderer {
         let target_h = engine.doc.monitor.physical_height();
         self.resize(target_w, target_h);
 
-        let dirty = engine.take_dirty_tiles();
+        let mut dirty = std::mem::take(&mut self.dirty_buf);
+        engine.take_dirty_tiles_into(&mut dirty);
         if dirty.is_empty() {
+            self.dirty_buf = dirty;
             return RenderStats::default();
         }
 
         let tier = engine.quality_tier();
         let dpi = engine.doc.monitor.dpi_scale;
+        let xform = ZoomXform::new(
+            engine.zoom_scale,
+            engine.zoom_center,
+            self.width,
+            self.height,
+        );
+        let mon_w_dip = engine.doc.monitor.width as f32;
+        let mon_h_dip = engine.doc.monitor.height as f32;
         let mut total_dirty_pixels = 0usize;
 
         for tile in &dirty {
@@ -73,39 +171,75 @@ impl SoftwareTiledRenderer {
                 continue;
             }
             total_dirty_pixels += (rect.width as usize) * (rect.height as usize);
-            self.clear_rect_for_mode(rect, engine.doc.mode);
+            let doc_clip = xform.rect_to_doc_aabb(rect);
+
+            self.clear_rect_for_mode(rect, engine.doc.mode, engine.frozen_frame.as_ref(), xform);
+            self.draw_grid_clipped(rect, engine.doc.grid, engine.doc.mode, dpi, xform);
 
             for stroke in &engine.doc.strokes {
-                self.draw_stroke_clipped(stroke, rect, dpi, tier);
+                self.draw_stroke_clipped(stroke, rect, doc_clip, dpi, tier, xform);
             }
             if let Some(active) = engine.active_stroke() {
-                self.draw_stroke_clipped(active, rect, dpi, tier);
+                self.draw_stroke_clipped(active, rect, doc_clip, dpi, tier, xform);
             }
             for shape in &engine.doc.shapes {
-                self.draw_shape_clipped(shape, rect, dpi);
+                self.draw_shape_clipped(shape, rect, doc_clip, dpi, xform);
             }
             if let Some(preview) = engine.active_shape_preview() {
-                self.draw_shape_clipped(preview, rect, dpi);
+                self.draw_shape_clipped(preview, rect, doc_clip, dpi, xform);
             }
             for text in &engine.doc.texts {
-                self.draw_text_clipped(text, rect, dpi);
+                self.draw_text_clipped(text, rect, doc_clip, dpi, mon_w_dip, mon_h_dip, xform);
+            }
+            if let Some(session) = engine.active_text_session() {
+                self.draw_active_text_session_clipped(session, rect, dpi, xform);
+            }
+            for step in &engine.doc.steps {
+                self.draw_step_badge_clipped(step, rect, doc_clip, dpi, xform);
             }
             if let Some((sx, sy)) = engine.spotlight_pos {
                 self.apply_spotlight(rect, sx, sy);
             }
         }
 
+        let repainted_tiles = dirty.len();
+        self.dirty_buf = dirty;
+
         RenderStats {
-            repainted_tiles: dirty.len(),
+            repainted_tiles,
             total_dirty_pixels,
         }
     }
 
-    fn clear_rect_for_mode(&mut self, rect: DirtyRect, mode: BoardMode) {
+    fn clear_rect_for_mode(
+        &mut self,
+        rect: DirtyRect,
+        mode: BoardMode,
+        frozen: Option<&FrozenFrame>,
+        xform: ZoomXform,
+    ) {
+        if mode == BoardMode::FrozenScreen {
+            if let Some(frame) = frozen
+                && frame.width > 0
+                && frame.height > 0
+                && frame.rgba.len() >= (frame.width as usize) * (frame.height as usize) * 4
+            {
+                self.blit_frozen_frame_clipped(rect, frame, xform);
+                return;
+            }
+            self.fill_rect_zero(rect);
+            return;
+        }
+
+        if mode == BoardMode::Transparent {
+            self.fill_rect_zero(rect);
+            return;
+        }
+
         let bg: [u8; 4] = match mode {
-            BoardMode::Transparent | BoardMode::FrozenScreen => [0, 0, 0, 0],
             BoardMode::Whiteboard => [250, 251, 254, 255],
             BoardMode::Blackboard => [18, 22, 29, 255],
+            BoardMode::Transparent | BoardMode::FrozenScreen => [0, 0, 0, 0],
         };
         for py in rect.y..rect.y + rect.height {
             let row_start = ((py * self.width + rect.x) as usize) * 4;
@@ -116,12 +250,190 @@ impl SoftwareTiledRenderer {
         }
     }
 
+    fn fill_rect_zero(&mut self, rect: DirtyRect) {
+        if rect.x == 0 && rect.width == self.width {
+            let start = ((rect.y * self.width) as usize) * 4;
+            let len = ((rect.height * self.width) as usize) * 4;
+            self.rgba_buf[start..start + len].fill(0);
+            return;
+        }
+        let row_bytes = (rect.width as usize) * 4;
+        for py in rect.y..rect.y + rect.height {
+            let row_start = ((py * self.width + rect.x) as usize) * 4;
+            self.rgba_buf[row_start..row_start + row_bytes].fill(0);
+        }
+    }
+
+    fn blit_frozen_frame_clipped(
+        &mut self,
+        rect: DirtyRect,
+        frame: &FrozenFrame,
+        xform: ZoomXform,
+    ) {
+        let fw = frame.width;
+        let fh = frame.height;
+        if xform.is_identity() && fw == self.width && fh == self.height {
+            let row_bytes = (rect.width as usize) * 4;
+            for py in rect.y..rect.y + rect.height {
+                let offset = ((py * self.width + rect.x) as usize) * 4;
+                let src_row = &frame.rgba[offset..offset + row_bytes];
+                let dst_row = &mut self.rgba_buf[offset..offset + row_bytes];
+                for (src, dst) in src_row
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(dst_row.as_chunks_mut::<4>().0.iter_mut())
+                {
+                    *dst = premultiply_rgba(*src);
+                }
+            }
+            return;
+        }
+
+        let fwf = fw as f32;
+        let fhf = fh as f32;
+        let max_sx = (fw - 1) as i32;
+        let max_sy = (fh - 1) as i32;
+
+        for py in rect.y..rect.y + rect.height {
+            let row_start = ((py * self.width + rect.x) as usize) * 4;
+            for dx in 0..rect.width {
+                let px = rect.x + dx;
+                let (nx, ny) = xform.screen_px_to_doc_norm(px as f32 + 0.5, py as f32 + 0.5);
+                let idx = row_start + (dx as usize) * 4;
+                if !(0.0..1.0).contains(&nx) || !(0.0..1.0).contains(&ny) {
+                    self.rgba_buf[idx..idx + 4].copy_from_slice(&[0, 0, 0, 0]);
+                    continue;
+                }
+                let fx = (nx * fwf - 0.5).clamp(0.0, max_sx as f32);
+                let fy = (ny * fhf - 0.5).clamp(0.0, max_sy as f32);
+                let x0 = (fx.floor() as i32).clamp(0, max_sx) as u32;
+                let y0 = (fy.floor() as i32).clamp(0, max_sy) as u32;
+                let x1 = ((x0 + 1).min(fw - 1)) as usize;
+                let y1 = ((y0 + 1).min(fh - 1)) as usize;
+                let tx = fx - (x0 as f32);
+                let ty = fy - (y0 as f32);
+                let wx1 = (tx * 256.0).round() as u32;
+                let wy1 = (ty * 256.0).round() as u32;
+                let wx0 = 256 - wx1;
+                let wy0 = 256 - wy1;
+
+                let p00 = sample_frozen_premul(frame, x0 as usize, y0 as usize);
+                let p10 = sample_frozen_premul(frame, x1, y0 as usize);
+                let p01 = sample_frozen_premul(frame, x0 as usize, y1);
+                let p11 = sample_frozen_premul(frame, x1, y1);
+
+                let w00 = wx0 * wy0;
+                let w10 = wx1 * wy0;
+                let w01 = wx0 * wy1;
+                let w11 = wx1 * wy1;
+
+                for ch in 0..4 {
+                    let val = (u32::from(p00[ch]) * w00
+                        + u32::from(p10[ch]) * w10
+                        + u32::from(p01[ch]) * w01
+                        + u32::from(p11[ch]) * w11
+                        + 32_768)
+                        >> 16;
+                    self.rgba_buf[idx + ch] = val.min(255) as u8;
+                }
+            }
+        }
+    }
+
+    fn draw_grid_clipped(
+        &mut self,
+        clip: DirtyRect,
+        grid: GridStyle,
+        mode: BoardMode,
+        dpi: f32,
+        xform: ZoomXform,
+    ) {
+        if grid == GridStyle::Blank {
+            return;
+        }
+        let spacing_px = 32.0 * dpi * xform.scale;
+        if spacing_px < 4.0 {
+            return;
+        }
+        let (ox_px, oy_px) = xform.map_norm_to_px(0.0, 0.0);
+        let color = match mode {
+            BoardMode::Blackboard => ColorRgba::new(255, 255, 255, 34),
+            BoardMode::Whiteboard | BoardMode::Transparent | BoardMode::FrozenScreen => {
+                ColorRgba::new(100, 116, 139, 44)
+            }
+        };
+
+        let clip_x0 = clip.x as f32;
+        let clip_y0 = clip.y as f32;
+        let clip_x1 = (clip.x + clip.width) as f32;
+        let clip_y1 = (clip.y + clip.height) as f32;
+
+        let ix_start = ((clip_x0 - ox_px) / spacing_px).floor() as i32;
+        let ix_end = ((clip_x1 - ox_px) / spacing_px).ceil() as i32;
+        let iy_start = ((clip_y0 - oy_px) / spacing_px).floor() as i32;
+        let iy_end = ((clip_y1 - oy_px) / spacing_px).ceil() as i32;
+
+        match grid {
+            GridStyle::Blank => {}
+            GridStyle::Dots => {
+                let dot_r = (1.1 * dpi * xform.scale.min(2.0)).clamp(0.9, 2.5);
+                for iy in iy_start..=iy_end {
+                    let y = oy_px + (iy as f32) * spacing_px;
+                    if y < clip_y0 - dot_r || y > clip_y1 + dot_r {
+                        continue;
+                    }
+                    for ix in ix_start..=ix_end {
+                        let x = ox_px + (ix as f32) * spacing_px;
+                        if x < clip_x0 - dot_r || x > clip_x1 + dot_r {
+                            continue;
+                        }
+                        self.draw_capsule_clipped(x, y, x, y, dot_r, color, clip, true);
+                    }
+                }
+            }
+            GridStyle::Ruled => {
+                for iy in iy_start..=iy_end {
+                    let py = (oy_px + (iy as f32) * spacing_px).round() as i32;
+                    if py >= clip.y as i32 && py < (clip.y + clip.height) as i32 {
+                        let uy = py as u32;
+                        for px in clip.x..clip.x + clip.width {
+                            self.blend_pixel_unchecked(px, uy, color, 1.0);
+                        }
+                    }
+                }
+            }
+            GridStyle::Grid => {
+                for iy in iy_start..=iy_end {
+                    let py = (oy_px + (iy as f32) * spacing_px).round() as i32;
+                    if py >= clip.y as i32 && py < (clip.y + clip.height) as i32 {
+                        let uy = py as u32;
+                        for px in clip.x..clip.x + clip.width {
+                            self.blend_pixel_unchecked(px, uy, color, 1.0);
+                        }
+                    }
+                }
+                for ix in ix_start..=ix_end {
+                    let px = (ox_px + (ix as f32) * spacing_px).round() as i32;
+                    if px >= clip.x as i32 && px < (clip.x + clip.width) as i32 {
+                        let ux = px as u32;
+                        for py in clip.y..clip.y + clip.height {
+                            self.blend_pixel_unchecked(ux, py, color, 1.0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn draw_stroke_clipped(
         &mut self,
         stroke: &Stroke,
         clip: DirtyRect,
+        doc_clip: Aabb2D,
         dpi: f32,
         tier: QualityTier,
+        xform: ZoomXform,
     ) {
         if stroke.points.is_empty() {
             return;
@@ -134,70 +446,288 @@ impl SoftwareTiledRenderer {
             return;
         }
 
-        let aa = !matches!(tier, QualityTier::Q0LowLatency);
-        let wf = self.width as f32;
-        let hf = self.height as f32;
+        let max_pad_px = (stroke.base_width_dip
+            * 0.5
+            * 1.25
+            * dpi
+            * xform.scale
+            * if stroke.tool == ToolKind::Laser {
+                2.0
+            } else {
+                1.0
+            })
+            + 4.0;
+        let (pad_nx, pad_ny) = xform.pad_px_to_doc_norm(max_pad_px);
 
-        if stroke.points.len() == 1 {
-            let p = &stroke.points[0];
-            let r = (pressure_radius_dip(stroke.base_width_dip, p) * dpi).max(1.0);
-            self.draw_capsule_clipped(p.x * wf, p.y * hf, p.x * wf, p.y * hf, r, color, clip, aa);
+        if stroke.bounds.is_valid()
+            && !aabb_intersects_padded(stroke.bounds, doc_clip, pad_nx, pad_ny)
+        {
             return;
         }
 
-        for pair in stroke.points.windows(2) {
-            let p0 = &pair[0];
-            let p1 = &pair[1];
-            let r = (pressure_radius_dip(stroke.base_width_dip, p1) * dpi).max(1.0);
-            self.draw_capsule_clipped(
-                p0.x * wf,
-                p0.y * hf,
-                p1.x * wf,
-                p1.y * hf,
-                r,
-                color,
-                clip,
-                aa,
-            );
+        let aa = !matches!(tier, QualityTier::Q0LowLatency);
+
+        if stroke.points.len() == 1 {
+            let p = &stroke.points[0];
+            let (px, py) = xform.map_norm_to_px(p.x, p.y);
+            let r = (pressure_radius_dip(stroke.base_width_dip, p) * dpi * xform.scale).max(1.0);
             if stroke.tool == ToolKind::Laser
                 && matches!(tier, QualityTier::Q3Ultra | QualityTier::Q2High)
             {
                 let halo = ColorRgba::new(255, 160, 180, (f32::from(color.a) * 0.35) as u8);
-                self.draw_capsule_clipped(
-                    p0.x * wf,
-                    p0.y * hf,
-                    p1.x * wf,
-                    p1.y * hf,
-                    r * 1.9,
-                    halo,
+                self.draw_capsule_clipped(px, py, px, py, r * 1.9, halo, clip, false);
+            }
+            self.draw_capsule_clipped(px, py, px, py, r, color, clip, aa);
+            return;
+        }
+
+        let draw_laser_halo = stroke.tool == ToolKind::Laser
+            && matches!(tier, QualityTier::Q3Ultra | QualityTier::Q2High);
+
+        if !stroke.chunks.is_empty() {
+            for chunk in &stroke.chunks {
+                if !aabb_intersects_padded(chunk.bounds, doc_clip, pad_nx, pad_ny) {
+                    continue;
+                }
+                let start = chunk.start_idx as usize;
+                let end = (chunk.end_idx as usize).min(stroke.points.len());
+                if end.saturating_sub(start) < 2 {
+                    continue;
+                }
+                let slice = &stroke.points[start..end];
+                if draw_laser_halo {
+                    let halo = ColorRgba::new(255, 160, 180, (f32::from(color.a) * 0.35) as u8);
+                    self.draw_polyline_slice(
+                        slice,
+                        stroke.base_width_dip,
+                        halo,
+                        1.9,
+                        stroke.style,
+                        clip,
+                        dpi,
+                        false,
+                        xform,
+                    );
+                }
+                self.draw_polyline_slice(
+                    slice,
+                    stroke.base_width_dip,
+                    color,
+                    1.0,
+                    stroke.style,
                     clip,
-                    false,
+                    dpi,
+                    aa,
+                    xform,
                 );
+            }
+        } else {
+            if draw_laser_halo {
+                let halo = ColorRgba::new(255, 160, 180, (f32::from(color.a) * 0.35) as u8);
+                self.draw_polyline_slice(
+                    &stroke.points,
+                    stroke.base_width_dip,
+                    halo,
+                    1.9,
+                    stroke.style,
+                    clip,
+                    dpi,
+                    false,
+                    xform,
+                );
+            }
+            self.draw_polyline_slice(
+                &stroke.points,
+                stroke.base_width_dip,
+                color,
+                1.0,
+                stroke.style,
+                clip,
+                dpi,
+                aa,
+                xform,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_polyline_slice(
+        &mut self,
+        points: &[capink_core::PointSample],
+        base_width_dip: f32,
+        color: ColorRgba,
+        radius_mult: f32,
+        style: StrokeStyleKind,
+        clip: DirtyRect,
+        dpi: f32,
+        aa: bool,
+        xform: ZoomXform,
+    ) {
+        let mut dist_acc = 0.0f32;
+        for pair in points.windows(2) {
+            let p0 = &pair[0];
+            let p1 = &pair[1];
+            let (x0, y0) = xform.map_norm_to_px(p0.x, p0.y);
+            let (x1, y1) = xform.map_norm_to_px(p1.x, p1.y);
+            let r = (pressure_radius_dip(base_width_dip, p1) * dpi * xform.scale).max(1.0)
+                * radius_mult;
+            self.draw_styled_segment_clipped(
+                x0,
+                y0,
+                x1,
+                y1,
+                r,
+                color,
+                style,
+                &mut dist_acc,
+                clip,
+                aa,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_styled_segment_clipped(
+        &mut self,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        r: f32,
+        color: ColorRgba,
+        style: StrokeStyleKind,
+        dist_acc: &mut f32,
+        clip: DirtyRect,
+        aa: bool,
+    ) {
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let seg_len = (dx * dx + dy * dy).sqrt();
+        match style {
+            StrokeStyleKind::Solid => {
+                self.draw_capsule_clipped(x0, y0, x1, y1, r, color, clip, aa);
+                *dist_acc += seg_len;
+            }
+            StrokeStyleKind::Dashed => {
+                if seg_len <= 1e-4 {
+                    return;
+                }
+                let dash = (r * 6.0).max(10.0);
+                let gap = (r * 4.0).max(7.0);
+                let period = dash + gap;
+                let inv_len = 1.0 / seg_len;
+                let ux = dx * inv_len;
+                let uy = dy * inv_len;
+                let mut s = 0.0f32;
+                while s < seg_len {
+                    let phase = (*dist_acc + s) % period;
+                    if phase < dash {
+                        let run = (dash - phase).min(seg_len - s);
+                        let ax = x0 + ux * s;
+                        let ay = y0 + uy * s;
+                        let bx = x0 + ux * (s + run);
+                        let by = y0 + uy * (s + run);
+                        self.draw_capsule_clipped(ax, ay, bx, by, r, color, clip, aa);
+                        s += run;
+                    } else {
+                        let skip = (period - phase).min(seg_len - s);
+                        s += skip.max(1e-3);
+                    }
+                }
+                *dist_acc += seg_len;
+            }
+            StrokeStyleKind::Dotted => {
+                let step = (r * 3.4).max(5.0);
+                if seg_len <= 1e-4 {
+                    if *dist_acc == 0.0 {
+                        self.draw_capsule_clipped(x0, y0, x0, y0, r, color, clip, aa);
+                    }
+                    return;
+                }
+                let inv_len = 1.0 / seg_len;
+                let ux = dx * inv_len;
+                let uy = dy * inv_len;
+                let first_k = (*dist_acc / step).ceil() as i32;
+                let last_k = ((*dist_acc + seg_len) / step).floor() as i32;
+                for k in first_k..=last_k {
+                    let d = (k as f32) * step - *dist_acc;
+                    if d >= 0.0 && d <= seg_len {
+                        let px = x0 + ux * d;
+                        let py = y0 + uy * d;
+                        self.draw_capsule_clipped(px, py, px, py, r, color, clip, aa);
+                    }
+                }
+                *dist_acc += seg_len;
             }
         }
     }
 
-    fn draw_shape_clipped(&mut self, shape: &ShapeItem, clip: DirtyRect, dpi: f32) {
-        let wf = self.width as f32;
-        let hf = self.height as f32;
-        let x0 = shape.start.0 * wf;
-        let y0 = shape.start.1 * hf;
-        let x1 = shape.end.0 * wf;
-        let y1 = shape.end.1 * hf;
-        let r = (shape.width_dip * 0.5 * dpi).max(1.2);
+    fn draw_shape_clipped(
+        &mut self,
+        shape: &ShapeItem,
+        clip: DirtyRect,
+        doc_clip: Aabb2D,
+        dpi: f32,
+        xform: ZoomXform,
+    ) {
+        if shape.color.a == 0 {
+            return;
+        }
+        let bounds = if shape.bounds.is_valid() {
+            shape.bounds
+        } else {
+            Aabb2D::from_points(shape.start.0, shape.start.1, shape.end.0, shape.end.1)
+        };
+        let arrow_pad = if shape.kind == ShapeKind::Arrow {
+            (shape.width_dip * 3.5 * dpi).max(12.0) * xform.scale
+        } else {
+            0.0
+        };
+        let pad_px = (shape.width_dip * 0.5 * dpi * xform.scale) + arrow_pad + 4.0;
+        let (pad_nx, pad_ny) = xform.pad_px_to_doc_norm(pad_px);
+        if !aabb_intersects_padded(bounds, doc_clip, pad_nx, pad_ny) {
+            return;
+        }
+
+        let (x0, y0) = xform.map_norm_to_px(shape.start.0, shape.start.1);
+        let (x1, y1) = xform.map_norm_to_px(shape.end.0, shape.end.1);
+        let r = (shape.width_dip * 0.5 * dpi * xform.scale).max(1.2);
+        let mut dist_acc = 0.0f32;
 
         match shape.kind {
             ShapeKind::Line => {
-                self.draw_capsule_clipped(x0, y0, x1, y1, r, shape.color, clip, true);
+                self.draw_styled_segment_clipped(
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    r,
+                    shape.color,
+                    shape.style,
+                    &mut dist_acc,
+                    clip,
+                    true,
+                );
             }
             ShapeKind::Arrow => {
-                self.draw_capsule_clipped(x0, y0, x1, y1, r, shape.color, clip, true);
+                self.draw_styled_segment_clipped(
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    r,
+                    shape.color,
+                    shape.style,
+                    &mut dist_acc,
+                    clip,
+                    true,
+                );
                 let dx = x1 - x0;
                 let dy = y1 - y0;
                 let len = (dx * dx + dy * dy).sqrt().max(1.0);
                 let ux = dx / len;
                 let uy = dy / len;
-                let head = (shape.width_dip * 3.5 * dpi).max(12.0);
+                let head = (shape.width_dip * 3.5 * dpi).max(12.0) * xform.scale;
                 let px = -uy;
                 let py = ux;
                 self.draw_capsule_clipped(
@@ -222,46 +752,367 @@ impl SoftwareTiledRenderer {
                 );
             }
             ShapeKind::Rect => {
-                self.draw_capsule_clipped(x0, y0, x1, y0, r, shape.color, clip, true);
-                self.draw_capsule_clipped(x1, y0, x1, y1, r, shape.color, clip, true);
-                self.draw_capsule_clipped(x1, y1, x0, y1, r, shape.color, clip, true);
-                self.draw_capsule_clipped(x0, y1, x0, y0, r, shape.color, clip, true);
+                let left = x0.min(x1);
+                let right = x0.max(x1);
+                let top = y0.min(y1);
+                let bottom = y0.max(y1);
+                if shape.filled {
+                    self.fill_rect_clipped(left, top, right, bottom, shape.color, clip);
+                } else {
+                    self.draw_styled_segment_clipped(
+                        left,
+                        top,
+                        right,
+                        top,
+                        r,
+                        shape.color,
+                        shape.style,
+                        &mut dist_acc,
+                        clip,
+                        true,
+                    );
+                    self.draw_styled_segment_clipped(
+                        right,
+                        top,
+                        right,
+                        bottom,
+                        r,
+                        shape.color,
+                        shape.style,
+                        &mut dist_acc,
+                        clip,
+                        true,
+                    );
+                    self.draw_styled_segment_clipped(
+                        right,
+                        bottom,
+                        left,
+                        bottom,
+                        r,
+                        shape.color,
+                        shape.style,
+                        &mut dist_acc,
+                        clip,
+                        true,
+                    );
+                    self.draw_styled_segment_clipped(
+                        left,
+                        bottom,
+                        left,
+                        top,
+                        r,
+                        shape.color,
+                        shape.style,
+                        &mut dist_acc,
+                        clip,
+                        true,
+                    );
+                }
             }
             ShapeKind::Ellipse => {
                 let cx = (x0 + x1) * 0.5;
                 let cy = (y0 + y1) * 0.5;
                 let rx = (x1 - x0).abs() * 0.5;
                 let ry = (y1 - y0).abs() * 0.5;
-                let steps = 48usize;
-                for i in 0..steps {
-                    let a0 = (i as f32) * std::f32::consts::TAU / (steps as f32);
-                    let a1 = ((i + 1) as f32) * std::f32::consts::TAU / (steps as f32);
-                    self.draw_capsule_clipped(
-                        cx + a0.cos() * rx,
-                        cy + a0.sin() * ry,
-                        cx + a1.cos() * rx,
-                        cy + a1.sin() * ry,
-                        r,
-                        shape.color,
-                        clip,
-                        true,
-                    );
+                if shape.filled {
+                    self.fill_ellipse_clipped(cx, cy, rx, ry, shape.color, clip);
+                } else {
+                    let steps = 48usize;
+                    for i in 0..steps {
+                        let a0 = (i as f32) * std::f32::consts::TAU / (steps as f32);
+                        let a1 = ((i + 1) as f32) * std::f32::consts::TAU / (steps as f32);
+                        self.draw_styled_segment_clipped(
+                            cx + a0.cos() * rx,
+                            cy + a0.sin() * ry,
+                            cx + a1.cos() * rx,
+                            cy + a1.sin() * ry,
+                            r,
+                            shape.color,
+                            shape.style,
+                            &mut dist_acc,
+                            clip,
+                            true,
+                        );
+                    }
                 }
             }
         }
     }
 
-    fn draw_text_clipped(&mut self, text: &TextItem, clip: DirtyRect, dpi: f32) {
-        let scale = ((text.font_size_dip * dpi) / 7.0).round().max(1.0) as i32;
-        let base_x = (text.pos.0 * self.width as f32).round() as i32;
-        let base_y = (text.pos.1 * self.height as f32).round() as i32;
-
-        for (line_idx, line) in text.markdown.lines().enumerate() {
-            let ly = base_y + (line_idx as i32) * scale * 9;
-            for (ch_idx, ch) in line.chars().enumerate() {
-                let lx = base_x + (ch_idx as i32) * scale * 6;
-                self.draw_glyph_5x7(ch, lx, ly, scale, text.color, clip);
+    fn fill_rect_clipped(
+        &mut self,
+        left: f32,
+        top: f32,
+        right: f32,
+        bottom: f32,
+        color: ColorRgba,
+        clip: DirtyRect,
+    ) {
+        let min_x = left.floor().max(clip.x as f32) as i32;
+        let min_y = top.floor().max(clip.y as f32) as i32;
+        let max_x = right
+            .ceil()
+            .min((clip.x + clip.width).saturating_sub(1) as f32) as i32;
+        let max_y = bottom
+            .ceil()
+            .min((clip.y + clip.height).saturating_sub(1) as f32) as i32;
+        if min_x > max_x || min_y > max_y {
+            return;
+        }
+        for py in min_y..=max_y {
+            let uy = py as u32;
+            for px in min_x..=max_x {
+                self.blend_pixel_unchecked(px as u32, uy, color, 1.0);
             }
+        }
+    }
+
+    fn fill_ellipse_clipped(
+        &mut self,
+        cx: f32,
+        cy: f32,
+        rx: f32,
+        ry: f32,
+        color: ColorRgba,
+        clip: DirtyRect,
+    ) {
+        if rx <= 0.5 || ry <= 0.5 {
+            return;
+        }
+        let min_x = (cx - rx - 1.0).floor().max(clip.x as f32) as i32;
+        let min_y = (cy - ry - 1.0).floor().max(clip.y as f32) as i32;
+        let max_x = (cx + rx + 1.0)
+            .ceil()
+            .min((clip.x + clip.width).saturating_sub(1) as f32) as i32;
+        let max_y = (cy + ry + 1.0)
+            .ceil()
+            .min((clip.y + clip.height).saturating_sub(1) as f32) as i32;
+        if min_x > max_x || min_y > max_y {
+            return;
+        }
+        let inv_rx = 1.0 / rx;
+        let inv_ry = 1.0 / ry;
+        let min_r = rx.min(ry);
+        for py in min_y..=max_y {
+            let ny = ((py as f32 + 0.5) - cy) * inv_ry;
+            let ny_sq = ny * ny;
+            for px in min_x..=max_x {
+                let nx = ((px as f32 + 0.5) - cx) * inv_rx;
+                let d2 = nx * nx + ny_sq;
+                if d2 >= 1.25 {
+                    continue;
+                }
+                let d = d2.sqrt();
+                let edge_px = (1.0 - d) * min_r;
+                let cov = (edge_px + 0.5).clamp(0.0, 1.0);
+                if cov > 0.01 {
+                    self.blend_pixel_unchecked(px as u32, py as u32, color, cov);
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_text_clipped(
+        &mut self,
+        text: &TextItem,
+        clip: DirtyRect,
+        doc_clip: Aabb2D,
+        dpi: f32,
+        mon_w_dip: f32,
+        mon_h_dip: f32,
+        xform: ZoomXform,
+    ) {
+        if text.color.a == 0 || text.markdown.is_empty() {
+            return;
+        }
+        let bounds = if text.bounds.is_valid() {
+            text.bounds
+        } else {
+            TextItem::estimate_bounds(
+                text.pos,
+                text.font_size_dip,
+                &text.markdown,
+                mon_w_dip,
+                mon_h_dip,
+            )
+        };
+        // Bitmap 5x7 glyphs can extend ~0.86*font_size per char vs 0.62 in estimate_bounds.
+        let est_w = (bounds.max_x - bounds.min_x).max(0.05);
+        let pad_nx = est_w * 0.6 + 0.04;
+        let pad_ny = 0.04;
+        if !aabb_intersects_padded(bounds, doc_clip, pad_nx, pad_ny) {
+            return;
+        }
+
+        let base_scale = ((text.font_size_dip * dpi * xform.scale) / 7.0)
+            .round()
+            .max(1.0) as i32;
+        let (bx_f, by_f) = xform.map_norm_to_px(text.pos.0, text.pos.1);
+        let base_x = bx_f.round() as i32;
+        let mut cur_y = by_f.round() as i32;
+
+        let block = parse_markdown_lines(&text.markdown);
+        let code_bg = ColorRgba::new(
+            22,
+            27,
+            34,
+            ((f32::from(text.color.a) * 0.90) as u8).max(180),
+        );
+        let code_fg = ColorRgba::new(230, 237, 243, text.color.a);
+
+        for line in &block.lines {
+            match line {
+                MarkdownLine::Heading { level, text: body } => {
+                    let mul = match level {
+                        1 => 1.35,
+                        2 => 1.2,
+                        _ => 1.1,
+                    };
+                    let sc = (((text.font_size_dip * mul * dpi * xform.scale) / 7.0).round())
+                        .max(1.0) as i32;
+                    self.draw_string_5x7(body, base_x, cur_y, sc, text.color, clip);
+                    cur_y += sc * 9;
+                }
+                MarkdownLine::Bullet { text: body } => {
+                    self.draw_glyph_5x7('*', base_x, cur_y, base_scale, text.color, clip);
+                    self.draw_string_5x7(
+                        body,
+                        base_x + base_scale * 10,
+                        cur_y,
+                        base_scale,
+                        text.color,
+                        clip,
+                    );
+                    cur_y += base_scale * 9;
+                }
+                MarkdownLine::CodeLine { text: body } => {
+                    let card_w = ((body.chars().count().max(8) as i32) * base_scale * 6
+                        + base_scale * 4) as f32;
+                    let card_h = (base_scale * 9) as f32;
+                    let pad = (base_scale * 2) as f32;
+                    self.fill_rect_clipped(
+                        (base_x as f32) - pad,
+                        (cur_y as f32) - (base_scale as f32),
+                        (base_x as f32) + card_w,
+                        (cur_y as f32) + card_h - (base_scale as f32),
+                        code_bg,
+                        clip,
+                    );
+                    self.draw_string_5x7(body, base_x, cur_y, base_scale, code_fg, clip);
+                    cur_y += base_scale * 9;
+                }
+                MarkdownLine::Paragraph { text: body } => {
+                    self.draw_string_5x7(body, base_x, cur_y, base_scale, text.color, clip);
+                    cur_y += base_scale * 9;
+                }
+            }
+        }
+    }
+
+    fn draw_active_text_session_clipped(
+        &mut self,
+        session: &ActiveTextSession,
+        clip: DirtyRect,
+        dpi: f32,
+        xform: ZoomXform,
+    ) {
+        let scale = ((session.font_size_dip * dpi * xform.scale) / 7.0)
+            .round()
+            .max(1.0) as i32;
+        let (bx_f, by_f) = xform.map_norm_to_px(session.pos.0, session.pos.1);
+        let base_x = bx_f.round() as i32;
+        let base_y = by_f.round() as i32;
+
+        let mut line_idx = 0i32;
+        let mut col_idx = 0i32;
+        let mut caret_line = 0i32;
+        let mut caret_col = 0i32;
+        let mut caret_placed = false;
+
+        for (char_idx, ch) in session.buffer.chars().enumerate() {
+            if char_idx == session.cursor_char_idx {
+                caret_line = line_idx;
+                caret_col = col_idx;
+                caret_placed = true;
+            }
+            if ch == '\n' {
+                line_idx += 1;
+                col_idx = 0;
+            } else {
+                let lx = base_x + col_idx * scale * 6;
+                let ly = base_y + line_idx * scale * 9;
+                self.draw_glyph_5x7(ch, lx, ly, scale, session.color, clip);
+                col_idx += 1;
+            }
+        }
+        if !caret_placed {
+            caret_line = line_idx;
+            caret_col = col_idx;
+        }
+
+        let caret_x = base_x + caret_col * scale * 6;
+        let caret_y = base_y + caret_line * scale * 9;
+        let caret_w = (scale.max(2) / 2).max(2);
+        let caret_h = scale * 7;
+        self.fill_rect_clipped(
+            caret_x as f32,
+            caret_y as f32,
+            (caret_x + caret_w) as f32,
+            (caret_y + caret_h) as f32,
+            session.color,
+            clip,
+        );
+    }
+
+    fn draw_step_badge_clipped(
+        &mut self,
+        step: &StepBadgeItem,
+        clip: DirtyRect,
+        doc_clip: Aabb2D,
+        dpi: f32,
+        xform: ZoomXform,
+    ) {
+        if step.color.a == 0 {
+            return;
+        }
+        let r = (step.radius_dip * dpi * xform.scale).max(4.0);
+        let (pad_nx, pad_ny) = xform.pad_px_to_doc_norm(r + 4.0);
+        let center_aabb = Aabb2D::new(step.pos.0, step.pos.1, step.pos.0, step.pos.1);
+        if !aabb_intersects_padded(center_aabb, doc_clip, pad_nx, pad_ny) {
+            return;
+        }
+
+        let (cx, cy) = xform.map_norm_to_px(step.pos.0, step.pos.1);
+        self.draw_capsule_clipped(cx, cy, cx, cy, r, step.color, clip, true);
+
+        let label = step.number.to_string();
+        let char_count = label.chars().count() as i32;
+        let max_scale_h = ((r * 1.15) / 7.0).floor().max(1.0) as i32;
+        let max_scale_w = ((r * 1.65) / ((char_count * 6 - 1).max(5) as f32))
+            .floor()
+            .max(1.0) as i32;
+        let scale = max_scale_h.min(max_scale_w).max(1);
+        let text_w = char_count * scale * 6 - scale;
+        let text_h = 7 * scale;
+        let tx = (cx - (text_w as f32) * 0.5).round() as i32;
+        let ty = (cy - (text_h as f32) * 0.5).round() as i32;
+        let fg = ColorRgba::new(255, 255, 255, step.color.a);
+        self.draw_string_5x7(&label, tx, ty, scale, fg, clip);
+    }
+
+    fn draw_string_5x7(
+        &mut self,
+        text: &str,
+        x0: i32,
+        y0: i32,
+        scale: i32,
+        color: ColorRgba,
+        clip: DirtyRect,
+    ) {
+        for (ch_idx, ch) in text.chars().enumerate() {
+            let lx = x0 + (ch_idx as i32) * scale * 6;
+            self.draw_glyph_5x7(ch, lx, y0, scale, color, clip);
         }
     }
 
@@ -274,8 +1125,20 @@ impl SoftwareTiledRenderer {
         color: ColorRgba,
         clip: DirtyRect,
     ) {
+        let gw = 5 * scale;
+        let gh = 7 * scale;
+        if x0 + gw <= clip.x as i32
+            || y0 + gh <= clip.y as i32
+            || x0 >= (clip.x + clip.width) as i32
+            || y0 >= (clip.y + clip.height) as i32
+        {
+            return;
+        }
         let glyph = glyph_5x7(ch);
         for (row, &bits) in glyph.iter().enumerate() {
+            if bits == 0 {
+                continue;
+            }
             for col in 0..5 {
                 if (bits >> (4 - col)) & 1 == 1 {
                     let px0 = x0 + col * scale;
@@ -299,9 +1162,10 @@ impl SoftwareTiledRenderer {
 
         for py in clip.y..clip.y + clip.height {
             let dy = (py as f32) - cy;
+            let dy_sq = dy * dy;
             for px in clip.x..clip.x + clip.width {
                 let dx = (px as f32) - cx;
-                if dx * dx + dy * dy > r2 {
+                if dx * dx + dy_sq > r2 {
                     self.blend_pixel_unchecked(px, py, vignette, 1.0);
                 }
             }
@@ -320,7 +1184,15 @@ impl SoftwareTiledRenderer {
         clip: DirtyRect,
         aa: bool,
     ) {
-        let pad = radius + 1.5;
+        if color.a == 0 {
+            return;
+        }
+        let outer_r = if aa { radius + 0.75 } else { radius };
+        let outer_r_sq = outer_r * outer_r;
+        let inner_r = (radius - 0.75).max(0.0);
+        let inner_r_sq = inner_r * inner_r;
+        let pad = outer_r + 0.5;
+
         let min_x = (x0.min(x1) - pad).floor().max(clip.x as f32) as i32;
         let min_y = (y0.min(y1) - pad).floor().max(clip.y as f32) as i32;
         let max_x = (x0.max(x1) + pad)
@@ -337,26 +1209,31 @@ impl SoftwareTiledRenderer {
         let vx = x1 - x0;
         let vy = y1 - y0;
         let len_sq = vx * vx + vy * vy;
+        let inv_len_sq = if len_sq > 1e-5 { 1.0 / len_sq } else { 0.0 };
 
         for py in min_y..=max_y {
+            let py_c = (py as f32) + 0.5;
+            let wy = py_c - y0;
             for px in min_x..=max_x {
-                let wx = (px as f32) + 0.5 - x0;
-                let wy = (py as f32) + 0.5 - y0;
-                let t = if len_sq > 1e-5 {
-                    ((wx * vx + wy * vy) / len_sq).clamp(0.0, 1.0)
+                let px_c = (px as f32) + 0.5;
+                let wx = px_c - x0;
+                let t = if inv_len_sq > 0.0 {
+                    ((wx * vx + wy * vy) * inv_len_sq).clamp(0.0, 1.0)
                 } else {
                     0.0
                 };
                 let cx = x0 + t * vx;
                 let cy = y0 + t * vy;
-                let dist =
-                    (((px as f32) + 0.5 - cx).powi(2) + ((py as f32) + 0.5 - cy).powi(2)).sqrt();
-                let coverage = if aa {
-                    (radius + 0.75 - dist).clamp(0.0, 1.0)
-                } else if dist <= radius {
+                let dx = px_c - cx;
+                let dy = py_c - cy;
+                let dist_sq = dx * dx + dy * dy;
+                if dist_sq >= outer_r_sq {
+                    continue;
+                }
+                let coverage = if !aa || dist_sq <= inner_r_sq {
                     1.0
                 } else {
-                    0.0
+                    (outer_r - dist_sq.sqrt()).clamp(0.0, 1.0)
                 };
                 if coverage > 0.01 {
                     self.blend_pixel_unchecked(px as u32, py as u32, color, coverage);
@@ -385,27 +1262,68 @@ impl SoftwareTiledRenderer {
 
     #[inline]
     fn blend_pixel_unchecked(&mut self, x: u32, y: u32, color: ColorRgba, coverage: f32) {
+        let cov_u16 = (coverage.clamp(0.0, 1.0) * 255.0 + 0.5) as u16;
+        let sa = (u16::from(color.a) * cov_u16 + 127) / 255;
+        if sa == 0 {
+            return;
+        }
         let idx = ((y * self.width + x) as usize) * 4;
-        let sa = (f32::from(color.a) / 255.0) * coverage;
-        let sr = (f32::from(color.r) / 255.0) * sa;
-        let sg = (f32::from(color.g) / 255.0) * sa;
-        let sb = (f32::from(color.b) / 255.0) * sa;
+        if sa == 255 {
+            self.rgba_buf[idx] = color.r;
+            self.rgba_buf[idx + 1] = color.g;
+            self.rgba_buf[idx + 2] = color.b;
+            self.rgba_buf[idx + 3] = 255;
+            return;
+        }
 
-        let dr = f32::from(self.rgba_buf[idx]) / 255.0;
-        let dg = f32::from(self.rgba_buf[idx + 1]) / 255.0;
-        let db = f32::from(self.rgba_buf[idx + 2]) / 255.0;
-        let da = f32::from(self.rgba_buf[idx + 3]) / 255.0;
+        let sr = (u16::from(color.r) * sa + 127) / 255;
+        let sg = (u16::from(color.g) * sa + 127) / 255;
+        let sb = (u16::from(color.b) * sa + 127) / 255;
 
-        let inv = 1.0 - sa;
-        self.rgba_buf[idx] = ((sr + dr * inv).clamp(0.0, 1.0) * 255.0).round() as u8;
-        self.rgba_buf[idx + 1] = ((sg + dg * inv).clamp(0.0, 1.0) * 255.0).round() as u8;
-        self.rgba_buf[idx + 2] = ((sb + db * inv).clamp(0.0, 1.0) * 255.0).round() as u8;
-        self.rgba_buf[idx + 3] = ((sa + da * inv).clamp(0.0, 1.0) * 255.0).round() as u8;
+        let dr = u16::from(self.rgba_buf[idx]);
+        let dg = u16::from(self.rgba_buf[idx + 1]);
+        let db = u16::from(self.rgba_buf[idx + 2]);
+        let da = u16::from(self.rgba_buf[idx + 3]);
+
+        let inv = 255 - sa;
+        self.rgba_buf[idx] = (sr + (dr * inv + 127) / 255).min(255) as u8;
+        self.rgba_buf[idx + 1] = (sg + (dg * inv + 127) / 255).min(255) as u8;
+        self.rgba_buf[idx + 2] = (sb + (db * inv + 127) / 255).min(255) as u8;
+        self.rgba_buf[idx + 3] = (sa + (da * inv + 127) / 255).min(255) as u8;
     }
 
     pub fn export_png_bytes(&self) -> Result<Vec<u8>, RenderError> {
         encode_rgba_png(self.width, self.height, &self.rgba_buf)
     }
+}
+
+#[inline]
+fn premultiply_rgba(px: [u8; 4]) -> [u8; 4] {
+    let a = px[3];
+    if a == 255 {
+        px
+    } else if a == 0 {
+        [0, 0, 0, 0]
+    } else {
+        let au = u16::from(a);
+        [
+            ((u16::from(px[0]) * au + 127) / 255) as u8,
+            ((u16::from(px[1]) * au + 127) / 255) as u8,
+            ((u16::from(px[2]) * au + 127) / 255) as u8,
+            a,
+        ]
+    }
+}
+
+#[inline]
+fn sample_frozen_premul(frame: &FrozenFrame, x: usize, y: usize) -> [u8; 4] {
+    let idx = (y * (frame.width as usize) + x) * 4;
+    premultiply_rgba([
+        frame.rgba[idx],
+        frame.rgba[idx + 1],
+        frame.rgba[idx + 2],
+        frame.rgba[idx + 3],
+    ])
 }
 
 /// Encodes a premultiplied RGBA8 framebuffer to PNG bytes (unpremultiplied for crisp standard PNG viewers).
@@ -451,7 +1369,8 @@ pub fn encode_rgba_png(
 }
 
 fn glyph_5x7(ch: char) -> [u8; 7] {
-    match ch.to_ascii_uppercase() {
+    match ch {
+        // Uppercase A-Z
         'A' => [
             0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
         ],
@@ -479,6 +1398,9 @@ fn glyph_5x7(ch: char) -> [u8; 7] {
         'I' => [
             0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
         ],
+        'J' => [
+            0b00111, 0b00010, 0b00010, 0b00010, 0b10010, 0b10010, 0b01100,
+        ],
         'K' => [
             0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001,
         ],
@@ -491,11 +1413,14 @@ fn glyph_5x7(ch: char) -> [u8; 7] {
         'N' => [
             0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001,
         ],
-        'O' | '0' => [
+        'O' => [
             0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
         ],
         'P' => [
             0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000,
+        ],
+        'Q' => [
+            0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101,
         ],
         'R' => [
             0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001,
@@ -524,6 +1449,91 @@ fn glyph_5x7(ch: char) -> [u8; 7] {
         'Z' => [
             0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111,
         ],
+
+        // Lowercase a-z
+        'a' => [
+            0b00000, 0b00000, 0b01110, 0b00001, 0b01111, 0b10001, 0b01111,
+        ],
+        'b' => [
+            0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b11110,
+        ],
+        'c' => [
+            0b00000, 0b00000, 0b01110, 0b10001, 0b10000, 0b10001, 0b01110,
+        ],
+        'd' => [
+            0b00001, 0b00001, 0b01111, 0b10001, 0b10001, 0b10001, 0b01111,
+        ],
+        'e' => [
+            0b00000, 0b00000, 0b01110, 0b10001, 0b11111, 0b10000, 0b01110,
+        ],
+        'f' => [
+            0b00110, 0b01001, 0b01000, 0b11100, 0b01000, 0b01000, 0b01000,
+        ],
+        'g' => [
+            0b00000, 0b01111, 0b10001, 0b10001, 0b01111, 0b00001, 0b01110,
+        ],
+        'h' => [
+            0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b10001,
+        ],
+        'i' => [
+            0b00100, 0b00000, 0b01100, 0b00100, 0b00100, 0b00100, 0b01110,
+        ],
+        'j' => [
+            0b00010, 0b00000, 0b00110, 0b00010, 0b00010, 0b10010, 0b01100,
+        ],
+        'k' => [
+            0b10000, 0b10000, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010,
+        ],
+        'l' => [
+            0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+        ],
+        'm' => [
+            0b00000, 0b00000, 0b11010, 0b10101, 0b10101, 0b10001, 0b10001,
+        ],
+        'n' => [
+            0b00000, 0b00000, 0b11110, 0b10001, 0b10001, 0b10001, 0b10001,
+        ],
+        'o' => [
+            0b00000, 0b00000, 0b01110, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+        'p' => [
+            0b00000, 0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000,
+        ],
+        'q' => [
+            0b00000, 0b01111, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001,
+        ],
+        'r' => [
+            0b00000, 0b00000, 0b10110, 0b11001, 0b10000, 0b10000, 0b10000,
+        ],
+        's' => [
+            0b00000, 0b00000, 0b01111, 0b10000, 0b01110, 0b00001, 0b11110,
+        ],
+        't' => [
+            0b01000, 0b01000, 0b11100, 0b01000, 0b01000, 0b01001, 0b00110,
+        ],
+        'u' => [
+            0b00000, 0b00000, 0b10001, 0b10001, 0b10001, 0b10011, 0b01101,
+        ],
+        'v' => [
+            0b00000, 0b00000, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100,
+        ],
+        'w' => [
+            0b00000, 0b00000, 0b10001, 0b10001, 0b10101, 0b10101, 0b01010,
+        ],
+        'x' => [
+            0b00000, 0b00000, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001,
+        ],
+        'y' => [
+            0b00000, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100,
+        ],
+        'z' => [
+            0b00000, 0b00000, 0b11111, 0b00010, 0b00100, 0b01000, 0b11111,
+        ],
+
+        // Digits 0-9
+        '0' => [
+            0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110,
+        ],
         '1' => [
             0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
         ],
@@ -533,16 +1543,174 @@ fn glyph_5x7(ch: char) -> [u8; 7] {
         '3' => [
             0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110,
         ],
+        '4' => [
+            0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010,
+        ],
+        '5' => [
+            0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110,
+        ],
+        '6' => [
+            0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110,
+        ],
+        '7' => [
+            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000,
+        ],
+        '8' => [
+            0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110,
+        ],
+        '9' => [
+            0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100,
+        ],
+
+        // Printable ASCII punctuation & symbols
+        ' ' => [0, 0, 0, 0, 0, 0, 0],
+        '.' => [
+            0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100,
+        ],
+        ':' => [
+            0b00000, 0b01100, 0b01100, 0b00000, 0b01100, 0b01100, 0b00000,
+        ],
+        ',' => [
+            0b00000, 0b00000, 0b00000, 0b00000, 0b00100, 0b00100, 0b01000,
+        ],
+        ';' => [
+            0b00000, 0b00100, 0b00100, 0b00000, 0b00100, 0b00100, 0b01000,
+        ],
+        '!' => [
+            0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00000, 0b00100,
+        ],
+        '?' => [
+            0b01110, 0b10001, 0b00001, 0b00110, 0b00100, 0b00000, 0b00100,
+        ],
+        '/' => [
+            0b00001, 0b00010, 0b00010, 0b00100, 0b01000, 0b01000, 0b10000,
+        ],
+        '\\' => [
+            0b10000, 0b01000, 0b01000, 0b00100, 0b00010, 0b00010, 0b00001,
+        ],
+        '+' => [
+            0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000,
+        ],
+        '-' => [
+            0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000,
+        ],
+        '=' => [
+            0b00000, 0b00000, 0b11111, 0b00000, 0b11111, 0b00000, 0b00000,
+        ],
+        '_' => [
+            0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b11111,
+        ],
         '(' => [
             0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010,
         ],
         ')' => [
             0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000,
         ],
-        '-' => [
-            0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000,
+        '[' => [
+            0b01110, 0b01000, 0b01000, 0b01000, 0b01000, 0b01000, 0b01110,
         ],
-        ' ' => [0, 0, 0, 0, 0, 0, 0],
+        ']' => [
+            0b01110, 0b00010, 0b00010, 0b00010, 0b00010, 0b00010, 0b01110,
+        ],
+        '{' => [
+            0b00010, 0b00100, 0b00100, 0b01000, 0b00100, 0b00100, 0b00010,
+        ],
+        '}' => [
+            0b01000, 0b00100, 0b00100, 0b00010, 0b00100, 0b00100, 0b01000,
+        ],
+        '<' => [
+            0b00010, 0b00100, 0b01000, 0b10000, 0b01000, 0b00100, 0b00010,
+        ],
+        '>' => [
+            0b01000, 0b00100, 0b00010, 0b00001, 0b00010, 0b00100, 0b01000,
+        ],
+        '@' => [
+            0b01110, 0b10001, 0b10111, 0b10101, 0b10110, 0b10000, 0b01110,
+        ],
+        '#' => [
+            0b01010, 0b01010, 0b11111, 0b01010, 0b11111, 0b01010, 0b01010,
+        ],
+        '$' => [
+            0b00100, 0b01111, 0b10100, 0b01110, 0b00101, 0b11110, 0b00100,
+        ],
+        '%' => [
+            0b11001, 0b11010, 0b00010, 0b00100, 0b01000, 0b01011, 0b10011,
+        ],
+        '^' => [
+            0b00100, 0b01010, 0b10001, 0b00000, 0b00000, 0b00000, 0b00000,
+        ],
+        '&' => [
+            0b01100, 0b10010, 0b10100, 0b01000, 0b10101, 0b10010, 0b01101,
+        ],
+        '*' => [
+            0b00000, 0b10101, 0b01110, 0b11111, 0b01110, 0b10101, 0b00000,
+        ],
+        '\'' => [
+            0b00100, 0b00100, 0b01000, 0b00000, 0b00000, 0b00000, 0b00000,
+        ],
+        '"' => [
+            0b01010, 0b01010, 0b01010, 0b00000, 0b00000, 0b00000, 0b00000,
+        ],
+        '`' => [
+            0b01000, 0b00100, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000,
+        ],
+        '|' => [
+            0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100,
+        ],
+        '~' => [
+            0b00000, 0b00000, 0b01001, 0b10110, 0b00000, 0b00000, 0b00000,
+        ],
+
+        // Spanish characters
+        'á' => [
+            0b00010, 0b00100, 0b01110, 0b00001, 0b01111, 0b10001, 0b01111,
+        ],
+        'é' => [
+            0b00010, 0b00100, 0b01110, 0b10001, 0b11111, 0b10000, 0b01110,
+        ],
+        'í' => [
+            0b00010, 0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b01110,
+        ],
+        'ó' => [
+            0b00010, 0b00100, 0b01110, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+        'ú' => [
+            0b00010, 0b00100, 0b10001, 0b10001, 0b10001, 0b10011, 0b01101,
+        ],
+        'ü' => [
+            0b01010, 0b00000, 0b10001, 0b10001, 0b10001, 0b10011, 0b01101,
+        ],
+        'Á' => [
+            0b00010, 0b01100, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+        ],
+        'É' => [
+            0b00010, 0b11111, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111,
+        ],
+        'Í' => [
+            0b00010, 0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+        ],
+        'Ó' => [
+            0b00010, 0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+        'Ú' => [
+            0b00010, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+        'Ü' => [
+            0b01010, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+        'ñ' => [
+            0b01101, 0b10010, 0b00000, 0b11110, 0b10001, 0b10001, 0b10001,
+        ],
+        'Ñ' => [
+            0b01101, 0b10010, 0b10001, 0b11001, 0b10101, 0b10011, 0b10001,
+        ],
+        '¿' => [
+            0b00100, 0b00000, 0b00100, 0b01100, 0b10000, 0b10001, 0b01110,
+        ],
+        '¡' => [
+            0b00100, 0b00000, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100,
+        ],
+
         _ => [
             0b00000, 0b01110, 0b01010, 0b01110, 0b00000, 0b00000, 0b00000,
         ],
@@ -556,8 +1724,37 @@ mod tests {
         EngineConfig, MonitorId, MonitorRect, PenButton, PointSample, PointerPhase, PointerSource,
     };
 
+    fn decode_png_rgba(png_bytes: &[u8]) -> (u32, u32, Vec<u8>) {
+        let decoder = png::Decoder::new(Cursor::new(png_bytes));
+        let mut reader = decoder.read_info().unwrap();
+        let mut buf = vec![0u8; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        buf.truncate(info.buffer_size());
+        (info.width, info.height, buf)
+    }
+
+    fn count_nonzero_pixels_in_rect(
+        rgba: &[u8],
+        img_w: u32,
+        x0: u32,
+        y0: u32,
+        x1: u32,
+        y1: u32,
+    ) -> usize {
+        let mut count = 0usize;
+        for py in y0..y1 {
+            for px in x0..x1 {
+                let idx = ((py * img_w + px) as usize) * 4;
+                if rgba[idx + 3] > 0 {
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+
     #[test]
-    fn incremental_renderer_zero_idle_repaints_localized_tiles_and_valid_png() {
+    fn incremental_renderer_zero_idle_repaints_localized_tiles_and_decodes_ink() {
         let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
         let mut engine = CapInkEngine::new(mon, EngineConfig::default());
         let mut renderer = SoftwareTiledRenderer::new(1920, 1080);
@@ -567,7 +1764,7 @@ mod tests {
         let idle = renderer.render_incremental(&mut engine);
         assert_eq!(idle.repainted_tiles, 0);
 
-        // Draw short localized stroke -> repaints <= 2 tiles instead of all 40 tiles
+        // 1. Draw localized pen stroke around (0.15, 0.15) -> (0.16, 0.16)
         engine.handle_pointer(
             PointerSource::Pen,
             PenButton::Primary,
@@ -582,13 +1779,168 @@ mod tests {
         );
         let stats = renderer.render_incremental(&mut engine);
         assert!((1..=4).contains(&stats.repainted_tiles));
+        assert_eq!(renderer.render_incremental(&mut engine).repainted_tiles, 0);
+
+        // 2. Filled dashed Rect around (0.40..0.48, 0.20..0.30)
+        // Advance timestamp past the 100ms post-pen mouse jitter guard.
+        engine.active_tool = ToolKind::Rect;
+        engine.shape_filled = true;
+        engine.stroke_style = StrokeStyleKind::Dashed;
+        engine.active_color = ColorRgba::EMERALD;
+        assert_eq!(
+            engine.handle_pointer(
+                PointerSource::Mouse,
+                PenButton::Primary,
+                PointerPhase::Down,
+                PointSample::new(0.40, 0.20, 0.5, 200_000),
+            ),
+            capink_core::PointerResolution::Applied
+        );
+        assert_eq!(
+            engine.handle_pointer(
+                PointerSource::Mouse,
+                PenButton::Primary,
+                PointerPhase::Up,
+                PointSample::new(0.48, 0.30, 0.5, 210_000),
+            ),
+            capink_core::PointerResolution::Applied
+        );
+        assert!(renderer.render_incremental(&mut engine).repainted_tiles > 0);
+
+        // 3. Text block with Spanish + lowercase + punctuation around (0.60, 0.20)
+        engine.active_color = ColorRgba::CORAL_RED;
+        engine.add_text_block((0.60, 0.20), 20.0, "¡Hola, ñandú!".to_owned());
+        assert!(renderer.render_incremental(&mut engine).repainted_tiles > 0);
+
+        // 4. Step badge around (0.80, 0.75)
+        engine.active_tool = ToolKind::StepBadge;
+        engine.active_color = ColorRgba::AMBER;
+        assert_eq!(
+            engine.handle_pointer(
+                PointerSource::Mouse,
+                PenButton::Primary,
+                PointerPhase::Down,
+                PointSample::new(0.80, 0.75, 0.5, 250_000),
+            ),
+            capink_core::PointerResolution::Applied
+        );
+        assert!(renderer.render_incremental(&mut engine).repainted_tiles > 0);
 
         let png_bytes = renderer.export_png_bytes().unwrap();
         assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
 
-        let decoder = png::Decoder::new(Cursor::new(&png_bytes));
-        let reader = decoder.read_info().unwrap();
-        assert_eq!(reader.info().width, 1920);
-        assert_eq!(reader.info().height, 1080);
+        let (w, h, pixels) = decode_png_rgba(&png_bytes);
+        assert_eq!(w, 1920);
+        assert_eq!(h, 1080);
+
+        // Verify actual non-zero decoded PNG ink pixels in each region
+        let stroke_ink = count_nonzero_pixels_in_rect(&pixels, w, 275, 150, 320, 190);
+        assert!(
+            stroke_ink > 20,
+            "expected stroke ink pixels, got {stroke_ink}"
+        );
+
+        let shape_ink = count_nonzero_pixels_in_rect(&pixels, w, 770, 220, 920, 320);
+        assert!(
+            shape_ink > 1000,
+            "expected filled rect pixels, got {shape_ink}"
+        );
+
+        let text_ink = count_nonzero_pixels_in_rect(&pixels, w, 1145, 205, 1450, 260);
+        assert!(text_ink > 40, "expected text glyph pixels, got {text_ink}");
+
+        let badge_ink = count_nonzero_pixels_in_rect(&pixels, w, 1515, 790, 1560, 835);
+        assert!(
+            badge_ink > 150,
+            "expected step badge pixels, got {badge_ink}"
+        );
+
+        // Untouched corner must remain completely transparent
+        let empty_ink = count_nonzero_pixels_in_rect(&pixels, w, 0, 800, 200, 1080);
+        assert_eq!(empty_ink, 0);
+    }
+
+    #[test]
+    fn frozen_frame_zoom_grid_active_text_and_chunked_stroke_render() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 360, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        engine.set_board_mode(BoardMode::FrozenScreen);
+        engine.set_grid_style(GridStyle::Grid);
+
+        // 4x4 red frozen frame
+        let mut frozen_rgba = Vec::with_capacity(4 * 4 * 4);
+        for _ in 0..16 {
+            frozen_rgba.extend_from_slice(&[200, 40, 60, 255]);
+        }
+        engine.set_frozen_frame(Some(FrozenFrame {
+            width: 4,
+            height: 4,
+            rgba: frozen_rgba,
+        }));
+        engine.set_zoom(2.0, (0.5, 0.5));
+
+        // Active text session with cursor
+        engine.begin_text_edit((0.25, 0.25));
+        engine.text_insert_char('A');
+        engine.text_insert_char('b');
+
+        // Long chunked stroke (> 64 points)
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.1, 0.5, 0.5, 1_000),
+        );
+        for i in 1..90 {
+            let t = i as f32 / 100.0;
+            engine.handle_pointer(
+                PointerSource::Pen,
+                PenButton::Primary,
+                PointerPhase::Move,
+                PointSample::new(
+                    0.1 + t * 0.7,
+                    0.5 + (t * 6.0).sin() * 0.05,
+                    0.7,
+                    1_000 + (i as u64) * 5_000,
+                ),
+            );
+        }
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.8, 0.5, 0.7, 500_000),
+        );
+        assert!(!engine.doc.strokes[0].chunks.is_empty());
+
+        let mut renderer = SoftwareTiledRenderer::new(640, 360);
+        let stats = renderer.render_incremental(&mut engine);
+        assert!(stats.repainted_tiles > 0);
+
+        let (_, _, pixels) = decode_png_rgba(&renderer.export_png_bytes().unwrap());
+        // Center pixel must come from red frozen frame
+        let center_idx = ((180 * 640 + 320) as usize) * 4;
+        assert!(pixels[center_idx] >= 180);
+        assert_eq!(pixels[center_idx + 3], 255);
+    }
+
+    #[test]
+    fn glyph_5x7_covers_all_printable_ascii_and_spanish() {
+        let blank = glyph_5x7(' ');
+        assert_eq!(blank, [0; 7]);
+        let fallback = glyph_5x7('\u{2603}'); // snowman not in table -> fallback box
+        for byte in 0x21u8..=0x7Eu8 {
+            let ch = byte as char;
+            assert_ne!(
+                glyph_5x7(ch),
+                fallback,
+                "missing glyph for ASCII '{ch}' (0x{byte:02x})"
+            );
+        }
+        for ch in [
+            'á', 'é', 'í', 'ó', 'ú', 'Á', 'É', 'Í', 'Ó', 'Ú', 'ñ', 'Ñ', '¿', '¡',
+        ] {
+            assert_ne!(glyph_5x7(ch), fallback, "missing Spanish glyph '{ch}'");
+        }
     }
 }

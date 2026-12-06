@@ -13,8 +13,12 @@ use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
+
+pub const MAX_DIAG_INPUT_BYTES: usize = 16 * 1024 * 1024;
+const ZIP_UTF8_FLAG: u16 = 0x0800;
 
 #[derive(Debug, Error)]
 pub enum DiagError {
@@ -22,6 +26,8 @@ pub enum DiagError {
     Io(#[from] std::io::Error),
     #[error("JSON failure: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("diagnostic archive exceeds size limits")]
+    ArchiveTooLarge,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -112,47 +118,120 @@ impl TelemetryRing {
     }
 }
 
+const PATH_DELIMITERS: &[char] = &[
+    '\\', '/', '"', '\'', ' ', '\t', ',', '}', ']', ')', ';', '\r',
+];
+
+fn redact_profile_prefixes(s: &mut String, lower_prefixes: &[&str]) {
+    for &prefix in lower_prefixes {
+        let mut cursor = 0usize;
+        loop {
+            let lower = s.to_ascii_lowercase();
+            let Some(rel) = lower[cursor..].find(prefix) else {
+                break;
+            };
+            let pos = cursor + rel;
+            let after = pos + prefix.len();
+            let end = s[after..]
+                .find(PATH_DELIMITERS)
+                .map(|i| after + i)
+                .unwrap_or(s.len());
+            if end == after {
+                cursor = after;
+                continue;
+            }
+            if &s[after..end] != "<USER>" {
+                s.replace_range(after..end, "<USER>");
+            }
+            cursor = after + "<USER>".len().min(s.len().saturating_sub(after));
+        }
+    }
+}
+
+fn is_email_local_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'%' | b'+' | b'-')
+}
+
+fn is_email_domain_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-')
+}
+
+fn is_valid_email_parts(local: &str, domain: &str) -> bool {
+    if local.is_empty()
+        || local.starts_with('.')
+        || local.ends_with('.')
+        || local.contains("..")
+        || !local.bytes().any(|b| b.is_ascii_alphanumeric())
+    {
+        return false;
+    }
+    let labels: Vec<&str> = domain.split('.').collect();
+    if labels.len() < 2 {
+        return false;
+    }
+    if labels
+        .iter()
+        .any(|lbl| lbl.is_empty() || lbl.starts_with('-') || lbl.ends_with('-'))
+    {
+        return false;
+    }
+    let tld = labels.last().copied().unwrap_or("");
+    tld.len() >= 2 && tld.bytes().all(|b| b.is_ascii_alphabetic())
+}
+
+fn redact_emails(s: &mut String) {
+    let mut cursor = 0usize;
+    while cursor < s.len() {
+        let Some(rel_at) = s[cursor..].find('@') else {
+            break;
+        };
+        let at = cursor + rel_at;
+        let bytes = s.as_bytes();
+
+        let mut local_start = at;
+        while local_start > 0 && is_email_local_byte(bytes[local_start - 1]) {
+            local_start -= 1;
+        }
+        while local_start < at && bytes[local_start] == b'.' {
+            local_start += 1;
+        }
+
+        let mut domain_end = at + 1;
+        while domain_end < bytes.len() && is_email_domain_byte(bytes[domain_end]) {
+            domain_end += 1;
+        }
+        while domain_end > at + 1 && bytes[domain_end - 1] == b'.' {
+            domain_end -= 1;
+        }
+
+        let local = &s[local_start..at];
+        let domain = &s[at + 1..domain_end];
+        if is_valid_email_parts(local, domain) {
+            s.replace_range(local_start..domain_end, "<EMAIL>");
+            cursor = local_start + "<EMAIL>".len();
+        } else {
+            cursor = at + 1;
+        }
+    }
+}
+
 /// Scrubs user paths, license tokens (`CAPINK1.*`), and email addresses before writing diagnostics.
 pub fn scrub_sensitive(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for line in input.lines() {
         let mut s = line.to_owned();
-        // Redact Windows user profile paths (C:\Users\<name>)
-        let mut win_cursor = 0usize;
-        while let Some(rel) = s[win_cursor..].find(":\\Users\\") {
-            let pos = win_cursor + rel;
-            let after = pos + ":\\Users\\".len();
-            let end = s[after..]
-                .find(['\\', '/', '"', ' '])
-                .map(|i| after + i)
-                .unwrap_or(s.len());
-            if &s[after..end] != "<USER>" {
-                s.replace_range(after..end, "<USER>");
-            }
-            win_cursor = after + "<USER>".len().min(s.len().saturating_sub(after));
-        }
+        // Redact Windows user profile paths (case-insensitive across \, \\, and /)
+        redact_profile_prefixes(&mut s, &[":\\\\users\\\\", ":\\users\\", ":/users/"]);
         // Redact Linux/macOS home paths (/home/<name>, /Users/<name>)
-        for prefix in ["/home/", "/Users/"] {
-            let mut cursor = 0usize;
-            while let Some(rel) = s[cursor..].find(prefix) {
-                let pos = cursor + rel;
-                let after = pos + prefix.len();
-                let end = s[after..]
-                    .find(['/', '"', ' '])
-                    .map(|i| after + i)
-                    .unwrap_or(s.len());
-                if &s[after..end] != "<USER>" {
-                    s.replace_range(after..end, "<USER>");
-                }
-                cursor = after + "<USER>".len().min(s.len().saturating_sub(after));
-            }
-        }
+        redact_profile_prefixes(&mut s, &["/home/", "/users/"]);
+        // Redact email addresses
+        redact_emails(&mut s);
         // Redact CAPINK1.* license tokens
         let mut tok_cursor = 0usize;
         while let Some(rel) = s[tok_cursor..].find("CAPINK1.") {
             let pos = tok_cursor + rel;
             let end = s[pos..]
-                .find(['"', ' ', '\t', ','])
+                .find(['"', '\'', ' ', '\t', ',', '}', ']', ')', ';', '\r'])
                 .map(|i| pos + i)
                 .unwrap_or(s.len());
             s.replace_range(pos..end, "CAPINK1.<REDACTED>");
@@ -164,11 +243,12 @@ pub fn scrub_sensitive(input: &str) -> String {
     out
 }
 
-/// Daily rolling logger keeping at most 7 log files and 20 MB total.
+/// Daily rolling logger keeping at most 7 `capink-*.log` files and 20 MB total.
 pub struct RollingLogger {
     dir: PathBuf,
     max_files: usize,
     max_total_bytes: u64,
+    lock: Mutex<()>,
 }
 
 impl RollingLogger {
@@ -178,46 +258,84 @@ impl RollingLogger {
             dir,
             max_files: 7,
             max_total_bytes: 20 * 1024 * 1024,
+            lock: Mutex::new(()),
         })
     }
 
     pub fn append_line(&self, level: &str, message: &str) -> Result<(), DiagError> {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
         let (y, m, d, hh, mm, ss) = unix_secs_to_utc_parts(secs);
-        let file_path = self.dir.join(format!("capink-{y:04}-{m:02}-{d:02}.log"));
-        let mut f = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&file_path)?;
+        let active_name = format!("capink-{y:04}-{m:02}-{d:02}.log");
+        let file_path = self.dir.join(&active_name);
+
+        let clean_level: String = level
+            .chars()
+            .map(|c| if matches!(c, '\r' | '\n') { ' ' } else { c })
+            .collect();
         let scrubbed = scrub_sensitive(message);
-        writeln!(
-            f,
-            "{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z [{level}] {}",
-            scrubbed.trim()
-        )?;
-        self.prune_old_files()?;
+        let clean_msg: String = scrubbed
+            .trim_end_matches(['\r', '\n'])
+            .chars()
+            .map(|c| if matches!(c, '\r' | '\n') { ' ' } else { c })
+            .collect();
+
+        {
+            let mut f = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&file_path)?;
+            writeln!(
+                f,
+                "{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z [{clean_level}] {clean_msg}"
+            )?;
+        }
+
+        self.prune_old_files(&active_name)?;
         Ok(())
     }
 
-    fn prune_old_files(&self) -> Result<(), DiagError> {
-        let mut entries: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
+    fn prune_old_files(&self, active_file_name: &str) -> Result<(), DiagError> {
+        let mut entries: Vec<(PathBuf, String, u64, SystemTime)> = Vec::new();
+        let mut active_bytes = 0u64;
+        let mut active_exists = false;
+
         for entry in fs::read_dir(&self.dir)? {
             let entry = entry?;
             let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) == Some("log") {
-                let meta = entry.metadata()?;
-                let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-                entries.push((path, meta.len(), modified));
+            let Some(name_str) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let name = name_str.to_owned();
+            if !(name.starts_with("capink-") && name.ends_with(".log")) {
+                continue;
             }
+            let meta = entry.metadata()?;
+            if !meta.is_file() {
+                continue;
+            }
+            if name == active_file_name {
+                active_bytes = meta.len();
+                active_exists = true;
+                continue;
+            }
+            let modified = meta.modified().unwrap_or(UNIX_EPOCH);
+            entries.push((path, name, meta.len(), modified));
         }
-        entries.sort_by_key(|(_, _, t)| *t);
 
-        let mut total_bytes: u64 = entries.iter().map(|(_, len, _)| *len).sum();
-        while entries.len() > self.max_files || total_bytes > self.max_total_bytes {
-            let (oldest, len, _) = entries.remove(0);
+        entries.sort_by(|a, b| a.3.cmp(&b.3).then_with(|| a.1.cmp(&b.1)));
+
+        let active_count = usize::from(active_exists);
+        let mut total_bytes: u64 =
+            active_bytes.saturating_add(entries.iter().map(|(_, _, len, _)| *len).sum::<u64>());
+
+        while !entries.is_empty()
+            && (entries.len() + active_count > self.max_files || total_bytes > self.max_total_bytes)
+        {
+            let (oldest, _, len, _) = entries.remove(0);
             let _ = fs::remove_file(oldest);
             total_bytes = total_bytes.saturating_sub(len);
         }
@@ -241,6 +359,10 @@ pub fn build_diag_zip_bytes(
     settings_json: &str,
     logs_raw: &str,
 ) -> Result<Vec<u8>, DiagError> {
+    if settings_json.len().saturating_add(logs_raw.len()) > MAX_DIAG_INPUT_BYTES {
+        return Err(DiagError::ArchiveTooLarge);
+    }
+
     let sys_bytes = serde_json::to_vec_pretty(system)?;
     let perf_bytes = serde_json::to_vec_pretty(perf)?;
     let settings_clean = scrub_sensitive(settings_json);
@@ -282,6 +404,17 @@ struct CentralEntry {
 }
 
 fn write_zip_entries(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, DiagError> {
+    let entry_count = u16::try_from(entries.len()).map_err(|_| DiagError::ArchiveTooLarge)?;
+    let mut total_raw_bytes = 0usize;
+    for &(_, data) in entries {
+        total_raw_bytes = total_raw_bytes
+            .checked_add(data.len())
+            .ok_or(DiagError::ArchiveTooLarge)?;
+        if total_raw_bytes > MAX_DIAG_INPUT_BYTES {
+            return Err(DiagError::ArchiveTooLarge);
+        }
+    }
+
     let mut out = Vec::with_capacity(4096);
     let mut central = Vec::with_capacity(entries.len());
 
@@ -294,22 +427,23 @@ fn write_zip_entries(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, DiagError> {
         encoder.write_all(data)?;
         let compressed = encoder.finish()?;
 
-        let local_offset = out.len() as u32;
+        let local_offset = u32::try_from(out.len()).map_err(|_| DiagError::ArchiveTooLarge)?;
         let name_bytes = name.as_bytes();
-        let comp_size = compressed.len() as u32;
-        let uncomp_size = data.len() as u32;
+        let name_len = u16::try_from(name_bytes.len()).map_err(|_| DiagError::ArchiveTooLarge)?;
+        let comp_size = u32::try_from(compressed.len()).map_err(|_| DiagError::ArchiveTooLarge)?;
+        let uncomp_size = u32::try_from(data.len()).map_err(|_| DiagError::ArchiveTooLarge)?;
 
         // Local file header (PK\x03\x04)
         out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
         out.extend_from_slice(&20u16.to_le_bytes()); // version needed
-        out.extend_from_slice(&0u16.to_le_bytes()); // flags
+        out.extend_from_slice(&ZIP_UTF8_FLAG.to_le_bytes()); // UTF-8 filename flag
         out.extend_from_slice(&8u16.to_le_bytes()); // deflate
         out.extend_from_slice(&0u16.to_le_bytes()); // mod time
         out.extend_from_slice(&0u16.to_le_bytes()); // mod date
         out.extend_from_slice(&crc.to_le_bytes());
         out.extend_from_slice(&comp_size.to_le_bytes());
         out.extend_from_slice(&uncomp_size.to_le_bytes());
-        out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes()); // extra len
         out.extend_from_slice(name_bytes);
         out.extend_from_slice(&compressed);
@@ -323,20 +457,21 @@ fn write_zip_entries(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, DiagError> {
         });
     }
 
-    let cd_offset = out.len() as u32;
+    let cd_offset = u32::try_from(out.len()).map_err(|_| DiagError::ArchiveTooLarge)?;
     for entry in &central {
+        let name_len = u16::try_from(entry.name.len()).map_err(|_| DiagError::ArchiveTooLarge)?;
         // Central directory header (PK\x01\x02)
         out.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
         out.extend_from_slice(&20u16.to_le_bytes());
         out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&ZIP_UTF8_FLAG.to_le_bytes());
         out.extend_from_slice(&8u16.to_le_bytes()); // deflate
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&entry.crc32.to_le_bytes());
         out.extend_from_slice(&entry.comp_size.to_le_bytes());
         out.extend_from_slice(&entry.uncomp_size.to_le_bytes());
-        out.extend_from_slice(&(entry.name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
@@ -346,13 +481,16 @@ fn write_zip_entries(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, DiagError> {
         out.extend_from_slice(&entry.name);
     }
 
-    let cd_size = (out.len() as u32) - cd_offset;
+    let cd_end = u32::try_from(out.len()).map_err(|_| DiagError::ArchiveTooLarge)?;
+    let cd_size = cd_end
+        .checked_sub(cd_offset)
+        .ok_or(DiagError::ArchiveTooLarge)?;
     // End of central directory (PK\x05\x06)
     out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&(central.len() as u16).to_le_bytes());
-    out.extend_from_slice(&(central.len() as u16).to_le_bytes());
+    out.extend_from_slice(&entry_count.to_le_bytes());
+    out.extend_from_slice(&entry_count.to_le_bytes());
     out.extend_from_slice(&cd_size.to_le_bytes());
     out.extend_from_slice(&cd_offset.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
@@ -384,6 +522,55 @@ fn unix_secs_to_utc_parts(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flate2::read::DeflateDecoder;
+    use std::collections::BTreeMap;
+    use std::io::Read as _;
+
+    fn parse_and_inflate_zip(zip: &[u8]) -> BTreeMap<String, String> {
+        let mut cursor = 0usize;
+        let mut files = BTreeMap::new();
+
+        while cursor + 4 <= zip.len() && &zip[cursor..cursor + 4] == b"PK\x03\x04" {
+            let flags = u16::from_le_bytes(zip[cursor + 6..cursor + 8].try_into().unwrap());
+            assert_eq!(flags, ZIP_UTF8_FLAG);
+            let method = u16::from_le_bytes(zip[cursor + 8..cursor + 10].try_into().unwrap());
+            assert_eq!(method, 8);
+            let crc = u32::from_le_bytes(zip[cursor + 14..cursor + 18].try_into().unwrap());
+            let comp_size =
+                u32::from_le_bytes(zip[cursor + 18..cursor + 22].try_into().unwrap()) as usize;
+            let uncomp_size =
+                u32::from_le_bytes(zip[cursor + 22..cursor + 26].try_into().unwrap()) as usize;
+            let name_len =
+                u16::from_le_bytes(zip[cursor + 26..cursor + 28].try_into().unwrap()) as usize;
+            let extra_len =
+                u16::from_le_bytes(zip[cursor + 28..cursor + 30].try_into().unwrap()) as usize;
+
+            let name_start = cursor + 30;
+            let name_end = name_start + name_len;
+            let name = std::str::from_utf8(&zip[name_start..name_end])
+                .unwrap()
+                .to_owned();
+            let data_start = name_end + extra_len;
+            let data_end = data_start + comp_size;
+
+            let mut decoder = DeflateDecoder::new(&zip[data_start..data_end]);
+            let mut inflated = Vec::new();
+            decoder.read_to_end(&mut inflated).unwrap();
+            assert_eq!(inflated.len(), uncomp_size);
+
+            let mut hasher = Crc32Hasher::new();
+            hasher.update(&inflated);
+            assert_eq!(hasher.finalize(), crc);
+
+            files.insert(name, String::from_utf8(inflated).unwrap());
+            cursor = data_end;
+        }
+
+        // Verify central directory + EOCD follow immediately
+        assert!(zip[cursor..].starts_with(b"PK\x01\x02"));
+        assert!(zip.windows(4).any(|w| w == b"PK\x05\x06"));
+        files
+    }
 
     #[test]
     fn telemetry_percentiles_and_diag_zip_with_scrubber() {
@@ -406,18 +593,128 @@ mod tests {
         let zip = build_diag_zip_bytes(
             &sys,
             &summary,
-            r#"{"token":"CAPINK1.secret.sig","home":"C:\\Users\\jorge\\AppData"}"#,
-            "opened C:\\Users\\jorge\\file.capink",
+            r#"{"token":"CAPINK1.secret.sig","home":"C:\\Users\\jorge\\AppData","email":"jorge.perez@capdesis.com"}"#,
+            "opened C:\\Users\\jorge\\file.capink for teacher@school.edu.mx",
         )
         .unwrap();
 
         assert!(zip.starts_with(b"PK\x03\x04"));
-        let as_str = String::from_utf8_lossy(&zip);
-        assert!(as_str.contains("system.json"));
-        assert!(as_str.contains("perf.json"));
+        let entries = parse_and_inflate_zip(&zip);
+        assert_eq!(entries.len(), 4);
+        assert!(entries.contains_key("system.json"));
+        assert!(entries.contains_key("perf.json"));
 
-        let scrubbed = scrub_sensitive("C:\\Users\\jorge\\secret CAPINK1.abc.def");
+        let settings = &entries["settings.json"];
+        assert!(!settings.contains("jorge"));
+        assert!(!settings.contains("secret.sig"));
+        assert!(!settings.contains("capdesis.com"));
+        assert!(settings.contains(r#"C:\\Users\\<USER>\\AppData"#));
+        assert!(settings.contains("<EMAIL>"));
+        assert!(settings.contains("CAPINK1.<REDACTED>"));
+
+        let logs = &entries["logs.txt"];
+        assert!(!logs.contains("jorge"));
+        assert!(!logs.contains("school.edu.mx"));
+        assert!(logs.contains(r"C:\Users\<USER>\file.capink"));
+        assert!(logs.contains("<EMAIL>"));
+    }
+
+    #[test]
+    fn scrub_sensitive_handles_paths_emails_tokens_and_delimiters() {
+        let raw = concat!(
+            r"win1=C:\Users\jorge\docs ",
+            r#"win2="C:\\Users\\jorge\\AppData" "#,
+            "win3=c:/users/jorge/Desktop; ",
+            "nix=/home/jorge/work) ",
+            "mac=/Users/jorge/Library] ",
+            "mail=alice+1@sub.example.org, ",
+            "tok=CAPINK1.abc.def}"
+        );
+        let scrubbed = scrub_sensitive(raw);
         assert!(!scrubbed.contains("jorge"));
+        assert!(!scrubbed.contains("alice+1"));
+        assert!(!scrubbed.contains("example.org"));
         assert!(!scrubbed.contains("abc.def"));
+        assert!(scrubbed.contains(r"win1=C:\Users\<USER>\docs "));
+        assert!(scrubbed.contains(r#"win2="C:\\Users\\<USER>\\AppData" "#));
+        assert!(scrubbed.contains("win3=c:/users/<USER>/Desktop; "));
+        assert!(scrubbed.contains("nix=/home/<USER>/work) "));
+        assert!(scrubbed.contains("mac=/Users/<USER>/Library] "));
+        assert!(scrubbed.contains("mail=<EMAIL>, "));
+        assert!(scrubbed.contains("tok=CAPINK1.<REDACTED>}"));
+    }
+
+    #[test]
+    fn build_diag_zip_rejects_inputs_above_16mb() {
+        let ring = TelemetryRing::new(16, 16_000);
+        let sys = DiagSystemInfo {
+            app_version: "0.1.0".to_owned(),
+            os: "windows".to_owned(),
+            arch: "x86_64".to_owned(),
+            monitors_count: 1,
+            backend: "Software".to_owned(),
+        };
+        let huge = "a".repeat(MAX_DIAG_INPUT_BYTES + 1);
+        let err = build_diag_zip_bytes(&sys, &ring.summary(), "{}", &huge).unwrap_err();
+        assert!(matches!(err, DiagError::ArchiveTooLarge));
+    }
+
+    #[test]
+    fn rolling_logger_sanitizes_newlines_and_prunes_only_capink_logs() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target")
+            .join(format!("capink_diag_test_{}_{unique}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // Create an unrelated log file and 8 old capink-*.log files
+        let unrelated = dir.join("other.log");
+        fs::write(&unrelated, "keep me\n").unwrap();
+        for i in 1..=8 {
+            let p = dir.join(format!("capink-2020-01-{i:02}.log"));
+            fs::write(p, format!("old {i}\n")).unwrap();
+        }
+
+        let logger = RollingLogger::new(dir.clone()).unwrap();
+        logger
+            .append_line(
+                "INFO\nFAKE",
+                "hello C:\\Users\\jorge\\doc\r\n2026-01-01T00:00:00Z [FAKE] forged user@example.com",
+            )
+            .unwrap();
+
+        // Unrelated log file must remain untouched
+        assert!(unrelated.exists());
+
+        // Active log file must exist and contain exactly 1 sanitized line
+        let mut capink_logs: Vec<PathBuf> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|x| x.path()))
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("capink-") && n.ends_with(".log"))
+            })
+            .collect();
+        capink_logs.sort();
+        assert_eq!(capink_logs.len(), 7);
+        assert!(!dir.join("capink-2020-01-01.log").exists());
+        assert!(!dir.join("capink-2020-01-02.log").exists());
+
+        let active = capink_logs.last().unwrap();
+        let contents = fs::read_to_string(active).unwrap();
+        let lines: Vec<&str> = contents.lines().collect();
+        assert_eq!(lines.len(), 1);
+        assert!(!lines[0].contains("jorge"));
+        assert!(!lines[0].contains("user@example.com"));
+        assert!(lines[0].contains("[INFO FAKE]"));
+        assert!(lines[0].contains("<USER>"));
+        assert!(lines[0].contains("<EMAIL>"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

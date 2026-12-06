@@ -1,24 +1,33 @@
 use anyhow::Result;
 use capink_core::{
-    Action, CapInkEngine, EngineConfig, HotkeyProfile, KeyboardLayout, MonitorId, MonitorRect,
-    PenButton, PointSample, PointerPhase, PointerResolution, PointerSource, ToolKind,
-    export_board_to_pdf,
+    Action, AppConfig, BoardMode, CapInkEngine, ColorRgba, EngineConfig, HotkeyProfile,
+    KeyboardLayout, MonitorId, MonitorRect, NetworkControlConfig, PenButton, PointSample,
+    PointerPhase, PointerResolution, PointerSource, QualityTier, ToolKind, export_deck_to_pdf,
 };
-use capink_diag::{DiagSystemInfo, TelemetryRing, export_diag_zip};
+use capink_diag::{DiagSystemInfo, TelemetryRing, build_diag_zip_bytes, export_diag_zip};
 use capink_license::{
-    LicenseChannel, LicensePayload, LicenseTier, public_key_from_seed, sign_token, verify_token,
+    LicenseChannel, LicenseError, LicensePayload, LicenseTier, public_key_from_seed, sign_token,
+    verify_token,
 };
 use capink_platform::probe_platform_capabilities;
-use capink_protocol::{OscArg, OscMessage, sanitize_svg};
+use capink_protocol::{
+    ControlRequest, ControlResponse, OscArg, OscError, OscMessage, RemoteCommand, sanitize_svg,
+};
 use capink_render::SoftwareTiledRenderer;
 use clap::Parser;
+use flate2::read::DeflateDecoder;
 use parking_lot::Mutex;
 use serde::Serialize;
-use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpListener, UdpSocket};
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Cursor, Read as _, Write as _};
+use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const MAX_TCP_LINE_BYTES: u64 = 8_192;
+const MAX_CONCURRENT_TCP_CONNS: usize = 16;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -46,6 +55,10 @@ struct Cli {
     /// Export privacy-scrubbed diagnostic bundle to the specified `.zip` path.
     #[arg(long)]
     diag_zip: Option<PathBuf>,
+
+    /// Path to persistent JSON configuration file (defaults to OS-conventional CapInk config path).
+    #[arg(long)]
+    config: Option<PathBuf>,
 }
 
 #[derive(Debug, Serialize)]
@@ -64,6 +77,8 @@ fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
+    let config_path = cli.config.clone().unwrap_or_else(AppConfig::default_path);
+    let app_config = AppConfig::load_or_default(&config_path);
 
     if cli.check_env {
         let caps = probe_platform_capabilities();
@@ -112,11 +127,16 @@ fn main() -> Result<()> {
             monitors_count: caps.monitors.len(),
             backend: caps.gpu_backend,
         };
+        let mut diag_cfg = app_config.clone();
+        if !diag_cfg.network.auth_token.is_empty() {
+            diag_cfg.network.auth_token = "<REDACTED>".to_owned();
+        }
+        let settings_json = serde_json::to_string(&diag_cfg)?;
         export_diag_zip(
             &zip_path,
             &sys,
             &ring.summary(),
-            r#"{"layout":"LatamEs","strict_palm":true}"#,
+            &settings_json,
             "CapInk diagnostic snapshot exported cleanly.",
         )?;
         println!("Exported scrubbed diagnostics to {}", zip_path.display());
@@ -153,7 +173,38 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    run_interactive_app()
+    run_interactive_app(&config_path, &app_config)
+}
+
+fn inflate_zip_entries(zip: &[u8]) -> Result<BTreeMap<String, String>> {
+    let mut cursor = 0usize;
+    let mut entries = BTreeMap::new();
+    while cursor + 30 <= zip.len() && &zip[cursor..cursor + 4] == b"PK\x03\x04" {
+        let method = u16::from_le_bytes(zip[cursor + 8..cursor + 10].try_into()?);
+        anyhow::ensure!(method == 8, "expected deflate method 8, got {method}");
+        let comp_size = u32::from_le_bytes(zip[cursor + 18..cursor + 22].try_into()?) as usize;
+        let uncomp_size = u32::from_le_bytes(zip[cursor + 22..cursor + 26].try_into()?) as usize;
+        let name_len = u16::from_le_bytes(zip[cursor + 26..cursor + 28].try_into()?) as usize;
+        let extra_len = u16::from_le_bytes(zip[cursor + 28..cursor + 30].try_into()?) as usize;
+
+        let name_start = cursor + 30;
+        let name_end = name_start + name_len;
+        let data_start = name_end + extra_len;
+        let data_end = data_start + comp_size;
+        anyhow::ensure!(data_end <= zip.len(), "truncated zip local entry");
+
+        let name = std::str::from_utf8(&zip[name_start..name_end])?.to_owned();
+        let mut decoder = DeflateDecoder::new(&zip[data_start..data_end]);
+        let mut inflated = Vec::with_capacity(uncomp_size);
+        decoder.read_to_end(&mut inflated)?;
+        anyhow::ensure!(
+            inflated.len() == uncomp_size,
+            "inflated size mismatch for {name}"
+        );
+        entries.insert(name, String::from_utf8(inflated)?);
+        cursor = data_end;
+    }
+    Ok(entries)
 }
 
 fn run_smoke_and_bench(run_smoke: bool, run_bench: bool) -> Result<SmokeReport> {
@@ -175,7 +226,7 @@ fn run_smoke_and_bench(run_smoke: bool, run_bench: bool) -> Result<SmokeReport> 
             format!("repainted_tiles={}", idle.repainted_tiles),
         ));
 
-        // P02 + Palm Rejection + EraserTip
+        // P02: Strict palm rejection, 60Hz pen stroke, EraserTip erasure, redraw + PNG pixel decode
         let palm_blocked = engine.handle_pointer(
             PointerSource::Touch,
             PenButton::Primary,
@@ -189,7 +240,7 @@ fn run_smoke_and_bench(run_smoke: bool, run_bench: bool) -> Result<SmokeReport> 
             PointSample::new(0.2, 0.2, 0.4, 2_000),
         );
         for step in 1..=60 {
-            let t = 2_000 + step * 8_000;
+            let t = 2_000 + step * 16_667;
             let a = (step as f32) * 0.1;
             engine.handle_pointer(
                 PointerSource::Pen,
@@ -202,47 +253,199 @@ fn run_smoke_and_bench(run_smoke: bool, run_bench: bool) -> Result<SmokeReport> 
             PointerSource::Pen,
             PenButton::Primary,
             PointerPhase::Up,
-            PointSample::new(0.6, 0.5, 0.5, 500_000),
+            PointSample::new(0.6, 0.5, 0.5, 1_020_000),
         );
-        let p02 = palm_blocked && engine.doc.strokes.len() == 1;
+        let drew_60hz = engine.doc.strokes.len() == 1;
+
+        // Erase the stroke via PenButton::EraserTip at its starting coordinate
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::EraserTip,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.6, 1_040_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::EraserTip,
+            PointerPhase::Up,
+            PointSample::new(0.2, 0.2, 0.0, 1_050_000),
+        );
+        let erased_by_tip = engine.doc.strokes.is_empty();
+
+        // Redraw a stroke, render, encode PNG, and decode PNG frame pixels
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.25, 0.25, 0.6, 1_100_000),
+        );
+        for step in 1..=20 {
+            let f = step as f32 * 0.015;
+            engine.handle_pointer(
+                PointerSource::Pen,
+                PenButton::Primary,
+                PointerPhase::Move,
+                PointSample::new(0.25 + f, 0.25 + f, 0.75, 1_100_000 + step * 16_667),
+            );
+        }
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.56, 0.56, 0.6, 1_450_000),
+        );
+        let _ = renderer.render_incremental(&mut engine);
+        let png_bytes = renderer.export_png_bytes()?;
+        let decoder = png::Decoder::new(Cursor::new(&png_bytes));
+        let mut reader = decoder.read_info()?;
+        let buf_len = reader.output_buffer_size().unwrap_or(0);
+        let mut decoded_buf = vec![0u8; buf_len];
+        let info = reader.next_frame(&mut decoded_buf)?;
+        let non_zero_ink_pixels = decoded_buf[..info.buffer_size()]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[3] > 0)
+            .count();
+
+        let p02 = palm_blocked
+            && drew_60hz
+            && erased_by_tip
+            && engine.doc.strokes.len() == 1
+            && info.width == 1920
+            && info.height == 1080
+            && non_zero_ink_pixels > 0;
         all_ok &= p02;
         checks.push((
-            "P02_pen_60fps_and_strict_palm",
+            "P02_pen_60fps_palm_eraser_and_pixels",
             p02,
             format!(
-                "palm_blocked={palm_blocked}, strokes={}",
-                engine.doc.strokes.len()
+                "palm_blocked={palm_blocked}, drew={drew_60hz}, erased={erased_by_tip}, non_zero_ink_pixels={non_zero_ink_pixels}"
             ),
         ));
 
-        // P04 + P08: Mixed DPI (150% + 100%) and live DPI transition
+        // P04 + P08: Multi-monitor non-zero origins ((0,0)@150% and (1920,0)@100%) + live DPI switch
         let m150 = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1200, 1.5)?;
-        let (nx, ny) = m150.virtual_dip_to_normalized(1234.25, 789.5);
+        let m100 = MonitorRect::new(MonitorId(2), 1920, 0, 1920, 1080, 1.0)?;
+        engine.set_monitor(m150);
+        let (nx1, ny1) = m150.virtual_dip_to_normalized(1234.25, 789.5);
         let m200 = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1200, 2.0)?;
-        let (px, py) = m200.normalized_to_physical(nx, ny);
-        let (nx2, ny2) = m200.physical_to_normalized(px, py);
-        let (dx2, dy2) = m200.normalized_to_dip(nx2, ny2);
-        let err = ((dx2 - 1234.25).powi(2) + (dy2 - 789.5).powi(2)).sqrt();
-        let p04 = err < 0.5;
+        engine.set_monitor(m200);
+        let (px1, py1) = m200.normalized_to_physical(nx1, ny1);
+        let (nx1_b, ny1_b) = m200.physical_to_normalized(px1, py1);
+        let (dx1, dy1) = m200.normalized_to_dip(nx1_b, ny1_b);
+        let err1 = ((dx1 - 1234.25).powi(2) + (dy1 - 789.5).powi(2)).sqrt();
+
+        engine.set_monitor(m100);
+        let virt_x = 2880.25_f32;
+        let virt_y = 540.5_f32;
+        let second_mon_hit =
+            m100.contains_virtual_dip(virt_x, virt_y) && !m150.contains_virtual_dip(virt_x, virt_y);
+        let (nx2, ny2) = m100.virtual_dip_to_normalized(virt_x, virt_y);
+        let (px2, py2) = m100.normalized_to_physical(nx2, ny2);
+        let (nx2_b, ny2_b) = m100.physical_to_normalized(px2, py2);
+        let (dx2, dy2) = m100.normalized_to_dip(nx2_b, ny2_b);
+        let expected_local_x = virt_x - (m100.x as f32);
+        let expected_local_y = virt_y - (m100.y as f32);
+        let err2 = ((dx2 - expected_local_x).powi(2) + (dy2 - expected_local_y).powi(2)).sqrt();
+        let p04 = second_mon_hit && err1 < 0.5 && err2 < 0.5 && engine.doc.monitor == m100;
         all_ok &= p04;
         checks.push((
-            "P04_P08_mixed_dpi_accuracy",
+            "P04_P08_multi_monitor_mixed_dpi",
             p04,
-            format!("geometric_error_dip={err:.4}"),
+            format!("err_m200={err1:.4}dip, err_m100_offset={err2:.4}dip, hit={second_mon_hit}"),
         ));
 
-        // P06: Battery forces Q0LowLatency
-        engine.set_on_battery(true);
-        let p06 = matches!(
-            engine.quality_tier(),
-            capink_core::QualityTier::Q0LowLatency
-        );
-        engine.set_on_battery(false);
+        // P05: Cold init (engine + renderer) + AppConfig serialize/sanitize/roundtrip < 50 ms
+        let t_cold = Instant::now();
+        let cold_mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0)?;
+        let mut cold_engine = CapInkEngine::new(cold_mon, EngineConfig::default());
+        let mut cold_renderer = SoftwareTiledRenderer::new(1920, 1080);
+        let _ = cold_renderer.render_incremental(&mut cold_engine);
+        let mut cfg = AppConfig::default();
+        cfg.tools.base_pen_width_dip = 6.5;
+        cfg.network.osc_port = 9101;
+        cfg.canvas.fading_ink.enabled = true;
+        let cfg_json = serde_json::to_string(&cfg)?;
+        let mut roundtrip: AppConfig = serde_json::from_str(&cfg_json)?;
+        roundtrip.sanitize();
+        cold_engine.apply_app_config(&roundtrip);
+        let cold_us = t_cold.elapsed().as_micros() as u64;
+        let p05 = cold_us < 50_000 && roundtrip == cfg && cold_engine.fading_ink_enabled;
+        all_ok &= p05;
+        checks.push((
+            "P05_cold_init_and_config_roundtrip",
+            p05,
+            format!("elapsed={cold_us}µs (<50000µs)"),
+        ));
+
+        // P06: Battery forces Q0LowLatency (captured while on_battery=true) + load Q3->Q0 degradation & recovery
+        let mut q_eng = CapInkEngine::new(mon, EngineConfig::default());
+        let initial_tier = q_eng.quality_tier();
+        q_eng.set_on_battery(true);
+        let battery_tier = q_eng.quality_tier();
+        q_eng.set_on_battery(false);
+
+        for _ in 0..9 {
+            q_eng.record_frame_time_us(22_000);
+        }
+        let degraded_tier = q_eng.quality_tier();
+        for _ in 0..36 {
+            q_eng.record_frame_time_us(3_000);
+        }
+        let recovered_tier = q_eng.quality_tier();
+        let p06 = initial_tier == QualityTier::Q3Ultra
+            && battery_tier == QualityTier::Q0LowLatency
+            && degraded_tier == QualityTier::Q0LowLatency
+            && recovered_tier == QualityTier::Q3Ultra;
         all_ok &= p06;
         checks.push((
-            "P06_battery_q0_policy",
+            "P06_battery_q0_and_load_degradation",
             p06,
-            format!("{:?}", engine.quality_tier()),
+            format!(
+                "battery={battery_tier:?}, degraded={degraded_tier:?}, recovered={recovered_tier:?}"
+            ),
+        ));
+
+        // P07: Localized 120Hz single-segment incremental frame budget (p50 < 8_333 µs)
+        let mut inc_eng = CapInkEngine::new(mon, EngineConfig::default());
+        let mut inc_renderer = SoftwareTiledRenderer::new(1920, 1080);
+        let _ = inc_renderer.render_incremental(&mut inc_eng);
+        inc_eng.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.25, 0.25, 0.6, 0),
+        );
+        let _ = inc_renderer.render_incremental(&mut inc_eng);
+        let mut inc_ring = TelemetryRing::new(128, 8_333);
+        let mut repainted_frames = 0usize;
+        for step in 1..=60u64 {
+            let t0 = Instant::now();
+            let offset = (step as f32) * 0.005;
+            inc_eng.handle_pointer(
+                PointerSource::Pen,
+                PenButton::Primary,
+                PointerPhase::Move,
+                PointSample::new(0.25 + offset, 0.25 + offset * 0.5, 0.7, step * 8_333),
+            );
+            let stats = inc_renderer.render_incremental(&mut inc_eng);
+            if stats.repainted_tiles > 0 {
+                repainted_frames += 1;
+            }
+            inc_ring.record_frame_us(t0.elapsed().as_micros() as u64);
+        }
+        let inc_summary = inc_ring.summary();
+        let p07 =
+            inc_summary.sample_count == 60 && repainted_frames >= 50 && inc_summary.p50_us < 8_333;
+        all_ok &= p07;
+        checks.push((
+            "P07_120hz_incremental_frame_budget",
+            p07,
+            format!(
+                "p50={}µs (<8333µs), repainted_frames={repainted_frames}/60, samples={}",
+                inc_summary.p50_us, inc_summary.sample_count
+            ),
         ));
 
         // Hotkeys US & LATAM AltGr-safe
@@ -260,21 +463,102 @@ fn run_smoke_and_bench(run_smoke: bool, run_bench: bool) -> Result<SmokeReport> 
             format!("us={us_ok}, latam={latam_ok}"),
         ));
 
-        // Vector PDF + PNG export
-        let pdf = export_board_to_pdf(&engine.doc, 960.0, 540.0);
-        let _ = renderer.render_incremental(&mut engine);
-        let png = renderer.export_png_bytes()?;
-        let exports_ok = pdf.starts_with(b"%PDF-1.4") && png.starts_with(b"\x89PNG\r\n\x1a\n");
-        all_ok &= exports_ok;
+        // Interactive text, Shift-constrained filled shape, StepBadge (1,2), 2-page BoardDeck, PDF 1.4 WinAnsi
+        let mut deck_eng = CapInkEngine::new(
+            MonitorRect::new(MonitorId(1), 0, 0, 1000, 1000, 1.0)?,
+            EngineConfig::default(),
+        );
+        deck_eng.begin_text_edit((0.1, 0.2));
+        for ch in "Paso 1: áéíóúñ".chars() {
+            deck_eng.text_insert_char(ch);
+        }
+        deck_eng.text_newline();
+        for ch in "O(log n)".chars() {
+            deck_eng.text_insert_char(ch);
+        }
+        let text_committed = deck_eng.commit_text_edit();
+
+        deck_eng.active_tool = ToolKind::Rect;
+        deck_eng.shape_filled = true;
+        deck_eng.handle_pointer_with_mods(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.5, 10_000),
+            true,
+            false,
+        );
+        deck_eng.handle_pointer_with_mods(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.5, 0.3, 0.5, 20_000),
+            true,
+            false,
+        );
+        let shift_square_ok = deck_eng.doc.shapes.first().is_some_and(|sh| {
+            sh.filled
+                && ((sh.end.0 - sh.start.0).abs() - (sh.end.1 - sh.start.1).abs()).abs() < 1e-4
+        });
+
+        deck_eng.active_tool = ToolKind::StepBadge;
+        deck_eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.4, 0.4, 0.5, 30_000),
+        );
+        deck_eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.6, 0.6, 0.5, 40_000),
+        );
+        let steps_ok = deck_eng.doc.steps.len() == 2
+            && deck_eng.doc.steps[0].number == 1
+            && deck_eng.doc.steps[1].number == 2;
+
+        let p2_idx = deck_eng.add_page();
+        deck_eng.active_tool = ToolKind::Pen;
+        deck_eng.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.15, 0.15, 0.7, 50_000),
+        );
+        deck_eng.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.75, 0.75, 0.7, 60_000),
+        );
+        let deck = deck_eng.export_deck("Smoke Multi-Board");
+        let pdf = export_deck_to_pdf(&deck.pages, 960.0, 540.0);
+        let pdf_text = String::from_utf8_lossy(&pdf);
+        let pdf_ok = p2_idx == 1
+            && deck.pages.len() == 2
+            && pdf_text.starts_with("%PDF-1.4")
+            && pdf_text.contains("/Count 2")
+            && pdf_text.contains("xref\n")
+            && pdf_text.trim_end().ends_with("%%EOF")
+            && pdf_text.contains("/Encoding /WinAnsiEncoding")
+            && pdf_text.contains("\\341\\351\\355\\363\\372\\361")
+            && pdf_text.contains("re B");
+        let multiboard_ok = text_committed && shift_square_ok && steps_ok && pdf_ok;
+        all_ok &= multiboard_ok;
         checks.push((
-            "VECTOR_PDF_AND_PNG",
-            exports_ok,
-            format!("pdf={}B, png={}B", pdf.len(), png.len()),
+            "TEXT_SHAPES_STEPS_MULTIBOARD_PDF",
+            multiboard_ok,
+            format!(
+                "text={text_committed}, square={shift_square_ok}, steps={steps_ok}, pdf={}B",
+                pdf.len()
+            ),
         ));
 
-        // Ed25519 Offline License
+        // Ed25519 Offline License: valid + tampered + wrong key + small-order torsion key + expired
         let seed = [11u8; 32];
         let pk = public_key_from_seed(&seed)?;
+        let exp = 1_750_000_000u64;
         let tok = sign_token(
             &LicensePayload {
                 license_id: "smoke".into(),
@@ -283,29 +567,110 @@ fn run_smoke_and_bench(run_smoke: bool, run_bench: bool) -> Result<SmokeReport> 
                 tier: LicenseTier::AllPlatformsBundle,
                 channels: vec![LicenseChannel::StripeWeb],
                 issued_at_unix: 1_700_000_000,
-                expires_at_unix: None,
+                expires_at_unix: Some(exp),
                 offline_grace_days: 14,
             },
             &seed,
         )?;
-        let lic_ok = verify_token(&tok, &pk, 1_750_000_000).is_ok();
+        let valid_ok = verify_token(&tok, &pk, 1_740_000_000).is_ok();
+        let mut tampered = tok.clone();
+        let flip = if &tok[10..11] == "A" { "B" } else { "A" };
+        tampered.replace_range(10..11, flip);
+        let tampered_rejected =
+            verify_token(&tampered, &pk, 1_740_000_000) == Err(LicenseError::InvalidSignature);
+        let wrong_pk = public_key_from_seed(&[12u8; 32])?;
+        let wrong_key_rejected =
+            verify_token(&tok, &wrong_pk, 1_740_000_000) == Err(LicenseError::InvalidSignature);
+        let mut small_order_pk = [0u8; 32];
+        small_order_pk[0] = 1;
+        let small_order_rejected =
+            verify_token(&tok, &small_order_pk, 1_740_000_000) == Err(LicenseError::InvalidKey);
+        let expired_rejected =
+            verify_token(&tok, &pk, exp + 15 * 86_400) == Err(LicenseError::Expired);
+        let lic_ok = valid_ok
+            && tampered_rejected
+            && wrong_key_rejected
+            && small_order_rejected
+            && expired_rejected;
         all_ok &= lic_ok;
-        checks.push(("ED25519_OFFLINE_LICENSE", lic_ok, "verified".into()));
+        checks.push((
+            "ED25519_NEGATIVE_AND_VALID",
+            lic_ok,
+            format!(
+                "valid={valid_ok}, tampered={tampered_rejected}, wrong_key={wrong_key_rejected}, small_order={small_order_rejected}, expired={expired_rejected}"
+            ),
+        ));
 
-        // OSC 1.0 & SVG Sanitizer
+        // OSC 1.0 + NaN rejection + SVG AST Sanitizer bypass vectors
         let osc_bytes = OscMessage {
             address: "/capink/pen/color".into(),
             args: vec![OscArg::String("#4F7CFF".into())],
         }
         .encode();
-        let osc_ok = OscMessage::parse(&osc_bytes).is_ok();
-        let svg_ok = sanitize_svg(r#"<svg onload="evil()"><script/></svg>"#).is_err()
-            && sanitize_svg(r#"<svg viewBox="0 0 24 24"><path d="M0 0"/></svg>"#).is_ok();
-        all_ok &= osc_ok && svg_ok;
+        let osc_cmd_ok = OscMessage::parse(&osc_bytes)
+            .ok()
+            .and_then(|m| m.to_remote_command())
+            == Some(RemoteCommand::SetColor(ColorRgba::BLUE_ACCENT));
+        let osc_nan_pkt = OscMessage {
+            address: "/capink/zoom".into(),
+            args: vec![OscArg::Float(f32::NAN)],
+        }
+        .encode();
+        let osc_nan_rejected = OscMessage::parse(&osc_nan_pkt) == Err(OscError::InvalidFloat);
+        let svg_blocks_onload =
+            sanitize_svg(r#"<svg viewBox="0 0 10 10" onload = "alert(1)"><path d="M0 0"/></svg>"#)
+                .is_err();
+        let svg_blocks_ns_script =
+            sanitize_svg(r#"<svg xmlns:svg="http://www.w3.org/2000/svg"><svg:script>alert(1)</svg:script></svg>"#)
+                .is_err();
+        let svg_blocks_animate =
+            sanitize_svg(r#"<svg><animate attributeName="href" to="x"/></svg>"#).is_err();
+        let svg_blocks_entity_js =
+            sanitize_svg(r#"<svg><path href="&#x6a;avascript:alert(1)" d="M0 0"/></svg>"#).is_err();
+        let svg_allows_clean =
+            sanitize_svg(r#"<svg viewBox="0 0 24 24"><path d="M0 0"/></svg>"#).is_ok();
+        let proto_ok = osc_cmd_ok
+            && osc_nan_rejected
+            && svg_blocks_onload
+            && svg_blocks_ns_script
+            && svg_blocks_animate
+            && svg_blocks_entity_js
+            && svg_allows_clean;
+        all_ok &= proto_ok;
         checks.push((
-            "OSC_AND_SVG_SANITIZER",
-            osc_ok && svg_ok,
-            format!("osc={osc_ok}, svg={svg_ok}"),
+            "OSC_AND_SVG_AST_SANITIZER",
+            proto_ok,
+            format!(
+                "osc_cmd={osc_cmd_ok}, osc_nan_rej={osc_nan_rejected}, svg_blocks={}/{}/{}/{}, clean={svg_allows_clean}",
+                svg_blocks_onload, svg_blocks_ns_script, svg_blocks_animate, svg_blocks_entity_js
+            ),
+        ));
+
+        // Diag ZIP inflate & privacy scrub verification
+        let sys = DiagSystemInfo {
+            app_version: env!("CARGO_PKG_VERSION").to_owned(),
+            os: std::env::consts::OS.to_owned(),
+            arch: std::env::consts::ARCH.to_owned(),
+            monitors_count: 1,
+            backend: "SoftwareTiledRenderer".to_owned(),
+        };
+        let perf_ring = TelemetryRing::new(16, 16_000);
+        let zip_bytes = build_diag_zip_bytes(
+            &sys,
+            &perf_ring.summary(),
+            r#"{"home":"C:\\Users\\jorge\\AppData","email":"teacher@capdesis.com"}"#,
+            r"opened C:\Users\jorge\lesson.capink by teacher@capdesis.com",
+        )?;
+        let inflated = inflate_zip_entries(&zip_bytes)?;
+        let no_leaks = inflated.len() == 4
+            && inflated
+                .values()
+                .all(|txt| !txt.contains("teacher@capdesis.com") && !txt.contains("jorge"));
+        all_ok &= no_leaks;
+        checks.push((
+            "DIAG_ZIP_INFLATE_AND_PRIVACY",
+            no_leaks,
+            format!("entries={}, scrubbed={no_leaks}", inflated.len()),
         ));
     }
 
@@ -320,7 +685,7 @@ fn run_smoke_and_bench(run_smoke: bool, run_bench: bool) -> Result<SmokeReport> 
         let mut renderer = SoftwareTiledRenderer::new(1920, 1080);
         let _ = renderer.render_incremental(&mut engine);
 
-        let mut ring = TelemetryRing::new(500, 16_000);
+        let mut ring = TelemetryRing::new(1_200, 16_000);
         let total_segments = 10_000u64;
         let bench_start = Instant::now();
 
@@ -330,20 +695,27 @@ fn run_smoke_and_bench(run_smoke: bool, run_bench: bool) -> Result<SmokeReport> 
             PointerPhase::Down,
             PointSample::new(0.05, 0.05, 0.6, 0),
         );
+        let mut frame_t0 = Instant::now();
         for i in 1..=total_segments {
-            let t0 = Instant::now();
-            let fx = 0.05 + ((i % 200) as f32) * 0.004;
-            let fy = 0.05 + ((i / 200) as f32) * 0.015;
+            let row = i / 200;
+            let col = i % 200;
+            let fx = if row % 2 == 0 {
+                0.05 + (col as f32) * 0.004
+            } else {
+                0.85 - (col as f32) * 0.004
+            };
+            let fy = 0.05 + (row as f32) * 0.015;
             engine.handle_pointer(
                 PointerSource::Pen,
                 PenButton::Primary,
                 PointerPhase::Move,
                 PointSample::new(fx.min(0.95), fy.min(0.95), 0.7, i * 1_000),
             );
-            // Render incremental tile every 10 samples (simulating 120Hz frame vs 1kHz pen report rate)
+            // Time the ENTIRE 10-sample + render frame (no eviction in 1200-cap ring)
             if i % 10 == 0 {
                 let _ = renderer.render_incremental(&mut engine);
-                ring.record_frame_us(t0.elapsed().as_micros() as u64);
+                ring.record_frame_us(frame_t0.elapsed().as_micros() as u64);
+                frame_t0 = Instant::now();
             }
         }
         engine.handle_pointer(
@@ -360,14 +732,26 @@ fn run_smoke_and_bench(run_smoke: bool, run_bench: bool) -> Result<SmokeReport> 
         p50 = summary.p50_us;
         p95 = summary.p95_us;
         p99 = summary.p99_us;
+        let non_zero_pixels = renderer
+            .rgba_buf
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[3] > 0)
+            .count();
 
-        // Enforce strict <16ms p95 budget even on software incremental renderer
-        let budget_ok = p95 < 16_000;
+        let budget_ok = summary.sample_count == 1_000
+            && p95 < 16_000
+            && summary.dropped_frames == 0
+            && non_zero_pixels > 0;
         all_ok &= budget_ok;
         checks.push((
-            "P03_10K_SEGMENTS_BUDGET_LT_16MS",
+            "P03_10k_segments_full_frame_bench",
             budget_ok,
-            format!("p95={p95}µs (<16000µs), throughput={throughput} seg/s"),
+            format!(
+                "samples={}, p95={p95}µs (<16000µs), dropped={}, pixels={non_zero_pixels}, throughput={throughput} seg/s",
+                summary.sample_count, summary.dropped_frames
+            ),
         ));
     }
 
@@ -381,75 +765,372 @@ fn run_smoke_and_bench(run_smoke: bool, run_bench: bool) -> Result<SmokeReport> 
     })
 }
 
-fn spawn_control_listeners(engine: Arc<Mutex<CapInkEngine>>) {
-    let eng_osc = Arc::clone(&engine);
-    std::thread::spawn(move || {
-        if let Ok(sock) = UdpSocket::bind("127.0.0.1:47891") {
-            let mut buf = [0u8; 2048];
-            while let Ok((len, _)) = sock.recv_from(&mut buf) {
-                if let Ok(msg) = OscMessage::parse(&buf[..len])
-                    && let Some(cmd) = msg.to_remote_command()
-                {
-                    apply_remote_command(&eng_osc, cmd);
-                }
-            }
-        }
-    });
+struct ActiveConnGuard(Arc<AtomicUsize>);
 
-    let eng_tcp = Arc::clone(&engine);
-    std::thread::spawn(move || {
-        if let Ok(listener) = TcpListener::bind("127.0.0.1:47890") {
-            for stream in listener.incoming().flatten() {
-                let mut reader = BufReader::new(stream.try_clone().unwrap_or(stream));
-                let mut line = String::new();
-                if reader.read_line(&mut line).is_ok()
-                    && let Ok(req) = serde_json::from_str::<capink_protocol::ControlRequest>(&line)
-                {
-                    apply_remote_command(&eng_tcp, req.command);
-                    let resp = capink_protocol::ControlResponse {
-                        id: req.id,
-                        ok: true,
-                        message: "applied".to_owned(),
-                    };
-                    if let Ok(mut s) = reader.into_inner().try_clone() {
-                        let _ = writeln!(s, "{}", serde_json::to_string(&resp).unwrap_or_default());
-                    }
-                }
-            }
-        }
-    });
-}
-
-fn apply_remote_command(engine: &Arc<Mutex<CapInkEngine>>, cmd: capink_protocol::RemoteCommand) {
-    use capink_core::BoardMode;
-    use capink_protocol::RemoteCommand;
-    let mut eng = engine.lock();
-    match cmd {
-        RemoteCommand::ClearBoard => eng.clear(),
-        RemoteCommand::Undo => {
-            eng.undo();
-        }
-        RemoteCommand::Redo => {
-            eng.redo();
-        }
-        RemoteCommand::ToggleOverlay => eng.overlay_visible = !eng.overlay_visible,
-        RemoteCommand::ToggleClickThrough => eng.click_through = !eng.click_through,
-        RemoteCommand::ToggleToolbarCapture => {
-            eng.toolbar_excluded_from_capture = !eng.toolbar_excluded_from_capture;
-        }
-        RemoteCommand::ToggleWhiteboard => eng.set_board_mode(BoardMode::Whiteboard),
-        RemoteCommand::ToggleBlackboard => eng.set_board_mode(BoardMode::Blackboard),
-        RemoteCommand::ToggleFreezeZoom => {
-            let next = if eng.zoom_scale > 1.05 { 1.0 } else { 2.0 };
-            eng.set_zoom(next, (0.5, 0.5));
-        }
-        RemoteCommand::SetTool(t) => eng.active_tool = t,
-        RemoteCommand::SetColor(c) => eng.active_color = c,
-        RemoteCommand::Ping => {}
+impl Drop for ActiveConnGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
-fn run_interactive_app() -> Result<()> {
+fn try_acquire_conn(counter: &AtomicUsize) -> bool {
+    let mut cur = counter.load(Ordering::Acquire);
+    loop {
+        if cur >= MAX_CONCURRENT_TCP_CONNS {
+            return false;
+        }
+        match counter.compare_exchange_weak(cur, cur + 1, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return true,
+            Err(observed) => cur = observed,
+        }
+    }
+}
+
+fn constant_time_auth_match(expected: &str, provided: Option<&str>) -> bool {
+    if expected.is_empty() {
+        return false;
+    }
+    let Some(tok) = provided else {
+        return false;
+    };
+    let a = expected.as_bytes();
+    let b = tok.as_bytes();
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn write_control_response(stream: &mut TcpStream, resp: &ControlResponse) {
+    if let Ok(json) = serde_json::to_string(resp) {
+        let _ = writeln!(stream, "{json}");
+        let _ = stream.flush();
+    }
+}
+
+fn handle_tcp_connection(
+    mut stream: TcpStream,
+    engine: &Arc<Mutex<CapInkEngine>>,
+    net_cfg: &NetworkControlConfig,
+) {
+    let timeout = Some(Duration::from_secs(2));
+    let _ = stream.set_read_timeout(timeout);
+    let _ = stream.set_write_timeout(timeout);
+
+    let mut line_bytes = Vec::with_capacity(256);
+    {
+        let mut reader = BufReader::new((&stream).take(MAX_TCP_LINE_BYTES));
+        match reader.read_until(b'\n', &mut line_bytes) {
+            Ok(0) => return,
+            Ok(_) => {}
+            Err(err) => {
+                write_control_response(
+                    &mut stream,
+                    &ControlResponse {
+                        id: 0,
+                        ok: false,
+                        message: format!("read error: {err}"),
+                    },
+                );
+                return;
+            }
+        }
+    }
+
+    if line_bytes.len() as u64 >= MAX_TCP_LINE_BYTES && !line_bytes.ends_with(b"\n") {
+        write_control_response(
+            &mut stream,
+            &ControlResponse {
+                id: 0,
+                ok: false,
+                message: format!("request exceeds {MAX_TCP_LINE_BYTES} byte limit"),
+            },
+        );
+        return;
+    }
+
+    let Ok(line_str) = std::str::from_utf8(&line_bytes) else {
+        write_control_response(
+            &mut stream,
+            &ControlResponse {
+                id: 0,
+                ok: false,
+                message: "invalid UTF-8 control request".to_owned(),
+            },
+        );
+        return;
+    };
+
+    let req: ControlRequest = match serde_json::from_str(line_str.trim_end()) {
+        Ok(r) => r,
+        Err(err) => {
+            write_control_response(
+                &mut stream,
+                &ControlResponse {
+                    id: 0,
+                    ok: false,
+                    message: format!("malformed control request: {err}"),
+                },
+            );
+            return;
+        }
+    };
+
+    if net_cfg.require_auth
+        && !constant_time_auth_match(&net_cfg.auth_token, req.auth_token.as_deref())
+    {
+        write_control_response(
+            &mut stream,
+            &ControlResponse {
+                id: req.id,
+                ok: false,
+                message: "unauthorized".to_owned(),
+            },
+        );
+        return;
+    }
+
+    match apply_remote_command(engine, req.command) {
+        Ok(msg) => write_control_response(
+            &mut stream,
+            &ControlResponse {
+                id: req.id,
+                ok: true,
+                message: msg,
+            },
+        ),
+        Err(err) => write_control_response(
+            &mut stream,
+            &ControlResponse {
+                id: req.id,
+                ok: false,
+                message: err,
+            },
+        ),
+    }
+}
+
+fn spawn_control_listeners(engine: Arc<Mutex<CapInkEngine>>, net_cfg: &NetworkControlConfig) {
+    if net_cfg.osc_enabled {
+        let eng_osc = Arc::clone(&engine);
+        let addr = format!("{}:{}", net_cfg.osc_bind_addr, net_cfg.osc_port);
+        std::thread::spawn(move || match UdpSocket::bind(&addr) {
+            Ok(sock) => {
+                eprintln!("[capink] OSC control listener bound on {addr}");
+                let mut buf = [0u8; 2048];
+                while let Ok((len, _)) = sock.recv_from(&mut buf) {
+                    if let Ok(msg) = OscMessage::parse(&buf[..len])
+                        && let Some(cmd) = msg.to_remote_command()
+                        && let Err(err) = apply_remote_command(&eng_osc, cmd)
+                    {
+                        eprintln!("[capink] OSC command failed: {err}");
+                    }
+                }
+            }
+            Err(err) => {
+                eprintln!("[capink] Failed to bind OSC UDP listener on {addr}: {err}");
+            }
+        });
+    }
+
+    if net_cfg.tcp_enabled {
+        let eng_tcp = Arc::clone(&engine);
+        let tcp_cfg = net_cfg.clone();
+        let addr = format!("{}:{}", net_cfg.tcp_bind_addr, net_cfg.tcp_port);
+        std::thread::spawn(move || match TcpListener::bind(&addr) {
+            Ok(listener) => {
+                eprintln!("[capink] TCP control listener bound on {addr}");
+                let active_conns = Arc::new(AtomicUsize::new(0));
+                for mut stream in listener.incoming().flatten() {
+                    if !try_acquire_conn(&active_conns) {
+                        let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+                        write_control_response(
+                            &mut stream,
+                            &ControlResponse {
+                                id: 0,
+                                ok: false,
+                                message: "server busy: too many concurrent connections".to_owned(),
+                            },
+                        );
+                        continue;
+                    }
+                    let guard = Arc::clone(&active_conns);
+                    let eng = Arc::clone(&eng_tcp);
+                    let cfg = tcp_cfg.clone();
+                    std::thread::spawn(move || {
+                        let _conn_guard = ActiveConnGuard(guard);
+                        handle_tcp_connection(stream, &eng, &cfg);
+                    });
+                }
+            }
+            Err(err) => {
+                eprintln!("[capink] Failed to bind TCP control listener on {addr}: {err}");
+            }
+        });
+    }
+}
+
+fn apply_remote_command(
+    engine: &Arc<Mutex<CapInkEngine>>,
+    cmd: RemoteCommand,
+) -> Result<String, String> {
+    let result = {
+        let mut eng = engine.lock();
+        match cmd {
+            RemoteCommand::ClearBoard => {
+                eng.clear();
+                Ok("cleared".to_owned())
+            }
+            RemoteCommand::Undo => {
+                let changed = eng.undo();
+                Ok(if changed { "undone" } else { "nothing to undo" }.to_owned())
+            }
+            RemoteCommand::Redo => {
+                let changed = eng.redo();
+                Ok(if changed { "redone" } else { "nothing to redo" }.to_owned())
+            }
+            RemoteCommand::NextPage => {
+                let switched = eng.next_page();
+                Ok(if switched {
+                    format!("page {}", eng.active_page_index() + 1)
+                } else {
+                    "already on last page".to_owned()
+                })
+            }
+            RemoteCommand::PrevPage => {
+                let switched = eng.prev_page();
+                Ok(if switched {
+                    format!("page {}", eng.active_page_index() + 1)
+                } else {
+                    "already on first page".to_owned()
+                })
+            }
+            RemoteCommand::ToggleOverlay => {
+                eng.overlay_visible = !eng.overlay_visible;
+                eng.mark_all_dirty();
+                Ok(format!("overlay_visible={}", eng.overlay_visible))
+            }
+            RemoteCommand::ToggleClickThrough => {
+                eng.click_through = !eng.click_through;
+                Ok(format!("click_through={}", eng.click_through))
+            }
+            RemoteCommand::ToggleToolbarCapture => {
+                eng.toolbar_excluded_from_capture = !eng.toolbar_excluded_from_capture;
+                Ok(format!(
+                    "toolbar_excluded_from_capture={}",
+                    eng.toolbar_excluded_from_capture
+                ))
+            }
+            RemoteCommand::ToggleWhiteboard => {
+                let next = if eng.doc.mode == BoardMode::Whiteboard {
+                    BoardMode::Transparent
+                } else {
+                    BoardMode::Whiteboard
+                };
+                eng.set_board_mode(next);
+                Ok(format!("board_mode={next:?}"))
+            }
+            RemoteCommand::ToggleBlackboard => {
+                let next = if eng.doc.mode == BoardMode::Blackboard {
+                    BoardMode::Transparent
+                } else {
+                    BoardMode::Blackboard
+                };
+                eng.set_board_mode(next);
+                Ok(format!("board_mode={next:?}"))
+            }
+            RemoteCommand::ToggleFreezeZoom => {
+                let next = if eng.zoom_scale > 1.05 { 1.0 } else { 2.0 };
+                eng.set_zoom(next, (0.5, 0.5));
+                Ok(format!("zoom_scale={:.2}", eng.zoom_scale))
+            }
+            RemoteCommand::ToggleFadingInk => {
+                eng.fading_ink_enabled = !eng.fading_ink_enabled;
+                Ok(format!("fading_ink_enabled={}", eng.fading_ink_enabled))
+            }
+            RemoteCommand::ScreenshotClipboard => {
+                let mut renderer = SoftwareTiledRenderer::new(
+                    eng.doc.monitor.physical_width(),
+                    eng.doc.monitor.physical_height(),
+                );
+                eng.mark_all_dirty();
+                let _ = renderer.render_incremental(&mut eng);
+                eng.mark_all_dirty();
+                let (w, h) = renderer.dimensions();
+                #[cfg(target_os = "windows")]
+                {
+                    capink_platform::windows::capture::copy_rgba_to_clipboard(
+                        w,
+                        h,
+                        &renderer.rgba_buf,
+                    )
+                    .map(|()| format!("copied {w}x{h} screenshot to clipboard"))
+                    .map_err(|e| format!("clipboard copy failed: {e}"))
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    renderer
+                        .export_png_bytes()
+                        .map(|png| format!("rendered {w}x{h} screenshot ({} PNG bytes)", png.len()))
+                        .map_err(|e| format!("screenshot encode failed: {e}"))
+                }
+            }
+            RemoteCommand::ExportPdf => {
+                let pages = eng.export_deck_pages();
+                let pdf_bytes = export_deck_to_pdf(
+                    &pages,
+                    eng.doc.monitor.width as f32,
+                    eng.doc.monitor.height as f32,
+                );
+                let ts = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let out_path = std::env::temp_dir().join(format!("capink-export-{ts}.pdf"));
+                std::fs::write(&out_path, &pdf_bytes)
+                    .map(|()| {
+                        format!(
+                            "exported {} bytes to {}",
+                            pdf_bytes.len(),
+                            out_path.display()
+                        )
+                    })
+                    .map_err(|e| format!("PDF export failed: {e}"))
+            }
+            RemoteCommand::SetTool(t) => {
+                eng.active_tool = t;
+                Ok(format!("tool={t:?}"))
+            }
+            RemoteCommand::SetColor(c) => {
+                eng.active_color = c;
+                Ok(format!("color={}", c.to_hex()))
+            }
+            RemoteCommand::Ping => Ok("pong".to_owned()),
+        }
+    };
+
+    #[cfg(target_os = "windows")]
+    if result.is_ok() {
+        capink_platform::windows::overlay::notify_overlay_wakeup();
+    }
+
+    result
+}
+
+fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()> {
+    if !config_path.exists()
+        && let Err(err) = app_config.save_atomic(config_path)
+    {
+        eprintln!(
+            "[capink] Could not persist initial config to {}: {err}",
+            config_path.display()
+        );
+    }
+
     let caps = probe_platform_capabilities();
     let mon = caps.monitors.first().copied().unwrap_or(MonitorRect::new(
         MonitorId(1),
@@ -459,26 +1140,195 @@ fn run_interactive_app() -> Result<()> {
         1080,
         1.0,
     )?);
-    let engine = Arc::new(Mutex::new(CapInkEngine::new(mon, EngineConfig::default())));
 
-    let profile = HotkeyProfile::default_for(KeyboardLayout::LatamEs);
-    let _ = profile.bindings.get(&Action::ToggleOverlay);
-    let _ = ToolKind::Pen;
+    let mut engine_val = CapInkEngine::new(mon, EngineConfig::default());
+    engine_val.apply_app_config(app_config);
+    engine_val.set_board_mode(app_config.canvas.default_board_mode);
+    let engine = Arc::new(Mutex::new(engine_val));
 
-    spawn_control_listeners(Arc::clone(&engine));
+    if let Err(err) = app_config.hotkeys.resolve_profile() {
+        eprintln!("[capink] Invalid hotkey override in config; using layout defaults: {err}");
+        let fallback = HotkeyProfile::default_for(app_config.hotkeys.layout);
+        let _ = fallback.bindings.get(&Action::ToggleOverlay);
+    }
+
+    spawn_control_listeners(Arc::clone(&engine), &app_config.network);
 
     #[cfg(target_os = "windows")]
     {
-        capink_platform::windows::overlay::run_overlay_event_loop(engine)?;
+        capink_platform::windows::overlay::run_overlay_event_loop_with_config(engine, app_config)?;
     }
     #[cfg(not(target_os = "windows"))]
     {
         println!(
-            "CapInk headless/control bridge running on {} ({}). Use --smoke --bench for verification.",
+            "CapInk headless/control bridge running on {} ({}). Press Ctrl+C to exit.",
             caps.os, caps.session_type
         );
-        std::thread::sleep(std::time::Duration::from_millis(250));
+        loop {
+            std::thread::park();
+        }
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::BufReader as StdBufReader;
+
+    fn test_engine() -> Arc<Mutex<CapInkEngine>> {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap();
+        Arc::new(Mutex::new(CapInkEngine::new(mon, EngineConfig::default())))
+    }
+
+    #[test]
+    fn smoke_and_bench_suite_passes_all_anti_false_positive_checks() {
+        let report = run_smoke_and_bench(true, true).unwrap();
+        for (name, ok, detail) in &report.checks {
+            assert!(ok, "smoke check {name} failed: {detail}");
+        }
+        assert!(report.passed);
+        assert!(report.bench_p95_us < 16_000);
+        assert!(report.bench_segments_per_sec > 0);
+    }
+
+    #[test]
+    fn remote_commands_toggle_boards_pages_fading_and_export() {
+        let eng = test_engine();
+
+        // ToggleWhiteboard toggles on then back to Transparent
+        assert!(apply_remote_command(&eng, RemoteCommand::ToggleWhiteboard).is_ok());
+        assert_eq!(eng.lock().doc.mode, BoardMode::Whiteboard);
+        assert!(apply_remote_command(&eng, RemoteCommand::ToggleWhiteboard).is_ok());
+        assert_eq!(eng.lock().doc.mode, BoardMode::Transparent);
+
+        // ToggleBlackboard toggles on then back to Transparent
+        assert!(apply_remote_command(&eng, RemoteCommand::ToggleBlackboard).is_ok());
+        assert_eq!(eng.lock().doc.mode, BoardMode::Blackboard);
+        assert!(apply_remote_command(&eng, RemoteCommand::ToggleBlackboard).is_ok());
+        assert_eq!(eng.lock().doc.mode, BoardMode::Transparent);
+
+        // ToggleFadingInk flips flag
+        assert!(!eng.lock().fading_ink_enabled);
+        assert!(apply_remote_command(&eng, RemoteCommand::ToggleFadingInk).is_ok());
+        assert!(eng.lock().fading_ink_enabled);
+
+        // NextPage / PrevPage across multi-page deck
+        let _ = eng.lock().add_page();
+        eng.lock().switch_page(0);
+        assert!(apply_remote_command(&eng, RemoteCommand::NextPage).is_ok());
+        assert_eq!(eng.lock().active_page_index(), 1);
+        assert!(apply_remote_command(&eng, RemoteCommand::PrevPage).is_ok());
+        assert_eq!(eng.lock().active_page_index(), 0);
+
+        // ExportPdf writes valid PDF bytes
+        let pdf_msg = apply_remote_command(&eng, RemoteCommand::ExportPdf).unwrap();
+        assert!(pdf_msg.contains("exported "));
+        if let Some(path_str) = pdf_msg.split(" to ").nth(1) {
+            let exported = std::fs::read(path_str).unwrap();
+            assert!(exported.starts_with(b"%PDF-1.4"));
+            let _ = std::fs::remove_file(path_str);
+        }
+    }
+
+    #[test]
+    fn tcp_handler_enforces_size_cap_auth_and_structured_errors() {
+        let eng = test_engine();
+        let net_cfg = NetworkControlConfig {
+            tcp_enabled: true,
+            require_auth: true,
+            auth_token: "super-secret-token".to_owned(),
+            ..Default::default()
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let send_raw = |payload: &[u8]| -> ControlResponse {
+            let eng_c = Arc::clone(&eng);
+            let cfg_c = net_cfg.clone();
+            let client_addr = addr;
+            let payload_owned = payload.to_vec();
+            let handle = std::thread::spawn(move || {
+                let mut cli = TcpStream::connect(client_addr).unwrap();
+                cli.write_all(&payload_owned).unwrap();
+                cli.flush().unwrap();
+                let mut reader = StdBufReader::new(cli);
+                let mut resp_line = String::new();
+                reader.read_line(&mut resp_line).unwrap();
+                serde_json::from_str::<ControlResponse>(&resp_line).unwrap()
+            });
+            let (srv, _) = listener.accept().unwrap();
+            handle_tcp_connection(srv, &eng_c, &cfg_c);
+            handle.join().unwrap()
+        };
+
+        // 1. Oversized (> 8192 bytes without newline) rejected cleanly
+        let huge = vec![b'x'; 9000];
+        let resp_huge = send_raw(&huge);
+        assert!(!resp_huge.ok);
+        assert!(resp_huge.message.contains("8192"));
+
+        // 2. Malformed JSON returns structured error
+        let resp_bad = send_raw(b"{not-valid-json\n");
+        assert!(!resp_bad.ok);
+        assert!(resp_bad.message.contains("malformed"));
+
+        // 3. Missing / wrong auth_token rejected
+        let resp_no_auth = send_raw(
+            br#"{"id":1,"command":"ToggleWhiteboard"}
+"#,
+        );
+        assert!(!resp_no_auth.ok);
+        assert_eq!(resp_no_auth.id, 1);
+        assert_eq!(resp_no_auth.message, "unauthorized");
+        assert_eq!(eng.lock().doc.mode, BoardMode::Transparent);
+
+        let resp_bad_auth = send_raw(
+            br#"{"id":2,"command":"ToggleWhiteboard","auth_token":"wrong"}
+"#,
+        );
+        assert!(!resp_bad_auth.ok);
+        assert_eq!(resp_bad_auth.id, 2);
+
+        // 4. Valid auth_token succeeds and updates engine state
+        let resp_ok = send_raw(
+            br#"{"id":3,"command":"ToggleWhiteboard","auth_token":"super-secret-token"}
+"#,
+        );
+        assert!(resp_ok.ok);
+        assert_eq!(resp_ok.id, 3);
+        assert_eq!(eng.lock().doc.mode, BoardMode::Whiteboard);
+    }
+
+    #[test]
+    fn config_cli_load_save_and_apply_roundtrip() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let cfg_path = std::env::temp_dir()
+            .join(format!("capink_desktop_cfg_{unique}"))
+            .join("config.json");
+
+        let mut cfg = AppConfig::default();
+        cfg.tools.base_pen_width_dip = 7.5;
+        cfg.canvas.default_board_mode = BoardMode::Blackboard;
+        cfg.canvas.fading_ink.enabled = true;
+        cfg.save_atomic(&cfg_path).unwrap();
+
+        let loaded = AppConfig::load_or_default(&cfg_path);
+        assert_eq!(loaded, cfg);
+
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        engine.apply_app_config(&loaded);
+        engine.set_board_mode(loaded.canvas.default_board_mode);
+        assert_eq!(engine.doc.mode, BoardMode::Blackboard);
+        assert!(engine.fading_ink_enabled);
+        assert_eq!(engine.config.base_pen_width_dip, 7.5);
+
+        let _ = std::fs::remove_dir_all(cfg_path.parent().unwrap());
+    }
 }

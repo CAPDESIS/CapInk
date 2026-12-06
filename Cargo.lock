@@ -97,7 +97,9 @@ dependencies = [
  "capink-protocol",
  "capink-render",
  "clap",
+ "flate2",
  "parking_lot",
+ "png",
  "serde",
  "serde_json",
  "tracing-subscriber",
@@ -130,6 +132,7 @@ version = "0.1.0"
 dependencies = [
  "capink-core",
  "capink-license",
+ "parking_lot",
 ]
 
 [[package]]
@@ -142,6 +145,7 @@ dependencies = [
  "sha2",
  "subtle",
  "thiserror",
+ "zeroize",
 ]
 
 [[package]]
@@ -779,6 +783,12 @@ checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
 dependencies = [
  "windows-link",
 ]
+
+[[package]]
+name = "zeroize"
+version = "1.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879"
 
 [[package]]
 name = "zlib-rs"

@@ -3,6 +3,8 @@ use capink_core::{MonitorId, MonitorRect};
 
 /// Reports macOS overlay/sandbox strategy (`NSApplicationActivationPolicyAccessory`,
 /// `[.canJoinAllSpaces, .fullScreenAuxiliary]`, `NSWindow.sharingType = .none`).
+/// Reports truthful `gpu_available: false` and `capture_exclusion_supported: false`
+/// until the native Metal/Cocoa backend is compiled on macOS.
 pub fn probe_capabilities() -> PlatformCapabilities {
     let fallback_mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 2.0)
         .into_iter()
@@ -10,16 +12,16 @@ pub fn probe_capabilities() -> PlatformCapabilities {
 
     PlatformCapabilities {
         os: "macos".to_owned(),
-        session_type: "Cocoa / CoreGraphics".to_owned(),
+        session_type: "Cocoa / CoreGraphics (stub)".to_owned(),
         monitors: fallback_mon,
-        gpu_backend: "Metal / SoftwareTiledRenderer".to_owned(),
-        gpu_available: true,
+        gpu_backend: "SoftwareTiledRenderer (Metal backend pending)".to_owned(),
+        gpu_available: false,
         wintab_dll_present: false,
-        capture_exclusion_supported: true,
+        capture_exclusion_supported: false,
         notes: vec![
-            "Uses NSWindow.sharingType = .none to exclude mini-toolbar from Zoom/OBS/ScreenCaptureKit."
+            "Native Cocoa/Metal overlay backend not yet built; reporting truthful gpu_available=false and capture_exclusion_supported=false."
                 .to_owned(),
-            "App Store sandbox builds use RegisterEventHotKey (no CGEventTap) and disable self-updater."
+            "Planned: NSWindow.sharingType = .none for Zoom/OBS/ScreenCaptureKit exclusion and App Store sandbox RegisterEventHotKey."
                 .to_owned(),
         ],
     }

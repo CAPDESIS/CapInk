@@ -3,6 +3,11 @@ pub mod monitors;
 pub mod overlay;
 pub mod pen_input;
 pub mod toolbar;
+pub mod tray;
+
+pub use overlay::{
+    notify_overlay_wakeup, run_overlay_event_loop, run_overlay_event_loop_with_config,
+};
 
 use crate::PlatformCapabilities;
 use capink_render::WindowsD2dSurface;
@@ -16,9 +21,9 @@ pub fn probe_capabilities() -> PlatformCapabilities {
     let mut notes = vec![
         "Overlay uses WS_EX_NOREDIRECTIONBITMAP + DirectComposition + DWMWA_CLOAK (no WS_EX_LAYERED)."
             .to_owned(),
-        "Toolbar uses independent WS_EX_NOACTIVATE HWND with SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)."
+        "Toolbar uses owned WS_EX_NOACTIVATE HWND with SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)."
             .to_owned(),
-        "Dual stylus capture: WM_POINTER (MPP ELAN/Surface) + Wintab32 fallback + strict PT_PEN palm rejection."
+        "Dual stylus capture: WM_POINTER (coalesced history + QPC) + dynamic Wintab32 + strict PT_PEN palm rejection."
             .to_owned(),
     ];
     if !wintab {

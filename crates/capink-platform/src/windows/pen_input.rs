@@ -1,17 +1,80 @@
 use capink_core::{MonitorRect, PenButton, PointSample, PointerPhase, PointerSource};
-use windows::Win32::Foundation::{FreeLibrary, HWND, LPARAM, WPARAM};
+use std::ffi::c_void;
+use std::sync::OnceLock;
+use windows::Win32::Foundation::{FreeLibrary, HMODULE, HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
-use windows::Win32::System::LibraryLoader::LoadLibraryW;
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::UI::Input::Pointer::{
-    GetPointerInfo, GetPointerPenInfo, POINTER_FLAG_DOWN, POINTER_FLAG_UP, POINTER_INFO,
-    POINTER_PEN_INFO,
+    GetPointerInfo, GetPointerPenInfo, GetPointerPenInfoHistory, POINTER_FLAG_DOWN,
+    POINTER_FLAG_INCONTACT, POINTER_FLAG_UP, POINTER_INFO, POINTER_PEN_INFO,
 };
 use windows::Win32::UI::WindowsAndMessaging::{PT_MOUSE, PT_PEN, PT_TOUCH};
-use windows::core::w;
+use windows::core::{s, w};
 
-/// Win32 `PEN_FLAG_BARREL` (0x01) and `PEN_FLAG_ERASER` (0x04) per `winuser.h`.
+/// Win32 `PEN_FLAG_*` constants per `winuser.h`.
 const PEN_FLAG_BARREL: u32 = 0x0000_0001;
+const PEN_FLAG_INVERTED: u32 = 0x0000_0002;
 const PEN_FLAG_ERASER: u32 = 0x0000_0004;
+
+/// Win32 `PEN_MASK_*` constants per `winuser.h`.
+const PEN_MASK_PRESSURE: u32 = 0x0000_0001;
+const PEN_MASK_TILT_X: u32 = 0x0000_0004;
+const PEN_MASK_TILT_Y: u32 = 0x0000_0008;
+
+/// Wintab32 window messages (`wintab.h`).
+pub const WT_PACKET: u32 = 0x7FF0;
+pub const WT_PROXIMITY: u32 = 0x7FF5;
+
+const WTI_DEFCONTEXT: u32 = 3;
+const WTI_DEFSYSCTX: u32 = 4;
+const WTI_DEVICES: u32 = 100;
+const DVC_NPRESSURE: u32 = 15;
+
+const CXO_SYSTEM: u32 = 0x0001;
+const CXO_MESSAGES: u32 = 0x0004;
+
+const PK_STATUS: u32 = 0x0002;
+const PK_CURSOR: u32 = 0x0020;
+const PK_BUTTONS: u32 = 0x0040;
+const PK_X: u32 = 0x0080;
+const PK_Y: u32 = 0x0100;
+const PK_NORMAL_PRESSURE: u32 = 0x0400;
+const PK_ORIENTATION: u32 = 0x1000;
+
+const TPS_INVERT: u32 = 0x0010;
+
+static QPC_FREQ: OnceLock<u64> = OnceLock::new();
+
+fn qpc_frequency() -> u64 {
+    *QPC_FREQ.get_or_init(|| {
+        let mut freq: i64 = 0;
+        // SAFETY: Querying system QPC frequency into a valid stack `i64`.
+        let ok = unsafe { QueryPerformanceFrequency(&mut freq) }.is_ok();
+        if ok && freq > 0 {
+            freq as u64
+        } else {
+            10_000_000
+        }
+    })
+}
+
+/// Converts a hardware `QueryPerformanceCounter` tick count to monotonic microseconds.
+pub fn qpc_to_us(perf_count: u64) -> u64 {
+    let freq = qpc_frequency().max(1);
+    ((u128::from(perf_count) * 1_000_000) / u128::from(freq)) as u64
+}
+
+/// Returns the current monotonic timestamp in microseconds using `QueryPerformanceCounter`.
+pub fn qpc_now_us() -> u64 {
+    let mut counter: i64 = 0;
+    // SAFETY: Querying system QPC counter into a valid stack `i64`.
+    if unsafe { QueryPerformanceCounter(&mut counter) }.is_ok() && counter > 0 {
+        qpc_to_us(counter as u64)
+    } else {
+        0
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct DecodedPointer {
@@ -19,6 +82,7 @@ pub struct DecodedPointer {
     pub button: PenButton,
     pub phase: PointerPhase,
     pub sample: PointSample,
+    pub is_hover: bool,
 }
 
 /// Safe dynamic probe/loader for `Wintab32.dll` (Wacom/Huion fallback when Windows Ink is disabled).
@@ -39,37 +103,522 @@ impl WintabLoader {
     }
 }
 
-/// Decodes `WM_POINTERDOWN`, `WM_POINTERUPDATE`, and `WM_POINTERUP` into normalized `CapInkEngine` samples,
-/// extracting MPP pressure (`0..=1024`), tilt `(-90..=90)`, eraser tip (`PEN_FLAG_ERASER`), and touch/pen source.
-pub fn decode_wm_pointer(
-    hwnd: HWND,
-    monitor: MonitorRect,
-    wparam: WPARAM,
-    _lparam: LPARAM,
-    timestamp_us: u64,
-    fallback_phase: PointerPhase,
-) -> Option<DecodedPointer> {
-    let pointer_id = (wparam.0 & 0xFFFF) as u32;
-    let mut info = POINTER_INFO::default();
-    // SAFETY: Querying Win32 pointer info for a live `WM_POINTER*` message.
-    if unsafe { GetPointerInfo(pointer_id, &mut info) }.is_err() {
-        return None;
+type Hctx = *mut c_void;
+type FnWtInfoW = unsafe extern "system" fn(u32, u32, *mut c_void) -> u32;
+type FnWtOpenW = unsafe extern "system" fn(HWND, *mut LogContextW, i32) -> Hctx;
+type FnWtPacket = unsafe extern "system" fn(Hctx, u32, *mut c_void) -> i32;
+type FnWtClose = unsafe extern "system" fn(Hctx) -> i32;
+type FnWtOverlap = unsafe extern "system" fn(Hctx, i32) -> i32;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct LogContextW {
+    lc_name: [u16; 40],
+    lc_options: u32,
+    lc_status: u32,
+    lc_locks: u32,
+    lc_msg_base: u32,
+    lc_device: u32,
+    lc_pkt_rate: u32,
+    lc_pkt_data: u32,
+    lc_pkt_mode: u32,
+    lc_move_mask: u32,
+    lc_btn_dn_mask: u32,
+    lc_btn_up_mask: u32,
+    lc_in_org_x: i32,
+    lc_in_org_y: i32,
+    lc_in_org_z: i32,
+    lc_in_ext_x: i32,
+    lc_in_ext_y: i32,
+    lc_in_ext_z: i32,
+    lc_out_org_x: i32,
+    lc_out_org_y: i32,
+    lc_out_org_z: i32,
+    lc_out_ext_x: i32,
+    lc_out_ext_y: i32,
+    lc_out_ext_z: i32,
+    lc_sens_x: u32,
+    lc_sens_y: u32,
+    lc_sens_z: u32,
+    lc_sys_mode: i32,
+    lc_sys_org_x: i32,
+    lc_sys_org_y: i32,
+    lc_sys_ext_x: i32,
+    lc_sys_ext_y: i32,
+    lc_sys_sens_x: u32,
+    lc_sys_sens_y: u32,
+}
+
+impl Default for LogContextW {
+    fn default() -> Self {
+        Self {
+            lc_name: [0; 40],
+            lc_options: 0,
+            lc_status: 0,
+            lc_locks: 0,
+            lc_msg_base: 0,
+            lc_device: 0,
+            lc_pkt_rate: 0,
+            lc_pkt_data: 0,
+            lc_pkt_mode: 0,
+            lc_move_mask: 0,
+            lc_btn_dn_mask: 0,
+            lc_btn_up_mask: 0,
+            lc_in_org_x: 0,
+            lc_in_org_y: 0,
+            lc_in_org_z: 0,
+            lc_in_ext_x: 0,
+            lc_in_ext_y: 0,
+            lc_in_ext_z: 0,
+            lc_out_org_x: 0,
+            lc_out_org_y: 0,
+            lc_out_org_z: 0,
+            lc_out_ext_x: 0,
+            lc_out_ext_y: 0,
+            lc_out_ext_z: 0,
+            lc_sens_x: 0,
+            lc_sens_y: 0,
+            lc_sens_z: 0,
+            lc_sys_mode: 0,
+            lc_sys_org_x: 0,
+            lc_sys_org_y: 0,
+            lc_sys_ext_x: 0,
+            lc_sys_ext_y: 0,
+            lc_sys_sens_x: 0,
+            lc_sys_sens_y: 0,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+struct WintabAxis {
+    ax_min: i32,
+    ax_max: i32,
+    ax_units: u32,
+    ax_resolution: u32,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+struct WintabOrientation {
+    or_azimuth: i32,
+    or_altitude: i32,
+    or_twist: i32,
+}
+
+/// Packet layout matching `PK_STATUS | PK_CURSOR | PK_BUTTONS | PK_X | PK_Y | PK_NORMAL_PRESSURE | PK_ORIENTATION`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+struct WintabPacket {
+    pk_status: u32,
+    pk_cursor: u32,
+    pk_buttons: u32,
+    pk_x: i32,
+    pk_y: i32,
+    pk_normal_pressure: u32,
+    pk_orientation: WintabOrientation,
+}
+
+/// Dynamic Wintab32 tablet context loaded at runtime via `LoadLibraryW` / `GetProcAddress` (zero static link).
+pub struct WintabContext {
+    module: HMODULE,
+    hctx: Hctx,
+    wt_packet: FnWtPacket,
+    wt_close: FnWtClose,
+    wt_overlap: FnWtOverlap,
+    sys_mode: bool,
+    out_org_x: i32,
+    out_org_y: i32,
+    out_ext_x: i32,
+    out_ext_y: i32,
+    pressure_min: i32,
+    pressure_max: i32,
+    prev_tip_down: bool,
+}
+
+impl WintabContext {
+    /// Opens a live Wintab32 context attached to `hwnd` if `Wintab32.dll` and a compatible tablet are present.
+    pub fn open(hwnd: HWND) -> Option<Self> {
+        // SAFETY: Dynamically loading `Wintab32.dll` and resolving standard Wintab API symbols.
+        unsafe {
+            let module = LoadLibraryW(w!("Wintab32.dll")).ok()?;
+
+            let wt_info = match GetProcAddress(module, s!("WTInfoW")) {
+                Some(f) => {
+                    std::mem::transmute::<unsafe extern "system" fn() -> isize, FnWtInfoW>(f)
+                }
+                None => {
+                    let _ = FreeLibrary(module);
+                    return None;
+                }
+            };
+            let wt_open = match GetProcAddress(module, s!("WTOpenW")) {
+                Some(f) => {
+                    std::mem::transmute::<unsafe extern "system" fn() -> isize, FnWtOpenW>(f)
+                }
+                None => {
+                    let _ = FreeLibrary(module);
+                    return None;
+                }
+            };
+            let wt_packet = match GetProcAddress(module, s!("WTPacket")) {
+                Some(f) => {
+                    std::mem::transmute::<unsafe extern "system" fn() -> isize, FnWtPacket>(f)
+                }
+                None => {
+                    let _ = FreeLibrary(module);
+                    return None;
+                }
+            };
+            let wt_close = match GetProcAddress(module, s!("WTClose")) {
+                Some(f) => {
+                    std::mem::transmute::<unsafe extern "system" fn() -> isize, FnWtClose>(f)
+                }
+                None => {
+                    let _ = FreeLibrary(module);
+                    return None;
+                }
+            };
+            let wt_overlap = match GetProcAddress(module, s!("WTOverlap")) {
+                Some(f) => {
+                    std::mem::transmute::<unsafe extern "system" fn() -> isize, FnWtOverlap>(f)
+                }
+                None => {
+                    let _ = FreeLibrary(module);
+                    return None;
+                }
+            };
+
+            let mut lc = LogContextW::default();
+            let mut info_bytes = wt_info(WTI_DEFSYSCTX, 0, (&mut lc as *mut LogContextW).cast());
+            if info_bytes == 0 {
+                info_bytes = wt_info(WTI_DEFCONTEXT, 0, (&mut lc as *mut LogContextW).cast());
+            }
+            if info_bytes == 0 {
+                let _ = FreeLibrary(module);
+                return None;
+            }
+
+            let pkt_mask = PK_STATUS
+                | PK_CURSOR
+                | PK_BUTTONS
+                | PK_X
+                | PK_Y
+                | PK_NORMAL_PRESSURE
+                | PK_ORIENTATION;
+            lc.lc_options |= CXO_MESSAGES | CXO_SYSTEM;
+            lc.lc_pkt_data = pkt_mask;
+            lc.lc_pkt_mode = 0; // Absolute mode for all packet fields
+            lc.lc_move_mask = pkt_mask;
+            lc.lc_btn_dn_mask = !0;
+            lc.lc_btn_up_mask = !0;
+
+            let mut pressure_axis = WintabAxis::default();
+            let p_bytes = wt_info(
+                WTI_DEVICES,
+                DVC_NPRESSURE,
+                (&mut pressure_axis as *mut WintabAxis).cast(),
+            );
+            let (pressure_min, pressure_max) =
+                if p_bytes > 0 && pressure_axis.ax_max > pressure_axis.ax_min {
+                    (pressure_axis.ax_min, pressure_axis.ax_max)
+                } else {
+                    (0, 1023)
+                };
+
+            let hctx = wt_open(hwnd, &mut lc, 1);
+            if hctx.is_null() {
+                let _ = FreeLibrary(module);
+                return None;
+            }
+
+            Some(Self {
+                module,
+                hctx,
+                wt_packet,
+                wt_close,
+                wt_overlap,
+                sys_mode: lc.lc_sys_mode != 0,
+                out_org_x: lc.lc_out_org_x,
+                out_org_y: lc.lc_out_org_y,
+                out_ext_x: lc.lc_out_ext_x,
+                out_ext_y: lc.lc_out_ext_y,
+                pressure_min,
+                pressure_max,
+                prev_tip_down: false,
+            })
+        }
     }
 
-    let mut pt = info.ptPixelLocation;
+    /// Brings or removes this Wintab context at the top of the tablet packet overlap order.
+    pub fn set_overlap(&self, to_top: bool) {
+        if !self.hctx.is_null() {
+            // SAFETY: Valid `HCTX` opened by `WTOpenW`.
+            unsafe {
+                let _ = (self.wt_overlap)(self.hctx, i32::from(to_top));
+            }
+        }
+    }
+
+    /// Decodes a `WT_PACKET` (`0x7FF0`) Windows message into a normalized `DecodedPointer`.
+    pub fn decode_packet(
+        &mut self,
+        hwnd: HWND,
+        monitor: MonitorRect,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        timestamp_us: u64,
+    ) -> Option<DecodedPointer> {
+        let packet_hctx = lparam.0 as Hctx;
+        if packet_hctx != self.hctx {
+            return None;
+        }
+        let serial = wparam.0 as u32;
+        let mut pkt = WintabPacket::default();
+        // SAFETY: Valid `HCTX` and stack `WintabPacket` buffer matching `lcPktData`.
+        let ok =
+            unsafe { (self.wt_packet)(self.hctx, serial, (&mut pkt as *mut WintabPacket).cast()) };
+        if ok == 0 {
+            return None;
+        }
+
+        let (nx, ny) = if self.sys_mode {
+            let mut pt = POINT {
+                x: pkt.pk_x,
+                y: pkt.pk_y,
+            };
+            // SAFETY: Converting screen coordinates from system-mode Wintab packet to `hwnd` client area.
+            let _ = unsafe { ScreenToClient(hwnd, &mut pt) };
+            (
+                (pt.x as f32 / monitor.physical_width() as f32).clamp(0.0, 1.0),
+                (pt.y as f32 / monitor.physical_height() as f32).clamp(0.0, 1.0),
+            )
+        } else {
+            normalize_wintab_xy(
+                pkt.pk_x,
+                pkt.pk_y,
+                self.out_org_x,
+                self.out_org_y,
+                self.out_ext_x,
+                self.out_ext_y,
+            )
+        };
+
+        let decoded = decode_wintab_packet_fields(
+            pkt,
+            nx,
+            ny,
+            self.pressure_min,
+            self.pressure_max,
+            self.prev_tip_down,
+            timestamp_us,
+        );
+        self.prev_tip_down =
+            (pkt.pk_buttons & 0x01) != 0 || (pkt.pk_normal_pressure as i32) > self.pressure_min;
+        Some(decoded)
+    }
+}
+
+impl Drop for WintabContext {
+    fn drop(&mut self) {
+        // SAFETY: Closing active Wintab context before freeing `Wintab32.dll`.
+        unsafe {
+            if !self.hctx.is_null() {
+                let _ = (self.wt_close)(self.hctx);
+                self.hctx = std::ptr::null_mut();
+            }
+            if !self.module.is_invalid() {
+                let _ = FreeLibrary(self.module);
+            }
+        }
+    }
+}
+
+fn normalize_wintab_xy(
+    pk_x: i32,
+    pk_y: i32,
+    org_x: i32,
+    org_y: i32,
+    ext_x: i32,
+    ext_y: i32,
+) -> (f32, f32) {
+    let w = ext_x.unsigned_abs().max(1) as f32;
+    let h = ext_y.unsigned_abs().max(1) as f32;
+    let nx = if ext_x >= 0 {
+        (pk_x - org_x) as f32 / w
+    } else {
+        1.0 - (pk_x - org_x) as f32 / w
+    };
+    let ny = if ext_y < 0 {
+        (pk_y - org_y) as f32 / h
+    } else {
+        1.0 - (pk_y - org_y) as f32 / h
+    };
+    (nx.clamp(0.0, 1.0), ny.clamp(0.0, 1.0))
+}
+
+fn wintab_orientation_to_tilt(orient: WintabOrientation) -> (f32, f32) {
+    if orient.or_azimuth == 0 && orient.or_altitude == 0 {
+        return (0.0, 0.0);
+    }
+    let alt_deg = (orient.or_altitude.abs() as f32 / 10.0).clamp(0.0, 90.0);
+    let tilt_mag = 90.0 - alt_deg;
+    let az_rad = (orient.or_azimuth as f32 / 10.0).to_radians();
+    let tilt_x = (tilt_mag * az_rad.sin()).clamp(-90.0, 90.0);
+    let tilt_y = (-tilt_mag * az_rad.cos()).clamp(-90.0, 90.0);
+    (tilt_x, tilt_y)
+}
+
+fn decode_wintab_packet_fields(
+    pkt: WintabPacket,
+    nx: f32,
+    ny: f32,
+    pressure_min: i32,
+    pressure_max: i32,
+    prev_tip_down: bool,
+    timestamp_us: u64,
+) -> DecodedPointer {
+    let span = (pressure_max - pressure_min).max(1) as f32;
+    let raw_p = ((pkt.pk_normal_pressure as i32) - pressure_min) as f32 / span;
+    let pressure = raw_p.clamp(0.05, 1.0);
+
+    let tip_down = (pkt.pk_buttons & 0x01) != 0 || (pkt.pk_normal_pressure as i32) > pressure_min;
+    let (phase, is_hover) = match (prev_tip_down, tip_down) {
+        (false, true) => (PointerPhase::Down, false),
+        (true, true) => (PointerPhase::Move, false),
+        (true, false) => (PointerPhase::Up, false),
+        (false, false) => (PointerPhase::Move, true),
+    };
+
+    let button = if (pkt.pk_status & TPS_INVERT) != 0 {
+        PenButton::EraserTip
+    } else if (pkt.pk_buttons & 0x02) != 0 {
+        PenButton::Barrel
+    } else {
+        PenButton::Primary
+    };
+
+    let (tilt_x, tilt_y) = wintab_orientation_to_tilt(pkt.pk_orientation);
+    let sample = PointSample::new(nx, ny, pressure, timestamp_us).with_tilt(tilt_x, tilt_y);
+
+    DecodedPointer {
+        source: PointerSource::Pen,
+        button,
+        phase,
+        sample,
+        is_hover,
+    }
+}
+
+#[inline]
+fn decode_pen_pressure_and_button(
+    pen_mask: u32,
+    pen_flags: u32,
+    raw_pressure: u32,
+) -> (f32, PenButton) {
+    let pressure = if (pen_mask & PEN_MASK_PRESSURE) != 0 {
+        (raw_pressure as f32 / 1024.0).clamp(0.05, 1.0)
+    } else {
+        0.5
+    };
+    let button = if (pen_flags & (PEN_FLAG_ERASER | PEN_FLAG_INVERTED)) != 0 {
+        PenButton::EraserTip
+    } else if (pen_flags & PEN_FLAG_BARREL) != 0 {
+        PenButton::Barrel
+    } else {
+        PenButton::Primary
+    };
+    (pressure, button)
+}
+
+#[inline]
+fn resolve_phase_and_hover(
+    pointer_flags: u32,
+    fallback_phase: PointerPhase,
+    is_newest: bool,
+) -> (PointerPhase, bool) {
+    let phase = if (pointer_flags & POINTER_FLAG_DOWN.0) != 0 {
+        PointerPhase::Down
+    } else if (pointer_flags & POINTER_FLAG_UP.0) != 0 {
+        PointerPhase::Up
+    } else if is_newest {
+        fallback_phase
+    } else {
+        PointerPhase::Move
+    };
+    let in_contact = (pointer_flags & POINTER_FLAG_INCONTACT.0) != 0;
+    let is_hover = !in_contact && !matches!(phase, PointerPhase::Down | PointerPhase::Up);
+    (phase, is_hover)
+}
+
+fn pointer_timestamp_us(perf_count: u64, fallback_us: u64) -> u64 {
+    if perf_count > 0 {
+        qpc_to_us(perf_count)
+    } else {
+        fallback_us
+    }
+}
+
+fn decode_single_pen_entry(
+    hwnd: HWND,
+    monitor: MonitorRect,
+    pen: &POINTER_PEN_INFO,
+    fallback_phase: PointerPhase,
+    fallback_timestamp_us: u64,
+    is_newest: bool,
+) -> DecodedPointer {
+    let mut pt = pen.pointerInfo.ptPixelLocation;
     // SAFETY: Converting screen coordinates to client surface coordinates of `hwnd`.
     let _ = unsafe { ScreenToClient(hwnd, &mut pt) };
 
     let nx = ((pt.x as f32) / (monitor.physical_width() as f32)).clamp(0.0, 1.0);
     let ny = ((pt.y as f32) / (monitor.physical_height() as f32)).clamp(0.0, 1.0);
 
-    let phase = if (info.pointerFlags.0 & POINTER_FLAG_DOWN.0) != 0 {
-        PointerPhase::Down
-    } else if (info.pointerFlags.0 & POINTER_FLAG_UP.0) != 0 {
-        PointerPhase::Up
+    let (phase, is_hover) =
+        resolve_phase_and_hover(pen.pointerInfo.pointerFlags.0, fallback_phase, is_newest);
+    let (pressure, button) =
+        decode_pen_pressure_and_button(pen.penMask, pen.penFlags, pen.pressure);
+    let tilt_x = if (pen.penMask & PEN_MASK_TILT_X) != 0 {
+        pen.tiltX as f32
     } else {
-        fallback_phase
+        0.0
     };
+    let tilt_y = if (pen.penMask & PEN_MASK_TILT_Y) != 0 {
+        pen.tiltY as f32
+    } else {
+        0.0
+    };
+    let ts = pointer_timestamp_us(pen.pointerInfo.PerformanceCount, fallback_timestamp_us);
+    let sample = PointSample::new(nx, ny, pressure, ts).with_tilt(tilt_x, tilt_y);
+
+    DecodedPointer {
+        source: PointerSource::Pen,
+        button,
+        phase,
+        sample,
+        is_hover,
+    }
+}
+
+/// Decodes `WM_POINTERDOWN`, `WM_POINTERUPDATE`, and `WM_POINTERUP` into one or more
+/// chronological (oldest -> newest) normalized `DecodedPointer` samples, including coalesced
+/// `GetPointerPenInfoHistory` points, hardware `PerformanceCount`, hover detection, and
+/// `PEN_MASK_PRESSURE` / `PEN_FLAG_ERASER | PEN_FLAG_INVERTED` handling.
+pub fn decode_wm_pointer(
+    hwnd: HWND,
+    monitor: MonitorRect,
+    wparam: WPARAM,
+    _lparam: LPARAM,
+    fallback_timestamp_us: u64,
+    fallback_phase: PointerPhase,
+) -> Vec<DecodedPointer> {
+    let pointer_id = (wparam.0 & 0xFFFF) as u32;
+    let mut info = POINTER_INFO::default();
+    // SAFETY: Querying Win32 pointer info for a live `WM_POINTER*` message.
+    if unsafe { GetPointerInfo(pointer_id, &mut info) }.is_err() {
+        return Vec::new();
+    }
 
     let source = match info.pointerType {
         t if t == PT_PEN => PointerSource::Pen,
@@ -79,36 +628,138 @@ pub fn decode_wm_pointer(
     };
 
     if source == PointerSource::Pen {
+        let hist_count = info.historyCount.max(1);
+        if hist_count > 1 {
+            let mut count = hist_count;
+            let mut history = vec![POINTER_PEN_INFO::default(); hist_count as usize];
+            // SAFETY: Querying coalesced `PT_PEN` history buffer sized by `info.historyCount`.
+            if unsafe {
+                GetPointerPenInfoHistory(pointer_id, &mut count, Some(history.as_mut_ptr()))
+            }
+            .is_ok()
+                && count > 0
+            {
+                let valid = (count as usize).min(history.len());
+                let mut out = Vec::with_capacity(valid);
+                // Windows returns history newest-first `[0]`; reverse to emit oldest -> newest.
+                for (idx, pen) in history[..valid].iter().rev().enumerate() {
+                    let is_newest = idx + 1 == valid;
+                    out.push(decode_single_pen_entry(
+                        hwnd,
+                        monitor,
+                        pen,
+                        fallback_phase,
+                        fallback_timestamp_us,
+                        is_newest,
+                    ));
+                }
+                return out;
+            }
+        }
+
         let mut pen = POINTER_PEN_INFO::default();
         // SAFETY: Querying pen-specific pressure/tilt/flags for `PT_PEN`.
         if unsafe { GetPointerPenInfo(pointer_id, &mut pen) }.is_ok() {
-            let pressure = if pen.pressure > 0 {
-                (pen.pressure as f32 / 1024.0).clamp(0.05, 1.0)
-            } else {
-                0.5
-            };
-            let button = if (pen.penFlags & PEN_FLAG_ERASER) != 0 {
-                PenButton::EraserTip
-            } else if (pen.penFlags & PEN_FLAG_BARREL) != 0 {
-                PenButton::Barrel
-            } else {
-                PenButton::Primary
-            };
-            let sample = PointSample::new(nx, ny, pressure, timestamp_us)
-                .with_tilt(pen.tiltX as f32, pen.tiltY as f32);
-            return Some(DecodedPointer {
-                source,
-                button,
-                phase,
-                sample,
-            });
+            return vec![decode_single_pen_entry(
+                hwnd,
+                monitor,
+                &pen,
+                fallback_phase,
+                fallback_timestamp_us,
+                true,
+            )];
         }
     }
 
-    Some(DecodedPointer {
+    let mut pt = info.ptPixelLocation;
+    // SAFETY: Converting screen coordinates to client surface coordinates of `hwnd`.
+    let _ = unsafe { ScreenToClient(hwnd, &mut pt) };
+
+    let nx = ((pt.x as f32) / (monitor.physical_width() as f32)).clamp(0.0, 1.0);
+    let ny = ((pt.y as f32) / (monitor.physical_height() as f32)).clamp(0.0, 1.0);
+    let (phase, is_hover) = resolve_phase_and_hover(info.pointerFlags.0, fallback_phase, true);
+    let ts = pointer_timestamp_us(info.PerformanceCount, fallback_timestamp_us);
+
+    vec![DecodedPointer {
         source,
         button: PenButton::Primary,
         phase,
-        sample: PointSample::new(nx, ny, 0.5, timestamp_us),
-    })
+        sample: PointSample::new(nx, ny, 0.5, ts),
+        is_hover,
+    }]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pressure_mask_preserves_light_zero_pressure_and_defaults_only_when_absent() {
+        // Pressure mask present with 0 raw pressure -> clamped to 0.05, NOT 0.5 blob!
+        let (p_light, btn) = decode_pen_pressure_and_button(PEN_MASK_PRESSURE, 0, 0);
+        assert!((p_light - 0.05).abs() < 1e-6);
+        assert_eq!(btn, PenButton::Primary);
+
+        // Pressure mask absent -> defaults to 0.5
+        let (p_absent, _) = decode_pen_pressure_and_button(0, 0, 0);
+        assert!((p_absent - 0.5).abs() < 1e-6);
+
+        // Full 1024 pressure
+        let (p_full, _) = decode_pen_pressure_and_button(PEN_MASK_PRESSURE, 0, 1024);
+        assert!((p_full - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn pen_eraser_and_inverted_flags_map_to_eraser_tip() {
+        let (_, b_eraser) = decode_pen_pressure_and_button(0, PEN_FLAG_ERASER, 512);
+        let (_, b_inverted) = decode_pen_pressure_and_button(0, PEN_FLAG_INVERTED, 512);
+        let (_, b_barrel) = decode_pen_pressure_and_button(0, PEN_FLAG_BARREL, 512);
+        assert_eq!(b_eraser, PenButton::EraserTip);
+        assert_eq!(b_inverted, PenButton::EraserTip);
+        assert_eq!(b_barrel, PenButton::Barrel);
+    }
+
+    #[test]
+    fn hover_detection_distinguishes_hover_from_up_and_contact() {
+        // Move without INCONTACT -> hover
+        let (ph_hover, hover) = resolve_phase_and_hover(0, PointerPhase::Move, true);
+        assert_eq!(ph_hover, PointerPhase::Move);
+        assert!(hover);
+
+        // Up without INCONTACT -> NOT hover (must finish stroke!)
+        let (ph_up, up_hover) = resolve_phase_and_hover(POINTER_FLAG_UP.0, PointerPhase::Up, true);
+        assert_eq!(ph_up, PointerPhase::Up);
+        assert!(!up_hover);
+
+        // Move with INCONTACT -> NOT hover
+        let (ph_draw, draw_hover) =
+            resolve_phase_and_hover(POINTER_FLAG_INCONTACT.0, PointerPhase::Move, true);
+        assert_eq!(ph_draw, PointerPhase::Move);
+        assert!(!draw_hover);
+    }
+
+    #[test]
+    fn wintab_packet_decoding_maps_pressure_eraser_and_tilt() {
+        let pkt = WintabPacket {
+            pk_status: TPS_INVERT,
+            pk_cursor: 2,
+            pk_buttons: 1,
+            pk_x: 960,
+            pk_y: 540,
+            pk_normal_pressure: 512,
+            pk_orientation: WintabOrientation {
+                or_azimuth: 900,  // 90 deg
+                or_altitude: 600, // 60 deg -> 30 deg tilt
+                or_twist: 0,
+            },
+        };
+        let dec = decode_wintab_packet_fields(pkt, 0.5, 0.5, 0, 1024, false, 42_000);
+        assert_eq!(dec.source, PointerSource::Pen);
+        assert_eq!(dec.button, PenButton::EraserTip);
+        assert_eq!(dec.phase, PointerPhase::Down);
+        assert!(!dec.is_hover);
+        assert!((dec.sample.pressure - 0.5).abs() < 0.01);
+        assert!((dec.sample.tilt_x - 30.0).abs() < 0.1);
+        assert!(dec.sample.tilt_y.abs() < 0.1);
+    }
 }

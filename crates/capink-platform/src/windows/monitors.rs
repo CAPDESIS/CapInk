@@ -8,6 +8,7 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
     SetProcessDpiAwarenessContext,
 };
+use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
 use windows::core::BOOL;
 
 /// Enables Per-Monitor DPI v2 awareness early at startup so coordinates across mixed 150%+100% monitors never drift.
@@ -16,21 +17,37 @@ pub fn enable_per_monitor_dpi_v2() -> bool {
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).is_ok() }
 }
 
+/// Sorts enumerated `(is_primary, MonitorRect)` pairs so the primary monitor is always at `[0]`,
+/// and assigns deterministic sequential `MonitorId(1..=N)` while preserving exact `phys_x`/`phys_y`.
+pub(crate) fn sort_monitors_primary_first(entries: &mut [(bool, MonitorRect)]) -> Vec<MonitorRect> {
+    entries.sort_by_key(|a| std::cmp::Reverse(a.0));
+    entries
+        .iter()
+        .enumerate()
+        .map(|(idx, (_, rect))| {
+            let mut updated = *rect;
+            updated.id = MonitorId((idx as u32) + 1);
+            updated
+        })
+        .collect()
+}
+
 pub fn enumerate_monitors() -> Vec<MonitorRect> {
-    let mut collected: Vec<MonitorRect> = Vec::new();
-    let ptr = &mut collected as *mut Vec<MonitorRect>;
+    let mut collected: Vec<(bool, MonitorRect)> = Vec::new();
+    let ptr = &mut collected as *mut Vec<(bool, MonitorRect)>;
 
     // SAFETY: `EnumDisplayMonitors` synchronously invokes `enum_monitor_cb` with valid `LPARAM` pointing to `collected`.
     unsafe {
         let _ = EnumDisplayMonitors(None, None, Some(enum_monitor_cb), LPARAM(ptr as isize));
     }
 
-    if collected.is_empty()
+    let mut monitors = sort_monitors_primary_first(&mut collected);
+    if monitors.is_empty()
         && let Ok(fallback) = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0)
     {
-        collected.push(fallback);
+        monitors.push(fallback);
     }
-    collected
+    monitors
 }
 
 unsafe extern "system" fn enum_monitor_cb(
@@ -39,7 +56,7 @@ unsafe extern "system" fn enum_monitor_cb(
     _rc: *mut RECT,
     lparam: LPARAM,
 ) -> BOOL {
-    let vec_ptr = lparam.0 as *mut Vec<MonitorRect>;
+    let vec_ptr = lparam.0 as *mut Vec<(bool, MonitorRect)>;
     if vec_ptr.is_null() {
         return BOOL(0);
     }
@@ -58,19 +75,56 @@ unsafe extern "system" fn enum_monitor_cb(
         let r = info.monitorInfo.rcMonitor;
         let phys_w = (r.right - r.left).max(1) as f32;
         let phys_h = (r.bottom - r.top).max(1) as f32;
+        let dip_x = ((r.left as f32) / scale).round() as i32;
+        let dip_y = ((r.top as f32) / scale).round() as i32;
         let dip_w = (phys_w / scale).round().max(1.0) as u32;
         let dip_h = (phys_h / scale).round().max(1.0) as u32;
+        let is_primary = (info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0;
         let id = MonitorId((out.len() as u32) + 1);
-        if let Ok(rect) = MonitorRect::new(
-            id,
-            ((r.left as f32) / scale).round() as i32,
-            ((r.top as f32) / scale).round() as i32,
-            dip_w,
-            dip_h,
-            scale,
-        ) {
-            out.push(rect);
+        if let Ok(rect) =
+            MonitorRect::with_physical_origin(id, dip_x, dip_y, r.left, r.top, dip_w, dip_h, scale)
+        {
+            out.push((is_primary, rect));
         }
     }
     BOOL(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sort_monitors_places_primary_first_and_preserves_physical_origin() {
+        let sec_left =
+            MonitorRect::with_physical_origin(MonitorId(1), -1920, 0, -1920, 0, 1920, 1080, 1.0)
+                .unwrap();
+        let primary =
+            MonitorRect::with_physical_origin(MonitorId(2), 0, 0, 0, 0, 1920, 1200, 1.5).unwrap();
+        let sec_right =
+            MonitorRect::with_physical_origin(MonitorId(3), 1920, 0, 2880, 0, 2560, 1440, 1.25)
+                .unwrap();
+
+        let mut entries = vec![(false, sec_left), (true, primary), (false, sec_right)];
+        let sorted = sort_monitors_primary_first(&mut entries);
+
+        assert_eq!(sorted.len(), 3);
+        assert_eq!(sorted[0].id, MonitorId(1));
+        assert_eq!(sorted[0].dpi_scale, 1.5);
+        assert_eq!(sorted[0].phys_x, 0);
+        assert_eq!(sorted[1].id, MonitorId(2));
+        assert_eq!(sorted[1].phys_x, -1920);
+        assert_eq!(sorted[2].id, MonitorId(3));
+        assert_eq!(sorted[2].phys_x, 2880);
+    }
+
+    #[test]
+    fn mixed_dpi_physical_origin_never_drifts() {
+        // Secondary 125% monitor sitting right of a 150% primary (2880px physical)
+        let m = MonitorRect::with_physical_origin(MonitorId(2), 2304, 0, 2880, 0, 1536, 864, 1.25)
+            .unwrap();
+        assert_eq!(m.phys_x, 2880);
+        assert_eq!(m.physical_width(), 1920);
+        assert_eq!(m.physical_height(), 1080);
+    }
 }
