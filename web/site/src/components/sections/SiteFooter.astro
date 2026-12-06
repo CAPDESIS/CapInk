@@ -1,0 +1,33 @@
+---
+import Container from "../ui/Container.astro";
+import { SITE } from "../../data/site";
+import { translations } from "../../data/i18n";
+
+const en = translations.en;
+---
+<footer class="border-t border-[var(--border-subtle)] bg-[var(--bg-page)] py-8">
+  <Container class="flex flex-col items-start justify-between gap-3 text-xs text-[var(--text-muted)] sm:flex-row sm:items-center">
+    <p>
+      <span data-i18n="footer_copy">{en.footer_copy}</span>
+      {" "}
+      <a
+        href={SITE.repoUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        data-i18n="footer_github"
+        class="text-[var(--text-secondary)] underline decoration-[var(--border-strong)] underline-offset-4 hover:text-[var(--text-primary)]"
+      >
+        {en.footer_github}
+      </a>
+    </p>
+    <a
+      href={`${SITE.repoUrl}/blob/main/docs/MONETIZATION_AND_UPDATES.md`}
+      target="_blank"
+      rel="noopener noreferrer"
+      data-i18n="footer_monetization"
+      class="text-[var(--text-secondary)] underline decoration-[var(--border-strong)] underline-offset-4 hover:text-[var(--text-primary)]"
+    >
+      {en.footer_monetization}
+    </a>
+  </Container>
+</footer>

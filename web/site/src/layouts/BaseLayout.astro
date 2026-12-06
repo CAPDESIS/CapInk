@@ -1,0 +1,56 @@
+---
+import "../styles/global.css";
+import { SITE, SOFTWARE_SCHEMA } from "../data/site";
+import { translations } from "../data/i18n";
+
+const en = translations.en;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'"
+    />
+    <script is:inline src="/theme-init.js"></script>
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <meta name="robots" content="index, follow" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafbfc" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0e17" />
+    <title>{en.page_title}</title>
+    <meta id="meta-description" name="description" content={en.meta_description} />
+    <link rel="canonical" href={SITE.url} />
+    <meta property="og:site_name" content={SITE.name} />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:locale:alternate" content="es_MX" />
+    <meta property="og:title" content={en.page_title} />
+    <meta property="og:description" content={en.meta_description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={SITE.url} />
+    <meta property="og:image" content={`${SITE.url}og-preview.png`} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={en.page_title} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={en.page_title} />
+    <meta name="twitter:description" content={en.meta_description} />
+    <meta name="twitter:image" content={`${SITE.url}og-preview.png`} />
+    <link rel="icon" sizes="any" href="/favicon.ico" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <script type="application/ld+json" set:html={SOFTWARE_SCHEMA} />
+  </head>
+  <body class="min-h-screen antialiased selection:bg-[var(--accent-soft)] selection:text-[var(--text-primary)]">
+    <a
+      href="#main-content"
+      data-i18n="skip_to_content"
+      class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-[var(--accent)] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-[var(--text-primary)]"
+    >
+      {en.skip_to_content}
+    </a>
+    <slot />
+  </body>
+</html>

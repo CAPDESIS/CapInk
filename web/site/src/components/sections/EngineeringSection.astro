@@ -1,0 +1,81 @@
+---
+import Section from "../ui/Section.astro";
+import SectionHeader from "../ui/SectionHeader.astro";
+import MetricStrip from "../ui/MetricStrip.astro";
+import { ENGINEERING_STATS, ENGINEERING_TABS } from "../../data/engineering";
+import { translations } from "../../data/i18n";
+
+const en = translations.en;
+---
+<Section id="architecture" surface="default">
+  <SectionHeader
+    eyebrowKey="eng_eyebrow"
+    titleKey="eng_title"
+    subtitleKey="eng_subtitle"
+  />
+
+  <MetricStrip items={ENGINEERING_STATS} class="mt-10" />
+
+  <div class="mt-10">
+    <div
+      role="tablist"
+      aria-label={en.eng_tablist_label}
+      data-i18n-aria-label="eng_tablist_label"
+      class="flex flex-wrap gap-1 border-b border-[var(--border-subtle)]"
+    >
+      {ENGINEERING_TABS.map((tab, idx) => {
+        const isFirst = idx === 0;
+        return (
+          <button
+            type="button"
+            role="tab"
+            id={`eng-tab-${tab.id}`}
+            tabindex={isFirst ? "0" : "-1"}
+            aria-controls={`eng-panel-${tab.id}`}
+            aria-selected={isFirst ? "true" : "false"}
+            data-eng-tab={tab.id}
+            class:list={[
+              "eng-tab-btn -mb-px border-b-2 px-4 py-2.5 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]",
+              isFirst
+                ? "border-[var(--accent)] text-[var(--text-primary)]"
+                : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]",
+            ]}
+          >
+            <span data-i18n={tab.labelKey}>{en[tab.labelKey]}</span>
+          </button>
+        );
+      })}
+    </div>
+
+    {ENGINEERING_TABS.map((tab, idx) => {
+      const isFirst = idx === 0;
+      return (
+        <div
+          id={`eng-panel-${tab.id}`}
+          role="tabpanel"
+          aria-labelledby={`eng-tab-${tab.id}`}
+          data-eng-panel={tab.id}
+          hidden={!isFirst}
+          class="divide-y divide-[var(--border-subtle)]"
+        >
+          {tab.rows.map((row) => (
+            <div class="grid gap-2 py-5 sm:grid-cols-12 sm:gap-8">
+              <h3
+                data-i18n={row.titleKey}
+                class="text-sm font-semibold text-[var(--text-primary)] sm:col-span-4"
+              >
+                {en[row.titleKey]}
+              </h3>
+              <p
+                data-i18n={row.descKey}
+                class="text-sm leading-relaxed text-[var(--text-secondary)] sm:col-span-8"
+              >
+                {en[row.descKey]}
+              </p>
+            </div>
+          ))}
+        </div>
+      );
+    })}
+  </div>
+</Section>

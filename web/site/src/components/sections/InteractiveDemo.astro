@@ -1,0 +1,314 @@
+---
+import Icon from "../ui/Icon.astro";
+import { DEMO_TOOLS, DEMO_SWATCHES, WIDTH_PRESETS } from "../../data/demo";
+import { translations } from "../../data/i18n";
+
+const en = translations.en;
+---
+<div id="demo" class="demo-frame min-w-0 max-w-full overflow-hidden">
+  <!-- Integrated Single-Frame Header Controls (zero nested card wrappers) -->
+  <div class="border-b border-[var(--border-subtle)] px-3 py-2.5 sm:px-4">
+    <!-- Row 1: Animated Tool Pill Track -->
+    <div class="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-2.5">
+      <div
+        id="tool-pill-track"
+        class="tool-pill-track relative flex min-w-0 flex-1 flex-nowrap items-center gap-0.5 overflow-x-auto whitespace-nowrap text-xs"
+        role="toolbar"
+        aria-label={en.toolbar_aria_label}
+        data-i18n-aria-label="toolbar_aria_label"
+      >
+        <div id="tool-active-pill" class="tool-slider-pill opacity-0" aria-hidden="true"></div>
+
+        {DEMO_TOOLS.map((tool) => (
+          <button
+            type="button"
+            data-tool={tool.id}
+            tabindex={tool.active ? "0" : "-1"}
+            aria-pressed={tool.active ? "true" : "false"}
+            title={en[tool.titleKey]}
+            data-i18n-title={tool.titleKey}
+            class:list={[
+              "demo-tool group inline-flex min-h-9 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]",
+              tool.active
+                ? "bg-[var(--accent)] text-white"
+                : "text-[var(--text-secondary)]",
+            ]}
+          >
+            <span class="tool-inner inline-flex items-center gap-1.5 transition-transform duration-100 group-active:scale-95">
+              <Icon name={tool.icon} class="h-3.5 w-3.5 shrink-0" />
+              <span data-i18n={tool.labelKey}>{en[tool.labelKey]}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+
+    <!-- Row 2: Color Swatches, Quick Modes & Fullscreen Action -->
+    <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div
+        class="flex flex-wrap items-center gap-1"
+        role="group"
+        aria-label={en.palette_aria_label}
+        data-i18n-aria-label="palette_aria_label"
+      >
+        {DEMO_SWATCHES.map((swatch) => (
+          <button
+            type="button"
+            data-color={swatch.color}
+            aria-label={en[swatch.labelKey]}
+            data-i18n-aria-label={swatch.labelKey}
+            aria-pressed={swatch.active ? "true" : "false"}
+            class="color-swatch-btn inline-flex h-8 w-8 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          >
+            <span
+              class="color-swatch h-4 w-4 rounded-full border border-white/25 shadow-sm"
+              style={`background-color: ${swatch.color};`}
+            />
+          </button>
+        ))}
+      </div>
+
+      <div class="flex flex-wrap items-center gap-1">
+        <button
+          id="demo-rainbow"
+          type="button"
+          aria-pressed="false"
+          title={en.demo_rainbow_title}
+          data-i18n-title="demo_rainbow_title"
+          class="demo-mode-toggle inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          <Icon name="rainbow" class="h-3.5 w-3.5" />
+          <span data-i18n="demo_rainbow">{en.demo_rainbow}</span>
+        </button>
+        <button
+          id="demo-ripples"
+          type="button"
+          aria-pressed="false"
+          title={en.demo_ripples_title}
+          data-i18n-title="demo_ripples_title"
+          class="demo-mode-toggle inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          <Icon name="ripples" class="h-3.5 w-3.5" />
+          <span data-i18n="demo_ripples">{en.demo_ripples}</span>
+        </button>
+        <button
+          id="demo-timer"
+          type="button"
+          aria-pressed="false"
+          title={en.demo_timer_title}
+          data-i18n-title="demo_timer_title"
+          class="demo-mode-toggle inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          <Icon name="timer" class="h-3.5 w-3.5" />
+          <span data-i18n="demo_timer">{en.demo_timer}</span>
+        </button>
+        <button
+          id="demo-board"
+          type="button"
+          title={en.board_cycle_title}
+          data-i18n-title="board_cycle_title"
+          class="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--surface-control-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          <Icon name="board" class="h-3.5 w-3.5" />
+          <span id="demo-board-label" data-i18n="board_code">{en.board_code}</span>
+        </button>
+        <button
+          id="demo-tiles"
+          type="button"
+          aria-pressed="false"
+          title={en.tiles_toggle_title}
+          data-i18n-title="tiles_toggle_title"
+          class="demo-mode-toggle inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          <Icon name="tiles" class="h-3.5 w-3.5" />
+          <span data-i18n="demo_tiles">{en.demo_tiles}</span>
+        </button>
+
+        <span class="mx-0.5 hidden h-4 w-px bg-[var(--border-subtle)] sm:inline-block" aria-hidden="true"></span>
+
+        <button
+          id="demo-undo"
+          type="button"
+          aria-label={en.demo_undo_aria}
+          title={en.demo_undo_title}
+          data-i18n-aria-label="demo_undo_aria"
+          data-i18n-title="demo_undo_title"
+          class="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--surface-control-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          <Icon name="undo" class="h-3.5 w-3.5" />
+          <span data-i18n="demo_undo">{en.demo_undo}</span>
+        </button>
+        <button
+          id="demo-clear"
+          type="button"
+          title={en.demo_clear_title}
+          data-i18n-title="demo_clear_title"
+          class="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-red-500/12 hover:text-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+        >
+          <Icon name="clear" class="h-3.5 w-3.5" />
+          <span data-i18n="demo_clear">{en.demo_clear}</span>
+        </button>
+        <button
+          id="demo-fullscreen"
+          type="button"
+          aria-pressed="false"
+          title={en.demo_fullscreen_title}
+          data-i18n-title="demo_fullscreen_title"
+          class="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[var(--border-strong)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          <Icon id="demo-fs-enter-icon" name="fullscreen" class="h-3.5 w-3.5" />
+          <Icon id="demo-fs-exit-icon" name="fullscreenExit" class="hidden h-3.5 w-3.5" />
+          <span id="demo-fullscreen-label" data-i18n="demo_fullscreen">{en.demo_fullscreen}</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Row 3: Slim Stroke Width Strip -->
+    <div class="mt-2.5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-2 text-xs">
+      <div class="flex flex-wrap items-center gap-2">
+        <span data-i18n="demo_width_label" class="font-medium text-[var(--text-muted)]">
+          {en.demo_width_label}
+        </span>
+        <div
+          class="inline-flex items-center gap-0.5 rounded-lg bg-[var(--surface-control)] p-0.5"
+          role="group"
+          aria-label={en.demo_width_presets_aria}
+          data-i18n-aria-label="demo_width_presets_aria"
+        >
+          {WIDTH_PRESETS.map((preset) => (
+            <button
+              type="button"
+              data-width-preset={String(preset.width)}
+              aria-pressed={preset.active ? "true" : "false"}
+              class:list={[
+                "width-preset-btn min-h-7 rounded-md px-2 text-[11px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]",
+                preset.active
+                  ? "bg-[var(--accent)] font-semibold text-white"
+                  : "font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
+              ]}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5">
+        <button
+          id="demo-width-dec"
+          type="button"
+          aria-label={en.demo_width_dec_aria}
+          title={en.demo_width_dec_aria}
+          data-i18n-aria-label="demo_width_dec_aria"
+          data-i18n-title="demo_width_dec_aria"
+          class="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[var(--surface-control)] font-mono text-sm text-[var(--text-primary)] hover:bg-[var(--surface-control-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          -
+        </button>
+        <input
+          id="demo-width-range"
+          type="range"
+          min="1"
+          max="28"
+          step="1"
+          value="4"
+          aria-label={en.demo_width_slider_aria}
+          data-i18n-aria-label="demo_width_slider_aria"
+          class="h-1.5 w-24 cursor-pointer rounded-lg sm:w-32"
+        />
+        <button
+          id="demo-width-inc"
+          type="button"
+          aria-label={en.demo_width_inc_aria}
+          title={en.demo_width_inc_aria}
+          data-i18n-aria-label="demo_width_inc_aria"
+          data-i18n-title="demo_width_inc_aria"
+          class="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[var(--surface-control)] font-mono text-sm text-[var(--text-primary)] hover:bg-[var(--surface-control-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          +
+        </button>
+        <span
+          id="demo-width-val"
+          class="tabular-nums-clean min-w-[3.25rem] text-right font-mono text-[11px] font-medium text-[var(--text-primary)]"
+        >
+          4 px
+        </span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Vector Canvas Stage -->
+  <div id="demo-stage" class="relative h-[370px] w-full overflow-hidden bg-[#0b101b] sm:h-[420px]">
+    <div
+      id="code-backdrop"
+      class="pointer-events-none absolute inset-0 select-none overflow-hidden p-4 font-mono text-[11px] leading-relaxed text-slate-300 sm:p-6 sm:text-xs"
+      aria-hidden="true"
+    >
+      <div class="mb-2 flex items-center gap-2 text-[11px] text-slate-400">
+        <span class="h-2.5 w-2.5 rounded-full bg-red-400/80"></span>
+        <span class="h-2.5 w-2.5 rounded-full bg-amber-400/80"></span>
+        <span class="h-2.5 w-2.5 rounded-full bg-emerald-400/80"></span>
+        <span class="ml-2">main.rs (live class demo over code)</span>
+      </div>
+      <pre class="overflow-hidden text-slate-300"><code>{`fn render_frame(tiles: &[DirtyTile], ink: &Stroke) -> Duration {
+  // Draw arrows, step 1-2-3 badges, and redact boxes right over your IDE.
+  let batch = compositor.begin_incremental(tiles);
+  for seg in ink.pressure_segments() {
+    batch.draw_capsule(seg.from, seg.to, seg.width_dip);
+  }
+  batch.commit() // Zero CPU usage whenever your stylus rests
+}`}</code></pre>
+    </div>
+
+    <div
+      id="board-overlay-label"
+      class="pointer-events-none absolute inset-x-0 top-0 hidden select-none p-5 font-mono text-xs font-medium text-slate-700"
+      aria-hidden="true"
+    ></div>
+
+    <canvas
+      id="ink-canvas"
+      role="img"
+      aria-label={en.canvas_aria_label}
+      data-i18n-aria-label="canvas_aria_label"
+      class="relative z-10 h-full w-full cursor-crosshair touch-none"
+    ></canvas>
+
+    <input
+      id="canvas-text-input"
+      type="text"
+      maxlength="80"
+      placeholder={en.text_placeholder}
+      aria-label={en.text_input_aria_label}
+      data-i18n-aria-label="text_input_aria_label"
+      class="absolute z-20 hidden rounded border border-[#4F7CFF] bg-slate-900/95 px-2.5 py-1 text-sm font-medium text-white shadow-lg outline-none"
+    />
+  </div>
+
+  <!-- Slim Integrated Bottom Telemetry Strip (clean dividers, no nested pill boxes) -->
+  <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-t border-[var(--border-subtle)] px-3 py-2 text-[11px] text-[var(--text-muted)] sm:px-4">
+    <div class="tabular-nums-clean flex flex-wrap items-center gap-x-3 gap-y-1 font-mono">
+      <span>
+        <span data-i18n="hud_frame_prefix">{en.hud_frame_prefix}</span>{" "}
+        <strong id="hud-frame-time" class="font-medium text-[var(--text-primary)]">0.00 ms</strong>
+      </span>
+      <span class="text-[var(--border-strong)]" aria-hidden="true">·</span>
+      <strong id="hud-fps" class="font-medium text-[var(--accent-text)]">0 FPS</strong>
+      <span class="text-[var(--border-strong)]" aria-hidden="true">·</span>
+      <span id="hud-objects" class="text-[var(--text-secondary)]">0 · 0 pts</span>
+      <span class="text-[var(--border-strong)]" aria-hidden="true">·</span>
+      <span>
+        <span data-i18n="hud_width_prefix">{en.hud_width_prefix}</span>{" "}
+        <strong id="hud-width" class="font-medium text-[var(--text-primary)]">4 px</strong>
+      </span>
+      <span class="text-[var(--border-strong)]" aria-hidden="true">·</span>
+      <span id="demo-latency" data-i18n="status_idle" class="text-emerald-700 dark:text-emerald-300">
+        {en.status_idle}
+      </span>
+    </div>
+
+    <span data-i18n="demo_hint" class="text-[11px] text-[var(--text-muted)]">
+      {en.demo_hint}
+    </span>
+  </div>
+</div>

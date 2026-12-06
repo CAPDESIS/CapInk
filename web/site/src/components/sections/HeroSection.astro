@@ -1,0 +1,56 @@
+---
+import Container from "../ui/Container.astro";
+import Button from "../ui/Button.astro";
+import Badge from "../ui/Badge.astro";
+import Icon from "../ui/Icon.astro";
+import MetricStrip, { type MetricItem } from "../ui/MetricStrip.astro";
+import InteractiveDemo from "./InteractiveDemo.astro";
+import { SITE } from "../../data/site";
+import { translations } from "../../data/i18n";
+
+const en = translations.en;
+
+const heroProofItems: readonly MetricItem[] = [
+  { valKey: "hero_proof_1_val", lblKey: "hero_proof_1_lbl" },
+  { valKey: "hero_proof_2_val", lblKey: "hero_proof_2_lbl" },
+  { valKey: "hero_proof_3_val", lblKey: "hero_proof_3_lbl" },
+  { valKey: "hero_proof_4_val", lblKey: "hero_proof_4_lbl" },
+];
+---
+<section class="hero-glow pt-10 pb-14 sm:pt-14 sm:pb-20">
+  <Container>
+    <div class="max-w-3xl">
+      <Badge i18nKey="hero_badge" tone="success" />
+
+      <h1
+        data-i18n="hero_title"
+        class="mt-4 text-3xl font-bold tracking-tight text-[var(--text-primary)] sm:text-5xl sm:leading-[1.1]"
+      >
+        {en.hero_title}
+      </h1>
+
+      <p
+        data-i18n="hero_subtitle"
+        class="mt-4 text-base leading-relaxed text-[var(--text-secondary)] sm:text-lg"
+      >
+        {en.hero_subtitle}
+      </p>
+
+      <div class="mt-7 flex flex-wrap items-center gap-3">
+        <Button href={SITE.releasesUrl} variant="primary" external i18nKey="hero_cta_download">
+          <Icon slot="icon" name="download" />
+        </Button>
+        <Button href="#demo" variant="secondary" i18nKey="hero_cta_demo" />
+        <Button href={SITE.repoUrl} variant="ghost" external i18nKey="hero_cta_source">
+          <Icon slot="icon" name="github" />
+        </Button>
+      </div>
+    </div>
+
+    <MetricStrip items={heroProofItems} class="mt-10" />
+
+    <div class="mt-8">
+      <InteractiveDemo />
+    </div>
+  </Container>
+</section>

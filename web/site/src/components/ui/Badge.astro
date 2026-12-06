@@ -1,0 +1,25 @@
+---
+import { translations, type TranslationKey } from "../../data/i18n";
+
+interface Props {
+  i18nKey: TranslationKey;
+  tone?: "brand" | "success" | "amber" | "neutral";
+  class?: string;
+}
+
+const { i18nKey, tone = "neutral", class: className = "" } = Astro.props;
+const en = translations.en;
+
+const toneClasses = {
+  brand: "bg-[var(--accent-soft)] text-[var(--accent-text)]",
+  success: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
+  amber: "bg-amber-500/12 text-amber-800 dark:text-amber-300",
+  neutral: "bg-[var(--surface-control)] text-[var(--text-secondary)]",
+}[tone];
+---
+<span
+  data-i18n={i18nKey}
+  class:list={["inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium", toneClasses, className]}
+>
+  {en[i18nKey]}
+</span>

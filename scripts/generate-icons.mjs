@@ -989,7 +989,7 @@ const OG_PREVIEW_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120
   <text x="368" y="490" fill="#94A3B8" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="15">0% Idle CPU (256px Tiles)</text>
   <rect x="578" y="432" width="224" height="72" rx="14" fill="#0F172A" stroke="#FFFFFF" stroke-opacity="0.12"/>
   <text x="602" y="466" fill="#22D3EE" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="24" font-weight="700">&lt; 2.5 MiB</text>
-  <text x="602" y="490" fill="#94A3B8" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="15">Win • macOS • Linux ARM/x64</text>
+  <text x="602" y="490" fill="#94A3B8" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="15">Win Live GPU • Mac/Linux Core</text>
   <path d="M844 472C890 422 930 492 982 438C1018 400 1052 440 1084 398" stroke="url(#accent)" stroke-width="8" stroke-linecap="round"/>
   <circle cx="1084" cy="398" r="10" fill="#10B981"/>
 </svg>

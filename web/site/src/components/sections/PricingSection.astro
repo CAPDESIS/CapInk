@@ -1,0 +1,73 @@
+---
+import Section from "../ui/Section.astro";
+import SectionHeader from "../ui/SectionHeader.astro";
+import Badge from "../ui/Badge.astro";
+import Button from "../ui/Button.astro";
+import Icon from "../ui/Icon.astro";
+import { PRICING_TIERS } from "../../data/pricing";
+import { translations } from "../../data/i18n";
+
+const en = translations.en;
+---
+<Section id="pricing" surface="subtle">
+  <SectionHeader
+    eyebrowKey="pricing_badge"
+    titleKey="pricing_title"
+    subtitleKey="pricing_subtitle"
+    align="center"
+  />
+
+  <div class="mx-auto mt-12 grid max-w-4xl gap-6 md:grid-cols-2">
+    {PRICING_TIERS.map((tier) => (
+      <article
+        class:list={[
+          "flex flex-col rounded-2xl border p-6 sm:p-8",
+          tier.featured
+            ? "border-[var(--accent)] bg-[var(--surface-elevated)] shadow-sm"
+            : "border-[var(--border-subtle)] bg-[var(--surface-elevated)]",
+        ]}
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 data-i18n={tier.nameKey} class="text-base font-semibold text-[var(--text-primary)]">
+            {en[tier.nameKey]}
+          </h3>
+          {tier.badgeKey && <Badge i18nKey={tier.badgeKey} tone="amber" />}
+        </div>
+
+        <div class="mt-4 flex items-baseline gap-2">
+          <span data-i18n={tier.priceKey} class="tabular-nums-clean text-4xl font-bold tracking-tight text-[var(--text-primary)]">
+            {en[tier.priceKey]}
+          </span>
+          <span data-i18n={tier.unitKey} class="text-xs text-[var(--text-muted)]">
+            {en[tier.unitKey]}
+          </span>
+        </div>
+
+        <p data-i18n={tier.descKey} class="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]">
+          {en[tier.descKey]}
+        </p>
+
+        <ul class="mt-6 flex-1 space-y-2.5 border-t border-[var(--border-subtle)] pt-5 text-sm text-[var(--text-secondary)]">
+          {tier.features.map((fKey) => (
+            <li class="flex items-start gap-2.5">
+              <Icon name="check" class="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-text)]" />
+              <span data-i18n={fKey}>{en[fKey]}</span>
+            </li>
+          ))}
+        </ul>
+
+        <Button
+          href={tier.href}
+          variant={tier.featured ? "primary" : "secondary"}
+          external
+          i18nKey={tier.ctaKey}
+          class="mt-7 w-full"
+        />
+      </article>
+    ))}
+  </div>
+
+  <p data-i18n="pricing_footnote" class="mx-auto mt-6 max-w-2xl text-center text-xs text-[var(--text-muted)]">
+    {en.pricing_footnote}
+  </p>
+</Section>

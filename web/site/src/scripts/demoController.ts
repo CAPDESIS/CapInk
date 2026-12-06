@@ -1,0 +1,576 @@
+import { translations, type Lang } from "../data/i18n";
+import type { ToolId } from "../data/demo";
+import { BOARD_MODES, CanvasEngine, type BoardMode, type DrawItem, type Point } from "./canvasEngine";
+import { canTriggerAction, prefersReducedMotion } from "./preferences";
+
+export interface DemoControllerDeps {
+  getLang: () => Lang;
+  getResolvedTheme: () => "light" | "dark";
+  isMobileMenuOpen: () => boolean;
+  closeMobileMenu: () => void;
+}
+
+export function initDemoController(deps: DemoControllerDeps) {
+  const demoEl = document.getElementById("demo");
+  const canvasEl = document.getElementById("ink-canvas") as HTMLCanvasElement | null;
+  if (!canvasEl) return { syncThemeAndLang: () => {} };
+
+  const textInput = document.getElementById("canvas-text-input") as HTMLInputElement | null;
+  const stageEl = document.getElementById("demo-stage");
+  const backdropEl = document.getElementById("code-backdrop");
+  const boardLabelEl = document.getElementById("board-overlay-label");
+  const boardBtn = document.getElementById("demo-board") as HTMLButtonElement | null;
+  const boardBtnLabelEl = document.getElementById("demo-board-label");
+  const tilesBtn = document.getElementById("demo-tiles") as HTMLButtonElement | null;
+  const rainbowBtn = document.getElementById("demo-rainbow") as HTMLButtonElement | null;
+  const ripplesBtn = document.getElementById("demo-ripples") as HTMLButtonElement | null;
+  const timerBtn = document.getElementById("demo-timer") as HTMLButtonElement | null;
+  const fullscreenBtn = document.getElementById("demo-fullscreen") as HTMLButtonElement | null;
+  const fullscreenLabelEl = document.getElementById("demo-fullscreen-label");
+  const fsEnterIconEl = document.getElementById("demo-fs-enter-icon");
+  const fsExitIconEl = document.getElementById("demo-fs-exit-icon");
+  const widthRange = document.getElementById("demo-width-range") as HTMLInputElement | null;
+  const widthValEl = document.getElementById("demo-width-val");
+  const widthDecBtn = document.getElementById("demo-width-dec") as HTMLButtonElement | null;
+  const widthIncBtn = document.getElementById("demo-width-inc") as HTMLButtonElement | null;
+  const latencyEl = document.getElementById("demo-latency");
+  const hudFrameEl = document.getElementById("hud-frame-time");
+  const hudFpsEl = document.getElementById("hud-fps");
+  const hudObjectsEl = document.getElementById("hud-objects");
+  const hudWidthEl = document.getElementById("hud-width");
+  const toolTrack = document.getElementById("tool-pill-track");
+  const toolSliderPill = document.getElementById("tool-active-pill");
+
+  let demoFullscreen = false;
+  let nativeFsActive = false;
+  let lastFrameStamp = 0;
+  let idleResetTimerId: number | null = null;
+  let timerIntervalId: number | null = null;
+  let lastTextOpen = { time: 0, x: -999, y: -999 };
+  let lastStepPlace = { time: 0, x: -999, y: -999 };
+
+  function updateObjectsHud(engineRef: CanvasEngine) {
+    if (!hudObjectsEl) return;
+    const { objCount, pts } = engineRef.getObjectStats();
+    hudObjectsEl.textContent = `${objCount} · ${pts} pts`;
+  }
+
+  function localizePointerType(pointerType: string): string {
+    const dict = translations[deps.getLang()];
+    if (pointerType === "pen") return dict.ptr_pen;
+    if (pointerType === "touch") return dict.ptr_touch;
+    return dict.ptr_mouse;
+  }
+
+  function setIdleStatus(engineRef: CanvasEngine) {
+    if (idleResetTimerId !== null) {
+      clearTimeout(idleResetTimerId);
+      idleResetTimerId = null;
+    }
+    lastFrameStamp = 0;
+    if (latencyEl) latencyEl.textContent = translations[deps.getLang()].status_idle;
+    if (hudFpsEl) hudFpsEl.textContent = "0 FPS";
+    if (hudFrameEl) hudFrameEl.textContent = "0.00 ms";
+    updateObjectsHud(engineRef);
+  }
+
+  function scheduleIdleReset(engineRef: CanvasEngine) {
+    if (idleResetTimerId !== null) clearTimeout(idleResetTimerId);
+    idleResetTimerId = window.setTimeout(() => {
+      idleResetTimerId = null;
+      if (!engineRef.hasTransientEffects()) {
+        setIdleStatus(engineRef);
+      }
+    }, 650);
+  }
+
+  const engine = new CanvasEngine(canvasEl, textInput, {
+    getLang: deps.getLang,
+    getResolvedTheme: deps.getResolvedTheme,
+    onObjectsChanged: () => updateObjectsHud(engine),
+    onStatusIdle: () => setIdleStatus(engine),
+    onStatusActive: (dtMs, pointerType) => {
+      const now = performance.now();
+      if (hudFrameEl) hudFrameEl.textContent = `${dtMs.toFixed(2)} ms`;
+      if (hudFpsEl) {
+        if (lastFrameStamp > 0) {
+          const interval = Math.max(4, now - lastFrameStamp);
+          hudFpsEl.textContent = `${Math.min(240, Math.round(1000 / interval))} FPS`;
+        } else {
+          hudFpsEl.textContent = "60 FPS";
+        }
+      }
+      lastFrameStamp = now;
+      updateObjectsHud(engine);
+      if (latencyEl) {
+        const dict = translations[deps.getLang()];
+        const count = engine.activeDirtyTiles.length;
+        const unit = count === 1 ? dict.tile_unit_one : dict.tile_unit_many;
+        const tileNote = engine.showDirtyTiles && count > 0 ? ` · ${count} ${unit}` : "";
+        latencyEl.textContent = `${dtMs.toFixed(2)} ms (${localizePointerType(pointerType)}${tileNote})`;
+      }
+      if (!engine.hasTransientEffects()) {
+        scheduleIdleReset(engine);
+      }
+    },
+  });
+
+  function updateToolSlider(immediate = false) {
+    if (!toolTrack || !toolSliderPill) return;
+    const activeBtn = toolTrack.querySelector<HTMLButtonElement>('.demo-tool[aria-pressed="true"]');
+    if (!activeBtn) return;
+    toolTrack.querySelectorAll<HTMLButtonElement>(".demo-tool").forEach((b) => {
+      b.classList.remove("bg-[var(--accent)]");
+    });
+    const skipTransition = immediate || prefersReducedMotion();
+    if (skipTransition) toolSliderPill.style.transition = "none";
+    toolSliderPill.style.width = `${activeBtn.offsetWidth}px`;
+    toolSliderPill.style.height = `${activeBtn.offsetHeight}px`;
+    toolSliderPill.style.transform = `translate3d(${activeBtn.offsetLeft}px, ${activeBtn.offsetTop}px, 0)`;
+    toolSliderPill.classList.remove("opacity-0");
+    toolSliderPill.classList.add("opacity-100");
+    if (skipTransition) {
+      void toolSliderPill.offsetWidth;
+      toolSliderPill.style.transition = "";
+    }
+  }
+
+  function applyStrokeWidth(nextWidth: number) {
+    const clamped = Math.max(1, Math.min(28, Math.round(nextWidth)));
+    engine.activeStrokeWidth = clamped;
+    if (widthRange) widthRange.value = String(clamped);
+    if (widthValEl) widthValEl.textContent = `${clamped} px`;
+    if (hudWidthEl) hudWidthEl.textContent = `${clamped} px`;
+    document.querySelectorAll<HTMLButtonElement>(".width-preset-btn").forEach((btn) => {
+      const preset = Number(btn.dataset.widthPreset || "0");
+      const active = preset === clamped;
+      btn.setAttribute("aria-pressed", String(active));
+      btn.classList.toggle("bg-[var(--accent)]", active);
+      btn.classList.toggle("text-white", active);
+      btn.classList.toggle("font-semibold", active);
+      btn.classList.toggle("text-[var(--text-secondary)]", !active);
+      btn.classList.toggle("font-medium", !active);
+    });
+  }
+
+  function syncFullscreenButtonLabels() {
+    const dict = translations[deps.getLang()];
+    if (fullscreenBtn) {
+      fullscreenBtn.setAttribute("aria-pressed", String(demoFullscreen));
+      fullscreenBtn.setAttribute(
+        "title",
+        demoFullscreen ? dict.demo_fullscreen_exit_title : dict.demo_fullscreen_title
+      );
+    }
+    if (fullscreenLabelEl) {
+      fullscreenLabelEl.textContent = demoFullscreen ? dict.demo_fullscreen_exit : dict.demo_fullscreen;
+    }
+    fsEnterIconEl?.classList.toggle("hidden", demoFullscreen);
+    fsExitIconEl?.classList.toggle("hidden", !demoFullscreen);
+  }
+
+  function enterDemoFullscreen() {
+    if (!demoEl || demoFullscreen) return;
+    demoEl.classList.add("demo-fs-fallback");
+    document.body.classList.add("demo-fs-lock");
+    demoFullscreen = true;
+    syncFullscreenButtonLabels();
+    requestAnimationFrame(() => {
+      engine.fitCanvas();
+      updateToolSlider(true);
+    });
+    if (typeof demoEl.requestFullscreen === "function") {
+      try {
+        const p = demoEl.requestFullscreen();
+        if (p && typeof p.catch === "function") p.catch(() => {});
+      } catch {
+        // Fallback fullscreen already active above
+      }
+    }
+  }
+
+  function exitDemoFullscreen() {
+    if (!demoEl || !demoFullscreen) return;
+    const wasNative = document.fullscreenElement === demoEl;
+    demoFullscreen = false;
+    nativeFsActive = false;
+    demoEl.classList.remove("demo-fs-fallback");
+    document.body.classList.remove("demo-fs-lock");
+    syncFullscreenButtonLabels();
+    requestAnimationFrame(() => {
+      engine.fitCanvas();
+      updateToolSlider(true);
+    });
+    if (wasNative && typeof document.exitFullscreen === "function") {
+      try {
+        const p = document.exitFullscreen();
+        if (p && typeof p.catch === "function") p.catch(() => {});
+      } catch {
+        // Fallback cleanup already completed
+      }
+    }
+  }
+
+  function toggleDemoFullscreen() {
+    if (demoFullscreen) exitDemoFullscreen();
+    else enterDemoFullscreen();
+  }
+
+  function applyBoardMode() {
+    if (!stageEl || !backdropEl || !boardLabelEl) return;
+    const dict = translations[deps.getLang()];
+    const keyMap: Record<BoardMode, keyof typeof dict> = {
+      code: "board_code",
+      whiteboard: "board_whiteboard",
+      blackboard: "board_blackboard",
+      dotgrid: "board_dotgrid",
+    };
+    const activeKey = keyMap[engine.boardMode];
+    if (boardBtnLabelEl) {
+      boardBtnLabelEl.setAttribute("data-i18n", activeKey);
+      boardBtnLabelEl.textContent = dict[activeKey];
+    }
+
+    stageEl.classList.remove("bg-[#0b101b]", "bg-[#f8fafc]", "bg-[#0b0f17]", "bg-slate-50");
+    stageEl.style.backgroundImage = "";
+    stageEl.style.backgroundSize = "";
+
+    if (engine.boardMode === "code") {
+      stageEl.classList.add("bg-[#0b101b]");
+      backdropEl.classList.remove("hidden");
+      boardLabelEl.classList.add("hidden");
+    } else if (engine.boardMode === "whiteboard") {
+      stageEl.classList.add("bg-[#f8fafc]");
+      backdropEl.classList.add("hidden");
+      boardLabelEl.className = "pointer-events-none absolute inset-x-0 top-0 select-none p-5 font-mono text-xs font-medium text-slate-700";
+      boardLabelEl.setAttribute("data-i18n", "board_label_whiteboard");
+      boardLabelEl.textContent = dict.board_label_whiteboard;
+    } else if (engine.boardMode === "blackboard") {
+      stageEl.classList.add("bg-[#0b0f17]");
+      backdropEl.classList.add("hidden");
+      boardLabelEl.className = "pointer-events-none absolute inset-x-0 top-0 select-none p-5 font-mono text-xs font-medium text-slate-300";
+      boardLabelEl.setAttribute("data-i18n", "board_label_blackboard");
+      boardLabelEl.textContent = dict.board_label_blackboard;
+    } else if (deps.getResolvedTheme() === "light") {
+      stageEl.classList.add("bg-slate-50");
+      stageEl.style.backgroundImage = "radial-gradient(rgba(15, 23, 42, 0.22) 1px, transparent 1px)";
+      stageEl.style.backgroundSize = "20px 20px";
+      backdropEl.classList.add("hidden");
+      boardLabelEl.className = "pointer-events-none absolute inset-x-0 top-0 select-none p-5 font-mono text-xs font-medium text-slate-700";
+      boardLabelEl.setAttribute("data-i18n", "board_label_dotgrid");
+      boardLabelEl.textContent = dict.board_label_dotgrid;
+    } else {
+      stageEl.classList.add("bg-[#0b101b]");
+      stageEl.style.backgroundImage = "radial-gradient(rgba(148, 163, 184, 0.3) 1px, transparent 1px)";
+      stageEl.style.backgroundSize = "20px 20px";
+      backdropEl.classList.add("hidden");
+      boardLabelEl.className = "pointer-events-none absolute inset-x-0 top-0 select-none p-5 font-mono text-xs font-medium text-slate-300";
+      boardLabelEl.setAttribute("data-i18n", "board_label_dotgrid");
+      boardLabelEl.textContent = dict.board_label_dotgrid;
+    }
+  }
+
+  function setToggleVisual(btn: HTMLButtonElement, active: boolean) {
+    btn.setAttribute("aria-pressed", String(active));
+    btn.classList.toggle("bg-[var(--accent-soft)]", active);
+    btn.classList.toggle("text-[var(--accent-text)]", active);
+    btn.classList.toggle("text-[var(--text-secondary)]", !active);
+  }
+
+  function selectToolButton(btn: HTMLButtonElement) {
+    engine.commitPendingText();
+    engine.activeTool = (btn.dataset.tool as ToolId) || "pen";
+    document.querySelectorAll<HTMLButtonElement>(".demo-tool").forEach((b) => {
+      const active = b === btn;
+      b.setAttribute("aria-pressed", String(active));
+      b.setAttribute("tabindex", active ? "0" : "-1");
+      b.classList.remove("bg-[var(--accent)]");
+      b.classList.toggle("text-white", active);
+      b.classList.toggle("text-[var(--text-secondary)]", !active);
+    });
+    updateToolSlider(prefersReducedMotion());
+    btn.scrollIntoView({
+      inline: "nearest",
+      block: "nearest",
+      behavior: prefersReducedMotion() ? "auto" : "smooth",
+    });
+  }
+
+  document.querySelectorAll<HTMLButtonElement>(".demo-tool").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (!canTriggerAction("demo-tool")) return;
+      selectToolButton(btn);
+    });
+  });
+
+  toolTrack?.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "Home" && e.key !== "End") return;
+    const toolButtons = Array.from(toolTrack.querySelectorAll<HTMLButtonElement>(".demo-tool"));
+    if (toolButtons.length === 0) return;
+    const currentIdx = toolButtons.indexOf(document.activeElement as HTMLButtonElement);
+    let nextIdx = currentIdx >= 0 ? currentIdx : toolButtons.findIndex((b) => b.getAttribute("aria-pressed") === "true");
+    if (nextIdx < 0) nextIdx = 0;
+    if (e.key === "ArrowRight") nextIdx = (nextIdx + 1) % toolButtons.length;
+    else if (e.key === "ArrowLeft") nextIdx = (nextIdx - 1 + toolButtons.length) % toolButtons.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = toolButtons.length - 1;
+    e.preventDefault();
+    toolButtons[nextIdx].focus();
+    selectToolButton(toolButtons[nextIdx]);
+  });
+
+  document.querySelectorAll<HTMLButtonElement>(".color-swatch-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      engine.activeColor = btn.dataset.color || "#4F7CFF";
+      document.querySelectorAll<HTMLButtonElement>(".color-swatch-btn").forEach((b) => {
+        b.setAttribute("aria-pressed", String(b === btn));
+      });
+      if (textInput && !textInput.classList.contains("hidden")) {
+        textInput.style.color = engine.activeColor;
+      }
+    });
+  });
+
+  boardBtn?.addEventListener("click", () => {
+    if (!canTriggerAction("demo-board")) return;
+    const idx = BOARD_MODES.indexOf(engine.boardMode);
+    engine.boardMode = BOARD_MODES[(idx + 1) % BOARD_MODES.length];
+    applyBoardMode();
+    engine.renderAll();
+  });
+
+  tilesBtn?.addEventListener("click", () => {
+    if (!canTriggerAction("demo-tiles")) return;
+    engine.showDirtyTiles = !engine.showDirtyTiles;
+    setToggleVisual(tilesBtn, engine.showDirtyTiles);
+    engine.renderAll();
+  });
+
+  rainbowBtn?.addEventListener("click", () => {
+    if (!canTriggerAction("demo-rainbow")) return;
+    engine.rainbowMode = !engine.rainbowMode;
+    setToggleVisual(rainbowBtn, engine.rainbowMode);
+  });
+
+  ripplesBtn?.addEventListener("click", () => {
+    if (!canTriggerAction("demo-ripples")) return;
+    engine.ripplesEnabled = !engine.ripplesEnabled;
+    setToggleVisual(ripplesBtn, engine.ripplesEnabled);
+  });
+
+  timerBtn?.addEventListener("click", () => {
+    if (!canTriggerAction("demo-timer")) return;
+    engine.timerActive = !engine.timerActive;
+    if (engine.timerActive) {
+      engine.timerRemainingSecs = 900;
+      if (timerIntervalId === null) {
+        timerIntervalId = window.setInterval(() => {
+          if (engine.timerRemainingSecs > 0) engine.timerRemainingSecs -= 1;
+          engine.renderAll();
+        }, 1000);
+      }
+    } else if (timerIntervalId !== null) {
+      clearInterval(timerIntervalId);
+      timerIntervalId = null;
+    }
+    setToggleVisual(timerBtn, engine.timerActive);
+    engine.renderAll();
+  });
+
+  document.getElementById("demo-undo")?.addEventListener("click", () => {
+    if (!canTriggerAction("demo-undo")) return;
+    engine.undoLast();
+  });
+
+  document.getElementById("demo-clear")?.addEventListener("click", () => {
+    if (!canTriggerAction("demo-clear")) return;
+    engine.clearAll();
+  });
+
+  fullscreenBtn?.addEventListener("click", () => {
+    if (!canTriggerAction("demo-fullscreen")) return;
+    toggleDemoFullscreen();
+  });
+
+  document.addEventListener("fullscreenchange", () => {
+    const fsNow = document.fullscreenElement === demoEl;
+    if (fsNow) {
+      nativeFsActive = true;
+      demoFullscreen = true;
+      demoEl?.classList.remove("demo-fs-fallback");
+      document.body.classList.remove("demo-fs-lock");
+    } else if (nativeFsActive) {
+      nativeFsActive = false;
+      demoFullscreen = false;
+      demoEl?.classList.remove("demo-fs-fallback");
+      document.body.classList.remove("demo-fs-lock");
+    }
+    syncFullscreenButtonLabels();
+    requestAnimationFrame(() => {
+      engine.fitCanvas();
+      updateToolSlider(true);
+    });
+  });
+
+  widthRange?.addEventListener("input", () => applyStrokeWidth(Number(widthRange.value)));
+  document.querySelectorAll<HTMLButtonElement>(".width-preset-btn").forEach((btn) => {
+    btn.addEventListener("click", () => applyStrokeWidth(Number(btn.dataset.widthPreset || "4")));
+  });
+  widthDecBtn?.addEventListener("click", () => applyStrokeWidth(engine.activeStrokeWidth - 1));
+  widthIncBtn?.addEventListener("click", () => applyStrokeWidth(engine.activeStrokeWidth + 1));
+
+  textInput?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      engine.commitPendingText();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      engine.cancelPendingText();
+    }
+  });
+  textInput?.addEventListener("blur", () => engine.commitPendingText());
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && deps.isMobileMenuOpen()) {
+      e.preventDefault();
+      deps.closeMobileMenu();
+      return;
+    }
+    if (e.key === "Escape" && demoFullscreen) {
+      e.preventDefault();
+      exitDemoFullscreen();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
+      if (document.activeElement === textInput && textInput?.value) return;
+      e.preventDefault();
+      engine.undoLast();
+      return;
+    }
+    if (document.activeElement === textInput) return;
+
+    const altGr = typeof e.getModifierState === "function" && e.getModifierState("AltGraph");
+    const cleanMods = !(e.ctrlKey || e.metaKey || e.altKey) || altGr;
+    if (cleanMods && e.key === "[") {
+      e.preventDefault();
+      applyStrokeWidth(engine.activeStrokeWidth - 1);
+      return;
+    }
+    if (cleanMods && e.key === "]") {
+      e.preventDefault();
+      applyStrokeWidth(engine.activeStrokeWidth + 1);
+      return;
+    }
+    if (
+      !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) &&
+      e.key.toLowerCase() === "f" &&
+      document.activeElement !== widthRange
+    ) {
+      e.preventDefault();
+      toggleDemoFullscreen();
+    }
+  });
+
+  function relPos(e: PointerEvent): Point {
+    const rect = canvasEl.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top, p: e.pressure > 0 ? e.pressure : 0.6 };
+  }
+
+  canvasEl.addEventListener("dblclick", (e) => {
+    if (engine.activeTool === "step" || engine.activeTool === "text") e.preventDefault();
+  });
+
+  canvasEl.addEventListener("pointerdown", (e) => {
+    if (!e.isPrimary) return;
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    const pos = relPos(e);
+    const now = performance.now();
+
+    engine.emitClickRipple(pos);
+
+    if (engine.activeTool === "text") {
+      e.preventDefault();
+      if (now - lastTextOpen.time < 220 && Math.hypot(pos.x - lastTextOpen.x, pos.y - lastTextOpen.y) < 16) return;
+      lastTextOpen = { time: now, x: pos.x, y: pos.y };
+      engine.openTextInputAt(pos.x, pos.y);
+      return;
+    }
+    engine.commitPendingText();
+
+    if (engine.activeTool === "step") {
+      if (now - lastStepPlace.time < 220 && Math.hypot(pos.x - lastStepPlace.x, pos.y - lastStepPlace.y) < 16) return;
+      lastStepPlace = { time: now, x: pos.x, y: pos.y };
+      const item: DrawItem = {
+        kind: "step",
+        color: engine.activeColor,
+        width: engine.activeStrokeWidth,
+        x: pos.x,
+        y: pos.y,
+        num: engine.nextStepNumber(),
+      };
+      engine.items.push(item);
+      engine.updateDirtyTilesForBBox(engine.computeItemBBox(item));
+      engine.renderAll();
+      engine.hooks.onStatusActive(performance.now() - now, e.pointerType);
+      return;
+    }
+
+    canvasEl.setPointerCapture(e.pointerId);
+    engine.startStroke(pos, e.pointerType);
+  });
+
+  canvasEl.addEventListener("pointermove", (e) => {
+    if (!e.isPrimary || !engine.drawing) return;
+    engine.moveStroke(relPos(e), e.pointerType);
+  });
+
+  canvasEl.addEventListener("pointerup", (e) => {
+    if (!e.isPrimary) return;
+    engine.finishStroke(relPos(e), e.pointerType);
+  });
+
+  canvasEl.addEventListener("pointercancel", (e) => {
+    if (!e.isPrimary) return;
+    engine.cancelStroke();
+  });
+
+  let resizeRafId: number | null = null;
+  window.addEventListener("resize", () => {
+    if (resizeRafId !== null) return;
+    resizeRafId = requestAnimationFrame(() => {
+      resizeRafId = null;
+      engine.fitCanvas();
+      updateToolSlider(true);
+    });
+  });
+
+  if (toolTrack && typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => updateToolSlider(true)).observe(toolTrack);
+  }
+  if (stageEl && typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => {
+      engine.fitCanvas();
+      updateToolSlider(true);
+    }).observe(stageEl);
+  }
+  document.fonts?.ready.then(() => updateToolSlider(true));
+
+  applyStrokeWidth(4);
+  applyBoardMode();
+  syncFullscreenButtonLabels();
+  engine.fitCanvas();
+  requestAnimationFrame(() => updateToolSlider(true));
+
+  return {
+    syncThemeAndLang: () => {
+      if (!engine.hasTransientEffects() && latencyEl) {
+        latencyEl.textContent = translations[deps.getLang()].status_idle;
+      }
+      applyBoardMode();
+      syncFullscreenButtonLabels();
+      engine.renderAll();
+      requestAnimationFrame(() => updateToolSlider(true));
+    },
+  };
+}

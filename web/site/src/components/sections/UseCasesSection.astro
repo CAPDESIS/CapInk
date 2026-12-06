@@ -1,0 +1,46 @@
+---
+import Section from "../ui/Section.astro";
+import SectionHeader from "../ui/SectionHeader.astro";
+import Icon from "../ui/Icon.astro";
+import { USE_CASES } from "../../data/useCases";
+import { translations } from "../../data/i18n";
+
+const en = translations.en;
+---
+<Section id="use-cases" surface="subtle">
+  <SectionHeader
+    eyebrowKey="uc_eyebrow"
+    titleKey="uc_title"
+    subtitleKey="uc_subtitle"
+  />
+
+  <div class="mt-12 grid gap-x-10 gap-y-10 border-t border-[var(--border-subtle)] pt-10 md:grid-cols-2">
+    {USE_CASES.map((uc) => (
+      <article class="flex gap-4">
+        <div class="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)]">
+          <Icon name={uc.icon} class="h-5 w-5" />
+        </div>
+        <div class="min-w-0">
+          <p
+            data-i18n={uc.tagKey}
+            class="text-xs font-semibold uppercase tracking-wider text-[var(--accent-text)]"
+          >
+            {en[uc.tagKey]}
+          </p>
+          <h3
+            data-i18n={uc.titleKey}
+            class="mt-1 text-lg font-semibold tracking-tight text-[var(--text-primary)]"
+          >
+            {en[uc.titleKey]}
+          </h3>
+          <p
+            data-i18n={uc.descKey}
+            class="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]"
+          >
+            {en[uc.descKey]}
+          </p>
+        </div>
+      </article>
+    ))}
+  </div>
+</Section>

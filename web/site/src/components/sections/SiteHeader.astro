@@ -1,0 +1,179 @@
+---
+import Container from "../ui/Container.astro";
+import Icon from "../ui/Icon.astro";
+import { SITE } from "../../data/site";
+import { translations, type TranslationKey } from "../../data/i18n";
+
+const en = translations.en;
+
+const navLinks: readonly { href: string; key: TranslationKey }[] = [
+  { href: "#demo", key: "nav_demo" },
+  { href: "#use-cases", key: "nav_use_cases" },
+  { href: "#features", key: "nav_features" },
+  { href: "#compare", key: "nav_compare" },
+  { href: "#architecture", key: "nav_engineering" },
+  { href: "#pricing", key: "nav_pricing" },
+];
+---
+<header class="site-header sticky top-0 z-40">
+  <Container class="flex items-center justify-between gap-3 py-3 lg:py-3.5">
+    <a
+      href="#"
+      class="flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-lg font-semibold tracking-tight text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+    >
+      <img
+        src="/favicon.svg"
+        alt={en.logo_alt}
+        data-i18n-alt="logo_alt"
+        class="h-7 w-7 shrink-0 sm:h-8 sm:w-8"
+      />
+      <span class="text-base sm:text-lg">{SITE.name}</span>
+      <span
+        data-i18n="brand_badge"
+        class="hidden rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)] xl:inline-flex"
+      >
+        {en.brand_badge}
+      </span>
+    </a>
+
+    <nav
+      aria-label={en.primary_nav_label}
+      data-i18n-aria-label="primary_nav_label"
+      class="hidden items-center gap-4 text-xs text-[var(--text-secondary)] md:flex lg:gap-6 lg:text-sm"
+    >
+      {navLinks.map((item) => (
+        <a
+          href={item.href}
+          data-i18n={item.key}
+          class="whitespace-nowrap rounded px-1 py-0.5 transition-colors hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          {en[item.key]}
+        </a>
+      ))}
+    </nav>
+
+    <div class="flex shrink-0 items-center gap-1 sm:gap-2">
+      <div
+        role="group"
+        aria-label={en.theme_selector_label}
+        data-i18n-aria-label="theme_selector_label"
+        class="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-control)] p-0.5"
+      >
+        <button
+          type="button"
+          data-theme-btn="system"
+          aria-pressed="true"
+          aria-label={en.theme_system_label}
+          title={en.theme_system_label}
+          data-i18n-aria-label="theme_system_label"
+          data-i18n-title="theme_system_label"
+          class="theme-btn inline-flex h-8 w-7 items-center justify-center rounded-md bg-[var(--accent)] text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] sm:w-8"
+        >
+          <Icon name="monitor" />
+        </button>
+        <button
+          type="button"
+          data-theme-btn="light"
+          aria-pressed="false"
+          aria-label={en.theme_light_label}
+          title={en.theme_light_label}
+          data-i18n-aria-label="theme_light_label"
+          data-i18n-title="theme_light_label"
+          class="theme-btn inline-flex h-8 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] sm:w-8"
+        >
+          <Icon name="sun" />
+        </button>
+        <button
+          type="button"
+          data-theme-btn="dark"
+          aria-pressed="false"
+          aria-label={en.theme_dark_label}
+          title={en.theme_dark_label}
+          data-i18n-aria-label="theme_dark_label"
+          data-i18n-title="theme_dark_label"
+          class="theme-btn inline-flex h-8 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] sm:w-8"
+        >
+          <Icon name="moon" />
+        </button>
+      </div>
+
+      <div
+        role="group"
+        aria-label={en.lang_selector_label}
+        data-i18n-aria-label="lang_selector_label"
+        class="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-control)] p-0.5 text-xs font-medium"
+      >
+        <button
+          type="button"
+          data-lang-btn="en"
+          aria-pressed="true"
+          aria-label={en.lang_en_label}
+          data-i18n-aria-label="lang_en_label"
+          class="lang-btn min-h-8 rounded-md bg-[var(--accent)] px-2 text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] sm:px-2.5"
+        >
+          EN
+        </button>
+        <button
+          type="button"
+          data-lang-btn="es"
+          aria-pressed="false"
+          aria-label={en.lang_es_label}
+          data-i18n-aria-label="lang_es_label"
+          class="lang-btn min-h-8 rounded-md px-2 text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] sm:px-2.5"
+        >
+          ES
+        </button>
+      </div>
+
+      <a
+        href={SITE.repoUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        data-i18n="nav_github"
+        class="hidden min-h-9 items-center rounded-lg border border-[var(--border-strong)] px-3 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] md:inline-flex"
+      >
+        {en.nav_github}
+      </a>
+
+      <button
+        id="mobile-menu-toggle"
+        type="button"
+        aria-expanded="false"
+        aria-controls="mobile-nav"
+        aria-label={en.nav_menu_open}
+        class="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] md:hidden"
+      >
+        <Icon id="mobile-menu-icon-open" name="menu" class="h-5 w-5" />
+        <Icon id="mobile-menu-icon-close" name="close" class="hidden h-5 w-5" />
+      </button>
+    </div>
+  </Container>
+
+  <nav
+    id="mobile-nav"
+    aria-label={en.mobile_nav_label}
+    data-i18n-aria-label="mobile_nav_label"
+    class="hidden border-t border-[var(--border-subtle)] bg-[var(--bg-page)] px-4 pb-4 pt-2 md:hidden"
+  >
+    <div class="flex flex-col gap-1 text-sm text-[var(--text-secondary)]">
+      {navLinks.map((item) => (
+        <a
+          href={item.href}
+          data-i18n={item.key}
+          class="mobile-nav-link flex min-h-11 items-center rounded-lg px-3 py-2 hover:bg-[var(--surface-control-hover)] hover:text-[var(--text-primary)]"
+        >
+          {en[item.key]}
+        </a>
+      ))}
+      <a
+        href={SITE.repoUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        data-i18n="nav_github"
+        class="mobile-nav-link mt-1 flex min-h-11 items-center justify-center rounded-lg border border-[var(--border-strong)] px-3 py-2 text-center font-medium text-[var(--text-primary)]"
+      >
+        {en.nav_github}
+      </a>
+    </div>
+  </nav>
+</header>

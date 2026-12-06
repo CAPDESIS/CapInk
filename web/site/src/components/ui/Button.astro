@@ -1,0 +1,58 @@
+---
+import { translations, type TranslationKey } from "../../data/i18n";
+
+interface Props {
+  href?: string;
+  variant?: "primary" | "secondary" | "ghost";
+  size?: "sm" | "md";
+  external?: boolean;
+  i18nKey: TranslationKey;
+  class?: string;
+}
+
+const {
+  href,
+  variant = "primary",
+  size = "md",
+  external = false,
+  i18nKey,
+  class: className = "",
+} = Astro.props;
+
+const en = translations.en;
+
+const sizeClasses =
+  size === "sm"
+    ? "min-h-9 px-3.5 py-2 text-xs font-medium"
+    : "min-h-11 px-5 py-2.5 text-sm font-semibold";
+
+const variantClasses =
+  variant === "primary"
+    ? "bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)] shadow-sm"
+    : variant === "secondary"
+      ? "border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--text-primary)] hover:border-[var(--accent)]"
+      : "text-[var(--text-secondary)] hover:bg-[var(--surface-control-hover)] hover:text-[var(--text-primary)]";
+
+const classes = [
+  "inline-flex items-center justify-center gap-2 rounded-lg transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] active:scale-[0.98]",
+  sizeClasses,
+  variantClasses,
+  className,
+];
+---
+{href ? (
+  <a
+    href={href}
+    target={external ? "_blank" : undefined}
+    rel={external ? "noopener noreferrer" : undefined}
+    class:list={classes}
+  >
+    <slot name="icon" />
+    <span data-i18n={i18nKey}>{en[i18nKey]}</span>
+  </a>
+) : (
+  <button type="button" class:list={classes}>
+    <slot name="icon" />
+    <span data-i18n={i18nKey}>{en[i18nKey]}</span>
+  </button>
+)}

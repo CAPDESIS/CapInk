@@ -1,0 +1,36 @@
+---
+import { translations, type TranslationKey } from "../../data/i18n";
+
+export interface MetricItem {
+  valKey: TranslationKey;
+  lblKey: TranslationKey;
+}
+
+interface Props {
+  items: readonly MetricItem[];
+  class?: string;
+}
+
+const { items, class: className = "" } = Astro.props;
+const en = translations.en;
+---
+<dl
+  class:list={[
+    "grid grid-cols-2 divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)] sm:grid-cols-4 sm:divide-x sm:divide-y-0",
+    className,
+  ]}
+>
+  {items.map((item) => (
+    <div class="p-3.5 sm:px-5 sm:py-4 sm:first:pl-0 sm:last:pr-0">
+      <dt data-i18n={item.lblKey} class="text-xs text-[var(--text-muted)]">
+        {en[item.lblKey]}
+      </dt>
+      <dd
+        data-i18n={item.valKey}
+        class="tabular-nums-clean mt-1 text-base font-semibold tracking-tight text-[var(--text-primary)] sm:text-lg"
+      >
+        {en[item.valKey]}
+      </dd>
+    </div>
+  ))}
+</dl>

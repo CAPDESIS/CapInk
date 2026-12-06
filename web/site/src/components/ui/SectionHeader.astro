@@ -1,0 +1,39 @@
+---
+import { translations, type TranslationKey } from "../../data/i18n";
+
+interface Props {
+  eyebrowKey?: TranslationKey;
+  titleKey: TranslationKey;
+  subtitleKey?: TranslationKey;
+  align?: "left" | "center";
+  class?: string;
+}
+
+const { eyebrowKey, titleKey, subtitleKey, align = "left", class: className = "" } = Astro.props;
+const en = translations.en;
+const alignClass = align === "center" ? "mx-auto max-w-2xl text-center" : "max-w-2xl";
+---
+<div class:list={[alignClass, className]}>
+  {eyebrowKey && (
+    <p
+      data-i18n={eyebrowKey}
+      class="text-xs font-semibold uppercase tracking-widest text-[var(--accent-text)]"
+    >
+      {en[eyebrowKey]}
+    </p>
+  )}
+  <h2
+    data-i18n={titleKey}
+    class="mt-2 text-2xl font-bold tracking-tight text-[var(--text-primary)] sm:text-3xl lg:text-4xl"
+  >
+    {en[titleKey]}
+  </h2>
+  {subtitleKey && (
+    <p
+      data-i18n={subtitleKey}
+      class="mt-3 text-base leading-relaxed text-[var(--text-secondary)] sm:text-lg"
+    >
+      {en[subtitleKey]}
+    </p>
+  )}
+</div>

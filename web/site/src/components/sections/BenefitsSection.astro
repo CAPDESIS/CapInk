@@ -1,0 +1,38 @@
+---
+import Section from "../ui/Section.astro";
+import SectionHeader from "../ui/SectionHeader.astro";
+import Icon from "../ui/Icon.astro";
+import { FEATURES } from "../../data/features";
+import { translations } from "../../data/i18n";
+
+const en = translations.en;
+---
+<Section id="features" surface="default">
+  <SectionHeader
+    eyebrowKey="feat_eyebrow"
+    titleKey="feat_title"
+    subtitleKey="feat_subtitle"
+  />
+
+  <div class="mt-12 grid gap-x-8 gap-y-8 border-t border-[var(--border-subtle)] pt-10 sm:grid-cols-2 lg:grid-cols-4">
+    {FEATURES.map((feat) => (
+      <article class="min-w-0">
+        <div class="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--surface-control)] text-[var(--accent-text)]">
+          <Icon name={feat.icon} class="h-4.5 w-4.5" />
+        </div>
+        <h3
+          data-i18n={feat.titleKey}
+          class="mt-4 text-base font-semibold tracking-tight text-[var(--text-primary)]"
+        >
+          {en[feat.titleKey]}
+        </h3>
+        <p
+          data-i18n={feat.descKey}
+          class="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]"
+        >
+          {en[feat.descKey]}
+        </p>
+      </article>
+    ))}
+  </div>
+</Section>

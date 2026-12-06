@@ -1,0 +1,19 @@
+---
+import Container from "./Container.astro";
+
+interface Props {
+  id?: string;
+  surface?: "default" | "subtle";
+  bordered?: boolean;
+  class?: string;
+}
+
+const { id, surface = "default", bordered = true, class: className = "" } = Astro.props;
+const bgClass = surface === "subtle" ? "bg-[var(--bg-subtle)]" : "bg-[var(--bg-page)]";
+const borderClass = bordered ? "border-t border-[var(--border-subtle)]" : "";
+---
+<section id={id} class:list={[bgClass, borderClass, "py-16 sm:py-24", className]}>
+  <Container>
+    <slot />
+  </Container>
+</section>
