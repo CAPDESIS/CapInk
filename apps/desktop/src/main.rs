@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(all(not(test), target_os = "windows"), windows_subsystem = "windows")]
 
 use anyhow::Result;
 use capink_core::{
@@ -274,7 +275,11 @@ struct SmokeReport {
 
 fn main() -> Result<()> {
     #[cfg(target_os = "windows")]
-    let _ = capink_platform::windows::harden_dll_search_path();
+    {
+        let _ = capink_platform::windows::harden_dll_search_path();
+        let _ =
+            capink_platform::windows::attach_parent_console_if_cli(std::env::args_os().len() > 1);
+    }
 
     let startup_rss_kb = current_process_rss_kb().unwrap_or(0);
 

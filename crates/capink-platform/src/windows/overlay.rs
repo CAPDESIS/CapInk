@@ -61,14 +61,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyIcon,
     DestroyWindow, DispatchMessageW, GWL_EXSTYLE, GWLP_USERDATA, GetMessageExtraInfo, GetMessageW,
     GetWindowLongPtrW, HICON, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, ICON_BIG, ICON_SMALL,
-    IDC_CROSS, IDC_IBEAM, KillTimer, LoadCursorW, MSG, PM_NOREMOVE, PT_PEN, PeekMessageW,
-    PostMessageW, PostQuitMessage, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor,
-    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
-    TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CONTEXTMENU, WM_CREATE, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN,
+    IDC_CROSS, IDC_IBEAM, KillTimer, LoadCursorW, LoadIconW, MSG, PM_NOREMOVE, PT_PEN,
+    PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW,
+    SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
+    ShowWindow, TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CONTEXTMENU, WM_CREATE,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_KILLFOCUS,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN,
     WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_RBUTTONUP, WM_SETCURSOR, WM_SETICON,
     WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW,
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
@@ -2165,6 +2165,11 @@ pub fn run_overlay_event_loop_with_config_path(
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(overlay_wnd_proc),
             hInstance: hinstance.into(),
+            hIcon: LoadIconW(
+                Some(hinstance.into()),
+                PCWSTR(std::ptr::without_provenance(1)),
+            )
+            .unwrap_or_default(),
             hCursor: LoadCursorW(None, IDC_CROSS).unwrap_or_default(),
             lpszClassName: class_name,
             ..Default::default()
@@ -4465,6 +4470,11 @@ mod tests {
                 style: CS_HREDRAW | CS_VREDRAW,
                 lpfnWndProc: Some(overlay_wnd_proc),
                 hInstance: hinstance.into(),
+                hIcon: LoadIconW(
+                    Some(hinstance.into()),
+                    PCWSTR(std::ptr::without_provenance(1)),
+                )
+                .unwrap_or_default(),
                 hCursor: LoadCursorW(None, IDC_CROSS).unwrap_or_default(),
                 lpszClassName: class_name,
                 ..Default::default()

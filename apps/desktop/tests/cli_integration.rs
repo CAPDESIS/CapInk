@@ -255,3 +255,69 @@ fn cli_bench_text_prints_percentiles() {
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(stdout.contains("[BENCH] p50="));
 }
+
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_exe_is_gui_subsystem_with_embedded_icon_and_manifest() {
+    let bytes = std::fs::read(env!("CARGO_BIN_EXE_capink")).expect("read built capink.exe");
+    assert!(
+        bytes.len() > 0x40 && &bytes[0..2] == b"MZ",
+        "missing MZ header"
+    );
+
+    let pe_off = u32::from_le_bytes(bytes[0x3C..0x40].try_into().unwrap()) as usize;
+    assert_eq!(
+        &bytes[pe_off..pe_off + 4],
+        b"PE\0\0",
+        "missing PE signature"
+    );
+
+    let coff_off = pe_off + 4;
+    let num_sections =
+        u16::from_le_bytes(bytes[coff_off + 2..coff_off + 4].try_into().unwrap()) as usize;
+    let opt_size =
+        u16::from_le_bytes(bytes[coff_off + 16..coff_off + 18].try_into().unwrap()) as usize;
+    let opt_off = coff_off + 20;
+    let magic = u16::from_le_bytes(bytes[opt_off..opt_off + 2].try_into().unwrap());
+    assert!(
+        magic == 0x10B || magic == 0x20B,
+        "unexpected PE optional header magic: {magic:#x}"
+    );
+    let subsystem = u16::from_le_bytes(bytes[opt_off + 68..opt_off + 70].try_into().unwrap());
+    assert_eq!(
+        subsystem, 2,
+        "capink.exe must use IMAGE_SUBSYSTEM_WINDOWS_GUI (2), got {subsystem}"
+    );
+
+    let sec_table_off = opt_off + opt_size;
+    let mut rsrc_raw_off = None;
+    for i in 0..num_sections {
+        let s_off = sec_table_off + i * 40;
+        let name = &bytes[s_off..s_off + 8];
+        if name.starts_with(b".rsrc\0") {
+            let raw_ptr =
+                u32::from_le_bytes(bytes[s_off + 20..s_off + 24].try_into().unwrap()) as usize;
+            rsrc_raw_off = Some(raw_ptr);
+            break;
+        }
+    }
+    let rsrc = rsrc_raw_off.expect(".rsrc section missing from capink.exe");
+    let named_entries =
+        u16::from_le_bytes(bytes[rsrc + 12..rsrc + 14].try_into().unwrap()) as usize;
+    let id_entries = u16::from_le_bytes(bytes[rsrc + 14..rsrc + 16].try_into().unwrap()) as usize;
+
+    let mut type_ids = Vec::new();
+    for i in 0..(named_entries + id_entries) {
+        let e_off = rsrc + 16 + i * 8;
+        let name_or_id = u32::from_le_bytes(bytes[e_off..e_off + 4].try_into().unwrap());
+        if (name_or_id & 0x8000_0000) == 0 {
+            type_ids.push(name_or_id);
+        }
+    }
+    for required in [3u32, 14, 16, 24] {
+        assert!(
+            type_ids.contains(&required),
+            "missing Win32 resource type ID {required} in .rsrc root directory: {type_ids:?}"
+        );
+    }
+}

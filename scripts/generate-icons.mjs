@@ -86,6 +86,49 @@ function encodePng(width, height, rgba) {
   ]);
 }
 
+function buildIcoDibFrame(size, rgba) {
+  const xorBytes = size * size * 4;
+  const andStride = Math.ceil(size / 32) * 4;
+  const andBytes = andStride * size;
+  const buf = Buffer.alloc(40 + xorBytes + andBytes);
+
+  // BITMAPINFOHEADER (40 bytes)
+  buf.writeUInt32LE(40, 0);
+  buf.writeInt32LE(size, 4);
+  buf.writeInt32LE(size * 2, 8); // XOR + AND mask height
+  buf.writeUInt16LE(1, 12); // planes
+  buf.writeUInt16LE(32, 14); // 32 bpp BGRA
+  buf.writeUInt32LE(0, 16); // BI_RGB
+  buf.writeUInt32LE(xorBytes + andBytes, 20);
+
+  // Bottom-up BGRA XOR bitmap
+  let xorOff = 40;
+  for (let y = size - 1; y >= 0; y--) {
+    for (let x = 0; x < size; x++) {
+      const src = (y * size + x) * 4;
+      buf[xorOff] = rgba[src + 2];     // B
+      buf[xorOff + 1] = rgba[src + 1]; // G
+      buf[xorOff + 2] = rgba[src];     // R
+      buf[xorOff + 3] = rgba[src + 3]; // A
+      xorOff += 4;
+    }
+  }
+
+  // Bottom-up 1-bpp AND mask (bit=1 for transparent alpha < 128)
+  const andBase = 40 + xorBytes;
+  for (let y = size - 1; y >= 0; y--) {
+    const dstRow = andBase + (size - 1 - y) * andStride;
+    for (let x = 0; x < size; x++) {
+      const a = rgba[(y * size + x) * 4 + 3];
+      if (a < 128) {
+        buf[dstRow + (x >> 3)] |= 0x80 >> (x & 7);
+      }
+    }
+  }
+
+  return buf;
+}
+
 function buildIco(frames) {
   const count = frames.length;
   const header = Buffer.alloc(6 + count * 16);
@@ -95,7 +138,8 @@ function buildIco(frames) {
   let offset = header.length;
   const parts = [header];
   for (let i = 0; i < count; i++) {
-    const { size, png } = frames[i];
+    const { size, png, rgba } = frames[i];
+    const payload = size >= 256 ? png : buildIcoDibFrame(size, rgba);
     const off = 6 + i * 16;
     header[off] = size >= 256 ? 0 : size;
     header[off + 1] = size >= 256 ? 0 : size;
@@ -103,10 +147,10 @@ function buildIco(frames) {
     header[off + 3] = 0;
     header.writeUInt16LE(1, off + 4);
     header.writeUInt16LE(32, off + 6);
-    header.writeUInt32LE(png.length, off + 8);
+    header.writeUInt32LE(payload.length, off + 8);
     header.writeUInt32LE(offset, off + 12);
-    offset += png.length;
-    parts.push(png);
+    offset += payload.length;
+    parts.push(payload);
   }
   return Buffer.concat(parts);
 }
@@ -1033,9 +1077,11 @@ fs.writeFileSync(path.join(WEB_PUBLIC, "og-preview.png"), renderOgPreviewPng());
 
 const APP_SIZES = [16, 24, 32, 48, 64, 128, 180, 256, 512, 1024];
 const pngBySize = new Map();
+const rgbaBySize = new Map();
 for (const size of APP_SIZES) {
   const rgba = renderSupersampled(size, sampleCapInkSquircle);
   const png = encodePng(size, size, rgba);
+  rgbaBySize.set(size, rgba);
   pngBySize.set(size, png);
   if (size !== 180) {
     fs.writeFileSync(path.join(ASSETS_ICONS, `capink-${size}.png`), png);
@@ -1044,7 +1090,13 @@ for (const size of APP_SIZES) {
 fs.writeFileSync(path.join(WEB_PUBLIC, "apple-touch-icon.png"), pngBySize.get(180));
 
 const icoSizes = [16, 24, 32, 48, 64, 256];
-const icoBuf = buildIco(icoSizes.map((size) => ({ size, png: pngBySize.get(size) })));
+const icoBuf = buildIco(
+  icoSizes.map((size) => ({
+    size,
+    png: pngBySize.get(size),
+    rgba: rgbaBySize.get(size),
+  }))
+);
 fs.writeFileSync(path.join(ASSETS_ICONS, "capink.ico"), icoBuf);
 fs.writeFileSync(path.join(WEB_PUBLIC, "favicon.ico"), icoBuf);
 

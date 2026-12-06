@@ -28,6 +28,9 @@ use capink_core::toolbar::ResolvedTheme;
 use capink_render::WindowsD2dSurface;
 use std::mem::size_of;
 use windows::Win32::Globalization::GetUserDefaultLocaleName;
+use windows::Win32::System::Console::{
+    ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
+};
 use windows::Win32::System::LibraryLoader::{
     LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
 };
@@ -45,6 +48,26 @@ use windows::core::{BOOL, w};
 pub fn harden_dll_search_path() -> bool {
     // SAFETY: Process-wide Win32 DLL search hardening restricting dynamic loads to System32.
     unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32).is_ok() }
+}
+
+/// Attaches to the parent console only when invoked with CLI arguments and no standard handles
+/// are already open (e.g. GUI-subsystem binary launched interactively from cmd/PowerShell),
+/// leaving double-click launches console-free and redirected CI/pipe captures untouched.
+pub fn attach_parent_console_if_cli(has_cli_args: bool) -> bool {
+    if !has_cli_args {
+        return false;
+    }
+    // SAFETY: Querying standard handles and optionally attaching parent console for CLI output.
+    unsafe {
+        let has_stdout =
+            GetStdHandle(STD_OUTPUT_HANDLE).is_ok_and(|h| !h.is_invalid() && !h.0.is_null());
+        let has_stderr =
+            GetStdHandle(STD_ERROR_HANDLE).is_ok_and(|h| !h.is_invalid() && !h.0.is_null());
+        if has_stdout || has_stderr {
+            return false;
+        }
+        AttachConsole(ATTACH_PARENT_PROCESS).is_ok()
+    }
 }
 
 /// Detects the active Windows visual theme (`HighContrast` -> `Light` -> `Dark`).
@@ -247,5 +270,11 @@ mod tests {
         let hw = probe_hardware_spec();
         assert!(hw.logical_cores >= 1);
         assert!(hw.total_ram_mb >= 256);
+    }
+
+    #[test]
+    fn attach_parent_console_respects_args_and_existing_handles() {
+        assert!(!attach_parent_console_if_cli(false));
+        assert!(!attach_parent_console_if_cli(true));
     }
 }
