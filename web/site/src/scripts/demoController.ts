@@ -408,6 +408,7 @@ export function initDemoController(deps: DemoControllerDeps) {
   });
 
   fillBtn?.addEventListener("click", () => {
+    if (!canTriggerAction("demo-fill")) return;
     engine.shapeFilled = !engine.shapeFilled;
     setToggleVisual(fillBtn, engine.shapeFilled);
     engine.renderAll();
@@ -486,6 +487,7 @@ export function initDemoController(deps: DemoControllerDeps) {
       setFallbackDialogState(false);
       demoEl?.classList.remove("demo-fs-fallback");
       document.body.classList.remove("demo-fs-lock");
+      announceStatus(translations[deps.getLang()].sr_fs_exited);
       fullscreenBtn?.focus();
     }
     syncFullscreenButtonLabels();
@@ -631,7 +633,11 @@ export function initDemoController(deps: DemoControllerDeps) {
       return;
     }
 
-    canvasEl.setPointerCapture(e.pointerId);
+    try {
+      canvasEl.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore synthetic or detached pointer capture failures */
+    }
     engine.startStroke(pos, e.pointerType);
   });
 
@@ -642,12 +648,32 @@ export function initDemoController(deps: DemoControllerDeps) {
 
   canvasEl.addEventListener("pointerup", (e) => {
     if (!e.isPrimary) return;
+    try {
+      if (canvasEl.hasPointerCapture?.(e.pointerId)) {
+        canvasEl.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      /* ignore */
+    }
     engine.finishStroke(relPos(e), e.pointerType);
   });
 
   canvasEl.addEventListener("pointercancel", (e) => {
     if (!e.isPrimary) return;
+    try {
+      if (canvasEl.hasPointerCapture?.(e.pointerId)) {
+        canvasEl.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      /* ignore */
+    }
     engine.cancelStroke();
+  });
+
+  canvasEl.addEventListener("lostpointercapture", () => {
+    if (engine.drawing) {
+      engine.cancelStroke();
+    }
   });
 
   let resizeRafId: number | null = null;

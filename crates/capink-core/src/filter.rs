@@ -34,7 +34,13 @@ impl LowPassFilter {
 }
 
 fn smoothing_factor(dt_sec: f32, cutoff_hz: f32) -> f32 {
+    if !dt_sec.is_finite() || dt_sec <= 0.0 || !cutoff_hz.is_finite() || cutoff_hz <= 0.0 {
+        return 0.0;
+    }
     let r = 2.0 * PI * cutoff_hz * dt_sec;
+    if !r.is_finite() {
+        return 1.0;
+    }
     r / (r + 1.0)
 }
 
@@ -80,6 +86,13 @@ impl OneEuroFilter2D {
     }
 
     pub fn filter_point(&mut self, x: f32, y: f32, timestamp_us: u64) -> (f32, f32) {
+        if !x.is_finite() || !y.is_finite() {
+            return if self.x_filter.initialized && self.y_filter.initialized {
+                (self.x_filter.y_prev, self.y_filter.y_prev)
+            } else {
+                (0.0, 0.0)
+            };
+        }
         let Some(prev_ts) = self.last_ts_us else {
             self.last_ts_us = Some(timestamp_us);
             let fx = self.x_filter.filter(x, 1.0);
@@ -96,12 +109,28 @@ impl OneEuroFilter2D {
         let a_d = smoothing_factor(dt_sec, self.d_cutoff);
         let raw_dx = (x - self.x_filter.y_prev) / dt_sec;
         let raw_dy = (y - self.y_filter.y_prev) / dt_sec;
-        let edx = self.dx_filter.filter(raw_dx, a_d);
-        let edy = self.dy_filter.filter(raw_dy, a_d);
+        let edx = if raw_dx.is_finite() {
+            self.dx_filter.filter(raw_dx, a_d)
+        } else {
+            self.dx_filter.y_prev
+        };
+        let edy = if raw_dy.is_finite() {
+            self.dy_filter.filter(raw_dy, a_d)
+        } else {
+            self.dy_filter.y_prev
+        };
 
-        let speed = (edx * edx + edy * edy).sqrt();
-        let cutoff = self.min_cutoff + self.beta * speed;
-        let alpha = smoothing_factor(dt_sec, cutoff);
+        let speed = edx.hypot(edy);
+        let cutoff = if speed.is_finite() {
+            (self.min_cutoff + self.beta * speed).max(0.0)
+        } else {
+            f32::MAX
+        };
+        let alpha = if cutoff.is_finite() {
+            smoothing_factor(dt_sec, cutoff)
+        } else {
+            1.0
+        };
 
         (
             self.x_filter.filter(x, alpha),
@@ -492,5 +521,24 @@ mod tests {
         let tilted = PointSample::new(0.25, 0.75, 0.65, 1_000).with_tilt(30.0, 40.0);
         let zero_k = pressure_radius_dip_with(6.0, &tilted, 1.0, 0.25, 0.0);
         assert_eq!(zero_k, fast);
+    }
+
+    #[test]
+    fn one_euro_extreme_and_non_finite_coords_never_produce_nan() {
+        let mut f = OneEuroFilter2D::new(3.0, 0.08, 1.0);
+        let (x0, y0) = f.filter_point(100.0, 200.0, 1_000);
+        assert!(x0.is_finite() && y0.is_finite());
+
+        // Huge coordinate jump that previously overflowed edx*edx + edy*edy -> inf -> alpha=NaN
+        let (x1, y1) = f.filter_point(1e36, -1e36, 1_100);
+        assert!(x1.is_finite() && y1.is_finite());
+
+        // Subsequent normal point must remain finite and not poisoned
+        let (x2, y2) = f.filter_point(120.0, 220.0, 2_000);
+        assert!(x2.is_finite() && y2.is_finite());
+
+        // NaN/Inf inputs return last valid point cleanly
+        let (xn, yn) = f.filter_point(f32::NAN, f32::INFINITY, 3_000);
+        assert_eq!((xn, yn), (x2, y2));
     }
 }

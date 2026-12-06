@@ -12,6 +12,7 @@
 
   <FilesMatch "\.pdf$">
     Header always set Content-Security-Policy "default-src 'self'; object-src 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+    Header set Content-Disposition "inline"
     Header set Cache-Control "public, max-age=3600"
   </FilesMatch>
 

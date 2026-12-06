@@ -12,6 +12,7 @@ use super::pen_input::{
 };
 use super::settings::{
     PendingSettingsUpdate, SettingsWindowHandle, WM_APP_SETTINGS_APPLIED, WM_APP_SETTINGS_CLOSED,
+    current_settings_hwnd,
 };
 pub use super::toolbar::{
     EXEC_ACTION_CAPTURE_LOUPE, EXEC_ACTION_EXPORT_PDF, EXEC_ACTION_OPEN_SETTINGS, EXEC_ACTION_QUIT,
@@ -65,16 +66,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyIcon,
     DestroyWindow, DispatchMessageW, GWL_EXSTYLE, GWLP_USERDATA, GetMessageExtraInfo, GetMessageW,
     GetWindowLongPtrW, HICON, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, ICON_BIG, ICON_SMALL,
-    IDC_CROSS, IDC_IBEAM, IsWindow, KillTimer, LoadCursorW, LoadIconW, MSG, PM_NOREMOVE, PT_PEN,
-    PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE,
-    SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SendMessageW, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
-    SetWindowTextW, ShowWindow, TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CONTEXTMENU,
-    WM_CREATE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_KILLFOCUS,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN,
-    WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_RBUTTONUP, WM_SETCURSOR, WM_SETICON,
-    WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW,
+    IDC_CROSS, IDC_IBEAM, IsDialogMessageW, IsWindow, KillTimer, LoadCursorW, LoadIconW, MSG,
+    PM_NOREMOVE, PT_PEN, PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassW, SW_HIDE,
+    SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
+    SetWindowPos, SetWindowTextW, ShowWindow, TranslateMessage, WM_CAPTURECHANGED, WM_CHAR,
+    WM_CONTEXTMENU, WM_CREATE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN,
+    WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_POINTERCAPTURECHANGED,
+    WM_POINTERDOWN, WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_RBUTTONUP, WM_SETCURSOR,
+    WM_SETICON, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW,
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WS_POPUP,
 };
@@ -195,6 +196,7 @@ struct OverlayState {
     settings_window: Option<SettingsWindowHandle>,
     settings_pending_apply: Arc<Mutex<Option<PendingSettingsUpdate>>>,
     settings_open: bool,
+    suppress_dpi_reentry: bool,
 }
 
 #[inline]
@@ -366,7 +368,7 @@ fn exit_text_focus_mode_rc(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
         && let Ok(mut st) = rc.try_borrow_mut()
     {
         st.text_focus_active = false;
-        let canvas_active = {
+        let canvas_active = !st.settings_open && {
             let eng = st.engine.lock();
             eng.overlay_visible && !eng.click_through
         };
@@ -524,6 +526,7 @@ fn sync_overlay_and_toolbar(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
         vis_hotkeys_reg,
         canvas_hotkeys_reg,
         new_title_locale,
+        settings_open,
     ) = {
         let Ok(mut st) = rc.try_borrow_mut() else {
             return;
@@ -604,6 +607,7 @@ fn sync_overlay_and_toolbar(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
             st.visible_hotkeys_registered,
             st.canvas_hotkeys_registered,
             new_title_locale,
+            st.settings_open,
         )
     };
     if let Some(loc) = new_title_locale {
@@ -621,7 +625,7 @@ fn sync_overlay_and_toolbar(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
         }
     }
 
-    let effective_click_through = click_through || !overlay_visible;
+    let effective_click_through = click_through || !overlay_visible || settings_open;
     if effective_click_through != last_ct {
         if effective_click_through {
             let restore_tb = if let Ok(mut st) = rc.try_borrow_mut() {
@@ -962,6 +966,13 @@ fn sync_scoped_hotkeys(
     }
 }
 
+fn unregister_all_hotkeys_state(st: &mut OverlayState, hwnd: HWND) {
+    unregister_all_hotkeys(hwnd, &mut st.hotkey_actions);
+    st.escape_hotkey_registered = false;
+    st.visible_hotkeys_registered = false;
+    st.canvas_hotkeys_registered = false;
+}
+
 fn unregister_all_hotkeys(hwnd: HWND, map: &mut BTreeMap<i32, Action>) {
     // SAFETY: Unregistering Escape quick-exit hotkey alongside all profile hotkeys on `hwnd`.
     unsafe {
@@ -1153,10 +1164,11 @@ fn sync_windows_autostart(enabled: bool) {
                 if let Ok(exe) = std::env::current_exe() {
                     let quoted = format!("\"{}\"", exe.display());
                     let wide = to_wide_z(&quoted);
-                    // SAFETY: Passing UTF-16 byte slice of NUL-terminated command line to RegSetValueExW.
+                    // SAFETY: Passing UTF-16 byte slice of NUL-terminated command line to `RegSetValueExW`.
                     let bytes = unsafe {
                         std::slice::from_raw_parts(wide.as_ptr().cast::<u8>(), wide.len() * 2)
                     };
+                    // SAFETY: Writing NUL-terminated UTF-16 executable path into opened `HKEY_CURRENT_USER` Run key.
                     unsafe {
                         let _ = RegSetValueExW(hkey, val_name, Some(0), REG_SZ, Some(bytes));
                     }
@@ -1707,6 +1719,9 @@ fn apply_resolved_monitor(
 
     let phys_w = updated.physical_width();
     let phys_h = updated.physical_height();
+    if let Ok(mut st) = rc.try_borrow_mut() {
+        st.suppress_dpi_reentry = true;
+    }
     // SAFETY: Updating overlay window origin & physical dimensions with zero `RefCell` borrows held.
     unsafe {
         let _ = SetWindowPos(
@@ -1718,6 +1733,11 @@ fn apply_resolved_monitor(
             phys_h as i32,
             SWP_NOACTIVATE,
         );
+    }
+    if is_overlay_alive(hwnd)
+        && let Ok(mut st) = rc.try_borrow_mut()
+    {
+        st.suppress_dpi_reentry = false;
     }
     if !is_overlay_alive(hwnd) {
         return;
@@ -1933,12 +1953,10 @@ fn open_settings_window(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
             return;
         };
         st.settings_open = true;
-        unregister_all_hotkeys(hwnd, &mut st.hotkey_actions);
-        sync_escape_hotkey(hwnd, &mut st, false);
-        st.visible_hotkeys_registered = false;
-        st.canvas_hotkeys_registered = false;
+        unregister_all_hotkeys_state(&mut st, hwnd);
         let (cfg, shape_filled, stroke_style) = build_live_app_config_snapshot(&st);
         (
+            st.monitor,
             cfg,
             shape_filled,
             stroke_style,
@@ -1947,6 +1965,9 @@ fn open_settings_window(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
             Arc::clone(&st.settings_pending_apply),
         )
     };
+    if is_overlay_alive(hwnd) {
+        sync_overlay_and_toolbar(hwnd, rc);
+    }
 
     match SettingsWindowHandle::open_or_focus(
         hwnd,
@@ -1956,6 +1977,7 @@ fn open_settings_window(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
         open_args.3,
         open_args.4,
         open_args.5,
+        open_args.6,
     ) {
         Ok(handle) => {
             if let Ok(mut st) = rc.try_borrow_mut() {
@@ -1963,7 +1985,7 @@ fn open_settings_window(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
             }
         }
         Err(_) => {
-            rearm_hotkeys_after_settings_close(hwnd, rc);
+            rearm_hotkeys_after_settings_close(hwnd, rc, None);
         }
     }
 }
@@ -2036,6 +2058,7 @@ fn apply_settings_update(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
             eng.toolbar_excluded_from_capture = new_cfg.toolbar.excluded_from_capture;
             eng.click_ripples_enabled = new_cfg.canvas.click_ripples;
             eng.presenter_hud_enabled = new_cfg.canvas.presenter_hud;
+            eng.apply_hardware_recommendation(&rec);
             eng.set_target_frame_budget_us(budget_us);
             eng.mark_all_dirty();
             if let Some(surf) = surface.as_mut() {
@@ -2062,6 +2085,7 @@ fn apply_settings_update(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
         }
     }
     if let Some(tb) = tb_opt {
+        tb.set_auto_hide_while_drawing(new_cfg.toolbar.auto_hide_while_drawing);
         if let Ok(st) = rc.try_borrow() {
             tb.refresh_appearance(
                 st.theme,
@@ -2078,16 +2102,25 @@ fn apply_settings_update(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
     }
 }
 
-fn rearm_hotkeys_after_settings_close(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
+fn rearm_hotkeys_after_settings_close(
+    hwnd: HWND,
+    rc: &Rc<RefCell<OverlayState>>,
+    closed_hwnd: Option<HWND>,
+) {
     let (ov, ct, escape_ok) = {
         let Ok(mut st) = rc.try_borrow_mut() else {
             return;
         };
+        if let (Some(closed), Some(live)) = (closed_hwnd, st.settings_window.as_ref()) {
+            // SAFETY: Checking if a newer Settings window replaced the closed one before re-arming.
+            let live_valid = unsafe { IsWindow(Some(live.hwnd)).as_bool() };
+            if live_valid && live.hwnd != closed {
+                return;
+            }
+        }
         st.settings_open = false;
         st.settings_window = None;
-        unregister_all_hotkeys(hwnd, &mut st.hotkey_actions);
-        st.visible_hotkeys_registered = false;
-        st.canvas_hotkeys_registered = false;
+        unregister_all_hotkeys_state(&mut st, hwnd);
         let (ov, ct) = {
             let eng = st.engine.lock();
             (eng.overlay_visible, eng.click_through)
@@ -2332,12 +2365,37 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
                 )
             };
             dispatch_export_task(&inflight, move || {
+                use std::io::Write as _;
                 let pdf = export_deck_to_pdf(&pdf_data.0, pdf_data.1, pdf_data.2);
                 let out_path = resolve_export_pdf_path(dir_override.as_deref());
+                if let Some(parent) = out_path.parent()
+                    && !parent.as_os_str().is_empty()
+                    && std::fs::symlink_metadata(parent).is_ok_and(|m| m.file_type().is_symlink())
+                {
+                    return;
+                }
                 if std::fs::symlink_metadata(&out_path).is_ok_and(|m| m.file_type().is_symlink()) {
                     return;
                 }
-                let _ = std::fs::write(out_path, pdf);
+                let parent = out_path
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or_else(|| Path::new("."));
+                let nonce = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos();
+                let tmp = parent.join(format!(".capink-pdf-{}-{nonce}.tmp", std::process::id()));
+                if let Ok(mut f) = std::fs::File::create(&tmp)
+                    && f.write_all(&pdf).and_then(|()| f.flush()).is_ok()
+                {
+                    drop(f);
+                    if std::fs::rename(&tmp, &out_path).is_err() {
+                        let _ = std::fs::remove_file(&tmp);
+                    }
+                } else {
+                    let _ = std::fs::remove_file(&tmp);
+                }
             });
         }
         HostEffect::OpenSettings => {
@@ -2536,6 +2594,7 @@ pub fn run_overlay_event_loop_with_config_path(
             settings_window: None,
             settings_pending_apply: Arc::new(Mutex::new(None)),
             settings_open: false,
+            suppress_dpi_reentry: false,
         })));
 
         let mut ex_style =
@@ -2652,6 +2711,13 @@ pub fn run_overlay_event_loop_with_config_path(
         loop {
             let ret = GetMessageW(&mut msg, None, 0, 0);
             if ret.0 > 0 {
+                let settings_hwnd = current_settings_hwnd();
+                if !settings_hwnd.is_invalid()
+                    && IsWindow(Some(settings_hwnd)).as_bool()
+                    && IsDialogMessageW(settings_hwnd, &msg).as_bool()
+                {
+                    continue;
+                }
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             } else if ret.0 == 0 {
@@ -2959,11 +3025,16 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
             }
         }
         TrayAction::ToggleAutoHide => {
-            if let Ok(mut st) = rc.try_borrow_mut() {
+            let tb_and_state = if let Ok(mut st) = rc.try_borrow_mut() {
                 st.auto_hide_while_drawing = !st.auto_hide_while_drawing;
+                (st.toolbar.clone(), st.auto_hide_while_drawing)
+            } else {
+                (None, false)
+            };
+            if let Some(tb) = tb_and_state.0 {
+                tb.set_auto_hide_while_drawing(tb_and_state.1);
             }
-            if !rc.try_borrow().is_ok_and(|st| st.auto_hide_while_drawing) && is_overlay_alive(hwnd)
-            {
+            if !tb_and_state.1 && is_overlay_alive(hwnd) {
                 set_toolbar_hidden_for_draw(hwnd, rc, false);
             }
             persist_overlay_settings(rc);
@@ -3503,7 +3574,8 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             LRESULT(0)
         }
         WM_APP_SETTINGS_CLOSED => {
-            rearm_hotkeys_after_settings_close(hwnd, &rc);
+            let closed = (wparam.0 != 0).then_some(HWND(wparam.0 as *mut c_void));
+            rearm_hotkeys_after_settings_close(hwnd, &rc, closed);
             LRESULT(0)
         }
         WM_HOTKEY => {
@@ -4433,7 +4505,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             LRESULT(0)
         }
         WM_DPICHANGED => {
-            if lparam.0 == 0 {
+            if lparam.0 == 0 || rc.try_borrow().is_ok_and(|st| st.suppress_dpi_reentry) {
                 return LRESULT(0);
             }
             let new_dpi = ((wparam.0 & 0xFFFF) as u32).max(96) as f32 / 96.0;
@@ -4446,11 +4518,17 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             let dip_w = ((phys_w as f32) / new_dpi).round().max(1.0) as u32;
             let dip_h = ((phys_h as f32) / new_dpi).round().max(1.0) as u32;
 
-            let mon_id = rc
+            let (mon_id, prev_hz) = rc
                 .try_borrow()
-                .map_or(capink_core::MonitorId(1), |st| st.monitor.id);
+                .map_or((capink_core::MonitorId(1), 60u16), |st| {
+                    (st.monitor.id, st.monitor.refresh_rate_hz)
+                });
+            let probed_hz = enumerate_monitors()
+                .into_iter()
+                .find(|m| m.id == mon_id)
+                .map_or(prev_hz, |m| m.refresh_rate_hz);
 
-            if let Ok(updated) = MonitorRect::with_physical_bounds(
+            if let Ok(mut updated) = MonitorRect::with_physical_bounds(
                 mon_id,
                 dip_x,
                 dip_y,
@@ -4462,8 +4540,19 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 phys_h,
                 new_dpi,
             ) {
+                updated = updated.with_refresh_rate_hz(probed_hz);
                 let (tb_opt, wt_opt) = if let Ok(mut st) = rc.try_borrow_mut() {
                     st.monitor = updated;
+                    let eff_profile = match st.perf_profile {
+                        PerformanceProfile::Auto => st.recommended_profile,
+                        explicit => explicit,
+                    };
+                    let eff_fps = resolve_effective_target_fps(
+                        updated.refresh_rate_hz,
+                        st.target_fps,
+                        eff_profile,
+                    );
+                    let budget_us = frame_budget_us_for_fps(eff_fps);
                     let OverlayState {
                         engine,
                         surface,
@@ -4473,9 +4562,11 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         toolbar,
                         ..
                     } = &mut *st;
+                    telemetry.set_drop_budget_us(budget_us);
                     {
                         let mut eng = engine.lock();
                         eng.set_monitor(updated);
+                        eng.set_target_frame_budget_us(budget_us);
                         eng.mark_all_dirty();
                         if let Some(surf) = surface.as_mut() {
                             let _ = surf.resize(phys_w, phys_h, new_dpi);
@@ -4649,35 +4740,68 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
 }
 
 /// Resolves the User Manual PDF path next to the executable (bundled download/install),
-/// in `docs/`, or falls back to the hosted copy on `https://capink.pro/`.
+/// refusing symlinks/reparse points, or falls back to the hosted copy on `https://capink.pro/`.
 pub(crate) fn resolve_user_manual_target(exe_dir: Option<&Path>) -> String {
     if let Some(dir) = exe_dir {
         let sibling = dir.join("CapInk-User-Manual.pdf");
-        if sibling.is_file() {
+        if std::fs::symlink_metadata(&sibling).is_ok_and(|m| m.is_file()) {
             return sibling.to_string_lossy().into_owned();
         }
         let repo_rel = dir.join("docs").join("CapInk-User-Manual.pdf");
-        if repo_rel.is_file() {
+        if std::fs::symlink_metadata(&repo_rel).is_ok_and(|m| m.is_file()) {
             return repo_rel.to_string_lossy().into_owned();
         }
-    }
-    let cwd_rel = Path::new("docs").join("CapInk-User-Manual.pdf");
-    if cwd_rel.is_file() {
-        return cwd_rel.to_string_lossy().into_owned();
     }
     "https://capink.pro/CapInk-User-Manual.pdf".to_owned()
 }
 
 fn open_user_manual_target(target: &str) {
-    let target_w: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
-    // SAFETY: Opening bundled local PDF manual or HTTPS URL via Windows ShellExecuteW.
+    if target.contains('\0') {
+        return;
+    }
+    let is_trusted_https = target == "https://capink.pro/CapInk-User-Manual.pdf";
+    let (clean_target, work_dir): (String, Option<String>) = if is_trusted_https {
+        (target.to_owned(), None)
+    } else {
+        let p = Path::new(target);
+        let is_pdf = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+        let not_unc = !target.starts_with(r"\\");
+        if !p.is_absolute()
+            || !not_unc
+            || !is_pdf
+            || !std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file())
+        {
+            return;
+        }
+        let wd = p
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .map(|d| d.to_string_lossy().into_owned());
+        (target.to_owned(), wd)
+    };
+
+    let target_w: Vec<u16> = clean_target
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let work_w: Option<Vec<u16>> = work_dir
+        .as_deref()
+        .map(|d| d.encode_utf16().chain(std::iter::once(0)).collect());
+    let work_pcw = work_w
+        .as_deref()
+        .map(|w| PCWSTR(w.as_ptr()))
+        .unwrap_or(PCWSTR::null());
+    // SAFETY: Opening validated local absolute `.pdf` manual or pinned `https://capink.pro/` URL via `ShellExecuteW`.
     unsafe {
         let _ = ShellExecuteW(
             None,
             w!("open"),
             PCWSTR(target_w.as_ptr()),
             None,
-            None,
+            work_pcw,
             SW_SHOWNORMAL,
         );
     }
@@ -4831,6 +4955,7 @@ mod tests {
             settings_window: None,
             settings_pending_apply: Arc::new(Mutex::new(None)),
             settings_open: false,
+            suppress_dpi_reentry: false,
         })));
 
         // SAFETY: Creating hidden WS_EX_NOREDIRECTIONBITMAP overlay HWND without WS_VISIBLE.
@@ -6065,6 +6190,7 @@ mod tests {
         assert_eq!(rc.borrow().motion_pref, MotionPreference::Reduced);
 
         // Live WM_SETTINGCHANGE refreshes locale cleanly without panics
+        // SAFETY: Dispatching test WM_SETTINGCHANGE synchronously on the overlay thread.
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::SendMessageW(
                 hwnd,
@@ -6159,6 +6285,7 @@ mod tests {
 
         // 5. Text editing VK_LEFT / VK_RIGHT / VK_HOME / VK_END / VK_DELETE
         dispatch_action(hwnd, &rc, Action::SelectTool(ToolKind::TextBlock));
+        // SAFETY: Simulating test pointer/keyboard text editing sequence on hidden overlay HWND.
         unsafe {
             let _ = SendMessageW(
                 hwnd,
@@ -6212,6 +6339,7 @@ mod tests {
 
         // 6. Freeze+Zoom middle-drag panning updates zoom_center
         engine.lock().set_zoom(2.0, (0.5, 0.5));
+        // SAFETY: Simulating test middle-button drag panning messages on hidden overlay HWND.
         unsafe {
             let _ = SendMessageW(
                 hwnd,

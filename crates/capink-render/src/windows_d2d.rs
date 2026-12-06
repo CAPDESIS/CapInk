@@ -52,12 +52,12 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_DEVICE_REMOVED,
-    DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_NOT_FOUND, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
-    DXGI_GPU_PREFERENCE_MINIMUM_POWER, DXGI_PRESENT, DXGI_SWAP_CHAIN_DESC1,
-    DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter, IDXGIAdapter1,
-    IDXGIDevice, IDXGIDevice1, IDXGIDevice3, IDXGIFactory1, IDXGIFactory2, IDXGIFactory6,
-    IDXGISurface, IDXGISwapChain1,
+    CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_DEVICE_HUNG,
+    DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_DRIVER_INTERNAL_ERROR,
+    DXGI_ERROR_NOT_FOUND, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, DXGI_GPU_PREFERENCE_MINIMUM_POWER,
+    DXGI_PRESENT, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_EFFECT_FLIP_DISCARD,
+    DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter, IDXGIAdapter1, IDXGIDevice, IDXGIDevice1,
+    IDXGIDevice3, IDXGIFactory1, IDXGIFactory2, IDXGIFactory6, IDXGISurface, IDXGISwapChain1,
 };
 use windows::core::{HRESULT, HSTRING, Interface, Result as WinResult};
 use windows_numerics::{Matrix3x2, Vector2};
@@ -176,6 +176,7 @@ impl DWriteResources {
                 &locale,
             )?
         };
+        // SAFETY: Creating monospace DirectWrite text format with system fallback.
         let text_format_mono = unsafe {
             factory.CreateTextFormat(
                 &mono_family,
@@ -187,6 +188,7 @@ impl DWriteResources {
                 &locale,
             )?
         };
+        // SAFETY: Creating bold centered badge DirectWrite text format for Step callouts.
         let text_format_badge = unsafe {
             let fmt = factory.CreateTextFormat(
                 &sans_family,
@@ -296,10 +298,13 @@ impl DeviceResources {
         let swap_chain =
             unsafe { dxgi_factory.CreateSwapChainForComposition(&dxgi_device, &swap_desc, None)? };
 
-        // SAFETY: Creating DirectComposition device, HWND target, and root visual.
+        // SAFETY: Creating DirectComposition device on valid DXGI device.
         let dcomp_device: IDCompositionDevice = unsafe { DCompositionCreateDevice(&dxgi_device)? };
+        // SAFETY: Creating DirectComposition target bound to valid top-level overlay HWND.
         let dcomp_target = unsafe { dcomp_device.CreateTargetForHwnd(hwnd, true)? };
+        // SAFETY: Creating root DirectComposition visual for composition tree.
         let dcomp_visual = unsafe { dcomp_device.CreateVisual()? };
+        // SAFETY: Binding swap chain to root visual and committing composition tree on live device.
         unsafe {
             dcomp_visual.SetContent(&swap_chain)?;
             dcomp_target.SetRoot(&dcomp_visual)?;
@@ -332,11 +337,13 @@ impl DeviceResources {
             dashStyle: D2D1_DASH_STYLE_DOT,
             ..round_props
         };
-        // SAFETY: Valid D2D1_STROKE_STYLE_PROPERTIES structs passed to ID2D1Factory::CreateStrokeStyle.
+        // SAFETY: Valid D2D1_STROKE_STYLE_PROPERTIES struct passed to ID2D1Factory::CreateStrokeStyle.
         let round_stroke_style =
             unsafe { ID2D1Factory::CreateStrokeStyle(&d2d_factory, &round_props, None)? };
+        // SAFETY: Valid D2D1_STROKE_STYLE_PROPERTIES struct passed to ID2D1Factory::CreateStrokeStyle.
         let dashed_stroke_style =
             unsafe { ID2D1Factory::CreateStrokeStyle(&d2d_factory, &dashed_props, None)? };
+        // SAFETY: Valid `D2D1_STROKE_STYLE_PROPERTIES` struct passed to `ID2D1Factory::CreateStrokeStyle`.
         let dotted_stroke_style =
             unsafe { ID2D1Factory::CreateStrokeStyle(&d2d_factory, &dotted_props, None)? };
 
@@ -1453,7 +1460,11 @@ fn clear_color_for_mode(mode: BoardMode) -> D2D1_COLOR_F {
 
 #[inline]
 fn is_device_lost_hr(hr: HRESULT) -> bool {
-    hr == D2DERR_RECREATE_TARGET || hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET
+    hr == D2DERR_RECREATE_TARGET
+        || hr == DXGI_ERROR_DEVICE_REMOVED
+        || hr == DXGI_ERROR_DEVICE_RESET
+        || hr == DXGI_ERROR_DEVICE_HUNG
+        || hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR
 }
 
 #[inline]
@@ -2103,7 +2114,7 @@ unsafe fn draw_d2d_loupe(
             let bmp_w = (res.frozen_dims.0.max(1)) as f32;
             let bmp_h = (res.frozen_dims.1.max(1)) as f32;
             let (doc_cx, doc_cy) = if engine.zoom_scale > 1.001 {
-                let zs = engine.zoom_scale.clamp(1.0, 6.0);
+                let zs = engine.zoom_scale.clamp(1.0, 8.0);
                 let zpx = engine.zoom_center.0.clamp(0.0, 1.0) * mon_w;
                 let zpy = engine.zoom_center.1.clamp(0.0, 1.0) * mon_h;
                 (zpx + (cx - zpx) / zs, zpy + (cy - zpy) / zs)

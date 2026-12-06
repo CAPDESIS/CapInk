@@ -37,7 +37,7 @@ export const en = {
   hero_proof_1_lbl: "Wakes only while drawing",
   hero_proof_2_val: "OBS-Invisible",
   hero_proof_2_lbl: "Audience sees ink, not UI",
-  hero_proof_3_val: "2.00 MiB App",
+  hero_proof_3_val: "2.32 MiB App",
   hero_proof_3_lbl: "No Chromium or WebView",
   hero_proof_4_val: "13 Built-in Tools",
   hero_proof_4_lbl: "Pen, Redact, Timer & Loupe",
@@ -198,7 +198,7 @@ export const en = {
   cmp_ppink_hw: ".NET WinForms / GDI+ (Win)",
   cmp_flameshot_hw: "C++ Qt6 (snapshot-first)",
   cmp_gromit_hw: "C GTK3 / Cairo CPU",
-  cmp_capink_tiles: "0 Idle Repaints · 12 µs p50 · 256x256 tiles",
+  cmp_capink_tiles: "0 Idle Repaints · 16 µs p50 · 256x256 tiles",
   cmp_epic_tiles: "Full-overlay redraw",
   cmp_zoomit_tiles: "Static screenshot freeze",
   cmp_presentify_tiles: "Standard window redraw",
@@ -278,12 +278,12 @@ export const en = {
   eng_subtitle:
     "Built in pure Rust without Chromium or Electron bloat, verified on every commit across 6 OS/architecture targets.",
   eng_tablist_label: "Technical specifications",
-  eng_stat1_val: "2.00 MiB (2,096,640 B)",
+  eng_stat1_val: "2.32 MiB (2,431,488 B)",
   eng_stat1_lbl: "Release Windows binary (< 2.5 MiB cap)",
-  eng_stat2_val: "14 µs P07 · 595 µs P03",
-  eng_stat2_lbl: "Adaptive 60-480Hz+ & 10k-seg bench (42,046 seg/s)",
+  eng_stat2_val: "16 µs P07 · 522 µs P03",
+  eng_stat2_lbl: "Adaptive 60-480Hz+ & 10k-seg bench (42,251 seg/s)",
   eng_stat3_val: "92.80% Linux · 90.82% Win",
-  eng_stat3_lbl: "CI line coverage (cargo-llvm-cov, 316 Win tests)",
+  eng_stat3_lbl: "CI line coverage (cargo-llvm-cov, 322 Win tests)",
   eng_stat4_val: "0 Keylogger Hooks",
   eng_stat4_lbl: "MITRE T1056.001 clean + NIST SSDF / OWASP",
 
@@ -304,13 +304,13 @@ export const en = {
 
   eng_bench_1_t: "Reproducible CLI Benchmark (capink --smoke --bench --json)",
   eng_bench_1_d:
-    "Auto-detects monitor Hz (60 to 480Hz+) or uses any custom Tray/--max-fps limit (Auto, 60, 120, 144, 240, 360, Uncapped). Zenbook Intel Arc 140V release baseline: P03 10,000-seg 207 µs p50 / 595 µs p95 / 800 µs p99 (42,046 seg/s); P07 incremental frame 14 µs p50 / 25 µs p95.",
+    "Auto-detects monitor Hz (60 to 480Hz+) or uses any custom Tray/--max-fps limit (Auto, 60, 120, 144, 240, 360, Uncapped). Zenbook Intel Arc 140V release baseline: P03 10,000-seg 168 µs p50 / 522 µs p95 / 806 µs p99 (42,251 seg/s); P07 incremental frame 16 µs p50 / 65 µs p95.",
   eng_bench_2_t: "Memory Footprint & Binary Ceiling (P09)",
   eng_bench_2_d:
-    "Measured startup resident memory: 9,216 KiB (9,748 KiB post-engine, +532 KiB delta vs <= 24 MiB ceiling). Single-arch release capink.exe is 2,096,640 B (2.00 MiB, enforced < 2.5 MiB).",
+    "Measured startup resident memory: 9,236 KiB (9,796 KiB post-engine, +560 KiB delta vs <= 24 MiB ceiling). Single-arch release capink.exe is 2,431,488 B (2.32 MiB, enforced < 2.5 MiB).",
   eng_bench_3_t: "13-Job CI Matrix & Line Coverage",
   eng_bench_3_d:
-    "Every push runs fmt, clippy (-D warnings), Gitleaks, cargo-audit, MITRE T1056.001 checks, 316 Windows + 200+ Unix tests, and cargo-llvm-cov (>= 85% gate: 92.80% Linux, 90.82% Windows).",
+    "Every push runs fmt, clippy (-D warnings), Gitleaks, cargo-audit, MITRE T1056.001 checks, 322 Windows + 200+ Unix tests, and cargo-llvm-cov (>= 85% gate: 92.80% Linux, 90.82% Windows).",
 
   eng_sec_1_t: "Zero Keylogger Hooks (MITRE T1056.001 Clean)",
   eng_sec_1_d:

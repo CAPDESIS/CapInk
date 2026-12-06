@@ -411,6 +411,34 @@ function createLocalhostWebSocket(wsPort) {
     }
   };
 
+  let closedNotified = false;
+  const emitClose = () => {
+    client.readyState = 3;
+    if (!closedNotified) {
+      closedNotified = true;
+      if (typeof client.onclose === "function") {
+        client.onclose();
+      }
+    }
+  };
+
+  const sendControlFrame = (opcode, payloadBuf) => {
+    if (socketDestroyed() || !client._socket || client._socket.destroyed) return;
+    const data = Buffer.isBuffer(payloadBuf) ? payloadBuf : Buffer.alloc(0);
+    if (data.length > 125) return;
+    const mk = crypto.randomBytes(4);
+    const hdr = Buffer.alloc(6);
+    hdr[0] = 0x80 | (opcode & 0x0f);
+    hdr[1] = 0x80 | data.length;
+    mk.copy(hdr, 2);
+    const masked = Buffer.allocUnsafe(data.length);
+    for (let i = 0; i < data.length; i += 1) {
+      masked[i] = data[i] ^ mk[i & 3];
+    }
+    client._socket.write(Buffer.concat([hdr, masked]));
+  };
+  const socketDestroyed = () => !client._socket || client._socket.destroyed;
+
   req.on("upgrade", (res, socket, head) => {
     const accept = String(res.headers["sec-websocket-accept"] || "").trim();
     if (accept !== expectedAccept) {
@@ -429,9 +457,21 @@ function createLocalhostWebSocket(wsPort) {
         const b0 = rx[0];
         const b1 = rx[1];
         const fin = (b0 & 0x80) !== 0;
+        const rsv = b0 & 0x70;
         const opcode = b0 & 0x0f;
         const masked = (b1 & 0x80) !== 0;
+        if (rsv !== 0) {
+          socket.destroy();
+          emitError(new Error("WebSocket frame sets reserved RSV bits"));
+          return;
+        }
+        const isControl = (opcode & 0x08) !== 0;
         let len = b1 & 0x7f;
+        if (isControl && (!fin || len > 125)) {
+          socket.destroy();
+          emitError(new Error("Invalid fragmented or oversized WebSocket control frame"));
+          return;
+        }
         let off = 2;
         if (len === 126) {
           if (rx.length < 4) return;
@@ -472,42 +512,50 @@ function createLocalhostWebSocket(wsPort) {
         rx = rx.subarray(off + maskLen + len);
 
         if (opcode === 0x8) {
-          client.readyState = 3;
+          const closeCode = payload.length >= 2 ? payload.subarray(0, 2) : Buffer.alloc(0);
+          sendControlFrame(0x8, closeCode);
           socket.end();
-          if (typeof client.onclose === "function") client.onclose();
+          emitClose();
           return;
         }
         if (opcode === 0x9) {
           // Pong frame reply for Stream Deck keepalive pings
-          if (payload.length < 126 && !socket.destroyed) {
-            const mk = crypto.randomBytes(4);
-            const pongHdr = Buffer.alloc(6);
-            pongHdr[0] = 0x8a;
-            pongHdr[1] = 0x80 | payload.length;
-            mk.copy(pongHdr, 2);
-            const maskedPong = Buffer.allocUnsafe(payload.length);
-            for (let i = 0; i < payload.length; i += 1) {
-              maskedPong[i] = payload[i] ^ mk[i & 3];
-            }
-            socket.write(Buffer.concat([pongHdr, maskedPong]));
-          }
+          sendControlFrame(0xA, payload);
           continue;
         }
-        if (opcode === 0x1 || opcode === 0x2 || opcode === 0x0) {
-          fragChunks.push(payload);
-          const totalFrag = fragChunks.reduce((acc, c) => acc + c.length, 0);
-          if (totalFrag > MAX_WS_FRAME_BYTES) {
-            fragChunks = [];
+        if (opcode === 0xA) {
+          continue;
+        }
+        if (opcode === 0x0) {
+          if (fragChunks.length === 0) {
             socket.destroy();
-            emitError(new Error("Fragmented WebSocket message exceeds size limit"));
+            emitError(new Error("Unexpected WebSocket continuation frame"));
             return;
           }
-          if (fin) {
-            const msgText = Buffer.concat(fragChunks).toString("utf8");
-            fragChunks = [];
-            if (typeof client.onmessage === "function") {
-              client.onmessage({ data: msgText });
-            }
+        } else if (opcode === 0x1 || opcode === 0x2) {
+          if (fragChunks.length > 0) {
+            socket.destroy();
+            emitError(new Error("New WebSocket data frame received before fragmented message ended"));
+            return;
+          }
+        } else {
+          socket.destroy();
+          emitError(new Error(`Unsupported WebSocket opcode ${opcode}`));
+          return;
+        }
+        fragChunks.push(payload);
+        const totalFrag = fragChunks.reduce((acc, c) => acc + c.length, 0);
+        if (totalFrag > MAX_WS_FRAME_BYTES) {
+          fragChunks = [];
+          socket.destroy();
+          emitError(new Error("Fragmented WebSocket message exceeds size limit"));
+          return;
+        }
+        if (fin) {
+          const msgText = Buffer.concat(fragChunks).toString("utf8");
+          fragChunks = [];
+          if (typeof client.onmessage === "function") {
+            client.onmessage({ data: msgText });
           }
         }
       }
@@ -518,10 +566,7 @@ function createLocalhostWebSocket(wsPort) {
       drainFrames();
     });
     socket.on("error", (err) => emitError(err));
-    socket.on("close", () => {
-      client.readyState = 3;
-      if (typeof client.onclose === "function") client.onclose();
-    });
+    socket.on("close", () => emitClose());
 
     if (typeof client.onopen === "function") {
       client.onopen();

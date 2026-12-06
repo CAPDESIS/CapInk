@@ -5,17 +5,17 @@
 
 ## Índice rápido
 
-- [1. Introducción, Arquitectura y Plataformas](#1-introduccion-arquitectura-y-plataformas)
-- [2. Instalación, Primer Arranque y Modo Ratón Normal](#2-instalacion-primer-arranque-y-modo-raton-normal)
-- [3. Las 13 Herramientas de Anotación y Control de Grosor](#3-las-13-herramientas-de-anotacion-y-control-de-grosor)
+- [1. Introducción, Arquitectura y Plataformas](#1-introducción-arquitectura-y-plataformas)
+- [2. Instalación, Primer Arranque y Modo Ratón Normal](#2-instalación-primer-arranque-y-modo-ratón-normal)
+- [3. Las 13 Herramientas de Anotación y Control de Grosor](#3-las-13-herramientas-de-anotación-y-control-de-grosor)
 - [4. Figuras: Relleno Opcional, Estilo de Trazo y Tecla Shift](#4-figuras-relleno-opcional-estilo-de-trazo-y-tecla-shift)
-- [5. Pizarras, Multi-Página (BoardDeck), Congelar+Zoom y Efectos](#5-pizarras-multi-pagina-boarddeck-congelarzoom-y-efectos)
-- [6. Ventana Nativa de Configuración y Atajos (EN / ES)](#6-ventana-nativa-de-configuracion-y-atajos-en-es)
-- [7. Referencia Completa de Atajos Mnemotécnicos por Defecto](#7-referencia-completa-de-atajos-mnemotecnicos-por-defecto)
+- [5. Pizarras, Multi-Página (BoardDeck), Congelar+Zoom y Efectos](#5-pizarras-multi-página-boarddeck-congelarzoom-y-efectos)
+- [6. Ventana Nativa de Configuración y Atajos (EN / ES)](#6-ventana-nativa-de-configuración-y-atajos-en-es)
+- [7. Referencia Completa de Atajos Mnemotécnicos por Defecto](#7-referencia-completa-de-atajos-mnemotécnicos-por-defecto)
 - [8. Rendimiento 60-480Hz+, Multi-Monitor y Barra Sigilosa](#8-rendimiento-60-480hz-multi-monitor-y-barra-sigilosa)
-- [9. CLI, Automatización OSC/TCP y Stream Deck SDK v2](#9-cli-automatizacion-osctcp-y-stream-deck-sdk-v2)
-- [10. Descarga, Compra de CapInk Pro, Activación y Auto-Updates](#10-descarga-compra-de-capink-pro-activacion-y-auto-updates)
-- [11. Seguridad (MITRE T1056.001), Privacidad y Solución de Problemas](#11-seguridad-mitre-t1056001-privacidad-y-solucion-de-problemas)
+- [9. CLI, Automatización OSC/TCP y Stream Deck SDK v2](#9-cli-automatización-osctcp-y-stream-deck-sdk-v2)
+- [10. Descarga, Compra de CapInk Pro, Activación y Auto-Updates](#10-descarga-compra-de-capink-pro-activación-y-auto-updates)
+- [11. Seguridad (MITRE T1056.001), Privacidad y Solución de Problemas](#11-seguridad-mitre-t1056001-privacidad-y-solución-de-problemas)
 
 ---
 
@@ -32,7 +32,7 @@ En Windows 10 y Windows 11 (x86_64 y arm64), CapInk utiliza Direct2D 1.1, Direct
 | Linux (x86_64 & ARM64) | Core / CLI / Bridge listos | Mismas capacidades Core/CLI/OSC/PDF/PNG compiladas con Full RELRO. Overlay nativo Wayland/XShape en v0.2+. |
 | Android & iOS / iPadOS | FFI C-ABI listo (40 exports) | Biblioteca compartida capink-ffi + encabezado include/capink.h listos para Kotlin/JNI y Swift/PencilKit. |
 
-> **Nota:** Nota de honestidad técnica: En v0.1.0, el overlay interactivo de pantalla completa se ejecuta de forma nativa en Windows 10/11; macOS y Linux ejecutan el motor Core, exportación PDF/PNG, puente remoto Stream Deck y benchmark P01-P09 mientras los shells nativos de ventana completan su desarrollo para v0.2+.
+> **Nota:** En v0.1.0, el overlay interactivo de pantalla completa se ejecuta de forma nativa en Windows 10/11; macOS y Linux ejecutan el motor Core, exportación PDF/PNG, puente remoto Stream Deck y benchmark P01-P09 mientras los shells nativos de ventana completan su desarrollo para v0.2+.
 
 ---
 
@@ -61,6 +61,7 @@ CapInk incluye 13 herramientas diseñadas para explicar código, diagramas y flu
 | Pluma (Pen) | Ctrl+Shift+P | Dibujo libre con suavizado One-Euro 240Hz+ y sensibilidad de presión/inclinación. |
 | Resaltador (Highlighter) | Ctrl+Shift+H | Subrayado translúcido para destacar líneas de código o párrafos. |
 | Borrador de trazo | Ctrl+Shift+E | Elimina trazos o figuras tocadas de forma precisa. |
+| Borrador de área (EraserArea) | Menú / Barra / OSC | Limpia trazos, figuras y texto dentro de un radio ampliado de barrido. |
 | Flecha (Arrow) | Ctrl+Shift+A | Conecta componentes, llamadas entre funciones y diagramas. |
 | Rectángulo (Rect) | Ctrl+Shift+R | Encierra bloques o módulos. Con contorno limpio por defecto (relleno opcional). |
 | Óvalo / Elipse (Ellipse) | Ctrl+Shift+O | Rodea nodos o conceptos clave; soporta fondo activable. |
@@ -79,7 +80,7 @@ A diferencia de herramientas donde los rectángulos y elipses tapan el contenido
 
 - Activar o quitar fondo en figuras: presiona Ctrl + Shift + F, haz clic en el botón Relleno (ToggleFill) de la barra expandida, selecciona Relleno en Figuras en el menú de la bandeja o marca la casilla dentro de Configuración y Atajos.
 - Estilo de borde (Sólido / Guiones / Punteado): presiona Ctrl + Shift + Alt + D, haz clic en el botón Estilo de trazo de la barra o elígelo en el submenú de la bandeja.
-- Restricción geométrica con Shift: mantén presionada la tecla Shift mientras arrastras para dibujar cuadrados perfectos, círculos exactos o líneas y flechas alineadas cada 45 grados.
+- Restricción geométrica con Shift: mantén presionada la tecla Shift mientras arrastras para dibujar cuadrados perfectos, círculos exactos o líneas y flechas alineadas cada 15 grados.
 
 ---
 
@@ -89,7 +90,7 @@ Convierte cualquier clase o demo en un pizarrón multi-página sin salir de tu f
 
 - Modos de pizarra y cuadrículas: alterna Transparente, Pizarra Blanca (Ctrl+Shift+W), Pizarra Negra (Ctrl+Shift+B) y fondos de cuadrícula (Blanco, Puntos, Rayado, Cuadrícula) desde la barra o bandeja.
 - Múltiples páginas (BoardDeck): crea páginas nuevas (Ctrl+Shift+N) y navega entre ellas (Ctrl+Shift+PgUp / Ctrl+Shift+PgDn) manteniendo su historial independiente.
-- Congelar + Zoom en vivo (Freeze+Zoom): pulsa Ctrl+Shift+Alt+Z para capturar la pantalla actual vía BitBlt DXGI, hacer zoom suave y desplazarte arrastrando con el botón central del ratón.
+- Congelar + Zoom en vivo (Freeze+Zoom): pulsa Ctrl+Shift+Alt+Z para capturar la pantalla actual vía BitBlt GDI, hacer zoom suave y desplazarte arrastrando con el botón central del ratón.
 - Lupa 2.5x y Temporizador de Descanso: activa la Lupa con Ctrl+Shift+M y el Temporizador MM:SS con Ctrl+Shift+Alt+T (0% CPU adicional entre actualizaciones de segundo).
 - Efectos de presentación y exportación: alterna Tinta Desvaneciente (Ctrl+Shift+Alt+F), Tinta Arcoíris (Ctrl+Shift+Alt+C), Ondas de Clic (Click Ripples) y Action HUD sin keylogging; exporta copia al portapapeles (Ctrl+Shift+Alt+S), PNG (Ctrl+Shift+Alt+P) o PDF multipágina (Ctrl+Shift+Alt+E).
 
@@ -171,6 +172,7 @@ Además de la interfaz gráfica, capink.exe ofrece opciones de línea de comando
 | --- | --- |
 | capink --smoke --bench --json | Ejecuta la suite determinista P01-P09 (memoria RSS, latencia p50/p95/p99, PDF, Ed25519, SVG, OSC) y reporta JSON. |
 | capink --check-env [--json] | Inspecciona monitores, escalas DPI, frecuencia Hz, Wintab32, GPU Direct2D y perfil de hardware recomendado. |
+| capink --config <ruta.json> | Especifica una ruta personalizada de config.json para perfiles independientes o portables. |
 | capink --lang es --theme dark --profile auto --max-fps 240 --monitor active | Sobreescribe idioma, tema, perfil de rendimiento, FPS y monitor al arrancar. |
 | capink --diag-zip <ruta.zip> | Exporta diagnóstico comprimido tras limpiar rutas de usuario, correos, auth_token y tokens CAPINK1.*. |
 | OSC 1.0 (127.0.0.1:9001) | Rutas /capink/tool, /capink/shape/filled, /capink/stroke/style, /capink/width/set, /capink/timer/*, /capink/loupe/toggle, etc. |

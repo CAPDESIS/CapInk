@@ -48,7 +48,8 @@ jobs:
           test -f web/site/dist/og-preview.png
           test -f web/site/dist/og-preview.svg
           test -f web/site/dist/CapInk-User-Manual.pdf
-          head -c 8 web/site/dist/CapInk-User-Manual.pdf | grep -Fq "%PDF-1.4"
+          PDF_MAGIC="$(head -c 8 web/site/dist/CapInk-User-Manual.pdf)"
+          [[ "$PDF_MAGIC" == "%PDF-1.4"* ]]
           grep -Fq "https://capink.pro/" web/site/dist/index.html
           grep -Fq '<meta http-equiv="Content-Security-Policy"' web/site/dist/index.html
           test -f web/site/dist/.htaccess
@@ -99,25 +100,34 @@ jobs:
 
           if [[ "$FTP_SERVER" =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then
             SSL_VERIFY="no"
+            SSL_CHECK_HOST="no"
             echo "::warning::FTP_SERVER is an IPv4 literal; switch secret to Hostinger cert hostname to enforce TLS certificate verification"
           else
             SSL_VERIFY="yes"
+            SSL_CHECK_HOST="yes"
           fi
+
+          esc_netrc() {
+            local s="$1"
+            s="${s//\\/\\\\}"
+            s="${s//\"/\\\"}"
+            printf '%s' "$s"
+          }
 
           TMP_HOME="$(mktemp -d)"
           trap 'rm -rf "$TMP_HOME"' EXIT
           umask 077
           NETRC_FILE="${TMP_HOME}/.netrc"
           {
-            printf 'machine %s\n' "$FTP_SERVER"
-            printf 'login %s\n' "$FTP_USERNAME"
-            printf 'password %s\n' "$FTP_PASSWORD"
+            printf 'machine "%s"\n' "$(esc_netrc "$FTP_SERVER")"
+            printf 'login "%s"\n' "$(esc_netrc "$FTP_USERNAME")"
+            printf 'password "%s"\n' "$(esc_netrc "$FTP_PASSWORD")"
           } > "$NETRC_FILE"
           chmod 600 "$NETRC_FILE"
           export HOME="$TMP_HOME"
 
           ROOT_LISTING="$(
-            lftp -e "set cmd:fail-exit true; set ftp:ssl-allow true; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ftp:passive-mode true; set ssl:verify-certificate ${SSL_VERIFY}; set net:max-retries 3; set net:timeout 20; open -p ${PORT} ${FTP_SERVER}; cls -1; bye"
+            lftp -e "set cmd:fail-exit true; set ftp:ssl-allow true; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ftp:passive-mode true; set ssl:verify-certificate ${SSL_VERIFY}; set ssl:check-hostname ${SSL_CHECK_HOST}; set net:max-retries 3; set net:timeout 20; open -p ${PORT} ${FTP_SERVER}; cls -1a; bye"
           )"
 
           if printf '%s\n' "$ROOT_LISTING" | grep -Eqx 'public_html/?'; then
@@ -133,7 +143,7 @@ jobs:
           fi
           echo "Resolved FTP target directory: ${TARGET_DIR}"
 
-          lftp -e "set cmd:fail-exit true; set ftp:ssl-allow true; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ftp:passive-mode true; set ssl:verify-certificate ${SSL_VERIFY}; set net:max-retries 3; set net:timeout 20; open -p ${PORT} ${FTP_SERVER}; mirror --reverse --delete --verbose --parallel=4 --exclude-glob .well-known/ --exclude-glob .well-known/** --exclude-glob cgi-bin/ web/site/dist ${TARGET_DIR}; bye"
+          lftp -e "set cmd:fail-exit true; set ftp:ssl-allow true; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ftp:passive-mode true; set ssl:verify-certificate ${SSL_VERIFY}; set ssl:check-hostname ${SSL_CHECK_HOST}; set net:max-retries 3; set net:timeout 20; open -p ${PORT} ${FTP_SERVER}; mirror --reverse --delete --verbose --parallel=4 --exclude-glob .well-known/ --exclude-glob .well-known/** --exclude-glob cgi-bin/ web/site/dist ${TARGET_DIR}; bye"
       - name: Purge Cloudflare edge cache (if configured)
         env:
           CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
@@ -142,11 +152,15 @@ jobs:
           set -euo pipefail
           set +x
           if [ -n "$CLOUDFLARE_ZONE_ID" ] && [ -n "$CLOUDFLARE_API_TOKEN" ]; then
-            RESP="$(curl -fsSL -X POST "https://api.cloudflare.com/client/v4/zones/${CLOUDFLARE_ZONE_ID}/purge_cache" \
+            if ! [[ "$CLOUDFLARE_ZONE_ID" =~ ^[0-9a-fA-F]{32}$ ]]; then
+              echo "ERROR: CLOUDFLARE_ZONE_ID must be a 32-char hex string" >&2
+              exit 1
+            fi
+            RESP="$(curl -fsSL --max-time 20 -X POST "https://api.cloudflare.com/client/v4/zones/${CLOUDFLARE_ZONE_ID}/purge_cache" \
               -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
               -H "Content-Type: application/json" \
               --data '{"purge_everything":true}')"
-            echo "$RESP" | grep -Fq '"success":true'
+            python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d.get("success") is True, f"Cloudflare purge failed: {d}"' "$RESP"
             echo "Cloudflare cache purged cleanly for capink.pro."
           else
             echo "Cloudflare cache purge secrets not configured (CLOUDFLARE_ZONE_ID / CLOUDFLARE_API_TOKEN); skipping edge purge."
@@ -170,7 +184,7 @@ jobs:
               && grep -Fq 'id="demo-fullscreen"' "$TMP_HTML" \
               && grep -Fq 'id="demo-fill"' "$TMP_HTML" \
               && grep -Fq 'id="demo-width-range"' "$TMP_HTML" \
-              && grep -Fq "2,096,640 B" "$TMP_HTML"; then
+              && grep -Fq "2,431,488 B" "$TMP_HTML"; then
               break
             fi
             if [ "$attempt" -eq 5 ]; then
@@ -180,29 +194,40 @@ jobs:
             sleep 5
           done
 
-          THEME_JS_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro/theme-init.js")"
-          echo "Verified /theme-init.js -> HTTP ${THEME_JS_STATUS}"
-          test "$THEME_JS_STATUS" = "200"
-          curl -fsSL --max-time 20 "https://capink.pro/theme-init.js" | grep -Fq "capink-theme"
-          curl -fsSL --max-time 20 "https://capink.pro/robots.txt" | grep -Fq "https://capink.pro/sitemap-index.xml"
-          curl -fsSL --max-time 20 "https://capink.pro/sitemap-index.xml" | grep -Fq "https://capink.pro/sitemap-0.xml"
-          curl -fsSL --max-time 20 "https://capink.pro/favicon.svg" | grep -Fq "<svg"
-          curl -fsSL --max-time 20 "https://capink.pro/og-preview.svg" | grep -Fq "<svg"
+          THEME_JS="$(curl -fsSL --max-time 20 "https://capink.pro/theme-init.js")"
+          echo "Verified /theme-init.js -> ${#THEME_JS} B"
+          printf '%s' "$THEME_JS" | grep -Fq "capink-theme"
+          ROBOTS_TXT="$(curl -fsSL --max-time 20 "https://capink.pro/robots.txt")"
+          printf '%s' "$ROBOTS_TXT" | grep -Fq "https://capink.pro/sitemap-index.xml"
+          SITEMAP_INDEX="$(curl -fsSL --max-time 20 "https://capink.pro/sitemap-index.xml")"
+          printf '%s' "$SITEMAP_INDEX" | grep -Fq "https://capink.pro/sitemap-0.xml"
+          SITEMAP_ZERO="$(curl -fsSL --max-time 20 "https://capink.pro/sitemap-0.xml")"
+          printf '%s' "$SITEMAP_ZERO" | grep -Fq "https://capink.pro/"
+          FAV_SVG="$(curl -fsSL --max-time 20 "https://capink.pro/favicon.svg")"
+          printf '%s' "$FAV_SVG" | grep -Fq "<svg"
+          OG_SVG="$(curl -fsSL --max-time 20 "https://capink.pro/og-preview.svg")"
+          printf '%s' "$OG_SVG" | grep -Fq "<svg"
           test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro/favicon.ico")" = "200"
           test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro/apple-touch-icon.png")" = "200"
           test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro/og-preview.png")" = "200"
           test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro/CapInk-User-Manual.pdf")" = "200"
           curl -fsSL --max-time 20 "https://capink.pro/CapInk-User-Manual.pdf" -o "$TMP_PDF"
-          head -c 8 "$TMP_PDF" | grep -Fq "%PDF-1.4"
-          tail -c 32 "$TMP_PDF" | grep -Fq "%%EOF"
+          PDF_HEAD="$(head -c 8 "$TMP_PDF")"
+          [[ "$PDF_HEAD" == "%PDF-1.4"* ]]
+          PDF_TAIL="$(tail -c 32 "$TMP_PDF")"
+          printf '%s' "$PDF_TAIL" | grep -Fq "%%EOF"
+          PDF_HDRS="$(curl -fsSLI --max-time 20 "https://capink.pro/CapInk-User-Manual.pdf")"
+          printf '%s' "$PDF_HDRS" | grep -iq '^x-content-type-options:[[:space:]]*nosniff'
 
-          CSS_PATH="$(grep -oE '/_astro/[^"'"'"' >]+\.css' "$TMP_HTML" | head -n 1)"
+          CSS_MATCH="$(grep -oE '/_astro/[^"'"'"' >]+\.css' "$TMP_HTML")"
+          CSS_PATH="${CSS_MATCH%%$'\n'*}"
           test -n "$CSS_PATH"
           STATUS="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro${CSS_PATH}")"
           echo "Verified ${CSS_PATH} -> HTTP ${STATUS}"
           test "$STATUS" = "200"
 
-          JS_PATH="$(grep -oE '/_astro/[^"'"'"' >]+\.js' "$TMP_HTML" | head -n 1)"
+          JS_MATCH="$(grep -oE '/_astro/[^"'"'"' >]+\.js' "$TMP_HTML")"
+          JS_PATH="${JS_MATCH%%$'\n'*}"
           test -n "$JS_PATH"
           JS_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro${JS_PATH}")"
           echo "Verified ${JS_PATH} -> HTTP ${JS_STATUS}"

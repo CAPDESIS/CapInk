@@ -363,6 +363,8 @@ impl HotkeyBinding {
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum HotkeyError {
+    #[error("binding for {action:?} requires a primary modifier (Ctrl, Alt, or Win)")]
+    MissingModifier { action: Action },
     #[error("binding for {action:?} collides with LATAM AltGr (Ctrl+RightAlt)")]
     AltGrCollision { action: Action },
     #[error("duplicate binding shared between {first:?} and {second:?}")]
@@ -599,6 +601,13 @@ impl HotkeyProfile {
 
         // Compare by binding uniqueness
         for (&action, &binding) in &self.bindings {
+            if !(binding.modifiers.ctrl
+                || binding.modifiers.alt
+                || binding.modifiers.meta
+                || binding.modifiers.right_alt_gr)
+            {
+                return Err(HotkeyError::MissingModifier { action });
+            }
             if self.layout == KeyboardLayout::LatamEs && binding.modifiers.collides_with_alt_gr() {
                 return Err(HotkeyError::AltGrCollision { action });
             }
@@ -906,5 +915,18 @@ mod tests {
             KeyCode::S,
         );
         assert_eq!(ctrl_alt_s.format_display(), "Ctrl+Alt+S");
+
+        // Bare keys without a primary modifier are rejected
+        let mut bare_profile = HotkeyProfile::default_for(KeyboardLayout::UsAnsi);
+        bare_profile.bindings.insert(
+            Action::ClearBoard,
+            HotkeyBinding::new(Modifiers::default(), KeyCode::C),
+        );
+        assert_eq!(
+            bare_profile.validate(),
+            Err(HotkeyError::MissingModifier {
+                action: Action::ClearBoard
+            })
+        );
     }
 }

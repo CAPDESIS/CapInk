@@ -25,7 +25,7 @@ use std::mem::size_of;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{
     COLORREF, D2DERR_RECREATE_TARGET, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
 };
@@ -46,6 +46,7 @@ use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap,
     CreateCompatibleDC, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_GUI_FONT,
@@ -416,6 +417,7 @@ struct ToolbarState {
     d2d_factory: Option<ID2D1Factory>,
     d2d_target: Option<ID2D1HwndRenderTarget>,
     d2d_brush: Option<ID2D1SolidColorBrush>,
+    d2d_recreate_backoff_until: Option<Instant>,
     round_stroke: Option<ID2D1StrokeStyle>,
     cached_icons: Option<CachedIconGeometries>,
 }
@@ -1083,6 +1085,7 @@ impl ToolbarWindow {
                 d2d_factory,
                 d2d_target: None,
                 d2d_brush: None,
+                d2d_recreate_backoff_until: None,
                 round_stroke,
                 cached_icons,
             })));
@@ -1203,6 +1206,10 @@ impl ToolbarWindow {
 
     pub(crate) fn auto_hide_while_drawing(&self) -> bool {
         self.live_appearance.lock().auto_hide_while_drawing
+    }
+
+    pub(crate) fn set_auto_hide_while_drawing(&self, auto_hide: bool) {
+        self.live_appearance.lock().auto_hide_while_drawing = auto_hide;
     }
 
     /// Updates theme, locale, reduced-motion, and debounce settings cleanly on the toolbar thread.
@@ -1460,6 +1467,7 @@ fn apply_toolbar_layout_change(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
     } else {
         (Vec::new(), None)
     };
+    // SAFETY: Updating toolbar and tooltip window titles and invalidating toolbar client rect.
     unsafe {
         if !tb_title_wide.is_empty() {
             let _ = SetWindowTextW(hwnd, PCWSTR(tb_title_wide.as_ptr()));
@@ -2324,6 +2332,8 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                 };
                 let pending = st.pending_reload.lock().take();
                 if let Some((new_cfg, new_hk, reset_items)) = pending {
+                    st.live_appearance.lock().auto_hide_while_drawing =
+                        new_cfg.auto_hide_while_drawing;
                     if reset_items {
                         st.config = new_cfg;
                     } else {
@@ -2425,6 +2435,7 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
             }
             let (grip_w, total_w, total_h, orientation) = {
                 let Ok(st) = rc.try_borrow() else {
+                    // SAFETY: Forwarding `WM_NCHITTEST` when toolbar state is currently borrowed.
                     return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
                 };
                 (
@@ -2924,6 +2935,12 @@ fn ensure_d2d_resources(hwnd: HWND, st: &mut ToolbarState, width: u32, height: u
     let Some(factory) = st.d2d_factory.as_ref() else {
         return false;
     };
+    if let Some(until) = st.d2d_recreate_backoff_until {
+        if Instant::now() < until {
+            return false;
+        }
+        st.d2d_recreate_backoff_until = None;
+    }
     if st.cached_icons.is_none() {
         st.cached_icons = Some(CachedIconGeometries::build(factory));
     }
@@ -3278,12 +3295,17 @@ fn paint_toolbar_d2d(st: &mut ToolbarState, snap: ToolbarPaintSnapshot) -> (bool
         match rt.EndDraw(None, None) {
             Ok(()) => (true, false),
             Err(err) => {
-                let recreate = err.code() == D2DERR_RECREATE_TARGET;
+                let code = err.code();
+                let recreate = code == D2DERR_RECREATE_TARGET
+                    || code == DXGI_ERROR_DEVICE_REMOVED
+                    || code == DXGI_ERROR_DEVICE_RESET;
                 if recreate {
                     st.d2d_target = None;
                     st.d2d_brush = None;
+                    st.d2d_recreate_backoff_until =
+                        Some(Instant::now() + Duration::from_millis(500));
                 }
-                (false, recreate)
+                (false, false)
             }
         }
     }
@@ -4403,12 +4425,14 @@ mod tests {
                 let hinstance: HINSTANCE = GetModuleHandleW(None)
                     .expect("GetModuleHandleW should succeed")
                     .into();
+                // SAFETY: Test owner window proc forwards default Win32 messages safely.
                 unsafe extern "system" fn test_owner_wnd_proc(
                     h: HWND,
                     m: u32,
                     w: WPARAM,
                     l: LPARAM,
                 ) -> LRESULT {
+                    // SAFETY: Delegating unhandled test window messages to `DefWindowProcW`.
                     unsafe { DefWindowProcW(h, m, w, l) }
                 }
                 let class_name = w!("CapInkToolbarTestOwner");
@@ -5610,6 +5634,7 @@ mod tests {
             capink_core::EngineConfig::default(),
         )));
 
+        // SAFETY: Querying process module instance handle for test toolbar creation.
         let hinstance: HINSTANCE = unsafe { GetModuleHandleW(None).unwrap() }.into();
         let tb = ToolbarWindow::create_with_app_config(
             hinstance,
@@ -5623,6 +5648,7 @@ mod tests {
         .expect("vertical toolbar creation should succeed");
         let _guard = ToolbarWindowGuard::new(tb.hwnd);
 
+        // SAFETY: Cloning test `ToolbarState` handle on owning UI thread.
         let rc = unsafe { clone_toolbar_rc(tb.hwnd) }.expect("ToolbarState must exist");
         {
             let st = rc.borrow();

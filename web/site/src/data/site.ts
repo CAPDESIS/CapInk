@@ -25,6 +25,7 @@ export const SOFTWARE_SCHEMA = JSON.stringify({
   isAccessibleForFree: true,
   url: SITE.url,
   downloadUrl: SITE.releasesUrl,
+  softwareHelp: "https://capink.pro/CapInk-User-Manual.pdf",
   codeRepository: SITE.repoUrl,
   description:
     "Open-source native Rust screen annotation software for classes, live coding, streams, and technical demos. Live Direct2D GPU overlay on Windows with 240Hz+ stylus support, zero idle CPU repaints, OBS-invisible toolbar, cross-platform Rust core, and 40-export C-ABI FFI.",
@@ -33,9 +34,18 @@ export const SOFTWARE_SCHEMA = JSON.stringify({
     name: "CAPDESIS",
     url: SITE.repoUrl,
   },
-  offers: {
-    "@type": "Offer",
-    price: "0",
-    priceCurrency: "USD",
-  },
+  offers: [
+    {
+      "@type": "Offer",
+      name: "CapInk Open Source",
+      price: "0",
+      priceCurrency: "USD",
+    },
+    {
+      "@type": "Offer",
+      name: "CapInk Pro",
+      price: "19",
+      priceCurrency: "USD",
+    },
+  ],
 });

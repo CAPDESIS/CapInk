@@ -524,11 +524,62 @@ impl<'a> XmlParser<'a> {
     }
 }
 
-/// Returns `true` when `s` contains NUL or illegal XML 1.0 C0 control characters.
+/// Returns `true` when `s` contains NUL or illegal XML 1.0 C0/DEL/C1 control characters.
 #[inline]
 fn has_illegal_xml_control(s: &str) -> bool {
-    s.bytes()
-        .any(|b| b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r'))
+    s.chars().any(|c| {
+        let code = c as u32;
+        (code < 0x20 && !matches!(c, '\t' | '\n' | '\r'))
+            || code == 0x7F
+            || (0x80..=0x9F).contains(&code)
+    })
+}
+
+fn is_safe_svg_paint(val: &str) -> bool {
+    let trimmed = val.trim();
+    if trimmed.is_empty() || trimmed.contains("//") || trimmed.contains('\\') {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "none" | "currentcolor" | "transparent" | "inherit" | "context-fill" | "context-stroke"
+    ) {
+        return true;
+    }
+    if let Some(hex) = trimmed.strip_prefix('#') {
+        return matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    if let Some(rest) = lower.strip_prefix("url(").and_then(|s| s.strip_suffix(')')) {
+        let inner = rest.trim();
+        let unquoted = if inner.len() >= 2
+            && ((inner.starts_with('\'') && inner.ends_with('\''))
+                || (inner.starts_with('"') && inner.ends_with('"')))
+        {
+            &inner[1..inner.len() - 1]
+        } else {
+            inner
+        };
+        return unquoted.starts_with('#')
+            && unquoted.len() >= 2
+            && unquoted[1..]
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    }
+    if (lower.starts_with("rgb(")
+        || lower.starts_with("rgba(")
+        || lower.starts_with("hsl(")
+        || lower.starts_with("hsla("))
+        && lower.ends_with(')')
+        && let Some(open) = lower.find('(')
+    {
+        let inside = &lower[open + 1..lower.len() - 1];
+        return !inside.is_empty()
+            && inside.bytes().all(|b| {
+                b.is_ascii_digit() || matches!(b, b',' | b'.' | b'%' | b' ' | b'/' | b'-' | b'+')
+            });
+    }
+    trimmed.len() <= 32 && trimmed.bytes().all(|b| b.is_ascii_alphabetic())
 }
 
 fn decode_safe_xml_entities(raw: &str) -> Result<String, StickerPackError> {
@@ -640,6 +691,10 @@ fn validate_and_decode_attr(
         .iter()
         .any(|&b| matches!(b, b'&' | b'\\' | b'/' | b':' | b'('))
     {
+        if matches!(canonical_name, "fill" | "stroke" | "stop-color") && !is_safe_svg_paint(raw_val)
+        {
+            return Err(StickerPackError::UnsafeSvg("invalid SVG paint attribute"));
+        }
         return Ok(raw_val.to_owned());
     }
 
@@ -671,6 +726,11 @@ fn validate_and_decode_attr(
                 "forbidden URI scheme in attribute",
             ));
         }
+    }
+    if compact_lower.contains("//") {
+        return Err(StickerPackError::UnsafeSvg(
+            "protocol-relative url() reference",
+        ));
     }
 
     let mut url_cursor = 0usize;
@@ -704,6 +764,10 @@ fn validate_and_decode_attr(
             return Err(StickerPackError::UnsafeSvg("invalid url() fragment id"));
         }
         url_cursor = after_open + close_rel + 1;
+    }
+
+    if matches!(canonical_name, "fill" | "stroke" | "stop-color") && !is_safe_svg_paint(&decoded) {
+        return Err(StickerPackError::UnsafeSvg("invalid SVG paint attribute"));
     }
 
     Ok(decoded)
@@ -999,7 +1063,11 @@ mod tests {
             .iter()
             .filter(|a| !matches!(**a, "xmlns" | "xmlns:xlink" | "href" | "xlink:href"))
             .take(MAX_SVG_ATTRS + 1)
-            .map(|a| format!(" {a}=\"1\""))
+            .map(|a| match *a {
+                "fill" | "stroke" | "stop-color" => format!(" {a}=\"#000\""),
+                "id" => format!(" {a}=\"id1\""),
+                _ => format!(" {a}=\"1\""),
+            })
             .collect();
         let bad_attrs = format!("<svg{attrs_over}/>");
         assert_eq!(
@@ -1368,5 +1436,15 @@ mod tests {
         ok_128.id = "a".repeat(128);
         ok_128.items[0].id = "item_1.v2-ok".to_owned();
         assert_eq!(validate_manifest(&ok_128), Ok(()));
+
+        // DEL / C1 control characters and non-paint CSS injection in fill are blocked
+        assert!(matches!(
+            sanitize_svg("<svg><rect fill=\"red\x7f\"/></svg>"),
+            Err(StickerPackError::UnsafeSvg(_))
+        ));
+        assert!(matches!(
+            sanitize_svg("<svg><rect fill=\"expression(alert(1))\"/></svg>"),
+            Err(StickerPackError::UnsafeSvg(_))
+        ));
     }
 }

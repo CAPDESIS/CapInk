@@ -36,6 +36,44 @@ pub enum UpdateError {
     InvalidHex(&'static str),
     #[error("artifact SHA-256 mismatch")]
     HashMismatch,
+    #[error("update manifest failed policy check: {0}")]
+    PolicyViolation(&'static str),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct UpdatePolicy<'a> {
+    pub allowed_hosts: &'a [&'a str],
+    pub expected_channel: Option<&'a str>,
+    pub expected_platform: Option<&'a str>,
+    pub min_version: Option<&'a str>,
+}
+
+fn parse_semver3(v: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = v.trim().strip_prefix('v').unwrap_or(v.trim()).split('.');
+    let maj = parts.next()?.parse::<u64>().ok()?;
+    let min = parts.next()?.parse::<u64>().ok()?;
+    let pat = parts.next()?.parse::<u64>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((maj, min, pat))
+}
+
+fn https_url_host(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let host = authority.split(':').next()?;
+    if host.is_empty()
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+    {
+        return None;
+    }
+    Some(host)
 }
 
 fn has_control_or_newline(s: &str) -> bool {
@@ -70,10 +108,11 @@ fn validate_manifest_fields(manifest: &SignedUpdateManifest) -> Result<(), Updat
     }
     if art.is_empty()
         || art.len() > 128
+        || art.starts_with('.')
         || has_control_or_newline(art)
-        || art.contains('/')
-        || art.contains('\\')
-        || art.contains(':')
+        || !art
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
         || art.contains("..")
     {
         return Err(UpdateError::InvalidManifest("artifact_name"));
@@ -81,7 +120,11 @@ fn validate_manifest_fields(manifest: &SignedUpdateManifest) -> Result<(), Updat
     if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(UpdateError::InvalidManifest("sha256_hex"));
     }
-    if !url.starts_with("https://") || url.len() > 512 || has_control_or_newline(url) {
+    if url.len() > 512
+        || has_control_or_newline(url)
+        || url.chars().any(char::is_whitespace)
+        || https_url_host(url).is_none()
+    {
         return Err(UpdateError::InvalidManifest("download_url"));
     }
     Ok(())
@@ -153,6 +196,49 @@ pub fn verify_manifest(
         ed25519::VerifyError::InvalidKey => UpdateError::InvalidKey,
         ed25519::VerifyError::InvalidSignature => UpdateError::InvalidSignature,
     })?;
+    Ok(())
+}
+
+/// Verifies a `SignedUpdateManifest` cryptographically AND enforces channel, platform,
+/// allowed HTTPS hostnames, and monotonic version non-downgrade policy.
+pub fn verify_manifest_with_policy(
+    manifest: &SignedUpdateManifest,
+    pubkey_32: &[u8; 32],
+    policy: &UpdatePolicy<'_>,
+) -> Result<(), UpdateError> {
+    verify_manifest(manifest, pubkey_32)?;
+    if let Some(ch) = policy.expected_channel
+        && manifest.channel != ch
+    {
+        return Err(UpdateError::PolicyViolation("channel"));
+    }
+    if let Some(plat) = policy.expected_platform
+        && manifest.platform != plat
+    {
+        return Err(UpdateError::PolicyViolation("platform"));
+    }
+    if !policy.allowed_hosts.is_empty() {
+        let host =
+            https_url_host(&manifest.download_url).ok_or(UpdateError::PolicyViolation("host"))?;
+        if !policy
+            .allowed_hosts
+            .iter()
+            .any(|allowed| host.eq_ignore_ascii_case(allowed))
+        {
+            return Err(UpdateError::PolicyViolation("host"));
+        }
+    }
+    if let Some(min_v) = policy.min_version {
+        let Some(min_parsed) = parse_semver3(min_v) else {
+            return Err(UpdateError::PolicyViolation("min_version"));
+        };
+        let Some(cur_parsed) = parse_semver3(&manifest.version) else {
+            return Err(UpdateError::PolicyViolation("version"));
+        };
+        if cur_parsed < min_parsed {
+            return Err(UpdateError::PolicyViolation("downgrade"));
+        }
+    }
     Ok(())
 }
 
@@ -284,6 +370,41 @@ mod tests {
         assert_eq!(
             verify_manifest(&nl_url, &pk),
             Err(UpdateError::InvalidManifest("whitespace"))
+        );
+
+        // Userinfo in download_url rejected
+        let mut userinfo = manifest.clone();
+        userinfo.download_url = "https://capink.pro@evil.example/capink.zip".to_owned();
+        assert_eq!(
+            verify_manifest(&userinfo, &pk),
+            Err(UpdateError::InvalidManifest("download_url"))
+        );
+
+        // Policy enforcement: host allowlist, platform/channel match, and anti-downgrade
+        let policy = UpdatePolicy {
+            allowed_hosts: &["capink.pro", "github.com"],
+            expected_channel: Some("pro-auto-update"),
+            expected_platform: Some("windows-x86_64"),
+            min_version: Some("0.1.1"),
+        };
+        verify_manifest_with_policy(&manifest, &pk, &policy).unwrap();
+
+        let downgrade_policy = UpdatePolicy {
+            min_version: Some("0.2.0"),
+            ..policy
+        };
+        assert_eq!(
+            verify_manifest_with_policy(&manifest, &pk, &downgrade_policy),
+            Err(UpdateError::PolicyViolation("downgrade"))
+        );
+
+        let wrong_host_policy = UpdatePolicy {
+            allowed_hosts: &["downloads.example.org"],
+            ..policy
+        };
+        assert_eq!(
+            verify_manifest_with_policy(&manifest, &pk, &wrong_host_policy),
+            Err(UpdateError::PolicyViolation("host"))
         );
     }
 }

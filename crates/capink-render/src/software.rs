@@ -1396,16 +1396,27 @@ impl<S: PixelSurface> SurfacePainter<S> {
 
         let is_highlighter = stroke.tool == ToolKind::Highlighter;
         if !stroke.chunks.is_empty() {
+            let mut halo_dist = 0.0f32;
+            let mut main_dist = 0.0f32;
             for chunk in &stroke.chunks {
-                if !aabb_intersects_padded(chunk.bounds, doc_clip, pad_nx, pad_ny) {
-                    continue;
-                }
                 let start = chunk.start_idx as usize;
                 let end = (chunk.end_idx as usize).min(stroke.points.len());
                 if end.saturating_sub(start) < 2 {
                     continue;
                 }
                 let slice = &stroke.points[start..end];
+                if !aabb_intersects_padded(chunk.bounds, doc_clip, pad_nx, pad_ny) {
+                    if stroke.style != StrokeStyleKind::Solid {
+                        let chunk_len = polyline_arc_len_px(slice, xform);
+                        if chunk_len.is_finite() {
+                            if draw_laser_halo {
+                                halo_dist += chunk_len;
+                            }
+                            main_dist += chunk_len;
+                        }
+                    }
+                    continue;
+                }
                 if draw_laser_halo {
                     let halo = ColorRgba::new(255, 160, 180, (f32::from(color.a) * 0.35) as u8);
                     self.draw_polyline_slice(
@@ -1420,6 +1431,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                         is_highlighter,
                         pressure_params,
                         xform,
+                        &mut halo_dist,
                     );
                 }
                 self.draw_polyline_slice(
@@ -1434,10 +1446,12 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     is_highlighter,
                     pressure_params,
                     xform,
+                    &mut main_dist,
                 );
             }
         } else {
             if draw_laser_halo {
+                let mut halo_dist = 0.0f32;
                 let halo = ColorRgba::new(255, 160, 180, (f32::from(color.a) * 0.35) as u8);
                 self.draw_polyline_slice(
                     &stroke.points,
@@ -1451,8 +1465,10 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     is_highlighter,
                     pressure_params,
                     xform,
+                    &mut halo_dist,
                 );
             }
+            let mut main_dist = 0.0f32;
             self.draw_polyline_slice(
                 &stroke.points,
                 stroke.base_width_dip,
@@ -1465,6 +1481,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 is_highlighter,
                 pressure_params,
                 xform,
+                &mut main_dist,
             );
         }
     }
@@ -1483,6 +1500,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
         flat_width: bool,
         pressure_params: (f32, f32, f32),
         xform: ZoomXform,
+        dist_acc: &mut f32,
     ) {
         if points.len() < 2 {
             return;
@@ -1498,7 +1516,6 @@ impl<S: PixelSurface> SurfacePainter<S> {
         };
         let is_identity = xform.is_identity();
         let is_solid = style == StrokeStyleKind::Solid;
-        let mut dist_acc = 0.0f32;
         let p0 = &points[0];
         let mut prev_pt = if p0.x.is_finite() && p0.y.is_finite() {
             let (px, py) = if is_identity {
@@ -1561,9 +1578,9 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     let dy = y1 - y0;
                     let seg_len = (dx * dx + dy * dy).sqrt();
                     if seg_len.is_finite() {
-                        let next_acc = dist_acc + seg_len;
+                        let next_acc = *dist_acc + seg_len;
                         if next_acc.is_finite() {
-                            dist_acc = next_acc;
+                            *dist_acc = next_acc;
                         }
                     }
                 }
@@ -1573,16 +1590,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 self.draw_capsule_clipped(x0, y0, x1, y1, r, color, clip, aa);
             } else {
                 self.draw_styled_segment_clipped(
-                    x0,
-                    y0,
-                    x1,
-                    y1,
-                    r,
-                    color,
-                    style,
-                    &mut dist_acc,
-                    clip,
-                    aa,
+                    x0, y0, x1, y1, r, color, style, dist_acc, clip, aa,
                 );
             }
         }
@@ -1708,7 +1716,11 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 let inv_len = 1.0 / seg_len;
                 let ux = dx * inv_len;
                 let uy = dy * inv_len;
-                let first_f = (*dist_acc / step).ceil();
+                let first_f = if *dist_acc == 0.0 {
+                    0.0
+                } else {
+                    ((*dist_acc + 1e-4) / step).ceil()
+                };
                 let last_f = ((*dist_acc + seg_len) / step).floor();
                 if first_f.is_finite() && last_f.is_finite() {
                     let first_k = first_f.clamp(0.0, (i64::MAX / 2) as f32) as i64;
@@ -2297,7 +2309,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
         let bg = ColorRgba::new(0x0F, 0x17, 0x2A, 0xEA);
         self.fill_rect_clipped(left, top, right, bottom, bg, clip);
         let bar_h = (4.0 * dpi.max(1.0)).max(3.0);
-        let total_ms = f32::from(engine.timer.duration_secs.max(1) as u16) * 1_000.0;
+        let total_ms = (engine.timer.duration_secs.max(1) as f32) * 1_000.0;
         let frac = (engine.timer.remaining_ms as f32 / total_ms).clamp(0.0, 1.0);
         let prog_r = left + (right - left) * frac;
         self.fill_rect_clipped(left, bottom - bar_h, prog_r, bottom, accent, clip);
@@ -3566,6 +3578,38 @@ fn glyph_5x7(ch: char) -> [u8; 7] {
     }
 }
 
+fn polyline_arc_len_px(points: &[capink_core::PointSample], xform: ZoomXform) -> f32 {
+    if points.len() < 2 {
+        return 0.0;
+    }
+    let is_identity = xform.is_identity();
+    let mut sum = 0.0f32;
+    let mut prev: Option<(f32, f32)> = None;
+    for p in points {
+        if !p.x.is_finite() || !p.y.is_finite() {
+            prev = None;
+            continue;
+        }
+        let (x, y) = if is_identity {
+            (p.x * xform.width, p.y * xform.height)
+        } else {
+            xform.map_norm_to_px(p.x, p.y)
+        };
+        if !x.is_finite() || !y.is_finite() {
+            prev = None;
+            continue;
+        }
+        if let Some((px, py)) = prev {
+            let d = (x - px).hypot(y - py);
+            if d.is_finite() {
+                sum += d;
+            }
+        }
+        prev = Some((x, y));
+    }
+    sum
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4795,5 +4839,58 @@ mod tests {
             }
             std::fs::write(path, &png).unwrap();
         }
+    }
+
+    #[test]
+    fn chunked_dashed_stroke_preserves_phase_across_chunks_and_large_timer_bar() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1000, 500, 1.0).unwrap();
+        let mut eng_chunked = CapInkEngine::new(mon, EngineConfig::default());
+        let mut eng_single = CapInkEngine::new(mon, EngineConfig::default());
+        eng_chunked.stroke_style = StrokeStyleKind::Dashed;
+        eng_single.stroke_style = StrokeStyleKind::Dashed;
+
+        let mut pts = Vec::with_capacity(80);
+        for i in 0..80 {
+            let x = 0.05 + 0.9 * (i as f32 / 79.0);
+            pts.push(PointSample::new(x, 0.5, 0.5, i as u64 * 1_000));
+        }
+        let s_chunked = Stroke {
+            id: 1,
+            tool: ToolKind::Pen,
+            color: ColorRgba::INK_BLACK,
+            base_width_dip: 4.0,
+            points: pts.clone(),
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
+            style: StrokeStyleKind::Dashed,
+            bounds: Aabb2D::from_points(0.05, 0.49, 0.95, 0.51),
+            chunks: vec![
+                capink_core::SegmentChunk {
+                    start_idx: 0,
+                    end_idx: 40,
+                    bounds: Aabb2D::from_points(0.05, 0.49, pts[39].x, 0.51),
+                },
+                capink_core::SegmentChunk {
+                    start_idx: 39,
+                    end_idx: 80,
+                    bounds: Aabb2D::from_points(pts[39].x, 0.49, 0.95, 0.51),
+                },
+            ],
+        };
+        let s_single = Stroke {
+            chunks: Vec::new(),
+            ..s_chunked.clone()
+        };
+        eng_chunked.doc.strokes.push(s_chunked);
+        eng_single.doc.strokes.push(s_single);
+
+        let mut r_c = SoftwareTiledRenderer::new(1000, 500);
+        let mut r_s = SoftwareTiledRenderer::new(1000, 500);
+        eng_chunked.mark_all_dirty();
+        eng_single.mark_all_dirty();
+        r_c.render_incremental(&mut eng_chunked);
+        r_s.render_incremental(&mut eng_single);
+        assert_eq!(r_c.rgba_buf, r_s.rgba_buf);
     }
 }

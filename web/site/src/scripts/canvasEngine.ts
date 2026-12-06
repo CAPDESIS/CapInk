@@ -328,6 +328,9 @@ export class CanvasEngine {
 
   clearAll() {
     this.cancelPendingText();
+    this.drawing = false;
+    this.currentStrokePts = [];
+    this.activeLaserStroke = null;
     this.items = [];
     this.laserStrokes = [];
     this.clickRipples = [];
@@ -488,7 +491,7 @@ export class CanvasEngine {
       this.renderAll();
       this.hooks.onStatusActive(performance.now() - t0, pointerType);
     } else if (this.activeTool === "rect") {
-      if (Math.abs(pos.x - this.startPos.x) >= 4 || Math.abs(pos.y - this.startPos.y) >= 4) {
+      if (Math.abs(pos.x - this.startPos.x) >= 4 && Math.abs(pos.y - this.startPos.y) >= 4) {
         const item: DrawItem = { kind: "rect", color: this.activeColor, width: this.activeStrokeWidth, x1: this.startPos.x, y1: this.startPos.y, x2: pos.x, y2: pos.y, filled: this.shapeFilled };
         this.items.push(item);
         this.updateDirtyTilesForBBox(this.computeItemBBox(item));
@@ -503,6 +506,10 @@ export class CanvasEngine {
       }
       this.renderAll();
       this.hooks.onStatusActive(performance.now() - t0, pointerType);
+    } else if (this.activeTool === "eraser") {
+      if (!this.hasTransientEffects()) {
+        this.hooks.onStatusIdle();
+      }
     } else if (this.activeTool === "laser") {
       this.activeLaserStroke = null;
       if (prefersReducedMotion()) {

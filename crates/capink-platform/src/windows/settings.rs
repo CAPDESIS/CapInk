@@ -1,18 +1,20 @@
+use super::monitors::work_rect_for_monitor;
 use super::toolbar::{ResolvedTheme, resolve_theme_from_config};
 use crate::PlatformError;
-use capink_core::StrokeStyleKind;
 use capink_core::config::{AppConfig, ToolbarConfig, ToolbarTheme};
 use capink_core::hardware::{PerformanceProfile, TARGET_FPS_AUTO, TARGET_FPS_UNCAPPED};
 use capink_core::hotkeys::{
     Action, HotkeyBinding, HotkeyError, HotkeyProfile, KeyCode, KeyboardLayout, Modifiers,
 };
 use capink_core::i18n::{LanguageSetting, Locale, UiKey, action_label, tr};
+use capink_core::{MonitorRect, StrokeStyleKind};
 use parking_lot::Mutex;
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicIsize, Ordering};
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
@@ -24,6 +26,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED};
+use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_F1, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7,
     VK_F8, VK_F9, VK_F10, VK_F11, VK_F12, VK_LWIN, VK_MENU, VK_NEXT, VK_OEM_4, VK_OEM_6, VK_PRIOR,
@@ -33,15 +36,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
     BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX, BS_GROUPBOX, BS_PUSHBUTTON,
     CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CBN_SELCHANGE, CBS_DROPDOWNLIST, CREATESTRUCTW,
     CreateWindowExW, DLGC_WANTALLKEYS, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
-    GetWindowLongPtrW, HMENU, HWND_TOP, IDC_ARROW, IsWindow, LB_ADDSTRING, LB_GETCURSEL,
+    GetWindowLongPtrW, HMENU, HWND_TOPMOST, IDC_ARROW, IsWindow, LB_ADDSTRING, LB_GETCURSEL,
     LB_RESETCONTENT, LB_SETCURSEL, LBN_SELCHANGE, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LoadCursorW,
     LoadIconW, PostMessageW, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-    SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_COMMAND, WM_CREATE,
-    WM_CTLCOLORBTN, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY, WM_ERASEBKGND,
-    WM_GETDLGCODE, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS,
-    WM_SETFONT, WM_SYSKEYDOWN, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN,
-    WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_COMMAND,
+    WM_CREATE, WM_CTLCOLORBTN, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_GETDLGCODE, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_NCDESTROY, WM_PAINT,
+    WM_SETFOCUS, WM_SETFONT, WM_SYSKEYDOWN, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD,
+    WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 use windows::core::{PCWSTR, w};
 
@@ -51,6 +54,25 @@ pub(crate) const WM_APP_SETTINGS_CLOSED: u32 = WM_APP + 21;
 
 /// Internal message posted from `"CapInkHotkeyCapture"` child control when a valid or cancel key arrives.
 const WM_APP_HOTKEY_CAPTURED: u32 = WM_APP + 22;
+const WM_APP_CAPTURE_DISARMED: u32 = WM_APP + 23;
+
+const ID_DIALOG_OK: u16 = 1;
+const ID_DIALOG_CANCEL: u16 = 2;
+
+const SETTINGS_CLIENT_W_DIP: i32 = 740;
+const SETTINGS_CLIENT_H_DIP: i32 = 532;
+
+static LIVE_SETTINGS_HWND: AtomicIsize = AtomicIsize::new(0);
+
+/// Returns the active Settings window HWND (`HWND::default()` when closed) for `IsDialogMessageW`.
+pub(crate) fn current_settings_hwnd() -> HWND {
+    HWND(LIVE_SETTINGS_HWND.load(Ordering::Acquire) as *mut c_void)
+}
+
+#[inline]
+fn scale_dpi(dip: i32, dpi: u32) -> i32 {
+    ((i64::from(dip) * i64::from(dpi.max(96)) + 48) / 96) as i32
+}
 
 const DWMWA_USE_IMMERSIVE_DARK_MODE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(20);
 
@@ -93,8 +115,10 @@ pub(crate) struct SettingsWindowHandle {
 }
 
 impl SettingsWindowHandle {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn open_or_focus(
         overlay_hwnd: HWND,
+        monitor: MonitorRect,
         current_cfg: AppConfig,
         shape_filled: bool,
         stroke_style: StrokeStyleKind,
@@ -104,6 +128,7 @@ impl SettingsWindowHandle {
     ) -> Result<Self, PlatformError> {
         create_settings_window(
             overlay_hwnd,
+            monitor,
             current_cfg,
             shape_filled,
             stroke_style,
@@ -115,11 +140,20 @@ impl SettingsWindowHandle {
     }
 
     pub(crate) fn focus_existing(&self) {
-        // SAFETY: Focusing and showing the existing live Settings window HWND.
+        // SAFETY: Focusing and showing the existing live topmost Settings window HWND.
         unsafe {
             if IsWindow(Some(self.hwnd)).as_bool() {
                 let _ = ShowWindow(self.hwnd, SW_RESTORE);
                 let _ = ShowWindow(self.hwnd, SW_SHOW);
+                let _ = SetWindowPos(
+                    self.hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE,
+                );
                 let _ = SetForegroundWindow(self.hwnd);
             }
         }
@@ -220,8 +254,10 @@ struct SettingsState {
     status_is_error: bool,
     font_regular: Option<HFONT>,
     font_bold: Option<HFONT>,
+    dpi: u32,
     colors: SettingsColors,
     controls: Option<SettingsControls>,
+    child_layouts: Vec<(HWND, [i32; 4], bool)>,
 }
 
 impl Drop for SettingsState {
@@ -366,6 +402,9 @@ fn try_assign_shortcut(
                 state.draft_cfg.hotkeys.overrides.insert(action, binding);
             }
             Ok(())
+        }
+        Err(HotkeyError::MissingModifier { .. }) => {
+            Err(tr(state.locale, UiKey::SettingsErrInvalidKey).to_owned())
         }
         Err(HotkeyError::AltGrCollision { .. }) => {
             Err(tr(state.locale, UiKey::SettingsErrAltGr).to_owned())
@@ -664,6 +703,9 @@ fn apply_and_save_settings(state: &mut SettingsState) {
     sync_draft_from_controls(state);
     if let Err(err) = state.draft_cfg.hotkeys.resolve_profile() {
         let msg = match err {
+            HotkeyError::MissingModifier { .. } => {
+                tr(state.locale, UiKey::SettingsErrInvalidKey).to_owned()
+            }
             HotkeyError::AltGrCollision { .. } => {
                 tr(state.locale, UiKey::SettingsErrAltGr).to_owned()
             }
@@ -837,69 +879,99 @@ fn add_combo_items(cmb: HWND, items: &[&str]) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn create_child_dpi(
+    st: &mut SettingsState,
+    hinstance: HINSTANCE,
+    parent: HWND,
+    class: PCWSTR,
+    text: &str,
+    style: WINDOW_STYLE,
+    ex_style: WINDOW_EX_STYLE,
+    dip_rect: [i32; 4],
+    id: u16,
+    is_bold: bool,
+) -> HWND {
+    let dpi = st.dpi;
+    let font = if is_bold {
+        st.font_bold
+    } else {
+        st.font_regular
+    };
+    let child = create_child(
+        hinstance,
+        parent,
+        class,
+        text,
+        style,
+        ex_style,
+        scale_dpi(dip_rect[0], dpi),
+        scale_dpi(dip_rect[1], dpi),
+        scale_dpi(dip_rect[2], dpi),
+        scale_dpi(dip_rect[3], dpi),
+        id,
+        font,
+    );
+    if !child.is_invalid() {
+        st.child_layouts.push((child, dip_rect, is_bold));
+    }
+    child
+}
+
 fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsState) {
     let loc = st.locale;
-    let reg = st.font_regular;
-    let bold = st.font_bold;
+    let dpi = st.dpi;
 
     // Left panel (General, Canvas & Shapes)
-    let _grp_gen = create_child(
+    let _grp_gen = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("BUTTON"),
         tr(loc, UiKey::SettingsSectionGeneral),
         WINDOW_STYLE(BS_GROUPBOX as u32),
         Default::default(),
-        14,
-        12,
-        290,
-        462,
+        [14, 12, 290, 462],
         0,
-        bold,
+        true,
     );
 
-    let chk_shape_fill = create_child(
+    let chk_shape_fill = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("BUTTON"),
         tr(loc, UiKey::SettingsShapeFillLabel),
         WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
         Default::default(),
-        28,
-        40,
-        262,
-        24,
+        [28, 40, 262, 24],
         ID_CHK_SHAPE_FILL,
-        reg,
+        false,
     );
 
-    let _lbl_border = create_child(
+    let _lbl_border = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("STATIC"),
         tr(loc, UiKey::SettingsStrokeStyleLabel),
         Default::default(),
         Default::default(),
-        28,
-        74,
-        118,
-        20,
+        [28, 74, 118, 20],
         0,
-        reg,
+        false,
     );
-    let cmb_stroke_style = create_child(
+    let cmb_stroke_style = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("COMBOBOX"),
         "",
         WINDOW_STYLE(CBS_DROPDOWNLIST as u32) | WS_VSCROLL | WS_TABSTOP,
         Default::default(),
-        150,
-        70,
-        140,
-        120,
+        [150, 70, 140, 120],
         ID_CMB_STROKE_STYLE,
-        reg,
+        false,
     );
     add_combo_items(
         cmb_stroke_style,
@@ -910,33 +982,29 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         ],
     );
 
-    let _lbl_theme = create_child(
+    let _lbl_theme = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("STATIC"),
         tr(loc, UiKey::MenuTheme),
         Default::default(),
         Default::default(),
-        28,
-        108,
-        118,
-        20,
+        [28, 108, 118, 20],
         0,
-        reg,
+        false,
     );
-    let cmb_theme = create_child(
+    let cmb_theme = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("COMBOBOX"),
         "",
         WINDOW_STYLE(CBS_DROPDOWNLIST as u32) | WS_VSCROLL | WS_TABSTOP,
         Default::default(),
-        150,
-        104,
-        140,
-        140,
+        [150, 104, 140, 140],
         ID_CMB_THEME,
-        reg,
+        false,
     );
     add_combo_items(
         cmb_theme,
@@ -948,33 +1016,29 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         ],
     );
 
-    let _lbl_lang = create_child(
+    let _lbl_lang = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("STATIC"),
         tr(loc, UiKey::MenuLanguage),
         Default::default(),
         Default::default(),
-        28,
-        142,
-        118,
-        20,
+        [28, 142, 118, 20],
         0,
-        reg,
+        false,
     );
-    let cmb_lang = create_child(
+    let cmb_lang = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("COMBOBOX"),
         "",
         WINDOW_STYLE(CBS_DROPDOWNLIST as u32) | WS_VSCROLL | WS_TABSTOP,
         Default::default(),
-        150,
-        138,
-        140,
-        120,
+        [150, 138, 140, 120],
         ID_CMB_LANG,
-        reg,
+        false,
     );
     add_combo_items(
         cmb_lang,
@@ -985,33 +1049,29 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         ],
     );
 
-    let _lbl_fps = create_child(
+    let _lbl_fps = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("STATIC"),
         tr(loc, UiKey::MenuRefreshRate),
         Default::default(),
         Default::default(),
-        28,
-        176,
-        118,
-        20,
+        [28, 176, 118, 20],
         0,
-        reg,
+        false,
     );
-    let cmb_fps = create_child(
+    let cmb_fps = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("COMBOBOX"),
         "",
         WINDOW_STYLE(CBS_DROPDOWNLIST as u32) | WS_VSCROLL | WS_TABSTOP,
         Default::default(),
-        150,
-        172,
-        140,
-        180,
+        [150, 172, 140, 180],
         ID_CMB_FPS,
-        reg,
+        false,
     );
     add_combo_items(
         cmb_fps,
@@ -1026,33 +1086,29 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         ],
     );
 
-    let _lbl_prof = create_child(
+    let _lbl_prof = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("STATIC"),
         tr(loc, UiKey::MenuPerformanceProfile),
         Default::default(),
         Default::default(),
-        28,
-        210,
-        118,
-        20,
+        [28, 210, 118, 20],
         0,
-        reg,
+        false,
     );
-    let cmb_profile = create_child(
+    let cmb_profile = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("COMBOBOX"),
         "",
         WINDOW_STYLE(CBS_DROPDOWNLIST as u32) | WS_VSCROLL | WS_TABSTOP,
         Default::default(),
-        150,
-        206,
-        140,
-        160,
+        [150, 206, 140, 160],
         ID_CMB_PROFILE,
-        reg,
+        false,
     );
     add_combo_items(
         cmb_profile,
@@ -1065,148 +1121,128 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         ],
     );
 
-    let chk_hide_capture = create_child(
+    let chk_hide_capture = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("BUTTON"),
         tr(loc, UiKey::MenuHideFromCaptureObs),
         WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
         Default::default(),
-        28,
-        244,
-        262,
-        24,
+        [28, 244, 262, 24],
         ID_CHK_HIDE_CAPTURE,
-        reg,
+        false,
     );
-    let chk_auto_hide = create_child(
+    let chk_auto_hide = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("BUTTON"),
         tr(loc, UiKey::MenuAutoHideDrawing),
         WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
         Default::default(),
-        28,
-        272,
-        262,
-        24,
+        [28, 272, 262, 24],
         ID_CHK_AUTO_HIDE,
-        reg,
+        false,
     );
-    let chk_cursor_ring = create_child(
+    let chk_cursor_ring = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("BUTTON"),
         tr(loc, UiKey::MenuCursorRing),
         WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
         Default::default(),
-        28,
-        300,
-        262,
-        24,
+        [28, 300, 262, 24],
         ID_CHK_CURSOR_RING,
-        reg,
+        false,
     );
-    let chk_ripples = create_child(
+    let chk_ripples = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("BUTTON"),
         tr(loc, UiKey::MenuClickRipples),
         WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
         Default::default(),
-        28,
-        328,
-        262,
-        24,
+        [28, 328, 262, 24],
         ID_CHK_RIPPLES,
-        reg,
+        false,
     );
-    let chk_hud = create_child(
+    let chk_hud = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("BUTTON"),
         tr(loc, UiKey::MenuPresenterHud),
         WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
         Default::default(),
-        28,
-        356,
-        262,
-        24,
+        [28, 356, 262, 24],
         ID_CHK_HUD,
-        reg,
+        false,
     );
-    let chk_autostart = create_child(
+    let chk_autostart = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("BUTTON"),
         tr(loc, UiKey::MenuAutostart),
         WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
         Default::default(),
-        28,
-        384,
-        262,
-        24,
+        [28, 384, 262, 24],
         ID_CHK_AUTOSTART,
-        reg,
+        false,
     );
-    let _btn_reset_tb = create_child(
+    let _btn_reset_tb = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("BUTTON"),
         tr(loc, UiKey::SettingsResetToolbarBtn),
         WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
         Default::default(),
-        28,
-        424,
-        262,
-        30,
+        [28, 424, 262, 30],
         ID_BTN_RESET_TOOLBAR,
-        reg,
+        false,
     );
 
     // Right panel (Shortcuts & Layout)
-    let _grp_sc = create_child(
+    let _grp_sc = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("BUTTON"),
         tr(loc, UiKey::SettingsSectionShortcuts),
         WINDOW_STYLE(BS_GROUPBOX as u32),
         Default::default(),
-        316,
-        12,
-        410,
-        462,
+        [316, 12, 410, 462],
         0,
-        bold,
+        true,
     );
 
-    let _lbl_layout = create_child(
+    let _lbl_layout = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("STATIC"),
         tr(loc, UiKey::SettingsLayoutLabel),
         Default::default(),
         Default::default(),
-        330,
-        40,
-        104,
-        20,
+        [330, 40, 104, 20],
         0,
-        reg,
+        false,
     );
-    let cmb_layout = create_child(
+    let cmb_layout = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("COMBOBOX"),
         "",
         WINDOW_STYLE(CBS_DROPDOWNLIST as u32) | WS_VSCROLL | WS_TABSTOP,
         Default::default(),
-        438,
-        36,
-        274,
-        100,
+        [438, 36, 274, 100],
         ID_CMB_LAYOUT,
-        reg,
+        false,
     );
     add_combo_items(
         cmb_layout,
@@ -1216,22 +1252,21 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         ],
     );
 
-    let chk_global_hotkeys = create_child(
+    let chk_global_hotkeys = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("BUTTON"),
         tr(loc, UiKey::SettingsGlobalHotkeys),
         WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
         Default::default(),
-        330,
-        68,
-        380,
-        24,
+        [330, 68, 380, 24],
         ID_CHK_GLOBAL_HOTKEYS,
-        reg,
+        false,
     );
 
-    let list_shortcuts = create_child(
+    let list_shortcuts = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("LISTBOX"),
@@ -1241,15 +1276,12 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
             | WS_VSCROLL
             | WS_TABSTOP,
         Default::default(),
-        330,
-        98,
-        382,
-        276,
+        [330, 98, 382, 276],
         ID_LIST_SHORTCUTS,
-        reg,
+        false,
     );
 
-    // SAFETY: Creating custom capture box child window registered in `ensure_capture_class_registered`.
+    // SAFETY: Creating custom capture box child window registered in `capture_box_wnd_proc`.
     let capture_box = unsafe {
         let cap_cls = w!("CapInkHotkeyCapture");
         let wc = WNDCLASSW {
@@ -1264,17 +1296,17 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
             armed: false,
             text: String::new(),
             dark_mode: st.colors.dark_mode,
-            font: reg,
+            font: st.font_regular,
         }));
         CreateWindowExW(
             Default::default(),
             cap_cls,
             w!(""),
             WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP,
-            330,
-            384,
-            246,
-            30,
+            scale_dpi(330, dpi),
+            scale_dpi(384, dpi),
+            scale_dpi(246, dpi),
+            scale_dpi(30, dpi),
             Some(hwnd),
             Some(HMENU(ID_CAPTURE_BOX as usize as *mut c_void)),
             Some(hinstance),
@@ -1282,92 +1314,84 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         )
         .unwrap_or_default()
     };
+    if !capture_box.is_invalid() {
+        st.child_layouts
+            .push((capture_box, [330, 384, 246, 30], false));
+    }
 
-    let _btn_capture = create_child(
+    let _btn_capture = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("BUTTON"),
         tr(loc, UiKey::SettingsCaptureBtn),
         WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
         Default::default(),
-        584,
-        384,
-        128,
-        30,
+        [584, 384, 128, 30],
         ID_BTN_CAPTURE,
-        reg,
+        false,
     );
-    let _btn_reset_action = create_child(
+    let _btn_reset_action = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("BUTTON"),
         tr(loc, UiKey::SettingsResetActionBtn),
         WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
         Default::default(),
-        330,
-        424,
-        186,
-        30,
+        [330, 424, 186, 30],
         ID_BTN_RESET_ACTION,
-        reg,
+        false,
     );
-    let _btn_reset_all = create_child(
+    let _btn_reset_all = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("BUTTON"),
         tr(loc, UiKey::SettingsResetAllShortcutsBtn),
         WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
         Default::default(),
-        526,
-        424,
-        186,
-        30,
+        [526, 424, 186, 30],
         ID_BTN_RESET_ALL_SHORTCUTS,
-        reg,
+        false,
     );
 
     // Bottom status & Apply/Close actions
-    let lbl_status = create_child(
+    let lbl_status = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("STATIC"),
         "",
         Default::default(),
         Default::default(),
-        16,
-        490,
-        452,
-        24,
+        [16, 490, 452, 24],
         0,
-        reg,
+        false,
     );
-    let _btn_apply = create_child(
+    let _btn_apply = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("BUTTON"),
         tr(loc, UiKey::SettingsApplySaveBtn),
         WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
         Default::default(),
-        478,
-        484,
-        134,
-        32,
+        [478, 484, 134, 32],
         ID_BTN_APPLY_SAVE,
-        bold,
+        true,
     );
-    let _btn_close = create_child(
+    let _btn_close = create_child_dpi(
+        st,
         hinstance,
         hwnd,
         w!("BUTTON"),
         tr(loc, UiKey::SettingsCloseBtn),
         WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
         Default::default(),
-        620,
-        484,
-        106,
-        32,
+        [620, 484, 106, 32],
         ID_BTN_CLOSE,
-        reg,
+        false,
     );
 
     st.controls = Some(SettingsControls {
@@ -1395,6 +1419,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
 #[allow(clippy::too_many_arguments)]
 fn create_settings_window(
     overlay_hwnd: HWND,
+    monitor: MonitorRect,
     current_cfg: AppConfig,
     shape_filled: bool,
     stroke_style: StrokeStyleKind,
@@ -1403,6 +1428,7 @@ fn create_settings_window(
     pending_apply: Arc<Mutex<Option<PendingSettingsUpdate>>>,
     show_visible: bool,
 ) -> Result<SettingsWindowHandle, PlatformError> {
+    let initial_dpi = (monitor.dpi_scale * 96.0).round().clamp(96.0, 384.0) as u32;
     let resolved_theme = resolve_theme_from_config(
         current_cfg.toolbar.theme,
         current_cfg.accessibility.high_contrast,
@@ -1421,13 +1447,15 @@ fn create_settings_window(
         capture_armed: false,
         status_text: String::new(),
         status_is_error: false,
-        font_regular: ui_font(15, false),
-        font_bold: ui_font(15, true),
+        font_regular: ui_font(scale_dpi(15, initial_dpi), false),
+        font_bold: ui_font(scale_dpi(15, initial_dpi), true),
+        dpi: initial_dpi,
         colors,
         controls: None,
+        child_layouts: Vec::with_capacity(32),
     })));
 
-    // SAFETY: Creating native Win32 Settings window with `WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU`.
+    // SAFETY: Creating native topmost DPI-aware Win32 Settings window centered on active monitor work area.
     unsafe {
         let hinstance = GetModuleHandleW(None).map_err(|e| PlatformError::Os(e.to_string()))?;
         let class_name = w!("CapInkSettingsWindow");
@@ -1455,22 +1483,55 @@ fn create_settings_window(
             } else {
                 WINDOW_STYLE(0)
             };
+        let ex_style = WS_EX_TOPMOST;
+
+        let mut win_rc = RECT {
+            left: 0,
+            top: 0,
+            right: scale_dpi(SETTINGS_CLIENT_W_DIP, initial_dpi),
+            bottom: scale_dpi(SETTINGS_CLIENT_H_DIP, initial_dpi),
+        };
+        let _ = AdjustWindowRectExForDpi(&mut win_rc, style, false, ex_style, initial_dpi);
+        let win_w = (win_rc.right - win_rc.left).max(400);
+        let win_h = (win_rc.bottom - win_rc.top).max(320);
+
+        let (wx, wy, ww, wh) = work_rect_for_monitor(&monitor);
+        let x = wx + ((ww as i32 - win_w) / 2).max(0);
+        let y = wy + ((wh as i32 - win_h) / 2).max(0);
 
         let hwnd = CreateWindowExW(
-            Default::default(),
+            ex_style,
             class_name,
             PCWSTR(title.as_ptr()),
             style,
-            120,
-            90,
-            756,
-            568,
+            x,
+            y,
+            win_w,
+            win_h,
             None,
             None,
             Some(hinstance.into()),
             Some((&mut init_state as *mut Option<Rc<RefCell<SettingsState>>>).cast()),
         )
         .map_err(|e| PlatformError::Os(e.to_string()))?;
+
+        // Reconcile if Windows reports a slightly different live DPI for the target window.
+        let live_dpi = GetDpiForWindow(hwnd).max(96);
+        if live_dpi != initial_dpi {
+            let mut adj = RECT {
+                left: 0,
+                top: 0,
+                right: scale_dpi(SETTINGS_CLIENT_W_DIP, live_dpi),
+                bottom: scale_dpi(SETTINGS_CLIENT_H_DIP, live_dpi),
+            };
+            let _ = AdjustWindowRectExForDpi(&mut adj, style, false, ex_style, live_dpi);
+            let rw = (adj.right - adj.left).max(400);
+            let rh = (adj.bottom - adj.top).max(320);
+            let rx = wx + ((ww as i32 - rw) / 2).max(0);
+            let ry = wy + ((wh as i32 - rh) / 2).max(0);
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), rx, ry, rw, rh, SWP_NOACTIVATE);
+            apply_dpi_rescale(hwnd, live_dpi);
+        }
 
         let dark_val: i32 = i32::from(resolved_theme != ResolvedTheme::Light);
         let _ = DwmSetWindowAttribute(
@@ -1482,7 +1543,15 @@ fn create_settings_window(
 
         if show_visible {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            let _ = SetWindowPos(hwnd, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE,
+            );
             let _ = SetForegroundWindow(hwnd);
         } else {
             let _ = ShowWindow(hwnd, SW_HIDE);
@@ -1492,7 +1561,88 @@ fn create_settings_window(
     }
 }
 
+fn apply_dpi_rescale(hwnd: HWND, new_dpi: u32) {
+    let clean_dpi = new_dpi.clamp(96, 384);
+    // SAFETY: Updating fonts and scaled child rects on the Settings window UI thread.
+    let rc_opt = unsafe {
+        let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<SettingsState>;
+        if ptr.is_null() {
+            None
+        } else {
+            Rc::increment_strong_count(ptr);
+            Some(Rc::from_raw(ptr))
+        }
+    };
+    let Some(rc) = rc_opt else {
+        return;
+    };
+    let Ok(mut st) = rc.try_borrow_mut() else {
+        return;
+    };
+    st.dpi = clean_dpi;
+    let new_reg = ui_font(scale_dpi(15, clean_dpi), false);
+    let new_bold = ui_font(scale_dpi(15, clean_dpi), true);
+    let old_reg = std::mem::replace(&mut st.font_regular, new_reg);
+    let old_bold = std::mem::replace(&mut st.font_bold, new_bold);
+
+    // SAFETY: Assigning newly created DPI-scaled HFONTs and resizing child controls on UI thread.
+    unsafe {
+        let cap_hwnd = st.controls.as_ref().map(|c| c.capture_box);
+        for &(child, dip_rect, is_bold) in &st.child_layouts {
+            if !IsWindow(Some(child)).as_bool() {
+                continue;
+            }
+            let f_opt = if is_bold { new_bold } else { new_reg };
+            if Some(child) == cap_hwnd {
+                let cptr = GetWindowLongPtrW(child, GWLP_USERDATA) as *mut CaptureBoxState;
+                if !cptr.is_null() {
+                    (*cptr).font = f_opt;
+                }
+            } else if let Some(f) = f_opt {
+                let _ = SendMessageW(
+                    child,
+                    WM_SETFONT,
+                    Some(WPARAM(f.0 as usize)),
+                    Some(LPARAM(0)),
+                );
+            }
+            let _ = SetWindowPos(
+                child,
+                None,
+                scale_dpi(dip_rect[0], clean_dpi),
+                scale_dpi(dip_rect[1], clean_dpi),
+                scale_dpi(dip_rect[2], clean_dpi),
+                scale_dpi(dip_rect[3], clean_dpi),
+                windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        if let Some(f) = old_reg {
+            let _ = DeleteObject(HGDIOBJ(f.0));
+        }
+        if let Some(f) = old_bold {
+            let _ = DeleteObject(HGDIOBJ(f.0));
+        }
+        let _ = InvalidateRect(Some(hwnd), None, true);
+    }
+}
+
 unsafe extern "system" fn capture_box_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // SAFETY: Dispatching `"CapInkHotkeyCapture"` child messages inside panic-guarded boundary.
+        unsafe { capture_box_wnd_proc_inner(hwnd, msg, wparam, lparam) }
+    }))
+    .unwrap_or_else(|_| {
+        // SAFETY: Fallback Win32 processing if a child control panic occurred.
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    })
+}
+
+unsafe fn capture_box_wnd_proc_inner(
     hwnd: HWND,
     msg: u32,
     wparam: WPARAM,
@@ -1501,12 +1651,14 @@ unsafe extern "system" fn capture_box_wnd_proc(
     if msg == WM_CREATE {
         // SAFETY: Initializing Box<CaptureBoxState> passed through `CREATESTRUCTW::lpCreateParams`.
         unsafe {
-            let cs = &*(lparam.0 as *const CREATESTRUCTW);
-            let boxed = cs.lpCreateParams as *mut Option<Box<CaptureBoxState>>;
-            if !boxed.is_null()
-                && let Some(st) = (*boxed).take()
-            {
-                SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(st) as isize);
+            if lparam.0 != 0 && GetWindowLongPtrW(hwnd, GWLP_USERDATA) == 0 {
+                let cs = &*(lparam.0 as *const CREATESTRUCTW);
+                let boxed = cs.lpCreateParams as *mut Option<Box<CaptureBoxState>>;
+                if !boxed.is_null()
+                    && let Some(st) = (*boxed).take()
+                {
+                    SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(st) as isize);
+                }
             }
         }
         return LRESULT(0);
@@ -1527,8 +1679,15 @@ unsafe extern "system" fn capture_box_wnd_proc(
     // SAFETY: Handling capture child control painting, focus, click arming, and keyboard capture.
     unsafe {
         let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut CaptureBoxState;
+        let is_armed = !ptr.is_null() && (*ptr).armed;
         match msg {
-            WM_GETDLGCODE => LRESULT(DLGC_WANTALLKEYS as isize),
+            WM_GETDLGCODE => {
+                if is_armed {
+                    LRESULT(DLGC_WANTALLKEYS as isize)
+                } else {
+                    DefWindowProcW(hwnd, msg, wparam, lparam)
+                }
+            }
             WM_LBUTTONDOWN => {
                 let _ = SetFocus(Some(hwnd));
                 if let Ok(parent) = windows::Win32::UI::WindowsAndMessaging::GetParent(hwnd) {
@@ -1541,11 +1700,29 @@ unsafe extern "system" fn capture_box_wnd_proc(
                 }
                 LRESULT(0)
             }
-            WM_SETFOCUS | WM_KILLFOCUS => {
+            WM_SETFOCUS => {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+                LRESULT(0)
+            }
+            WM_KILLFOCUS => {
+                if !ptr.is_null() && (*ptr).armed {
+                    (*ptr).armed = false;
+                    if let Ok(parent) = windows::Win32::UI::WindowsAndMessaging::GetParent(hwnd) {
+                        let _ = PostMessageW(
+                            Some(parent),
+                            WM_APP_CAPTURE_DISARMED,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
+                }
                 let _ = InvalidateRect(Some(hwnd), None, false);
                 LRESULT(0)
             }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
+                if !is_armed {
+                    return DefWindowProcW(hwnd, msg, wparam, lparam);
+                }
                 let is_ext = ((lparam.0 >> 24) & 1) != 0;
                 if let Ok(parent) = windows::Win32::UI::WindowsAndMessaging::GetParent(hwnd) {
                     let _ = PostMessageW(
@@ -1618,19 +1795,32 @@ unsafe extern "system" fn settings_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // SAFETY: Dispatching Settings window messages inside panic-guarded FFI boundary.
+        unsafe { settings_wnd_proc_inner(hwnd, msg, wparam, lparam) }
+    }))
+    .unwrap_or_else(|_| {
+        // SAFETY: Fallback Win32 processing if a Settings WndProc panic occurred.
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    })
+}
+
+unsafe fn settings_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == WM_CREATE {
         // SAFETY: Initializing `Rc<RefCell<SettingsState>>` into `GWLP_USERDATA` and creating controls.
         unsafe {
-            let cs = &*(lparam.0 as *const CREATESTRUCTW);
-            let init_ptr = cs.lpCreateParams as *mut Option<Rc<RefCell<SettingsState>>>;
-            if !init_ptr.is_null()
-                && let Some(rc) = (*init_ptr).take()
-            {
+            if lparam.0 != 0 && GetWindowLongPtrW(hwnd, GWLP_USERDATA) == 0 {
+                let cs = &*(lparam.0 as *const CREATESTRUCTW);
+                let init_ptr = cs.lpCreateParams as *mut Option<Rc<RefCell<SettingsState>>>;
+                if !init_ptr.is_null()
+                    && let Some(rc) = (*init_ptr).take()
                 {
-                    let mut st = rc.borrow_mut();
-                    build_settings_controls(hwnd, cs.hInstance, &mut st);
+                    if let Ok(mut st) = rc.try_borrow_mut() {
+                        build_settings_controls(hwnd, cs.hInstance, &mut st);
+                    }
+                    SetWindowLongPtrW(hwnd, GWLP_USERDATA, Rc::into_raw(rc) as isize);
+                    LIVE_SETTINGS_HWND.store(hwnd.0 as isize, Ordering::Release);
                 }
-                SetWindowLongPtrW(hwnd, GWLP_USERDATA, Rc::into_raw(rc) as isize);
             }
         }
         return LRESULT(0);
@@ -1639,6 +1829,12 @@ unsafe extern "system" fn settings_wnd_proc(
     if msg == WM_NCDESTROY {
         // SAFETY: Reclaiming `Rc<RefCell<SettingsState>>` on teardown.
         unsafe {
+            let _ = LIVE_SETTINGS_HWND.compare_exchange(
+                hwnd.0 as isize,
+                0,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
             let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<SettingsState>;
             if !ptr.is_null() {
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
@@ -1713,6 +1909,35 @@ unsafe extern "system" fn settings_wnd_proc(
                 return LRESULT(st.colors.input_brush.0 as isize);
             }
         }
+        WM_DPICHANGED => {
+            let new_dpi = (wparam.0 & 0xFFFF) as u32;
+            if lparam.0 != 0 {
+                // SAFETY: Repositioning Settings window to OS-suggested DPI rect.
+                unsafe {
+                    let rect = &*(lparam.0 as *const RECT);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_TOPMOST),
+                        rect.left,
+                        rect.top,
+                        rect.right - rect.left,
+                        rect.bottom - rect.top,
+                        SWP_NOACTIVATE,
+                    );
+                }
+            }
+            apply_dpi_rescale(hwnd, new_dpi);
+            return LRESULT(0);
+        }
+        WM_APP_CAPTURE_DISARMED => {
+            if let Ok(mut st) = rc.try_borrow_mut()
+                && st.capture_armed
+            {
+                st.capture_armed = false;
+                refresh_shortcuts_list_and_capture(&mut st);
+            }
+            return LRESULT(0);
+        }
         WM_APP_HOTKEY_CAPTURED => {
             if let Ok(mut st) = rc.try_borrow_mut() {
                 handle_captured_key(&mut st, wparam.0 as u32, lparam.0 != 0);
@@ -1725,18 +1950,13 @@ unsafe extern "system" fn settings_wnd_proc(
             match id {
                 ID_LIST_SHORTCUTS if code == LBN_SELCHANGE => {
                     if let Ok(mut st) = rc.try_borrow_mut()
-                        && let Some(capture_box) = st.controls.as_ref().map(|c| c.capture_box)
+                        && let Some((list_hwnd, capture_box)) = st
+                            .controls
+                            .as_ref()
+                            .map(|c| (c.list_shortcuts, c.capture_box))
                     {
                         // SAFETY: Querying currently selected shortcut index from Win32 ListBox.
-                        let sel = unsafe {
-                            SendMessageW(
-                                st.controls.as_ref().expect("controls").list_shortcuts,
-                                LB_GETCURSEL,
-                                None,
-                                None,
-                            )
-                            .0
-                        };
+                        let sel = unsafe { SendMessageW(list_hwnd, LB_GETCURSEL, None, None).0 };
                         if sel >= 0 && (sel as usize) < Action::ALL_CONFIGURABLE.len() {
                             st.selected_action_idx = sel as usize;
                             st.capture_armed = false;
@@ -1822,10 +2042,26 @@ unsafe extern "system" fn settings_wnd_proc(
                         apply_and_save_settings(&mut st);
                     }
                 }
+                ID_DIALOG_OK => {
+                    if let Ok(mut st) = rc.try_borrow_mut()
+                        && !st.capture_armed
+                    {
+                        apply_and_save_settings(&mut st);
+                    }
+                }
                 ID_BTN_CLOSE if code == BN_CLICKED => {
                     // SAFETY: Closing Settings window cleanly when Close button clicked.
                     unsafe {
                         let _ = DestroyWindow(hwnd);
+                    }
+                }
+                ID_DIALOG_CANCEL => {
+                    let close = rc.try_borrow().is_ok_and(|st| !st.capture_armed);
+                    if close {
+                        // SAFETY: Closing Settings window cleanly when Escape pressed outside hotkey capture.
+                        unsafe {
+                            let _ = DestroyWindow(hwnd);
+                        }
                     }
                 }
                 _ => {}
@@ -1833,15 +2069,21 @@ unsafe extern "system" fn settings_wnd_proc(
             return LRESULT(0);
         }
         WM_DESTROY => {
+            let _ = LIVE_SETTINGS_HWND.compare_exchange(
+                hwnd.0 as isize,
+                0,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
             let ov = rc.try_borrow().ok().map(|st| st.overlay_hwnd);
             if let Some(ov_hwnd) = ov {
-                // SAFETY: Notifying overlay HWND that Settings window was closed so hotkeys re-arm.
+                // SAFETY: Notifying overlay HWND that Settings window was closed (with closed HWND ID).
                 unsafe {
                     if IsWindow(Some(ov_hwnd)).as_bool() {
                         let _ = PostMessageW(
                             Some(ov_hwnd),
                             WM_APP_SETTINGS_CLOSED,
-                            WPARAM(0),
+                            WPARAM(hwnd.0 as usize),
                             LPARAM(0),
                         );
                     }
@@ -1912,6 +2154,7 @@ mod tests {
 
         let handle = create_settings_window(
             HWND::default(),
+            MonitorRect::new(capink_core::MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap(),
             cfg,
             false,
             StrokeStyleKind::Solid,

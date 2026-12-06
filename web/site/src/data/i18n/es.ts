@@ -39,7 +39,7 @@ export const es: TranslationDict = {
   hero_proof_1_lbl: "Actúa solo mientras dibujas",
   hero_proof_2_val: "Invisible en OBS",
   hero_proof_2_lbl: "Solo se ve tu tinta, no la barra",
-  hero_proof_3_val: "App de 2.00 MiB",
+  hero_proof_3_val: "App de 2.32 MiB",
   hero_proof_3_lbl: "Sin Chromium ni WebView",
   hero_proof_4_val: "13 Herramientas",
   hero_proof_4_lbl: "Lápiz, Redact, Timer y Lupa",
@@ -200,7 +200,7 @@ export const es: TranslationDict = {
   cmp_ppink_hw: ".NET WinForms / GDI+ (Win)",
   cmp_flameshot_hw: "C++ Qt6 (captura estática)",
   cmp_gromit_hw: "C GTK3 / Cairo en CPU",
-  cmp_capink_tiles: "0 Repintados · 12 µs p50 · mosaicos 256x256",
+  cmp_capink_tiles: "0 Repintados · 16 µs p50 · mosaicos 256x256",
   cmp_epic_tiles: "Redibujado completo del overlay",
   cmp_zoomit_tiles: "Captura estática congelada",
   cmp_presentify_tiles: "Redibujado estándar de ventana",
@@ -280,12 +280,12 @@ export const es: TranslationDict = {
   eng_subtitle:
     "Escrito en Rust puro sin Chromium ni Electron, validado en cada commit sobre 6 combinaciones de sistema operativo y arquitectura.",
   eng_tablist_label: "Especificaciones técnicas",
-  eng_stat1_val: "2.00 MiB (2,096,640 B)",
+  eng_stat1_val: "2.32 MiB (2,431,488 B)",
   eng_stat1_lbl: "Binario release Windows (< 2.5 MiB límite)",
-  eng_stat2_val: "14 µs P07 · 595 µs P03",
-  eng_stat2_lbl: "Refresco 60-480Hz+ y bench 10k seg (42,046 seg/s)",
+  eng_stat2_val: "16 µs P07 · 522 µs P03",
+  eng_stat2_lbl: "Refresco 60-480Hz+ y bench 10k seg (42,251 seg/s)",
   eng_stat3_val: "92.80% Linux · 90.82% Win",
-  eng_stat3_lbl: "Cobertura CI de líneas (cargo-llvm-cov, 316 tests)",
+  eng_stat3_lbl: "Cobertura CI de líneas (cargo-llvm-cov, 322 tests)",
   eng_stat4_val: "0 Hooks Keylogger",
   eng_stat4_lbl: "Limpio MITRE T1056.001 + NIST SSDF / OWASP",
 
@@ -306,13 +306,13 @@ export const es: TranslationDict = {
 
   eng_bench_1_t: "Benchmark Reproducible CLI (capink --smoke --bench --json)",
   eng_bench_1_d:
-    "Detecta los Hz reales del monitor (60 a 480Hz+) o aplica tu límite elegido en bandeja/--max-fps (Auto, 60, 120, 144, 240, 360, Sin límite). Línea base Zenbook Intel Arc 140V: bench CPU P03 207 µs p50 / 595 µs p95 / 800 µs p99 (42,046 seg/s); cuadro incremental P07 14 µs p50 / 25 µs p95.",
+    "Detecta los Hz reales del monitor (60 a 480Hz+) o aplica tu límite elegido en bandeja/--max-fps (Auto, 60, 120, 144, 240, 360, Sin límite). Línea base Zenbook Intel Arc 140V: bench CPU P03 168 µs p50 / 522 µs p95 / 806 µs p99 (42,251 seg/s); cuadro incremental P07 16 µs p50 / 65 µs p95.",
   eng_bench_2_t: "Uso de Memoria y Techo de Binario (P09)",
   eng_bench_2_d:
-    "Memoria residente al arranque medida: 9,216 KiB (9,748 KiB post-motor, delta +532 KiB frente a techo <= 24 MiB). Binario release capink.exe de 2,096,640 B (2.00 MiB, límite estricto < 2.5 MiB).",
+    "Memoria residente al arranque medida: 9,236 KiB (9,796 KiB post-motor, delta +560 KiB frente a techo <= 24 MiB). Binario release capink.exe de 2,431,488 B (2.32 MiB, límite estricto < 2.5 MiB).",
   eng_bench_3_t: "Matriz CI de 13 Jobs y Cobertura de Código",
   eng_bench_3_d:
-    "Cada push ejecuta fmt, clippy (-D warnings), Gitleaks, cargo-audit, guardas MITRE T1056.001, 316 tests Windows + 200+ Unix y cargo-llvm-cov (umbral >= 85%: 92.80% Linux, 90.82% Windows).",
+    "Cada push ejecuta fmt, clippy (-D warnings), Gitleaks, cargo-audit, guardas MITRE T1056.001, 322 tests Windows + 200+ Unix y cargo-llvm-cov (umbral >= 85%: 92.80% Linux, 90.82% Windows).",
 
   eng_sec_1_t: "Cero Hooks de Teclado Globales (MITRE T1056.001 Limpio)",
   eng_sec_1_d:

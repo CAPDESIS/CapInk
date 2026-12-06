@@ -4,6 +4,7 @@
 
   let websocket = null;
   let pluginUuid = "";
+  let saveTimer = null;
 
   const hostInput = document.getElementById("capink-host");
   const portInput = document.getElementById("capink-port");
@@ -28,10 +29,21 @@
     );
   }
 
+  function scheduleSave() {
+    if (saveTimer !== null) {
+      clearTimeout(saveTimer);
+    }
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      saveGlobalSettings();
+    }, 180);
+  }
+
   function applySettings(payload) {
     const cfg = payload && typeof payload === "object" ? payload : {};
     hostInput.value = typeof cfg.host === "string" && cfg.host.trim() ? cfg.host : "127.0.0.1";
-    portInput.value = Number.isInteger(cfg.port) ? String(cfg.port) : "9002";
+    portInput.value =
+      Number.isInteger(cfg.port) && cfg.port >= 1 && cfg.port <= 65535 ? String(cfg.port) : "9002";
     tokenInput.value = typeof cfg.authToken === "string" ? cfg.authToken : "";
   }
 
@@ -62,7 +74,7 @@
   for (const el of [hostInput, portInput, tokenInput]) {
     if (el) {
       el.addEventListener("change", saveGlobalSettings);
-      el.addEventListener("input", saveGlobalSettings);
+      el.addEventListener("input", scheduleSave);
     }
   }
 })();

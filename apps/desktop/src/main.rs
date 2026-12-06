@@ -32,7 +32,7 @@ use parking_lot::Mutex;
 use serde::Serialize;
 use sha2::Digest as _;
 use std::collections::BTreeMap;
-use std::io::{Cursor, Read as _, Write as _};
+use std::io::{Cursor, Read as _, Seek as _, SeekFrom, Write as _};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -273,12 +273,48 @@ struct SmokeReport {
     post_engine_rss_kb: u64,
 }
 
+fn should_attach_cli_console<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
+    let mut expect_gui_val = false;
+    let mut any_cli_arg = false;
+    for arg in args.into_iter().skip(1) {
+        let s = arg.as_ref().to_string_lossy();
+        if expect_gui_val {
+            expect_gui_val = false;
+            continue;
+        }
+        if matches!(
+            s.as_ref(),
+            "--config" | "--profile" | "--max-fps" | "--lang" | "--theme" | "--monitor"
+        ) {
+            expect_gui_val = true;
+            continue;
+        }
+        if s.starts_with("--config=")
+            || s.starts_with("--profile=")
+            || s.starts_with("--max-fps=")
+            || s.starts_with("--lang=")
+            || s.starts_with("--theme=")
+            || s.starts_with("--monitor=")
+        {
+            continue;
+        }
+        any_cli_arg = true;
+        break;
+    }
+    any_cli_arg
+}
+
 fn main() -> Result<()> {
     #[cfg(target_os = "windows")]
     {
         let _ = capink_platform::windows::harden_dll_search_path();
-        let _ =
-            capink_platform::windows::attach_parent_console_if_cli(std::env::args_os().len() > 1);
+        let _ = capink_platform::windows::attach_parent_console_if_cli(should_attach_cli_console(
+            std::env::args_os(),
+        ));
     }
 
     let startup_rss_kb = current_process_rss_kb().unwrap_or(0);
@@ -422,6 +458,9 @@ fn main() -> Result<()> {
             .unwrap_or(0);
         let pk_hex =
             resolve_optional_pubkey_hex(cli.pubkey_hex.as_deref(), "CAPINK_LICENSE_PUBKEY_HEX")?;
+        if let Some(ref pk) = pk_hex {
+            let _ = parse_hex_32(pk).map_err(|e| anyhow::anyhow!("invalid --pubkey-hex: {e}"))?;
+        }
         let report = build_account_status_report(&app_config, pk_hex.as_deref(), now_unix);
         if cli.json {
             println!("{}", serde_json::to_string_pretty(&report)?);
@@ -693,21 +732,32 @@ fn read_latest_rolling_log(log_dir: &Path) -> String {
     let Some(latest) = files.last() else {
         return "No rolling log files present yet.\n".to_owned();
     };
-    let Ok(content) = std::fs::read_to_string(latest) else {
+    let Ok(mut file) = std::fs::File::open(latest) else {
         return "No readable rolling log files present.\n".to_owned();
     };
-    if content.is_empty() {
+    let Ok(meta) = file.metadata() else {
+        return "No readable rolling log files present.\n".to_owned();
+    };
+    let total_len = meta.len();
+    if total_len == 0 {
         return "Latest rolling log file is empty.\n".to_owned();
     }
-    if content.len() <= MAX_DIAG_LOG_TAIL_BYTES {
-        content
-    } else {
-        let mut start = content.len() - MAX_DIAG_LOG_TAIL_BYTES;
-        while start < content.len() && !content.is_char_boundary(start) {
-            start += 1;
-        }
-        content[start..].to_owned()
+    let tail_cap = MAX_DIAG_LOG_TAIL_BYTES as u64;
+    if total_len > tail_cap && file.seek(SeekFrom::Start(total_len - tail_cap)).is_err() {
+        return "No readable rolling log files present.\n".to_owned();
     }
+    let mut bytes = Vec::with_capacity((total_len.min(tail_cap)) as usize);
+    if (&mut file).take(tail_cap).read_to_end(&mut bytes).is_err() {
+        return "No readable rolling log files present.\n".to_owned();
+    }
+    if bytes.is_empty() {
+        return "Latest rolling log file is empty.\n".to_owned();
+    }
+    let mut start = 0usize;
+    while start < bytes.len() && (bytes[start] & 0xC0) == 0x80 {
+        start += 1;
+    }
+    String::from_utf8_lossy(&bytes[start..]).into_owned()
 }
 
 fn validate_zip_entry_name(name: &str) -> Result<()> {
@@ -1592,6 +1642,20 @@ impl Drop for ActiveConnGuard {
     }
 }
 
+fn try_acquire_conn_guard(counter: &Arc<AtomicUsize>) -> Option<ActiveConnGuard> {
+    let mut cur = counter.load(Ordering::Acquire);
+    loop {
+        if cur >= MAX_CONCURRENT_TCP_CONNS {
+            return None;
+        }
+        match counter.compare_exchange_weak(cur, cur + 1, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return Some(ActiveConnGuard(Arc::clone(counter))),
+            Err(observed) => cur = observed,
+        }
+    }
+}
+
+#[cfg(test)]
 fn try_acquire_conn(counter: &AtomicUsize) -> bool {
     let mut cur = counter.load(Ordering::Acquire);
     loop {
@@ -1724,6 +1788,33 @@ fn handle_tcp_connection_with_limiters(
     net_cfg: &NetworkControlConfig,
     limiters: &Arc<Mutex<ControlLimiters>>,
 ) {
+    let entry_now = Instant::now();
+    {
+        let mut lim = limiters.lock();
+        if lim.global_tcp.is_exhausted(entry_now) {
+            finish_control_response(
+                stream,
+                &ControlResponse {
+                    id: 0,
+                    ok: false,
+                    message: "rate limited".to_owned(),
+                },
+            );
+            return;
+        }
+        if net_cfg.require_auth && lim.auth_failures.is_exhausted(entry_now) {
+            finish_control_response(
+                stream,
+                &ControlResponse {
+                    id: 0,
+                    ok: false,
+                    message: "too many authentication failures".to_owned(),
+                },
+            );
+            return;
+        }
+    }
+
     let deadline = Instant::now() + Duration::from_secs(2);
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
 
@@ -1735,15 +1826,14 @@ fn handle_tcp_connection_with_limiters(
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            write_control_response(
-                &mut stream,
+            finish_control_response(
+                stream,
                 &ControlResponse {
                     id: 0,
                     ok: false,
                     message: "read timeout".to_owned(),
                 },
             );
-            let _ = stream.shutdown(std::net::Shutdown::Both);
             return;
         }
         let _ = stream.set_read_timeout(Some(remaining));
@@ -1765,15 +1855,14 @@ fn handle_tcp_connection_with_limiters(
             }
             Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(err) => {
-                write_control_response(
-                    &mut stream,
+                finish_control_response(
+                    stream,
                     &ControlResponse {
                         id: 0,
                         ok: false,
                         message: format!("read error: {err}"),
                     },
                 );
-                let _ = stream.shutdown(std::net::Shutdown::Both);
                 return;
             }
         }
@@ -1813,27 +1902,25 @@ fn handle_tcp_connection_with_limiters(
     {
         let mut lim = limiters.lock();
         if !lim.global_tcp.allow(now) {
-            write_control_response(
-                &mut stream,
+            finish_control_response(
+                stream,
                 &ControlResponse {
                     id: 0,
                     ok: false,
                     message: "rate limited".to_owned(),
                 },
             );
-            let _ = stream.shutdown(std::net::Shutdown::Both);
             return;
         }
         if net_cfg.require_auth && lim.auth_failures.is_exhausted(now) {
-            write_control_response(
-                &mut stream,
+            finish_control_response(
+                stream,
                 &ControlResponse {
                     id: 0,
                     ok: false,
                     message: "too many authentication failures".to_owned(),
                 },
             );
-            let _ = stream.shutdown(std::net::Shutdown::Both);
             return;
         }
     }
@@ -1863,15 +1950,14 @@ fn handle_tcp_connection_with_limiters(
             "too many authentication failures"
         };
         drop(lim);
-        write_control_response(
-            &mut stream,
+        finish_control_response(
+            stream,
             &ControlResponse {
                 id: req.id,
                 ok: false,
                 message: msg.to_owned(),
             },
         );
-        let _ = stream.shutdown(std::net::Shutdown::Both);
         return;
     }
 
@@ -1881,41 +1967,35 @@ fn handle_tcp_connection_with_limiters(
             | RemoteCommand::ScreenshotClipboard
             | RemoteCommand::SaveSnapshotPng
             | RemoteCommand::ToggleFreezeZoom
+            | RemoteCommand::ToggleLoupe
     ) {
         let mut lim = limiters.lock();
         if !lim.side_effect_cooldown.allow(now) {
-            write_control_response(
-                &mut stream,
+            finish_control_response(
+                stream,
                 &ControlResponse {
                     id: req.id,
                     ok: false,
                     message: "rate limited: cooldown active".to_owned(),
                 },
             );
-            let _ = stream.shutdown(std::net::Shutdown::Both);
             return;
         }
     }
 
-    match apply_remote_command(engine, req.command) {
-        Ok(msg) => write_control_response(
-            &mut stream,
-            &ControlResponse {
-                id: req.id,
-                ok: true,
-                message: msg,
-            },
-        ),
-        Err(err) => write_control_response(
-            &mut stream,
-            &ControlResponse {
-                id: req.id,
-                ok: false,
-                message: err,
-            },
-        ),
-    }
-    let _ = stream.shutdown(std::net::Shutdown::Both);
+    let resp = match apply_remote_command(engine, req.command) {
+        Ok(msg) => ControlResponse {
+            id: req.id,
+            ok: true,
+            message: msg,
+        },
+        Err(err) => ControlResponse {
+            id: req.id,
+            ok: false,
+            message: err,
+        },
+    };
+    finish_control_response(stream, &resp);
 }
 
 fn is_transient_udp_err(err: &std::io::Error) -> bool {
@@ -1948,6 +2028,7 @@ fn handle_osc_datagram_with_cooldown(
                 | RemoteCommand::SaveSnapshotPng
                 | RemoteCommand::ToggleToolbarCapture
                 | RemoteCommand::ToggleFreezeZoom
+                | RemoteCommand::ToggleLoupe
         )
     {
         return false;
@@ -1959,6 +2040,7 @@ fn handle_osc_datagram_with_cooldown(
                 | RemoteCommand::ScreenshotClipboard
                 | RemoteCommand::SaveSnapshotPng
                 | RemoteCommand::ToggleFreezeZoom
+                | RemoteCommand::ToggleLoupe
         )
         && !lim.allow(Instant::now())
     {
@@ -2122,23 +2204,44 @@ fn spawn_control_listeners(
                         );
                         let eng_tcp = Arc::clone(&engine);
                         let tcp_cfg = net_cfg.clone();
+                        let tcp_logger = logger.cloned();
                         std::thread::spawn(move || {
                             let active_conns = Arc::new(AtomicUsize::new(0));
                             let limiters = Arc::new(Mutex::new(ControlLimiters::new()));
-                            for stream in listener.incoming().flatten() {
-                                if !try_acquire_conn(&active_conns) {
-                                    // Drop immediately without blocking the accept loop on slow clients.
-                                    let _ = stream.shutdown(std::net::Shutdown::Both);
-                                    continue;
+                            loop {
+                                match listener.accept() {
+                                    Ok((stream, _)) => {
+                                        let Some(conn_guard) =
+                                            try_acquire_conn_guard(&active_conns)
+                                        else {
+                                            // Drop immediately without blocking the accept loop on slow clients.
+                                            let _ = stream.shutdown(std::net::Shutdown::Both);
+                                            continue;
+                                        };
+                                        let eng = Arc::clone(&eng_tcp);
+                                        let cfg = tcp_cfg.clone();
+                                        let lim = Arc::clone(&limiters);
+                                        let _ = std::thread::Builder::new()
+                                            .name("capink-tcp-ctrl".to_owned())
+                                            .spawn(move || {
+                                                let _conn_guard = conn_guard;
+                                                handle_tcp_connection_with_limiters(
+                                                    stream, &eng, &cfg, &lim,
+                                                );
+                                            });
+                                    }
+                                    Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => {
+                                        continue;
+                                    }
+                                    Err(err) => {
+                                        log_line(
+                                            tcp_logger.as_ref(),
+                                            "WARN",
+                                            &format!("TCP accept error: {err}"),
+                                        );
+                                        std::thread::sleep(Duration::from_millis(50));
+                                    }
                                 }
-                                let guard = Arc::clone(&active_conns);
-                                let eng = Arc::clone(&eng_tcp);
-                                let cfg = tcp_cfg.clone();
-                                let lim = Arc::clone(&limiters);
-                                std::thread::spawn(move || {
-                                    let _conn_guard = ActiveConnGuard(guard);
-                                    handle_tcp_connection_with_limiters(stream, &eng, &cfg, &lim);
-                                });
                             }
                         });
                     }
@@ -2591,6 +2694,15 @@ fn init_interactive_session(
 }
 
 fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()> {
+    #[cfg(target_os = "windows")]
+    let _instance_guard = match capink_platform::windows::acquire_single_instance_guard()? {
+        Some(g) => g,
+        None => {
+            eprintln!("[capink] Another CapInk instance is already running.");
+            return Ok(());
+        }
+    };
+
     let (engine, logger, _bound_addrs) = init_interactive_session(config_path, app_config)?;
 
     #[cfg(target_os = "windows")]
@@ -4105,6 +4217,27 @@ mod tests {
 
         std::fs::write(&art_path, b"corrupted").unwrap();
         assert!(verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex).is_err());
+
+        // should_attach_cli_console distinguishes GUI launch flags from CLI commands
+        assert!(!should_attach_cli_console(["capink.exe"]));
+        assert!(!should_attach_cli_console([
+            "capink.exe",
+            "--lang",
+            "es",
+            "--profile=ultra"
+        ]));
+        assert!(should_attach_cli_console(["capink.exe", "--smoke"]));
+        assert!(should_attach_cli_console(["capink.exe", "--help"]));
+
+        // ToggleLoupe is blocked under require_auth OSC just like screenshot/freeze
+        let mut loupe_cfg = cfg.network.clone();
+        loupe_cfg.require_auth = true;
+        let loupe_osc = OscMessage {
+            address: "/capink/loupe/toggle".to_owned(),
+            args: vec![],
+        }
+        .encode();
+        assert!(!handle_osc_datagram(&loupe_osc, &test_engine(), &loupe_cfg));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

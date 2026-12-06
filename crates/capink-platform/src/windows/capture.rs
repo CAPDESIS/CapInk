@@ -148,6 +148,18 @@ pub fn capture_screen_region(
 }
 
 pub fn save_snapshot_png(snapshot: &ScreenSnapshot, path: &Path) -> Result<(), PlatformError> {
+    use std::io::Write as _;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+        && let Ok(meta) = std::fs::symlink_metadata(parent)
+        && meta.file_type().is_symlink()
+    {
+        return Err(PlatformError::Os(
+            "refusing to write PNG snapshot under symlink directory".into(),
+        ));
+    }
     if let Ok(meta) = std::fs::symlink_metadata(path)
         && meta.file_type().is_symlink()
     {
@@ -157,7 +169,28 @@ pub fn save_snapshot_png(snapshot: &ScreenSnapshot, path: &Path) -> Result<(), P
     }
     let png_bytes = encode_rgba_png(snapshot.width, snapshot.height, &snapshot.rgba)
         .map_err(|e| PlatformError::Os(e.to_string()))?;
-    std::fs::write(path, png_bytes).map_err(|e| PlatformError::Os(e.to_string()))
+
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let tmp = parent.join(format!(".capink-snap-{}-{nonce}.tmp", std::process::id()));
+    let mut f = std::fs::File::create(&tmp).map_err(|e| PlatformError::Os(e.to_string()))?;
+    f.write_all(&png_bytes)
+        .and_then(|()| f.flush())
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            PlatformError::Os(e.to_string())
+        })?;
+    drop(f);
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        PlatformError::Os(e.to_string())
+    })
 }
 
 /// Converts top-down RGBA8 pixels into bottom-up BGRA8 rows required by standard Windows `CF_DIB`.

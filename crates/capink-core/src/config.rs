@@ -236,7 +236,45 @@ impl Default for HotkeysConfig {
 }
 
 impl HotkeysConfig {
-    pub fn sanitize(&mut self) {}
+    pub fn sanitize(&mut self) {
+        let mut profile = HotkeyProfile::default_for(self.layout);
+        // Remove defaults for actions that have overrides first? No: iterate overrides in deterministic
+        // BTreeMap order and retain only overrides that preserve modifier/AltGr/uniqueness invariants.
+        let overrides = std::mem::take(&mut self.overrides);
+        let mut accepted_actions: Vec<Action> = Vec::new();
+        for (action, binding) in overrides {
+            let has_modifier = binding.modifiers.ctrl
+                || binding.modifiers.alt
+                || binding.modifiers.meta
+                || binding.modifiers.right_alt_gr;
+            if !has_modifier {
+                continue;
+            }
+            if self.layout == KeyboardLayout::LatamEs && binding.modifiers.collides_with_alt_gr() {
+                continue;
+            }
+            let conflicts_with_existing =
+                profile
+                    .bindings
+                    .iter()
+                    .any(|(&other_action, &other_binding)| {
+                        other_action != action && other_binding == binding
+                    });
+            if conflicts_with_existing {
+                // Allow swapping only if caller overrode the other action first; otherwise drop collision
+                if !accepted_actions.contains(&action) {
+                    continue;
+                }
+            }
+            profile.bindings.insert(action, binding);
+            self.overrides.insert(action, binding);
+            accepted_actions.push(action);
+        }
+        // Final belt-and-suspenders check so resolve_profile() never fails on a sanitized config
+        if profile.validate().is_err() {
+            self.overrides.clear();
+        }
+    }
 
     /// Builds a validated `HotkeyProfile` by applying `overrides` onto the layout's defaults.
     pub fn resolve_profile(&self) -> Result<HotkeyProfile, HotkeyError> {
@@ -925,13 +963,53 @@ impl AppConfig {
     }
 
     /// Loads config from `path`, falling back to `Self::default()` if missing or malformed,
-    /// and always runs `sanitize()`.
+    /// recovering unaffected sections if only one section fails to parse, and always runs `sanitize()`.
     pub fn load_or_default(path: impl AsRef<Path>) -> Self {
         let Ok(raw) = fs::read_to_string(path.as_ref()) else {
             return Self::default();
         };
-        let mut cfg: Self = serde_json::from_str(&raw).unwrap_or_default();
+        let mut cfg = match serde_json::from_str::<Self>(&raw) {
+            Ok(parsed) => parsed,
+            Err(_) => Self::load_sections_resilient(&raw),
+        };
         cfg.sanitize();
+        cfg
+    }
+
+    fn load_sections_resilient(raw: &str) -> Self {
+        let mut cfg = Self::default();
+        let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(raw)
+        else {
+            return cfg;
+        };
+        if let Some(v) = map.get("schema_version").and_then(|v| v.as_u64())
+            && let Ok(ver) = u32::try_from(v)
+        {
+            cfg.schema_version = ver;
+        }
+        fn decode_section<T: serde::de::DeserializeOwned>(
+            map: &serde_json::Map<String, serde_json::Value>,
+            key: &str,
+            slot: &mut T,
+        ) {
+            if let Some(val) = map.get(key)
+                && let Ok(parsed) = serde_json::from_value::<T>(val.clone())
+            {
+                *slot = parsed;
+            }
+        }
+        decode_section(&map, "palette", &mut cfg.palette);
+        decode_section(&map, "tools", &mut cfg.tools);
+        decode_section(&map, "input", &mut cfg.input);
+        decode_section(&map, "hotkeys", &mut cfg.hotkeys);
+        decode_section(&map, "toolbar", &mut cfg.toolbar);
+        decode_section(&map, "canvas", &mut cfg.canvas);
+        decode_section(&map, "performance", &mut cfg.performance);
+        decode_section(&map, "network", &mut cfg.network);
+        decode_section(&map, "system", &mut cfg.system);
+        decode_section(&map, "accessibility", &mut cfg.accessibility);
+        decode_section(&map, "display", &mut cfg.display);
+        decode_section(&map, "account", &mut cfg.account);
         cfg
     }
 
@@ -945,6 +1023,7 @@ impl AppConfig {
         {
             let _parent_existed = parent.exists();
             fs::create_dir_all(parent)?;
+            ensure_not_symlink(parent)?;
             #[cfg(unix)]
             if !_parent_existed {
                 use std::os::unix::fs::PermissionsExt;
@@ -983,7 +1062,29 @@ impl AppConfig {
             return Err(err.into());
         }
 
-        if let Err(err) = ensure_not_symlink(path).and_then(|()| fs::rename(&tmp_path, path)) {
+        let rename_result = ensure_not_symlink(path).and_then(|()| {
+            let mut last_err = None;
+            for attempt in 0..4 {
+                match fs::rename(&tmp_path, path) {
+                    Ok(()) => return Ok(()),
+                    Err(err) => {
+                        let transient = err.kind() == std::io::ErrorKind::PermissionDenied
+                            || matches!(err.raw_os_error(), Some(5 | 32));
+                        if transient && attempt < 3 {
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                            last_err = Some(err);
+                            continue;
+                        }
+                        return Err(err);
+                    }
+                }
+            }
+            Err(last_err.unwrap_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::PermissionDenied, "rename failed")
+            }))
+        });
+
+        if let Err(err) = rename_result {
             let _ = fs::remove_file(&tmp_path);
             return Err(err.into());
         }
@@ -1433,5 +1534,57 @@ mod tests {
         cfg.performance.target_fps = 240;
         cfg.sanitize();
         assert_eq!(cfg.performance.target_fps, 240);
+    }
+
+    #[test]
+    fn hotkeys_sanitize_and_section_wise_load_recovery_work() {
+        let mut dirty_hk = HotkeysConfig {
+            layout: KeyboardLayout::LatamEs,
+            global_enabled: true,
+            overrides: BTreeMap::new(),
+        };
+        // Missing modifier + AltGr collision on LatamEs + duplicate with default Undo
+        dirty_hk.overrides.insert(
+            Action::ClearBoard,
+            HotkeyBinding::new(Modifiers::default(), KeyCode::C),
+        );
+        dirty_hk.overrides.insert(
+            Action::ToggleClickThrough,
+            HotkeyBinding::new(
+                Modifiers {
+                    ctrl: true,
+                    alt: true,
+                    ..Modifiers::default()
+                },
+                KeyCode::X,
+            ),
+        );
+        dirty_hk.overrides.insert(
+            Action::Redo,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Z),
+        );
+        dirty_hk.sanitize();
+        assert!(dirty_hk.overrides.is_empty());
+        assert!(dirty_hk.resolve_profile().is_ok());
+
+        // Section-wise recovery preserves valid sections when one section has corrupt type
+        let path = temp_config_path("section_recover");
+        let dir = path.parent().unwrap();
+        fs::create_dir_all(dir).unwrap();
+        fs::write(
+            &path,
+            r#"{
+              "system": { "autostart": true, "language": "es" },
+              "performance": "corrupt-string-instead-of-object",
+              "canvas": { "grid_style": "Dots" }
+            }"#,
+        )
+        .unwrap();
+        let recovered = AppConfig::load_or_default(&path);
+        assert!(recovered.system.autostart);
+        assert_eq!(recovered.system.language, "es-ES");
+        assert_eq!(recovered.canvas.grid_style, GridStyle::Dots);
+        assert_eq!(recovered.performance, PerformanceConfig::default());
+        let _ = fs::remove_dir_all(dir);
     }
 }

@@ -79,6 +79,20 @@ fn push_osc_str(out: &mut Vec<u8>, s: &str) {
     }
 }
 
+fn is_valid_osc_address(addr: &str) -> bool {
+    if !addr.starts_with('/') || addr.len() > MAX_OSC_PACKET_BYTES || addr.contains("//") {
+        return false;
+    }
+    addr.bytes().all(|b| {
+        b >= 0x21
+            && b != 0x7F
+            && !matches!(
+                b,
+                b' ' | b'#' | b'*' | b',' | b'?' | b'[' | b']' | b'{' | b'}'
+            )
+    })
+}
+
 impl OscMessage {
     pub fn parse(buf: &[u8]) -> Result<Self, OscError> {
         if buf.len() > MAX_OSC_PACKET_BYTES {
@@ -86,7 +100,7 @@ impl OscMessage {
         }
         let mut cursor = 0;
         let address = read_osc_str(buf, &mut cursor)?;
-        if !address.starts_with('/') {
+        if !is_valid_osc_address(&address) {
             return Err(OscError::InvalidAddress);
         }
         let tags = read_osc_str(buf, &mut cursor)?;
@@ -167,11 +181,11 @@ impl OscMessage {
     }
 
     pub fn encode_checked(&self) -> Result<Vec<u8>, OscError> {
-        if self.address.is_empty() || !self.address.starts_with('/') {
-            return Err(OscError::InvalidAddress);
-        }
         if self.address.as_bytes().contains(&0) {
             return Err(OscError::InteriorNul);
+        }
+        if !is_valid_osc_address(&self.address) {
+            return Err(OscError::InvalidAddress);
         }
         if self.args.len() > MAX_OSC_ARGS {
             return Err(OscError::InvalidTypeTag);
@@ -723,5 +737,22 @@ mod tests {
         };
         let ok_bytes = ok.encode_checked().unwrap();
         assert_eq!(OscMessage::parse(&ok_bytes).unwrap(), ok);
+
+        // OSC address validation rejects wildcards, spaces, control chars, and double slashes
+        for bad in [
+            "/capink//undo",
+            "/capink/un do",
+            "/capink/*",
+            "/capink/[a-z]",
+            "/capink/{a,b}",
+        ] {
+            let msg = OscMessage {
+                address: bad.to_owned(),
+                args: vec![],
+            };
+            assert_eq!(msg.encode_checked(), Err(OscError::InvalidAddress));
+            let raw = msg.encode();
+            assert_eq!(OscMessage::parse(&raw), Err(OscError::InvalidAddress));
+        }
     }
 }

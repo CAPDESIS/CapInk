@@ -364,42 +364,54 @@ impl CapInkEngine {
 
     /// Sets explicit stroke/shape/annotation width in DIPs for `tool`, updating both
     /// underlying tool defaults and `per_tool_widths` consistently.
-    pub fn apply_explicit_tool_width_dip(&mut self, tool: ToolKind, width_dip: f32) {
+    /// Returns `false` if `width_dip` is non-finite or `tool` uses normalized radius rather than DIP width.
+    pub fn apply_explicit_tool_width_dip(&mut self, tool: ToolKind, width_dip: f32) -> bool {
         if !width_dip.is_finite() {
-            return;
+            return false;
         }
         match tool {
             ToolKind::Pen => {
                 let clamped = width_dip.clamp(0.5, 64.0);
                 self.config.base_pen_width_dip = clamped;
                 self.per_tool_widths.insert(tool, clamped);
+                true
             }
             ToolKind::Highlighter => {
                 let clamped = width_dip.clamp(2.0, 128.0);
                 self.config.highlighter_width_dip = clamped;
                 self.per_tool_widths.insert(tool, clamped);
+                true
             }
             ToolKind::Laser => {
                 let clamped = width_dip.clamp(0.5, 64.0);
                 self.set_laser_width_dip(clamped);
                 self.per_tool_widths.insert(tool, clamped);
+                true
             }
             ToolKind::Line | ToolKind::Arrow | ToolKind::Rect | ToolKind::Ellipse => {
                 let clamped = width_dip.clamp(0.5, 64.0);
                 self.set_shape_width_dip(clamped);
                 self.per_tool_widths.insert(tool, clamped);
+                true
             }
             ToolKind::Redact => {
                 let clamped = width_dip.clamp(6.0, 48.0);
                 self.per_tool_widths.insert(tool, clamped);
+                true
             }
             ToolKind::TextBlock => {
-                self.set_text_font_size_dip(width_dip);
+                let clamped = width_dip.clamp(8.0, 128.0);
+                self.set_text_font_size_dip(clamped);
+                self.per_tool_widths.insert(tool, clamped);
+                true
             }
             ToolKind::StepBadge => {
-                self.set_step_badge_radius_dip(width_dip);
+                let clamped = width_dip.clamp(6.0, 64.0);
+                self.set_step_badge_radius_dip(clamped);
+                self.per_tool_widths.insert(tool, clamped);
+                true
             }
-            ToolKind::EraserStroke | ToolKind::EraserArea | ToolKind::Spotlight => {}
+            ToolKind::EraserStroke | ToolKind::EraserArea | ToolKind::Spotlight => false,
         }
     }
 
@@ -490,6 +502,9 @@ impl CapInkEngine {
                     .find(|&p| p > cur + 0.5)
                     .unwrap_or(TEXT_PRESETS[0]);
                 self.set_text_font_size_dip(text_next);
+                if self.per_tool_widths.contains_key(&tool) {
+                    self.per_tool_widths.insert(tool, text_next);
+                }
                 return text_next;
             }
             ToolKind::StepBadge => {
@@ -500,6 +515,9 @@ impl CapInkEngine {
                     .find(|&p| p > cur + 0.5)
                     .unwrap_or(BADGE_PRESETS[0]);
                 self.set_step_badge_radius_dip(badge_next);
+                if self.per_tool_widths.contains_key(&tool) {
+                    self.per_tool_widths.insert(tool, badge_next);
+                }
                 return badge_next;
             }
             ToolKind::EraserStroke | ToolKind::EraserArea => {
@@ -577,7 +595,8 @@ impl CapInkEngine {
             .doc
             .monitor
             .normalized_to_physical(center_norm.0, center_norm.1);
-        let r_px = (self.loupe_radius_dip * self.doc.monitor.dpi_scale).max(16.0) + 16.0;
+        let r_px =
+            (self.loupe_radius_dip * self.doc.monitor.dpi_scale.max(1.0)).clamp(36.0, 260.0) + 16.0;
         self.tiles.mark_rect_f32(cx, cy, cx, cy, r_px);
     }
 
@@ -742,8 +761,10 @@ impl CapInkEngine {
 
     pub fn set_monitor(&mut self, monitor: MonitorRect) {
         self.doc.monitor = monitor;
+        self.doc.recompute_all_bounds();
         for page in &mut self.pages {
             page.doc.monitor = monitor;
+            page.doc.recompute_all_bounds();
         }
         self.tiles
             .resize(monitor.physical_width(), monitor.physical_height());
@@ -1017,8 +1038,12 @@ impl CapInkEngine {
     }
 
     pub fn add_page(&mut self) -> usize {
+        self.try_add_page().unwrap_or(self.active_page_index)
+    }
+
+    pub fn try_add_page(&mut self) -> Option<usize> {
         if self.pages.len() >= MAX_PAGES {
-            return self.active_page_index;
+            return None;
         }
         let mut new_doc = BoardDocument::new(self.doc.monitor);
         new_doc.mode = self.doc.mode;
@@ -1030,7 +1055,7 @@ impl CapInkEngine {
             next_step_number: 1,
         });
         let _ = self.switch_page(new_idx);
-        new_idx
+        Some(new_idx)
     }
 
     pub fn switch_page(&mut self, idx: usize) -> bool {
@@ -1210,12 +1235,77 @@ impl CapInkEngine {
         id
     }
 
+    fn stroke_dirty_tilt_mult(&self) -> f32 {
+        1.0 + self.tilt_shading_strength.clamp(0.0, 2.0)
+    }
+
+    /// Cancels any mid-gesture stroke, shape preview, live spotlight, or text edit buffer
+    /// and dirties the affected tiles without modifying committed history.
+    pub fn cancel_active_interaction(&mut self) {
+        let tilt_mult = self.stroke_dirty_tilt_mult();
+        if let Some(stroke) = self.active_stroke.take() {
+            mark_stroke_dirty_zoomed(
+                &self.doc.monitor,
+                &mut self.tiles,
+                &stroke,
+                tilt_mult,
+                self.zoom_scale,
+                self.zoom_center,
+            );
+        }
+        self.active_shape_start = None;
+        if let Some(shape) = self.active_shape_preview.take() {
+            mark_shape_dirty_zoomed(
+                &self.doc.monitor,
+                &mut self.tiles,
+                &shape,
+                self.zoom_scale,
+                self.zoom_center,
+            );
+        }
+        if self.spotlight_pos.take().is_some() {
+            self.tiles.mark_all_dirty();
+        }
+        if let Some(session) = self.active_text_session.take() {
+            self.mark_text_session_dirty(&session);
+        }
+        self.filter.reset();
+    }
+
+    pub fn set_active_tool(&mut self, tool: ToolKind) {
+        if self.active_tool != tool {
+            if self.active_text_session.is_some() {
+                let _ = self.commit_text_edit();
+            }
+            self.cancel_active_interaction();
+            self.active_tool = tool;
+        }
+        self.click_through = false;
+    }
+
+    pub fn set_click_through(&mut self, ct: bool) {
+        if self.click_through != ct {
+            self.click_through = ct;
+            if ct {
+                if self.active_text_session.is_some() {
+                    let _ = self.commit_text_edit();
+                }
+                self.cancel_active_interaction();
+            }
+        }
+    }
+
     fn filter_or_raw(&mut self, x: f32, y: f32, timestamp_us: u64) -> (f32, f32) {
         if self.smoothing_enabled {
             // Run OneEuroFilter2D in monitor DIP space so velocity beta scales properly across display sizes.
             let mon_w = (self.doc.monitor.width as f32).max(1.0);
             let mon_h = (self.doc.monitor.height as f32).max(1.0);
-            let (fx, fy) = self.filter.filter_point(x * mon_w, y * mon_h, timestamp_us);
+            let sx = x * mon_w;
+            let sy = y * mon_h;
+            if !sx.is_finite() || !sy.is_finite() {
+                return (x, y);
+            }
+            let (fx, fy) = self.filter.filter_point(sx, sy, timestamp_us);
             (fx / mon_w, fy / mon_h)
         } else {
             (x, y)
@@ -1230,9 +1320,11 @@ impl CapInkEngine {
             return;
         }
         let pad_mult = if tool == ToolKind::Laser { 2.0 } else { 1.0 };
+        let tilt_mult = self.stroke_dirty_tilt_mult();
 
         match phase {
             PointerPhase::Down => {
+                self.cancel_active_interaction();
                 let base_width_dip =
                     self.per_tool_widths
                         .get(&tool)
@@ -1271,7 +1363,7 @@ impl CapInkEngine {
                     self.next_ink_color(base_color)
                 };
                 let radius_px = (base_width_dip * 0.5 * self.doc.monitor.dpi_scale).max(2.0);
-                let pad_px = radius_px * 1.25 * pad_mult;
+                let pad_px = radius_px * tilt_mult * pad_mult;
 
                 self.filter.reset();
                 let (fx, fy) = self.filter_or_raw(sample.x, sample.y, sample.timestamp_us);
@@ -1313,7 +1405,7 @@ impl CapInkEngine {
                 if let Some(stroke) = self.active_stroke.as_mut() {
                     let radius_px =
                         (stroke.base_width_dip * 0.5 * self.doc.monitor.dpi_scale).max(2.0);
-                    let pad_px = radius_px * 1.25 * pad_mult;
+                    let pad_px = radius_px * tilt_mult * pad_mult;
                     if let Some(prev) = stroke.points.last() {
                         let (sx0, sy0) =
                             doc_norm_to_screen(self.zoom_scale, self.zoom_center, prev.x, prev.y);
@@ -1345,7 +1437,7 @@ impl CapInkEngine {
                 if let Some(mut stroke) = self.active_stroke.take() {
                     let radius_px =
                         (stroke.base_width_dip * 0.5 * self.doc.monitor.dpi_scale).max(2.0);
-                    let pad_px = radius_px * 1.25 * pad_mult;
+                    let pad_px = radius_px * tilt_mult * pad_mult;
                     let filtered = PointSample {
                         x: fx,
                         y: fy,
@@ -1390,6 +1482,7 @@ impl CapInkEngine {
         let w_dip = self.doc.monitor.width.max(1) as f32;
         let h_dip = self.doc.monitor.height.max(1) as f32;
         let mut idx = 0;
+        let tilt_mult = self.stroke_dirty_tilt_mult();
         while idx < self.doc.strokes.len() {
             let hit = stroke_hits_point(
                 &self.doc.strokes[idx],
@@ -1404,7 +1497,12 @@ impl CapInkEngine {
                 if removed.fading {
                     self.fading_stroke_count = self.fading_stroke_count.saturating_sub(1);
                 }
-                mark_stroke_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
+                mark_stroke_dirty_with_mult(
+                    &self.doc.monitor,
+                    &mut self.tiles,
+                    &removed,
+                    tilt_mult,
+                );
                 if !removed.fading {
                     self.history.push(HistoryOp::RemoveStroke {
                         index: idx,
@@ -1586,6 +1684,7 @@ impl CapInkEngine {
 
         match phase {
             PointerPhase::Down => {
+                self.cancel_active_interaction();
                 self.active_shape_start = Some((sample.x, sample.y));
                 let id = self.alloc_id();
                 let mut shape = ShapeItem {
@@ -1626,7 +1725,13 @@ impl CapInkEngine {
             PointerPhase::Up => {
                 self.active_shape_start = None;
                 if let Some(mut shape) = self.active_shape_preview.take() {
-                    mark_shape_dirty_in(&self.doc.monitor, &mut self.tiles, &shape);
+                    mark_shape_dirty_zoomed(
+                        &self.doc.monitor,
+                        &mut self.tiles,
+                        &shape,
+                        self.zoom_scale,
+                        self.zoom_center,
+                    );
                     shape.end = self.constrain_shape_end(
                         shape.kind,
                         shape.start,
@@ -1686,7 +1791,9 @@ impl CapInkEngine {
             .monitor
             .physical_width()
             .max(self.doc.monitor.physical_height())) as f32;
-        let pad_px = (self.spotlight_radius_norm * max_dim_px) + 16.0;
+        let pad_px = (self.spotlight_radius_norm * max_dim_px)
+            .max(72.0 * self.doc.monitor.dpi_scale.max(1.0))
+            + 16.0;
         self.tiles.mark_rect_f32(cx, cy, cx, cy, pad_px);
     }
 
@@ -1992,6 +2099,7 @@ impl CapInkEngine {
         }
 
         // 4. Fading ink / laser strokes
+        let tilt_mult = self.stroke_dirty_tilt_mult();
         if self.fading_stroke_count > 0 {
             let lifetime_us = self.config.fading_lifetime_ms.saturating_mul(1_000).max(1);
             let mut i = 0;
@@ -2001,17 +2109,23 @@ impl CapInkEngine {
                     if age >= lifetime_us {
                         let removed = self.doc.strokes.remove(i);
                         self.fading_stroke_count = self.fading_stroke_count.saturating_sub(1);
-                        mark_stroke_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
+                        mark_stroke_dirty_with_mult(
+                            &self.doc.monitor,
+                            &mut self.tiles,
+                            &removed,
+                            tilt_mult,
+                        );
                         changed = true;
                         continue;
                     } else {
                         let next_opacity = 1.0 - (age as f32 / lifetime_us as f32);
                         if (self.doc.strokes[i].opacity - next_opacity).abs() > 0.02 {
                             self.doc.strokes[i].opacity = next_opacity;
-                            mark_stroke_dirty_in(
+                            mark_stroke_dirty_with_mult(
                                 &self.doc.monitor,
                                 &mut self.tiles,
                                 &self.doc.strokes[i],
+                                tilt_mult,
                             );
                             changed = true;
                         }
@@ -2027,6 +2141,7 @@ impl CapInkEngine {
     }
 
     pub fn clear(&mut self) {
+        self.cancel_active_interaction();
         if self.doc.strokes.is_empty()
             && self.doc.shapes.is_empty()
             && self.doc.texts.is_empty()
@@ -2050,6 +2165,7 @@ impl CapInkEngine {
         let Some(op) = self.history.pop_undo() else {
             return false;
         };
+        let tilt_mult = self.stroke_dirty_tilt_mult();
         match &op {
             HistoryOp::AddStroke(s) => {
                 if let Some(pos) = self.doc.strokes.iter().rposition(|x| x.id == s.id) {
@@ -2057,7 +2173,12 @@ impl CapInkEngine {
                     if removed.fading {
                         self.fading_stroke_count = self.fading_stroke_count.saturating_sub(1);
                     }
-                    mark_stroke_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
+                    mark_stroke_dirty_with_mult(
+                        &self.doc.monitor,
+                        &mut self.tiles,
+                        &removed,
+                        tilt_mult,
+                    );
                 }
             }
             HistoryOp::RemoveStroke { index, stroke } => {
@@ -2066,7 +2187,7 @@ impl CapInkEngine {
                     self.fading_stroke_count += 1;
                 }
                 self.doc.strokes.insert(idx, stroke.clone());
-                mark_stroke_dirty_in(&self.doc.monitor, &mut self.tiles, stroke);
+                mark_stroke_dirty_with_mult(&self.doc.monitor, &mut self.tiles, stroke, tilt_mult);
             }
             HistoryOp::AddShape(sh) => {
                 if let Some(pos) = self.doc.shapes.iter().rposition(|x| x.id == sh.id) {
@@ -2127,13 +2248,14 @@ impl CapInkEngine {
         let Some(op) = self.history.pop_redo() else {
             return false;
         };
+        let tilt_mult = self.stroke_dirty_tilt_mult();
         match &op {
             HistoryOp::AddStroke(s) => {
                 if s.fading {
                     self.fading_stroke_count += 1;
                 }
                 self.doc.strokes.push(s.clone());
-                mark_stroke_dirty_in(&self.doc.monitor, &mut self.tiles, s);
+                mark_stroke_dirty_with_mult(&self.doc.monitor, &mut self.tiles, s, tilt_mult);
             }
             HistoryOp::RemoveStroke { stroke, .. } => {
                 if let Some(pos) = self.doc.strokes.iter().rposition(|x| x.id == stroke.id) {
@@ -2141,7 +2263,12 @@ impl CapInkEngine {
                     if removed.fading {
                         self.fading_stroke_count = self.fading_stroke_count.saturating_sub(1);
                     }
-                    mark_stroke_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
+                    mark_stroke_dirty_with_mult(
+                        &self.doc.monitor,
+                        &mut self.tiles,
+                        &removed,
+                        tilt_mult,
+                    );
                 }
             }
             HistoryOp::AddShape(sh) => {
@@ -2367,10 +2494,26 @@ fn mark_aabb_dirty_in(monitor: &MonitorRect, tiles: &mut TileGrid, bounds: Aabb2
     mark_aabb_dirty_zoomed(monitor, tiles, bounds, pad_px, 1.0, (0.5, 0.5));
 }
 
-fn mark_stroke_dirty_in(monitor: &MonitorRect, tiles: &mut TileGrid, stroke: &Stroke) {
+fn mark_stroke_dirty_with_mult(
+    monitor: &MonitorRect,
+    tiles: &mut TileGrid,
+    stroke: &Stroke,
+    tilt_mult: f32,
+) {
+    mark_stroke_dirty_zoomed(monitor, tiles, stroke, tilt_mult, 1.0, (0.5, 0.5));
+}
+
+fn mark_stroke_dirty_zoomed(
+    monitor: &MonitorRect,
+    tiles: &mut TileGrid,
+    stroke: &Stroke,
+    tilt_mult: f32,
+    zoom_scale: f32,
+    zoom_center: (f32, f32),
+) {
     let base_r = (stroke.base_width_dip * 0.5 * monitor.dpi_scale).max(4.0);
     let pad_px = base_r
-        * 1.25
+        * tilt_mult.clamp(1.0, 3.0)
         * if stroke.tool == ToolKind::Laser {
             2.0
         } else {
@@ -2378,19 +2521,35 @@ fn mark_stroke_dirty_in(monitor: &MonitorRect, tiles: &mut TileGrid, stroke: &St
         };
     if !stroke.chunks.is_empty() {
         for chunk in &stroke.chunks {
-            mark_aabb_dirty_in(monitor, tiles, chunk.bounds, pad_px);
+            mark_aabb_dirty_zoomed(
+                monitor,
+                tiles,
+                chunk.bounds,
+                pad_px,
+                zoom_scale,
+                zoom_center,
+            );
         }
         return;
     }
+    let scale = zoom_scale.max(1.0);
     if stroke.points.len() == 1 {
-        let (px, py) = monitor.normalized_to_physical(stroke.points[0].x, stroke.points[0].y);
-        tiles.mark_segment_px(px, py, px, py, pad_px);
+        let (sx, sy) = doc_norm_to_screen(
+            zoom_scale,
+            zoom_center,
+            stroke.points[0].x,
+            stroke.points[0].y,
+        );
+        let (px, py) = monitor.normalized_to_physical(sx, sy);
+        tiles.mark_segment_px(px, py, px, py, pad_px * scale);
         return;
     }
     for pair in stroke.points.windows(2) {
-        let (x0, y0) = monitor.normalized_to_physical(pair[0].x, pair[0].y);
-        let (x1, y1) = monitor.normalized_to_physical(pair[1].x, pair[1].y);
-        tiles.mark_segment_px(x0, y0, x1, y1, pad_px);
+        let (sx0, sy0) = doc_norm_to_screen(zoom_scale, zoom_center, pair[0].x, pair[0].y);
+        let (sx1, sy1) = doc_norm_to_screen(zoom_scale, zoom_center, pair[1].x, pair[1].y);
+        let (x0, y0) = monitor.normalized_to_physical(sx0, sy0);
+        let (x1, y1) = monitor.normalized_to_physical(sx1, sy1);
+        tiles.mark_segment_px(x0, y0, x1, y1, pad_px * scale);
     }
 }
 
@@ -4463,5 +4622,43 @@ mod tests {
             assert!((last_pt.x - 0.9).abs() < 1e-6);
             assert!((last_pt.y - 0.5).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn clear_and_tool_switch_cancel_active_interactions_and_sync_width() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        assert!(engine.apply_explicit_tool_width_dip(ToolKind::TextBlock, 26.0));
+        assert_eq!(engine.get_tool_width_dip(ToolKind::TextBlock), Some(26.0));
+        assert_eq!(engine.text_font_size_dip(), 26.0);
+        assert!(engine.apply_explicit_tool_width_dip(ToolKind::StepBadge, 22.0));
+        assert_eq!(engine.get_tool_width_dip(ToolKind::StepBadge), Some(22.0));
+        assert_eq!(engine.step_badge_radius_dip(), 22.0);
+        assert!(!engine.apply_explicit_tool_width_dip(ToolKind::EraserStroke, 10.0));
+        assert!(!engine.apply_explicit_tool_width_dip(ToolKind::Spotlight, 10.0));
+
+        // Active stroke on an otherwise empty board is cleared cleanly by `clear()`
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.5, 1_000),
+        );
+        assert!(engine.active_stroke().is_some());
+        engine.clear();
+        assert!(engine.active_stroke().is_none());
+
+        // Switching tool cancels active shape preview without committing
+        engine.set_active_tool(ToolKind::Rect);
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.1, 0.1, 0.5, 2_000),
+        );
+        assert!(engine.active_shape_preview().is_some());
+        engine.set_active_tool(ToolKind::Pen);
+        assert!(engine.active_shape_preview().is_none());
+        assert!(engine.doc.shapes.is_empty());
     }
 }

@@ -229,8 +229,7 @@ pub unsafe extern "C" fn capink_engine_set_tool(handle: *mut CapInkHandle, tool_
         };
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
         let mut eng = unsafe { &(*handle).engine }.lock();
-        eng.active_tool = tool;
-        eng.click_through = false;
+        eng.set_active_tool(tool);
         0
     }))
     .unwrap_or(-1)
@@ -353,8 +352,11 @@ pub unsafe extern "C" fn capink_engine_set_tool_width(
         };
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
         let mut engine = unsafe { &(*handle).engine }.lock();
-        engine.apply_explicit_tool_width_dip(tool, width_dip);
-        0
+        if engine.apply_explicit_tool_width_dip(tool, width_dip) {
+            0
+        } else {
+            -2
+        }
     }))
     .unwrap_or(-1)
 }
@@ -596,7 +598,10 @@ pub unsafe extern "C" fn capink_engine_add_page(handle: *mut CapInkHandle) -> us
             return usize::MAX;
         }
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
-        unsafe { &(*handle).engine }.lock().add_page()
+        unsafe { &(*handle).engine }
+            .lock()
+            .try_add_page()
+            .unwrap_or(usize::MAX)
     }))
     .unwrap_or(usize::MAX)
 }
@@ -816,7 +821,9 @@ pub unsafe extern "C" fn capink_engine_set_click_through(
             return -1;
         }
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
-        unsafe { &(*handle).engine }.lock().click_through = enabled != 0;
+        unsafe { &(*handle).engine }
+            .lock()
+            .set_click_through(enabled != 0);
         0
     }))
     .unwrap_or(-1)

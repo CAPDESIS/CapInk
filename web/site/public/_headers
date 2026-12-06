@@ -7,7 +7,15 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
 
 /*.pdf
+  ! Content-Security-Policy
   Content-Security-Policy: default-src 'self'; object-src 'self'; frame-ancestors 'none'; upgrade-insecure-requests
+  Content-Disposition: inline
+  Cache-Control: public, max-age=3600
+
+/CapInk-User-Manual.pdf
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; object-src 'self'; frame-ancestors 'none'; upgrade-insecure-requests
+  Content-Disposition: inline; filename="CapInk-User-Manual.pdf"
   Cache-Control: public, max-age=3600
 
 /_astro/*

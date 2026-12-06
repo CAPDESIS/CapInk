@@ -20,3 +20,6 @@ capink-render = { path = "../capink-render" }
 parking_lot.workspace = true
 windows.workspace = true
 windows-numerics.workspace = true
+
+[lints]
+workspace = true

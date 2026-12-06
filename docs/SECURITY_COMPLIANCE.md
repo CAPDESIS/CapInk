@@ -24,7 +24,7 @@ This document maps CapInk's implemented technical controls across desktop, proto
 |---|---|---|
 | **T1574.001** | Hijack Execution Flow: DLL Search Order Hijacking | Windows initialization enforces `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`, and dynamic tablet loading uses `LoadLibraryExW("Wintab32.dll", ..., LOAD_LIBRARY_SEARCH_SYSTEM32)`. |
 | **T1056.001** | Input Capture: Keylogging | CapInk uses scoped `RegisterHotKey` registrations rather than global hooks; CI `security` job fails if `SetWindowsHookEx[AW]?`, `GetAsyncKeyState`, `GetKeyboardState`, `RegisterRawInputDevices`, or `GetRawInputData` appears in `crates/` or `apps/`. |
-| **T1113** | Screen Capture | Unauthenticated OSC UDP commands that capture or expose screen state (`ExportPdf`, `ScreenshotClipboard`, `SaveSnapshotPng`, `ToggleToolbarCaptureVisibility`, `ToggleFreezeZoom`) are rejected when `require_auth: true` (default). |
+| **T1113** | Screen Capture | Unauthenticated OSC UDP commands that capture or expose screen state (`ExportPdf`, `ScreenshotClipboard`, `SaveSnapshotPng`, `ToggleToolbarCaptureVisibility`, `ToggleFreezeZoom`, `ToggleLoupe`) are rejected when `require_auth: true` (default). |
 | **T1552.001** | Unsecured Credentials: Credentials In Files | `capink_diag::scrub_sensitive` redacts `auth_token`, `license_token`, `CAPINK1.*` tokens, emails, and user home paths from `diag.zip`; Stream Deck `bridge.js` refuses to transmit `auth_token` to non-loopback hosts without explicit `allowRemote` opt-in; CI runs `gitleaks`. |
 | **T1195.002** | Supply Chain Compromise: Compromise Software Supply Chain | `--locked` Cargo builds, `npm ci`, hardcoded Gitleaks SHA-256 verification, `cargo audit`, `npm audit --audit-level=moderate`, and release-archived `Cargo.lock` + `package-lock.json`. |
 | **T1499** | Endpoint Denial of Service | Local control listeners enforce bounded frame/packet sizes, connection/command rate limiting, and `MAX_RESPONSE_BYTES` (`8192`) caps in both the desktop server and Stream Deck WebSocket/TCP bridge. |
@@ -35,7 +35,7 @@ This document maps CapInk's implemented technical controls across desktop, proto
 
 | Category | Standard | CapInk Control |
 |---|---|---|
-| **A01** | Broken Access Control (OWASP Top 10) | TCP JSON-RPC and OSC UDP listeners are disabled by default (`tcp_enabled: false`, `osc_enabled: false`), bind to `127.0.0.1`, require constant-time SHA-256 `auth_token` validation (`require_auth: true`), and block side-effect OSC commands (`ExportPdf`, `ScreenshotClipboard`, `SaveSnapshotPng`, `ToggleToolbarCaptureVisibility`, `ToggleFreezeZoom`) when auth is required. |
+| **A01** | Broken Access Control (OWASP Top 10) | TCP JSON-RPC and OSC UDP listeners are disabled by default (`tcp_enabled: false`, `osc_enabled: false`), bind to `127.0.0.1`, require constant-time SHA-256 `auth_token` validation (`require_auth: true`), and block side-effect OSC commands (`ExportPdf`, `ScreenshotClipboard`, `SaveSnapshotPng`, `ToggleToolbarCaptureVisibility`, `ToggleFreezeZoom`, `ToggleLoupe`) when auth is required. |
 | **A02** | Cryptographic Failures (OWASP Top 10) | Constant-time RFC 8032 Ed25519 signature verification (`capink-license`) with canonical scalar checks and small-order torsion point rejection; constant-time SHA-256 token comparison; `zeroize` key material hygiene; FTPS (`ssl-force`, `ssl-protect-data`) for site deployment. |
 | **A03 / XSS / SVG** | Injection & Cross-Site Scripting (OWASP Top 10 / ASVS V5) | `capink-protocol` SVG sticker sanitizer enforces a strict XML-AST allowlist blocking `<script>`, `on*` handlers, `<foreignObject>`, and external URIs. Landing page uses `.textContent` (zero `innerHTML`) and bounds canvas text input via `maxlength="80"`. |
 | **A05 / CSP** | Security Misconfiguration & Content Security Policy (OWASP Top 10 / ASVS V14) | `web/site/src/layouts/BaseLayout.astro` and `web/site/public/_headers` enforce strict CSP (`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests`) and `<meta name="referrer" content="strict-origin-when-cross-origin" />`, verified in CI and deploy checks. |
@@ -59,6 +59,12 @@ This document maps CapInk's implemented technical controls across desktop, proto
 
   <FilesMatch "^index\.html$">
     Header set Cache-Control "no-cache, must-revalidate"
+  </FilesMatch>
+
+  <FilesMatch "\.pdf$">
+    Header always set Content-Security-Policy "default-src 'self'; object-src 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+    Header set Content-Disposition "inline"
+    Header set Cache-Control "public, max-age=3600"
   </FilesMatch>
 
   <FilesMatch "\.[A-Za-z0-9_-]{6,}\.(css|js)$">

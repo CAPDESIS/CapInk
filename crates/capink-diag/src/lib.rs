@@ -14,6 +14,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
@@ -536,7 +537,7 @@ fn redact_license_tokens(s: &mut String) {
             continue;
         }
         let end = s[pos..]
-            .find(['"', '\'', ' ', '\t', ',', '}', ']', ')', ';', '\r'])
+            .find(['"', '\'', ' ', '\t', ',', '}', ']', ')', ';', '\r', '\n'])
             .map(|i| pos + i)
             .unwrap_or(s.len());
         let replacement = format!("{}.<REDACTED>", &s[pos..idx]);
@@ -878,15 +879,76 @@ pub fn export_diag_zip(
     settings_json: &str,
     logs_raw: &str,
 ) -> Result<(), DiagError> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     let bytes = build_diag_zip_bytes(system, perf, settings_json, logs_raw)?;
     if let Some(parent) = output_path.parent()
         && !parent.as_os_str().is_empty()
     {
         create_private_dir_all(parent)?;
     }
-    let mut f = open_private_file(output_path, false, true)?;
-    f.write_all(&bytes)?;
+    // Check destination symlink/reparse before writing sibling temp file
+    if let Ok(meta) = fs::symlink_metadata(output_path) {
+        if meta.file_type().is_symlink() {
+            return Err(DiagError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "refusing to overwrite symlink diag zip path",
+            )));
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt as _;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+            if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+                return Err(DiagError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "refusing to overwrite reparse-point diag zip path",
+                )));
+            }
+        }
+    }
+
+    let pid = std::process::id();
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let mut tmp_os = output_path.as_os_str().to_os_string();
+    tmp_os.push(format!(".{pid}.{seq}.tmp"));
+    let tmp_path = PathBuf::from(tmp_os);
+
+    let write_res = (|| -> std::io::Result<()> {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+            opts.mode(0o600).custom_flags(UNIX_O_NOFOLLOW);
+        }
+        let mut f = opts.open(&tmp_path)?;
+        f.write_all(&bytes)?;
+        f.sync_all()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            f.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.into());
+    }
+    if let Err(err) = fs::rename(&tmp_path, output_path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err.into());
+    }
     Ok(())
+}
+
+fn unix_secs_to_dos_datetime(secs: u64) -> (u16, u16) {
+    let (year, month, day, hh, mm, ss) = unix_secs_to_utc_parts(secs);
+    let clamped_year = year.clamp(1980, 2107) as u32;
+    let dos_date = (((clamped_year - 1980) << 9) | (month << 5) | day) as u16;
+    let dos_time = ((hh << 11) | (mm << 5) | (ss >> 1)) as u16;
+    (dos_time, dos_date)
 }
 
 struct CentralEntry {
@@ -908,6 +970,12 @@ fn write_zip_entries(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, DiagError> {
             return Err(DiagError::ArchiveTooLarge);
         }
     }
+
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(315_532_800);
+    let (dos_time, dos_date) = unix_secs_to_dos_datetime(now_secs);
 
     let mut out = Vec::with_capacity(4096);
     let mut central = Vec::with_capacity(entries.len());
@@ -932,8 +1000,8 @@ fn write_zip_entries(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, DiagError> {
         out.extend_from_slice(&20u16.to_le_bytes()); // version needed
         out.extend_from_slice(&ZIP_UTF8_FLAG.to_le_bytes()); // UTF-8 filename flag
         out.extend_from_slice(&8u16.to_le_bytes()); // deflate
-        out.extend_from_slice(&0u16.to_le_bytes()); // mod time
-        out.extend_from_slice(&0u16.to_le_bytes()); // mod date
+        out.extend_from_slice(&dos_time.to_le_bytes()); // mod time
+        out.extend_from_slice(&dos_date.to_le_bytes()); // mod date
         out.extend_from_slice(&crc.to_le_bytes());
         out.extend_from_slice(&comp_size.to_le_bytes());
         out.extend_from_slice(&uncomp_size.to_le_bytes());
@@ -960,8 +1028,8 @@ fn write_zip_entries(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, DiagError> {
         out.extend_from_slice(&20u16.to_le_bytes());
         out.extend_from_slice(&ZIP_UTF8_FLAG.to_le_bytes());
         out.extend_from_slice(&8u16.to_le_bytes()); // deflate
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&dos_time.to_le_bytes());
+        out.extend_from_slice(&dos_date.to_le_bytes());
         out.extend_from_slice(&entry.crc32.to_le_bytes());
         out.extend_from_slice(&entry.comp_size.to_le_bytes());
         out.extend_from_slice(&entry.uncomp_size.to_le_bytes());
@@ -1931,5 +1999,36 @@ mod tests {
             any(target_arch = "x86", target_arch = "x86_64", target_arch = "riscv64")
         ))]
         assert_eq!(UNIX_O_NOFOLLOW, 0x0002_0000);
+    }
+
+    #[test]
+    fn scrub_stops_license_at_newline_and_zip_uses_valid_clamped_dos_datetime() {
+        let raw = "tok=CAPINK1.alpha.sig\nnext=safe";
+        let scrubbed = scrub_sensitive(raw);
+        assert!(scrubbed.contains("CAPINK1.<REDACTED>\nnext=safe"));
+        assert!(!scrubbed.contains("alpha.sig"));
+
+        let (t_low, d_low) = unix_secs_to_dos_datetime(0);
+        assert_eq!(t_low, 0);
+        assert_eq!((d_low >> 9) + 1980, 1980);
+        assert_eq!((d_low >> 5) & 0xF, 1);
+        assert_eq!(d_low & 0x1F, 1);
+
+        let dir_guard = make_temp_dir("capink_diag_dos_atomic");
+        let zip_path = dir_guard.0.join("diag.zip");
+        let sys = DiagSystemInfo {
+            app_version: "0.1.0".to_owned(),
+            os: "windows".to_owned(),
+            arch: "x86_64".to_owned(),
+            monitors_count: 1,
+            backend: "Software".to_owned(),
+        };
+        let perf = TelemetryRing::new(16, 16_000).summary();
+        export_diag_zip(&zip_path, &sys, &perf, "{}", raw).unwrap();
+        let zip_bytes = fs::read(&zip_path).unwrap();
+        let mod_date = u16::from_le_bytes(zip_bytes[12..14].try_into().unwrap());
+        assert_ne!(mod_date, 0);
+        assert!((mod_date & 0x1F) >= 1);
+        assert!(((mod_date >> 5) & 0xF) >= 1);
     }
 }

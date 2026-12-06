@@ -16,3 +16,6 @@ crate-type = ["rlib", "staticlib", "cdylib"]
 capink-core = { path = "../capink-core" }
 capink-license = { path = "../capink-license" }
 parking_lot.workspace = true
+
+[lints]
+workspace = true

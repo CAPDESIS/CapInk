@@ -78,3 +78,6 @@ opt-level = 3
 
 [profile.release.package.capink-render]
 opt-level = 3
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"

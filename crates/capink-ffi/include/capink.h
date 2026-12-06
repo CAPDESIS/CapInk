@@ -137,8 +137,8 @@ int32_t capink_engine_adjust_width(
 );
 
 /**
- * Sets per-tool stroke width override (0.5..=128.0 DIP) for tool_id (0..=12).
- * Returns 0 on success, -1 on null/panic, -2 on invalid tool_id or width.
+ * Sets per-tool stroke width override (0.5..=128.0 DIP) for stroke/shape/annotation tools (0..=12 except 2,3,11).
+ * Returns 0 on success, -1 on null/panic, -2 on invalid/unsupported tool_id or width.
  */
 int32_t capink_engine_set_tool_width(
     CapInkHandle *handle,

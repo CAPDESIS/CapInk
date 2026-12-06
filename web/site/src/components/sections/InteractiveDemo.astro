@@ -75,7 +75,7 @@ const en = translations.en;
           aria-pressed="false"
           title={en.demo_fill_title}
           data-i18n-title="demo_fill_title"
-          class="demo-chip inline-flex items-center gap-1 rounded-full border border-capink-border px-2.5 py-1 text-[11px] font-medium text-capink-muted hover:text-capink-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-capink-accent"
+          class="demo-mode-toggle inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
           <Icon name="fill" class="h-3.5 w-3.5" />
           <span data-i18n="demo_fill">{en.demo_fill}</span>
@@ -279,6 +279,7 @@ const en = translations.en;
 
     <canvas
       id="ink-canvas"
+      tabindex="0"
       role="img"
       aria-label={en.canvas_aria_label}
       data-i18n-aria-label="canvas_aria_label"

@@ -62,7 +62,7 @@ const SECTIONS = [
       ],
     },
     callout:
-      "Nota de honestidad técnica: En v0.1.0, el overlay interactivo de pantalla completa se ejecuta de forma nativa en Windows 10/11; macOS y Linux ejecutan el motor Core, exportación PDF/PNG, puente remoto Stream Deck y benchmark P01-P09 mientras los shells nativos de ventana completan su desarrollo para v0.2+.",
+      "En v0.1.0, el overlay interactivo de pantalla completa se ejecuta de forma nativa en Windows 10/11; macOS y Linux ejecutan el motor Core, exportación PDF/PNG, puente remoto Stream Deck y benchmark P01-P09 mientras los shells nativos de ventana completan su desarrollo para v0.2+.",
   },
   {
     id: "02",
@@ -90,6 +90,7 @@ const SECTIONS = [
         ["Pluma (Pen)", "Ctrl+Shift+P", "Dibujo libre con suavizado One-Euro 240Hz+ y sensibilidad de presión/inclinación."],
         ["Resaltador (Highlighter)", "Ctrl+Shift+H", "Subrayado translúcido para destacar líneas de código o párrafos."],
         ["Borrador de trazo", "Ctrl+Shift+E", "Elimina trazos o figuras tocadas de forma precisa."],
+        ["Borrador de área (EraserArea)", "Menú / Barra / OSC", "Limpia trazos, figuras y texto dentro de un radio ampliado de barrido."],
         ["Flecha (Arrow)", "Ctrl+Shift+A", "Conecta componentes, llamadas entre funciones y diagramas."],
         ["Rectángulo (Rect)", "Ctrl+Shift+R", "Encierra bloques o módulos. Con contorno limpio por defecto (relleno opcional)."],
         ["Óvalo / Elipse (Ellipse)", "Ctrl+Shift+O", "Rodea nodos o conceptos clave; soporta fondo activable."],
@@ -115,7 +116,7 @@ const SECTIONS = [
     bullets: [
       "Activar o quitar fondo en figuras: presiona Ctrl + Shift + F, haz clic en el botón Relleno (ToggleFill) de la barra expandida, selecciona Relleno en Figuras en el menú de la bandeja o marca la casilla dentro de Configuración y Atajos.",
       "Estilo de borde (Sólido / Guiones / Punteado): presiona Ctrl + Shift + Alt + D, haz clic en el botón Estilo de trazo de la barra o elígelo en el submenú de la bandeja.",
-      "Restricción geométrica con Shift: mantén presionada la tecla Shift mientras arrastras para dibujar cuadrados perfectos, círculos exactos o líneas y flechas alineadas cada 45 grados.",
+      "Restricción geométrica con Shift: mantén presionada la tecla Shift mientras arrastras para dibujar cuadrados perfectos, círculos exactos o líneas y flechas alineadas cada 15 grados.",
     ],
   },
   {
@@ -127,7 +128,7 @@ const SECTIONS = [
     bullets: [
       "Modos de pizarra y cuadrículas: alterna Transparente, Pizarra Blanca (Ctrl+Shift+W), Pizarra Negra (Ctrl+Shift+B) y fondos de cuadrícula (Blanco, Puntos, Rayado, Cuadrícula) desde la barra o bandeja.",
       "Múltiples páginas (BoardDeck): crea páginas nuevas (Ctrl+Shift+N) y navega entre ellas (Ctrl+Shift+PgUp / Ctrl+Shift+PgDn) manteniendo su historial independiente.",
-      "Congelar + Zoom en vivo (Freeze+Zoom): pulsa Ctrl+Shift+Alt+Z para capturar la pantalla actual vía BitBlt DXGI, hacer zoom suave y desplazarte arrastrando con el botón central del ratón.",
+      "Congelar + Zoom en vivo (Freeze+Zoom): pulsa Ctrl+Shift+Alt+Z para capturar la pantalla actual vía BitBlt GDI, hacer zoom suave y desplazarte arrastrando con el botón central del ratón.",
       "Lupa 2.5x y Temporizador de Descanso: activa la Lupa con Ctrl+Shift+M y el Temporizador MM:SS con Ctrl+Shift+Alt+T (0% CPU adicional entre actualizaciones de segundo).",
       "Efectos de presentación y exportación: alterna Tinta Desvaneciente (Ctrl+Shift+Alt+F), Tinta Arcoíris (Ctrl+Shift+Alt+C), Ondas de Clic (Click Ripples) y Action HUD sin keylogging; exporta copia al portapapeles (Ctrl+Shift+Alt+S), PNG (Ctrl+Shift+Alt+P) o PDF multipágina (Ctrl+Shift+Alt+E).",
     ],
@@ -214,10 +215,12 @@ const SECTIONS = [
       "Además de la interfaz gráfica, capink.exe ofrece opciones de línea de comandos para verificación reproducible, diagnóstico seguro y automatización.",
     ],
     table: {
+      colRatios: [0.46, 0.54],
       headers: ["Parámetro CLI / Endpoint", "Función"],
       rows: [
         ["capink --smoke --bench --json", "Ejecuta la suite determinista P01-P09 (memoria RSS, latencia p50/p95/p99, PDF, Ed25519, SVG, OSC) y reporta JSON."],
         ["capink --check-env [--json]", "Inspecciona monitores, escalas DPI, frecuencia Hz, Wintab32, GPU Direct2D y perfil de hardware recomendado."],
+        ["capink --config <ruta.json>", "Especifica una ruta personalizada de config.json para perfiles independientes o portables."],
         ["capink --lang es --theme dark --profile auto --max-fps 240 --monitor active", "Sobreescribe idioma, tema, perfil de rendimiento, FPS y monitor al arrancar."],
         ["capink --diag-zip <ruta.zip>", "Exporta diagnóstico comprimido tras limpiar rutas de usuario, correos, auth_token y tokens CAPINK1.*."],
         ["OSC 1.0 (127.0.0.1:9001)", "Rutas /capink/tool, /capink/shape/filled, /capink/stroke/style, /capink/width/set, /capink/timer/*, /capink/loupe/toggle, etc."],
@@ -282,9 +285,7 @@ function buildMarkdown() {
   for (const sec of SECTIONS) {
     const anchor = sec.title
       .toLowerCase()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^a-z0-9\s-]/g, "")
+      .replace(/[^\p{L}\p{N}\s-]/gu, "")
       .trim()
       .replace(/\s+/g, "-");
     lines.push(`- [${sec.title}](#${anchor})`);
@@ -559,11 +560,14 @@ function buildPdfBytes() {
     }
 
     if (sec.table) {
-      const { headers, rows } = sec.table;
-      const colWidths =
-        headers.length === 2
-          ? [CONTENT_W * 0.36, CONTENT_W * 0.64]
-          : [CONTENT_W * 0.30, CONTENT_W * 0.23, CONTENT_W * 0.47];
+      const { headers, rows, colRatios } = sec.table;
+      const ratios =
+        Array.isArray(colRatios) && colRatios.length === headers.length
+          ? colRatios
+          : headers.length === 2
+            ? [0.36, 0.64]
+            : [0.30, 0.23, 0.47];
+      const colWidths = ratios.map((r) => CONTENT_W * r);
 
       const renderTableHeader = () => {
         const hdrH = 20;
@@ -576,7 +580,15 @@ function buildPdfBytes() {
         y -= hdrH + 2;
       };
 
-      ensureSpace(44);
+      const firstRowLines = rows.length
+        ? Math.max(
+            ...rows[0].map((cell, c) =>
+              wrapText(cell, colWidths[c] - 12, 8.6, c === 1 && headers[c].includes("Atajo")).length,
+            ),
+          )
+        : 1;
+      const firstRowH = firstRowLines * 11.5 + 7;
+      ensureSpace(22 + firstRowH);
       renderTableHeader();
 
       for (let rIdx = 0; rIdx < rows.length; rIdx++) {

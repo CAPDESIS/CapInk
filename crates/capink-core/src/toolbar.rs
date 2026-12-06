@@ -441,6 +441,11 @@ impl ToolbarAnimState {
             self.target_pill_x = next_pos;
             self.active_pill_x = next_pos;
             self.active_pill_vel = 0.0;
+        } else if self.active_pill_idx.is_some() {
+            self.active_pill_idx = None;
+            self.active_pill_alpha = 0.0;
+            self.target_pill_alpha = 0.0;
+            self.active_pill_vel = 0.0;
         }
         if self.reduced_motion {
             self.snap_all_to_targets();
@@ -490,6 +495,11 @@ impl ToolbarAnimState {
             let next_x = slot_left_px(idx, dpi, cfg_scale);
             self.target_pill_x = next_x;
             self.active_pill_x = next_x;
+            self.active_pill_vel = 0.0;
+        } else if self.active_pill_idx.is_some() {
+            self.active_pill_idx = None;
+            self.active_pill_alpha = 0.0;
+            self.target_pill_alpha = 0.0;
             self.active_pill_vel = 0.0;
         }
     }
@@ -548,6 +558,9 @@ impl ToolbarAnimState {
 
     /// Advances active animations by `dt_sec`; returns `true` if any state changed.
     pub fn step(&mut self, dt_sec: f32) -> bool {
+        if !dt_sec.is_finite() || dt_sec <= 0.0 {
+            return false;
+        }
         if self.reduced_motion {
             if self.is_animating() {
                 self.snap_all_to_targets();
@@ -559,9 +572,6 @@ impl ToolbarAnimState {
             return false;
         }
         let dt = dt_sec.clamp(0.0, 0.1);
-        if dt <= 0.0 {
-            return false;
-        }
 
         let mut changed = false;
 
@@ -1658,5 +1668,21 @@ mod tests {
             ),
             2
         );
+
+        // NaN dt must never poison animation state, and shrinking slot list clears out-of-range pill
+        let mut anim2 = ToolbarAnimState::new(&slots, ToolKind::Highlighter, 96, 1.0);
+        assert!(!anim2.step(f32::NAN));
+        assert!(anim2.active_pill_x.is_finite() && anim2.active_pill_alpha.is_finite());
+        let tiny_cfg = ToolbarConfig {
+            full_items: vec![ToolbarItem::Pen],
+            ..ToolbarConfig::default()
+        };
+        let single_slot = [ToolbarSlot::Item(tiny_cfg.full_items[0])];
+        let old_idx = anim2.active_pill_idx;
+        anim2.active_pill_idx = Some(5);
+        anim2.sync_layout(&single_slot, 96, 1.0);
+        assert_ne!(old_idx, None);
+        assert_eq!(anim2.active_pill_idx, None);
+        assert_eq!(anim2.active_pill_alpha, 0.0);
     }
 }

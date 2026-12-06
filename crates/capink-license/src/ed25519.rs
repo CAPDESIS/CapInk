@@ -297,7 +297,9 @@ fn reduce(r: &[u8; 64]) -> [u8; 32] {
     for i in 0..64 {
         x[i] = i64::from(r[i]);
     }
-    mod_l(&mut x)
+    let out = mod_l(&mut x);
+    x.zeroize();
+    out
 }
 
 fn clamp_scalar(s: &mut [u8; 32]) {
@@ -338,8 +340,8 @@ pub fn sign(seed: &[u8; 32], message: &[u8]) -> [u8; 64] {
     h_k.update(r_packed);
     h_k.update(pk);
     h_k.update(message);
-    let k_hash: [u8; 64] = h_k.finalize().into();
-    let k = reduce(&k_hash);
+    let mut k_hash: [u8; 64] = h_k.finalize().into();
+    let mut k = reduce(&k_hash);
 
     let mut x = [0i64; 64];
     for i in 0..32 {
@@ -356,6 +358,8 @@ pub fn sign(seed: &[u8; 32], message: &[u8]) -> [u8; 64] {
     a.zeroize();
     r_hash.zeroize();
     r.zeroize();
+    k_hash.zeroize();
+    k.zeroize();
     x.zeroize();
 
     let mut sig = [0u8; 64];

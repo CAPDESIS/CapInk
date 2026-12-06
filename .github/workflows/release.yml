@@ -130,7 +130,7 @@ jobs:
         with:
           name: release-${{ matrix.label }}
           path: dist/*
-          retention-days: 1
+          retention-days: 7
           if-no-files-found: error
 
   macos-universal:
@@ -180,7 +180,7 @@ jobs:
         with:
           name: release-macos-universal
           path: dist/*
-          retention-days: 1
+          retention-days: 7
           if-no-files-found: error
 
   package-verify:
@@ -203,6 +203,16 @@ jobs:
           if ! command -v zip >/dev/null 2>&1 || ! command -v unzip >/dev/null 2>&1; then
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends zip unzip
+          fi
+
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            TAG_VER="${GITHUB_REF#refs/tags/v}"
+            TAG_BASE="${TAG_VER%%-*}"
+            CARGO_VER="$(awk -F'"' '/^version[[:space:]]*=/{print $2; exit}' Cargo.toml)"
+            if [ -n "$CARGO_VER" ] && [ "$TAG_BASE" != "$CARGO_VER" ]; then
+              echo "ERROR: tag version (${TAG_VER}) does not match Cargo.toml workspace version (${CARGO_VER})" >&2
+              exit 1
+            fi
           fi
 
           node scripts/generate-manual.mjs --check
@@ -232,8 +242,9 @@ jobs:
             cp docs/CapInk-User-Manual.pdf docs/USER_MANUAL.md README.md LICENSE-MIT LICENSE-APACHE "$dir/"
             (cd "$dir" && zip -9 -q -r "${GITHUB_WORKSPACE}/all-assets/${out_zip}" .)
             unzip -t "all-assets/${out_zip}" >/dev/null
-            unzip -l "all-assets/${out_zip}" | grep -Fq "CapInk-User-Manual.pdf"
-            unzip -l "all-assets/${out_zip}" | grep -Fq "USER_MANUAL.md"
+            ZIP_LIST="$(unzip -Z1 "all-assets/${out_zip}")"
+            printf '%s\n' "$ZIP_LIST" | grep -Fxq "CapInk-User-Manual.pdf"
+            printf '%s\n' "$ZIP_LIST" | grep -Fxq "USER_MANUAL.md"
           }
 
           pack_targz() {
@@ -244,9 +255,9 @@ jobs:
             chmod +x "${dir}/capink"
             cp docs/CapInk-User-Manual.pdf docs/USER_MANUAL.md README.md LICENSE-MIT LICENSE-APACHE "$dir/"
             tar -czf "all-assets/${out_tgz}" -C "$dir" capink CapInk-User-Manual.pdf USER_MANUAL.md README.md LICENSE-MIT LICENSE-APACHE
-            tar -tzf "all-assets/${out_tgz}" >/dev/null
-            tar -tzf "all-assets/${out_tgz}" | grep -Fq "CapInk-User-Manual.pdf"
-            tar -tzf "all-assets/${out_tgz}" | grep -Fq "USER_MANUAL.md"
+            TGZ_LIST="$(tar -tzf "all-assets/${out_tgz}")"
+            printf '%s\n' "$TGZ_LIST" | grep -Fxq "CapInk-User-Manual.pdf"
+            printf '%s\n' "$TGZ_LIST" | grep -Fxq "USER_MANUAL.md"
           }
 
           pack_zip "capink-windows-x86_64.exe" "capink-windows-x86_64.zip"
@@ -261,9 +272,9 @@ jobs:
               sha256sum -c "$chk"
             done
             rm -f SHA256SUMS.txt
-            find . -maxdepth 1 -type f ! -name '*.sha256' ! -name 'SHA256SUMS.txt' -printf '%f\n' \
-              | sort \
-              | xargs sha256sum > SHA256SUMS.txt
+            find . -maxdepth 1 -type f ! -name '*.sha256' ! -name 'SHA256SUMS.txt' -printf '%f\0' \
+              | LC_ALL=C sort -z \
+              | xargs -0 sha256sum > SHA256SUMS.txt
             sha256sum -c SHA256SUMS.txt
             cat SHA256SUMS.txt
           )
@@ -287,7 +298,10 @@ jobs:
         with:
           name: release-bundle
           path: all-assets
+      - name: Verify release bundle checksums prior to publishing
+        run: (cd all-assets && sha256sum -c SHA256SUMS.txt)
       - uses: softprops/action-gh-release@v3
         with:
           files: all-assets/*
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true

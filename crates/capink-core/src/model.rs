@@ -461,9 +461,10 @@ impl MonitorRect {
 
     /// Converts physical monitor pixel coordinates into normalized `[0.0..1.0]`.
     pub fn physical_to_normalized(self, px: f32, py: f32) -> (f32, f32) {
-        let dx = px / self.dpi_scale;
-        let dy = py / self.dpi_scale;
-        self.dip_to_normalized(dx, dy)
+        (
+            px / (self.physical_width() as f32).max(1.0),
+            py / (self.physical_height() as f32).max(1.0),
+        )
     }
 
     /// Converts virtual-desktop DIP point `(vx, vy)` into normalized monitor coordinates.
@@ -889,14 +890,10 @@ impl BoardDocument {
             stroke.recompute_bounds();
         }
         for shape in &mut self.shapes {
-            if !shape.bounds.is_valid() {
-                shape.recompute_bounds();
-            }
+            shape.recompute_bounds();
         }
         for text in &mut self.texts {
-            if !text.bounds.is_valid() {
-                text.recompute_bounds(w, h);
-            }
+            text.recompute_bounds(w, h);
         }
     }
 }

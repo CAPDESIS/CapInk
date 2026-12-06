@@ -1015,12 +1015,14 @@ mod tests {
                 let hinstance = GetModuleHandleW(None)
                     .expect("GetModuleHandleW should succeed")
                     .into();
+                // SAFETY: Test owner window proc forwards default Win32 messages safely.
                 unsafe extern "system" fn test_tray_owner_wnd_proc(
                     h: HWND,
                     m: u32,
                     w: WPARAM,
                     l: LPARAM,
                 ) -> windows::Win32::Foundation::LRESULT {
+                    // SAFETY: Delegating unhandled test window messages to `DefWindowProcW`.
                     unsafe { DefWindowProcW(h, m, w, l) }
                 }
                 let class_name = w!("CapInkTrayTestOwner");

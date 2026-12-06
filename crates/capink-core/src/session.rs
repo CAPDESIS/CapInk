@@ -24,7 +24,7 @@ pub fn apply_action(eng: &mut CapInkEngine, palette: &[ColorRgba], action: Actio
             HostEffect::SyncOverlay
         }
         Action::ToggleClickThrough => {
-            eng.click_through = !eng.click_through;
+            eng.set_click_through(!eng.click_through);
             HostEffect::SyncOverlay
         }
         Action::ToggleToolbarCaptureVisibility => {
@@ -44,8 +44,7 @@ pub fn apply_action(eng: &mut CapInkEngine, palette: &[ColorRgba], action: Actio
             HostEffect::SyncOverlay
         }
         Action::SelectTool(tool) => {
-            eng.active_tool = tool;
-            eng.click_through = false;
+            eng.set_active_tool(tool);
             HostEffect::SyncOverlay
         }
         Action::CycleColor => {

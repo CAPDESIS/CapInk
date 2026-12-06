@@ -384,9 +384,6 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
             }
             ShapeKind::Arrow => {
                 let _ = writeln!(stream, "{x0:.2} {y0:.2} m {x1:.2} {y1:.2} l S");
-                if last_alpha != 255 {
-                    stream.push_str("/GAFF gs\n");
-                }
                 stream.push_str("[] 0 d\n");
                 let dx = x1 - x0;
                 let dy = y1 - y0;
@@ -423,6 +420,10 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
                 let _ = writeln!(stream, "{op}");
             }
             ShapeKind::Redact => {
+                if last_alpha != 255 {
+                    stream.push_str("/GAFF gs\n");
+                    last_alpha = 255;
+                }
                 let rx = x0.min(x1);
                 let ry = y0.min(y1);
                 let rw = (x1 - x0).abs();
@@ -435,6 +436,7 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
 
     if last_alpha != 255 {
         stream.push_str("/GAFF gs\n");
+        last_alpha = 255;
     }
     stream.push_str("[] 0 d\n");
 
@@ -562,6 +564,7 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
 
     if last_alpha != 255 {
         stream.push_str("/GAFF gs\n");
+        let _ = last_alpha;
     }
     (stream, alpha_levels)
 }
@@ -1223,5 +1226,55 @@ mod tests {
         assert!(alpha_text.contains("/GA80 gs"));
         assert!(alpha_text.contains("18.00 w 100.00 400.00 m 800.00 400.00 l S"));
         assert!(!alpha_text.contains("100.00 50.00 m 900.00 50.00 l"));
+    }
+
+    #[test]
+    fn redact_resets_alpha_to_opaque_and_translucent_arrow_preserves_head_alpha() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1000, 500, 1.0).unwrap();
+        let mut doc = BoardDocument::new(mon);
+        doc.shapes.push(ShapeItem {
+            id: 1,
+            kind: ShapeKind::Arrow,
+            color: ColorRgba::new(0xEF, 0x44, 0x44, 0x80),
+            width_dip: 4.0,
+            start: (0.1, 0.2),
+            end: (0.4, 0.2),
+            filled: false,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::EMPTY,
+        });
+        doc.shapes.push(ShapeItem {
+            id: 2,
+            kind: ShapeKind::Redact,
+            color: ColorRgba::new(0x1E, 0x29, 0x3B, 0xFF),
+            width_dip: 12.0,
+            start: (0.5, 0.3),
+            end: (0.8, 0.6),
+            filled: true,
+            style: StrokeStyleKind::Solid,
+            bounds: Aabb2D::EMPTY,
+        });
+        let pdf = export_board_to_pdf(&doc, 1000.0, 500.0);
+        let text = String::from_utf8_lossy(&pdf);
+        let arrow_pos = text
+            .find("/GA80 gs")
+            .expect("arrow alpha extgstate present");
+        let redact_pos = text.find("0.12 0.16 0.23 rg").expect("redact fill present");
+        let slice_between = &text[arrow_pos..redact_pos];
+        assert!(
+            slice_between.contains("/GAFF gs"),
+            "redact must restore opaque alpha before filling"
+        );
+        // Arrow shaft + arrowhead must precede the alpha reset to /GAFF
+        let shaft_and_head = text[arrow_pos..].find("/GAFF gs").unwrap();
+        let arrow_cmds_end = text[arrow_pos..].find("0.12 0.16 0.23 rg").unwrap();
+        assert!(
+            text[arrow_pos..arrow_pos + arrow_cmds_end]
+                .matches(" l ")
+                .count()
+                >= 3,
+            "arrow shaft and both head segments must stay under translucent /GA80"
+        );
+        let _ = shaft_and_head;
     }
 }

@@ -326,6 +326,23 @@ jobs:
           test -f dist/apple-touch-icon.png
           test -f dist/og-preview.png
           test -f dist/og-preview.svg
+          test -f dist/CapInk-User-Manual.pdf
+          test -f dist/_headers
+          test -f dist/.htaccess
+          PDF_HDR="$(head -c 8 dist/CapInk-User-Manual.pdf)"
+          [[ "$PDF_HDR" == "%PDF-1.4"* ]]
           grep -Fq '<meta http-equiv="Content-Security-Policy"' dist/index.html
           grep -Fq 'application/ld+json' dist/index.html
-          python3 -c 'import re, pathlib; html = pathlib.Path("dist/index.html").read_text("utf-8"); bad = [m for m in re.findall(r"<script\b([^>]*)>", html, re.I) if "src=" not in m.lower() and "application/ld+json" not in m.lower()]; assert not bad, f"Unexpected executable inline script(s): {bad}"'
+          ! grep -rnE "capink[.]com" dist
+          python3 -c '
+          import pathlib, re
+          dist = pathlib.Path("dist")
+          html = (dist / "index.html").read_text("utf-8")
+          bad = [m for m in re.findall(r"<script\b([^>]*)>", html, re.I) if "src=" not in m.lower() and "application/ld+json" not in m.lower()]
+          assert not bad, f"Unexpected executable inline script(s): {bad}"
+          assert "\u2014" not in html, "Unexpected em dash found in dist/index.html"
+          for p in dist.rglob("*.js"):
+              txt = p.read_text("utf-8", errors="replace")
+              assert "innerHTML" not in txt, f"Disallowed innerHTML in {p}"
+              assert "\u2014" not in txt, f"Unexpected em dash in {p}"
+          '
