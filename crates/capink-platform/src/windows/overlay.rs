@@ -6004,6 +6004,7 @@ mod tests {
             let _ = ShowWindow(b_hwnd, SW_SHOWNOACTIVATE);
             let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 40, 40, 120, 120, SWP_NOACTIVATE);
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            apply_cloaked(hwnd, false);
             b_hwnd
         };
         let _pair_guard = CleanupPair(backing_hwnd, HWND::default());
@@ -6022,19 +6023,19 @@ mod tests {
         }
 
         let hit_pt = POINT { x: 100, y: 100 };
+        let hit_lparam = LPARAM(((hit_pt.y as isize) << 16) | (hit_pt.x as isize & 0xFFFF));
 
         // 1. Drawing mode (click_through = false): no WS_EX_LAYERED / WS_EX_TRANSPARENT, receives hit-test & renders ink
         apply_click_through(hwnd, false);
         // SAFETY: Querying extended styles and hit-test state on live test HWND.
-        unsafe {
+        let desktop_hits_overlay = unsafe {
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             assert_eq!(ex & (WS_EX_LAYERED.0 as isize), 0);
             assert_eq!(ex & (WS_EX_TRANSPARENT.0 as isize), 0);
-            let under = WindowFromPoint(hit_pt);
-            if !under.0.is_null() {
-                assert_eq!(under, hwnd, "interactive overlay must intercept cursor");
-            }
-        }
+            let nchit = SendMessageW(hwnd, WM_NCHITTEST, Some(WPARAM(0)), Some(hit_lparam));
+            assert_eq!(nchit, LRESULT(HTCLIENT as isize));
+            WindowFromPoint(hit_pt) == hwnd
+        };
         {
             let mut st = rc.borrow_mut();
             let OverlayState {
@@ -6058,15 +6059,13 @@ mod tests {
             assert_ne!(ex & (WS_EX_NOREDIRECTIONBITMAP.0 as isize), 0);
             assert_ne!(ex & (WS_EX_LAYERED.0 as isize), 0);
             assert_ne!(ex & (WS_EX_TRANSPARENT.0 as isize), 0);
-            let nchit = SendMessageW(hwnd, WM_NCHITTEST, Some(WPARAM(0)), Some(LPARAM(0)));
+            let nchit = SendMessageW(hwnd, WM_NCHITTEST, Some(WPARAM(0)), Some(hit_lparam));
             assert_eq!(nchit, LRESULT(HTTRANSPARENT as isize));
-            let under = WindowFromPoint(hit_pt);
-            if !under.0.is_null() {
-                assert_ne!(
-                    under, hwnd,
-                    "click-through overlay must pass hits straight through to underlying windows"
-                );
-            }
+            assert_ne!(
+                WindowFromPoint(hit_pt),
+                hwnd,
+                "click-through overlay must pass hits straight through to underlying windows"
+            );
         }
         {
             let mut st = rc.borrow_mut();
@@ -6092,9 +6091,14 @@ mod tests {
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             assert_eq!(ex & (WS_EX_LAYERED.0 as isize), 0);
             assert_eq!(ex & (WS_EX_TRANSPARENT.0 as isize), 0);
-            let under = WindowFromPoint(hit_pt);
-            if !under.0.is_null() {
-                assert_eq!(under, hwnd, "resumed Pen overlay must intercept cursor");
+            let nchit = SendMessageW(hwnd, WM_NCHITTEST, Some(WPARAM(0)), Some(hit_lparam));
+            assert_eq!(nchit, LRESULT(HTCLIENT as isize));
+            if desktop_hits_overlay {
+                assert_eq!(
+                    WindowFromPoint(hit_pt),
+                    hwnd,
+                    "resumed Pen overlay must intercept cursor"
+                );
             }
         }
 
