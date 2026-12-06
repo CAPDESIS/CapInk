@@ -4778,6 +4778,12 @@ mod tests {
         );
 
         // Trigger active hover + tooltip + timer before DestroyWindow to verify full teardown
+        // (IDM_TB_RESET restored MotionPreference::System, so force Full on CI VMs with OS animations off.)
+        {
+            let mut st = rc.borrow_mut();
+            st.motion_pref = MotionPreference::Full;
+            st.anim.set_reduced_motion(false);
+        }
         let (slots, dpi, scale) = {
             let st = rc.borrow();
             (st.slots.clone(), st.dpi, st.config.scale)
