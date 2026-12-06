@@ -99,7 +99,7 @@ Rendered directly by `SoftwareTiledRenderer::export_png_bytes()` from `CapInkEng
 
 ## Measured Multi-Platform Benchmarks & Coverage
 
-- **Test Suite & Code Coverage:** **`326` passing workspace tests on Windows** (`0` failed/ignored) and **`200+` cross-platform tests on Linux & macOS**. Enforced CI gates (`cargo-llvm-cov`, `--fail-under-lines 85`) verify both `ubuntu-latest` and `windows-latest` on every push (prior baseline `47638739314` measured `93.57%` Linux / `91.50%` Windows lines).
+- **Test Suite & Code Coverage:** **`326` passing workspace tests on Windows** (`0` failed/ignored) and **`200+` cross-platform tests on Linux & macOS**. Enforced CI gates (`cargo-llvm-cov`, `--fail-under-lines 85`) verify both `ubuntu-latest` and `windows-latest` on every push (CI `47653972203` measured **`92.80%` Linux / `90.82%` Windows** lines).
 - **Measured `--smoke --bench --json` Results (Local Zenbook Release + Prior 6-Target CI Matrix):**
 
 | Target / Environment | `P03` 10k-Seg `p50` | `P03` 10k-Seg `p95` | `P09` Startup RSS | Status / Gate (`< 16 ms p95`, `< 2.5 MiB`) |

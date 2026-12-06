@@ -279,7 +279,7 @@ export const en = {
   eng_stat1_lbl: "Release Windows binary (< 2.5 MiB cap)",
   eng_stat2_val: "16 µs P07 · 583 µs P03",
   eng_stat2_lbl: "Adaptive 60-480Hz+ & 10k-seg bench (40,861 seg/s)",
-  eng_stat3_val: "92.72% Linux · 90.82% Win",
+  eng_stat3_val: "92.80% Linux · 90.82% Win",
   eng_stat3_lbl: "CI line coverage (cargo-llvm-cov, 326 Win tests)",
   eng_stat4_val: "0 Keylogger Hooks",
   eng_stat4_lbl: "MITRE T1056.001 clean + NIST SSDF / OWASP",
@@ -307,7 +307,7 @@ export const en = {
     "Measured startup resident memory: 9,172 KiB (9,740 KiB post-engine, +568 KiB delta vs <= 24 MiB ceiling). Single-arch release capink.exe is 2,009,600 B (1.92 MiB, enforced < 2.5 MiB).",
   eng_bench_3_t: "13-Job CI Matrix & Line Coverage",
   eng_bench_3_d:
-    "Every push runs fmt, clippy (-D warnings), Gitleaks, cargo-audit, MITRE T1056.001 checks, 326 Windows + 200+ Unix tests, and cargo-llvm-cov (>= 85% gate: 92.72% Linux, 90.82% Windows).",
+    "Every push runs fmt, clippy (-D warnings), Gitleaks, cargo-audit, MITRE T1056.001 checks, 326 Windows + 200+ Unix tests, and cargo-llvm-cov (>= 85% gate: 92.80% Linux, 90.82% Windows).",
 
   eng_sec_1_t: "Zero Keylogger Hooks (MITRE T1056.001 Clean)",
   eng_sec_1_d:

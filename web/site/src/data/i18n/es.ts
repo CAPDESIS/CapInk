@@ -281,7 +281,7 @@ export const es: TranslationDict = {
   eng_stat1_lbl: "Binario release Windows (< 2.5 MiB límite)",
   eng_stat2_val: "16 µs P07 · 583 µs P03",
   eng_stat2_lbl: "Refresco 60-480Hz+ y bench 10k seg (40,861 seg/s)",
-  eng_stat3_val: "92.72% Linux · 90.82% Win",
+  eng_stat3_val: "92.80% Linux · 90.82% Win",
   eng_stat3_lbl: "Cobertura CI de líneas (cargo-llvm-cov, 326 tests)",
   eng_stat4_val: "0 Hooks Keylogger",
   eng_stat4_lbl: "Limpio MITRE T1056.001 + NIST SSDF / OWASP",
@@ -309,7 +309,7 @@ export const es: TranslationDict = {
     "Memoria residente al arranque medida: 9,172 KiB (9,740 KiB post-motor, delta +568 KiB frente a techo <= 24 MiB). Binario release capink.exe de 2,009,600 B (1.92 MiB, límite estricto < 2.5 MiB).",
   eng_bench_3_t: "Matriz CI de 13 Jobs y Cobertura de Código",
   eng_bench_3_d:
-    "Cada push ejecuta fmt, clippy (-D warnings), Gitleaks, cargo-audit, guardas MITRE T1056.001, 326 tests Windows + 200+ Unix y cargo-llvm-cov (umbral >= 85%: 92.72% Linux, 90.82% Windows).",
+    "Cada push ejecuta fmt, clippy (-D warnings), Gitleaks, cargo-audit, guardas MITRE T1056.001, 326 tests Windows + 200+ Unix y cargo-llvm-cov (umbral >= 85%: 92.80% Linux, 90.82% Windows).",
 
   eng_sec_1_t: "Cero Hooks de Teclado Globales (MITRE T1056.001 Limpio)",
   eng_sec_1_d:

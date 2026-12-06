@@ -164,7 +164,7 @@ export function initPreferences(hooks: {
   document.querySelectorAll<HTMLButtonElement>("[data-lang-btn]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const next: Lang = btn.dataset.langBtn === "es" ? "es" : "en";
-      if (!canTriggerAction("lang-switch")) return;
+      if (next === state.lang || !canTriggerAction("lang-switch", 60)) return;
       applyLanguage(next);
     });
   });
@@ -173,7 +173,7 @@ export function initPreferences(hooks: {
     btn.addEventListener("click", () => {
       const raw = btn.dataset.themeBtn;
       const next: ThemePref = raw === "light" || raw === "dark" ? raw : "system";
-      if (!canTriggerAction("theme-switch")) return;
+      if (!canTriggerAction("theme-switch", 60)) return;
       applyTheme(next, true);
     });
   });

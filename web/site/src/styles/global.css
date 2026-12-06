@@ -1,6 +1,15 @@
 @import "tailwindcss";
 @import "./tokens.css";
-@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *), &:where(:not([data-theme="light"]) *, :not([data-theme="light"])));
+@custom-variant dark {
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(html:not([data-theme="light"]), html:not([data-theme="light"]) *) {
+      @slot;
+    }
+  }
+}
 
 @layer base {
   html {
@@ -193,25 +202,6 @@
     font-variant-numeric: tabular-nums;
   }
 
-  @media (max-width: 639px), (pointer: coarse) {
-    .demo-tool,
-    .demo-mode-toggle,
-    #demo-board,
-    #demo-undo,
-    #demo-clear,
-    #demo-fullscreen,
-    .width-preset-btn {
-      min-height: 44px;
-    }
-
-    #demo-width-dec,
-    #demo-width-inc,
-    .color-swatch-btn {
-      width: 44px;
-      height: 44px;
-    }
-  }
-
   @media (forced-colors: active) {
     .site-header,
     .demo-frame,
@@ -251,5 +241,25 @@
     [class*="active:scale-"]:active {
       transform: none !important;
     }
+  }
+}
+
+/* Unlayered mobile/coarse touch target enforcement so it cleanly overrides Tailwind @layer utilities */
+@media (max-width: 639px), (pointer: coarse) {
+  .demo-tool,
+  .demo-mode-toggle,
+  #demo-board,
+  #demo-undo,
+  #demo-clear,
+  #demo-fullscreen,
+  .width-preset-btn {
+    min-height: 44px;
+  }
+
+  #demo-width-dec,
+  #demo-width-inc,
+  .color-swatch-btn {
+    width: 44px;
+    height: 44px;
   }
 }
