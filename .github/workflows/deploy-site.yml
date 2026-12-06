@@ -10,16 +10,15 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
+  group: deploy-capink-pro
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build Landing for GitHub Pages
+  build-and-deploy:
+    name: Build & Deploy Landing to Hostinger
+    if: github.repository == 'CAPDESIS/CapInk' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -31,27 +30,108 @@ jobs:
       - name: Verify generated static output for capink.pro
         run: |
           test -f web/site/dist/index.html
-          test -f web/site/dist/CNAME
           test -f web/site/dist/robots.txt
           test -f web/site/dist/sitemap-index.xml
-          grep -Fxq "capink.pro" web/site/dist/CNAME
+          test -f web/site/dist/sitemap-0.xml
+          test -f web/site/dist/favicon.svg
+          test -f web/site/dist/og-preview.svg
           grep -Fq "https://capink.pro/" web/site/dist/index.html
           grep -Fq "https://capink.pro/sitemap-index.xml" web/site/dist/robots.txt
           grep -Fq "https://capink.pro/sitemap-0.xml" web/site/dist/sitemap-index.xml
           ! grep -rn "capink\.com" web/site/dist
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: web/site/dist
+      - name: Install lftp
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lftp
+      - name: Deploy static site via FTPS
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_PORT: ${{ secrets.FTP_PORT }}
+        run: |
+          set -euo pipefail
+          set +x
 
-  deploy:
-    name: Deploy to GitHub Pages
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+          escape_lftp() {
+            local s="$1"
+            s="${s//\\/\\\\}"
+            s="${s//\"/\\\"}"
+            printf '%s' "$s"
+          }
+
+          ESC_HOST="$(escape_lftp "$FTP_SERVER")"
+          ESC_USER="$(escape_lftp "$FTP_USERNAME")"
+          ESC_PASS="$(escape_lftp "$FTP_PASSWORD")"
+          PORT="${FTP_PORT:-21}"
+
+          ROOT_LISTING="$(
+            lftp <<EOF 2>/dev/null || true
+          set ftp:ssl-allow true
+          set ftp:ssl-protect-data true
+          set ftp:passive-mode true
+          set ssl:verify-certificate no
+          set net:max-retries 3
+          set net:timeout 20
+          open -p "$PORT" "$ESC_HOST"
+          user "$ESC_USER" "$ESC_PASS"
+          cls -1
+          bye
+          EOF
+          )"
+
+          if printf '%s\n' "$ROOT_LISTING" | grep -Eqx 'public_html/?'; then
+            TARGET_DIR="public_html"
+          else
+            TARGET_DIR="."
+          fi
+          echo "Resolved FTP target directory: ${TARGET_DIR}"
+
+          lftp <<EOF
+          set cmd:fail-exit true
+          set ftp:ssl-allow true
+          set ftp:ssl-protect-data true
+          set ftp:passive-mode true
+          set ssl:verify-certificate no
+          set net:max-retries 3
+          set net:timeout 20
+          open -p "$PORT" "$ESC_HOST"
+          user "$ESC_USER" "$ESC_PASS"
+          mirror --reverse --delete --verbose --parallel=4 \
+            --exclude-glob .htaccess \
+            --exclude-glob .well-known/ \
+            --exclude-glob .well-known/** \
+            --exclude-glob cgi-bin/ \
+            web/site/dist "${TARGET_DIR}"
+          bye
+          EOF
+      - name: Verify live site
+        run: |
+          set -euo pipefail
+          TMP_HTML="$(mktemp)"
+          trap 'rm -f "$TMP_HTML"' EXIT
+
+          for attempt in 1 2 3 4 5; do
+            if curl -fsSL --max-time 20 "https://capink.pro/" -o "$TMP_HTML" \
+              && grep -Fq "CapInk" "$TMP_HTML" \
+              && grep -Fq "https://capink.pro/" "$TMP_HTML"; then
+              break
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              echo "ERROR: https://capink.pro/ did not serve expected CapInk landing after 5 attempts"
+              exit 1
+            fi
+            sleep 5
+          done
+
+          curl -fsSL --max-time 20 "https://capink.pro/robots.txt" | grep -Fq "https://capink.pro/sitemap-index.xml"
+          curl -fsSL --max-time 20 "https://capink.pro/sitemap-index.xml" | grep -Fq "https://capink.pro/sitemap-0.xml"
+          curl -fsSL --max-time 20 "https://capink.pro/favicon.svg" | grep -Fq "<svg"
+          curl -fsSL --max-time 20 "https://capink.pro/og-preview.svg" | grep -Fq "<svg"
+
+          CSS_PATH="$(grep -oE '/_astro/[^"'"'"' >]+\.css' "$TMP_HTML" | head -n 1)"
+          test -n "$CSS_PATH"
+          STATUS="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro${CSS_PATH}")"
+          echo "Verified ${CSS_PATH} -> HTTP ${STATUS}"
+          test "$STATUS" = "200"
+          echo "LIVE CHECK PASSED: https://capink.pro/"
