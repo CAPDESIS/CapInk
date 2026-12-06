@@ -3,7 +3,7 @@ import type { TranslationDict } from "./types";
 export const es: TranslationDict = {
   page_title: "CapInk | Dibuja Sobre Cualquier Pantalla sin Lag",
   meta_description:
-    "Herramienta open source de anotación en pantalla escrita en Rust: dibuja sobre cualquier app a 240Hz+, oculta la barra en OBS, protege datos sensibles en un clic y exporta notas PDF multipágina.",
+    "Herramienta open source de anotación en pantalla escrita en Rust: dibuja sobre cualquier app al refresco nativo de tu monitor (60 a 480Hz+ o límite FPS personalizado), oculta la barra en OBS y exporta notas PDF multipágina.",
   skip_to_content: "Saltar al contenido",
   logo_alt: "Logotipo de CapInk",
   brand_badge: "Open Source",
@@ -38,7 +38,7 @@ export const es: TranslationDict = {
   hero_proof_1_lbl: "Actúa solo mientras dibujas",
   hero_proof_2_val: "Invisible en OBS",
   hero_proof_2_lbl: "Solo se ve tu tinta, no la barra",
-  hero_proof_3_val: "App de 2.47 MiB",
+  hero_proof_3_val: "App de 2.48 MiB",
   hero_proof_3_lbl: "Sin Chromium ni WebView",
   hero_proof_4_val: "13 Herramientas",
   hero_proof_4_lbl: "Lápiz, Redact, Timer y Lupa",
@@ -266,12 +266,12 @@ export const es: TranslationDict = {
   eng_subtitle:
     "Escrito en Rust puro sin Chromium ni Electron, validado en cada commit sobre 6 combinaciones de sistema operativo y arquitectura.",
   eng_tablist_label: "Especificaciones técnicas",
-  eng_stat1_val: "2.47 MiB (2,586,624 B)",
+  eng_stat1_val: "2.48 MiB (2,597,888 B)",
   eng_stat1_lbl: "Binario release Windows (< 2.5 MiB límite)",
   eng_stat2_val: "12 µs P07 · 548 µs P03",
-  eng_stat2_lbl: "Cuadro 120Hz y bench 10k seg (45,677 seg/s)",
+  eng_stat2_lbl: "Refresco 60-480Hz+ y bench 10k seg (45,677 seg/s)",
   eng_stat3_val: "92.72% Linux · 90.82% Win",
-  eng_stat3_lbl: "Cobertura CI de líneas (cargo-llvm-cov, 302 tests)",
+  eng_stat3_lbl: "Cobertura CI de líneas (cargo-llvm-cov, 305 tests)",
   eng_stat4_val: "0 Hooks Keylogger",
   eng_stat4_lbl: "Limpio MITRE T1056.001 + NIST SSDF / OWASP",
 
@@ -292,13 +292,13 @@ export const es: TranslationDict = {
 
   eng_bench_1_t: "Benchmark Reproducible CLI (capink --smoke --bench --json)",
   eng_bench_1_d:
-    "Medido en Zenbook Intel Arc 140V (release): el bench CPU P03 de 10,000 segmentos registra 183 µs p50, 548 µs p95 y 897 µs p99 (45,677 seg/s); el cuadro incremental P07 a 120Hz marca 12 µs p50 / 29 µs p95.",
+    "Detecta los Hz reales del monitor (60 a 480Hz+) o aplica tu límite elegido en bandeja/--max-fps (Auto, 60, 120, 144, 240, 360, Sin límite). Línea base Zenbook Intel Arc 140V: bench CPU P03 183 µs p50 / 548 µs p95 / 897 µs p99 (45,677 seg/s); cuadro incremental P07 12 µs p50 / 29 µs p95.",
   eng_bench_2_t: "Uso de Memoria y Techo de Binario (P09)",
   eng_bench_2_d:
-    "Memoria residente al arranque medida: 9,176 KiB (9,788 KiB post-motor, delta +612 KiB frente a techo <= 24 MiB). Binario release capink.exe de 2,586,624 B (2.47 MiB, límite estricto < 2.5 MiB).",
+    "Memoria residente al arranque medida: 9,176 KiB (9,788 KiB post-motor, delta +612 KiB frente a techo <= 24 MiB). Binario release capink.exe de 2,597,888 B (2.48 MiB, límite estricto < 2.5 MiB).",
   eng_bench_3_t: "Matriz CI de 13 Jobs y Cobertura de Código",
   eng_bench_3_d:
-    "Cada push ejecuta fmt, clippy (-D warnings), Gitleaks, cargo-audit, guardas MITRE T1056.001, 302 tests Windows + 200+ Unix y cargo-llvm-cov (umbral >= 85%: 92.72% Linux, 90.82% Windows).",
+    "Cada push ejecuta fmt, clippy (-D warnings), Gitleaks, cargo-audit, guardas MITRE T1056.001, 305 tests Windows + 200+ Unix y cargo-llvm-cov (umbral >= 85%: 92.72% Linux, 90.82% Windows).",
 
   eng_sec_1_t: "Cero Hooks de Teclado Globales (MITRE T1056.001 Limpio)",
   eng_sec_1_d:

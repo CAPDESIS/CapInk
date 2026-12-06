@@ -195,6 +195,74 @@ impl PerformanceProfile {
     }
 }
 
+/// `target_fps == 0` adapts automatically to the active display's native refresh rate.
+pub const TARGET_FPS_AUTO: u16 = 0;
+/// Minimum allowed explicit FPS cap.
+pub const TARGET_FPS_MIN: u16 = 30;
+/// Uncapped target FPS ceiling (`1000 Hz`).
+pub const TARGET_FPS_UNCAPPED: u16 = 1000;
+
+fn default_display_refresh_hz() -> u16 {
+    60
+}
+
+/// Normalizes a user-configured FPS limit (`0` stays `Auto`, positive values clamp to `30..=1000`).
+#[inline]
+pub fn sanitize_target_fps(raw: u16) -> u16 {
+    if raw == TARGET_FPS_AUTO {
+        TARGET_FPS_AUTO
+    } else {
+        raw.clamp(TARGET_FPS_MIN, TARGET_FPS_UNCAPPED)
+    }
+}
+
+/// Parses `--max-fps` CLI strings (`auto`/`native`/`0`, `uncapped`/`unlimited`/`max`, or integer Hz).
+pub fn parse_target_fps_override(raw: &str) -> Option<u16> {
+    let lower = raw.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "auto" | "native" | "0" => Some(TARGET_FPS_AUTO),
+        "uncapped" | "unlimited" | "max" | "off" => Some(TARGET_FPS_UNCAPPED),
+        _ => lower.parse::<u16>().ok().map(sanitize_target_fps),
+    }
+}
+
+/// Resolves the effective refresh rate for frame budgets and animation pacing:
+/// - Explicit `requested_fps > 0` always honors the user's chosen cap (`30..=1000`).
+/// - `requested_fps == 0` (`Auto`) matches `monitor_hz` (`60–480Hz+`), or `<= 60 Hz` under `Eco`.
+#[inline]
+pub fn resolve_effective_target_fps(
+    monitor_hz: u16,
+    requested_fps: u16,
+    effective_profile: PerformanceProfile,
+) -> u16 {
+    let mon = if monitor_hz <= 1 {
+        60
+    } else {
+        monitor_hz.clamp(TARGET_FPS_MIN, TARGET_FPS_UNCAPPED)
+    };
+    if requested_fps > 0 {
+        requested_fps.clamp(TARGET_FPS_MIN, TARGET_FPS_UNCAPPED)
+    } else if effective_profile == PerformanceProfile::Eco {
+        mon.min(60)
+    } else {
+        mon
+    }
+}
+
+/// Converts a target FPS (`30..=1000`) into frame budget in microseconds.
+#[inline]
+pub fn frame_budget_us_for_fps(fps: u16) -> u64 {
+    let safe = u64::from(fps.clamp(TARGET_FPS_MIN, TARGET_FPS_UNCAPPED));
+    1_000_000 / safe
+}
+
+/// Converts a target FPS (`30..=1000`) into Win32 `SetTimer` animation cadence (`4..=33 ms`).
+#[inline]
+pub fn animation_timer_ms_for_fps(fps: u16) -> u32 {
+    let safe = u32::from(fps.clamp(TARGET_FPS_MIN, TARGET_FPS_UNCAPPED));
+    (1_000 / safe).clamp(4, 33)
+}
+
 /// Host hardware characteristics inspected at startup or via `--check-env`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HardwareProfileSpec {
@@ -206,6 +274,8 @@ pub struct HardwareProfileSpec {
     pub power_source: PowerSource,
     pub battery_saver: bool,
     pub total_display_megapixels: f32,
+    #[serde(default = "default_display_refresh_hz")]
+    pub max_display_refresh_hz: u16,
 }
 
 impl Default for HardwareProfileSpec {
@@ -219,6 +289,7 @@ impl Default for HardwareProfileSpec {
             power_source: PowerSource::Unknown,
             battery_saver: false,
             total_display_megapixels: 2.1,
+            max_display_refresh_hz: 60,
         }
     }
 }
@@ -259,6 +330,7 @@ pub struct HardwareRecommendation {
     pub recommended: PerformanceProfile,
     pub effective: PerformanceProfile,
     pub max_quality_tier: QualityTier,
+    pub target_fps: u16,
     pub target_frame_budget_us: u64,
     pub force_q0_on_battery: bool,
     pub max_worker_threads: usize,
@@ -308,37 +380,27 @@ pub fn recommend_profile(
         explicit => explicit,
     };
 
-    let (
-        max_quality_tier,
-        target_frame_budget_us,
-        force_q0_on_battery,
-        max_worker_threads,
-        prefer_high_perf_gpu,
-    ) = match effective {
-        PerformanceProfile::Auto => unreachable!(),
-        PerformanceProfile::Eco => (
-            QualityTier::Q1Balanced,
-            16_667,
-            true,
-            cores.clamp(1, 2),
-            false,
-        ),
-        PerformanceProfile::Balanced => (
-            QualityTier::Q2High,
-            16_000,
-            true,
-            (cores / 2).clamp(1, 16).min(cores),
-            false,
-        ),
-        PerformanceProfile::Performance => (
-            QualityTier::Q3Ultra,
-            8_333,
-            true,
-            cores.saturating_sub(1).clamp(1, 32).min(cores),
-            true,
-        ),
-        PerformanceProfile::Ultra => (QualityTier::Q3Ultra, 8_333, false, cores.clamp(1, 64), true),
-    };
+    let (max_quality_tier, force_q0_on_battery, max_worker_threads, prefer_high_perf_gpu) =
+        match effective {
+            PerformanceProfile::Auto => unreachable!(),
+            PerformanceProfile::Eco => (QualityTier::Q1Balanced, true, cores.clamp(1, 2), false),
+            PerformanceProfile::Balanced => (
+                QualityTier::Q2High,
+                true,
+                (cores / 2).clamp(1, 16).min(cores),
+                false,
+            ),
+            PerformanceProfile::Performance => (
+                QualityTier::Q3Ultra,
+                true,
+                cores.saturating_sub(1).clamp(1, 32).min(cores),
+                true,
+            ),
+            PerformanceProfile::Ultra => (QualityTier::Q3Ultra, false, cores.clamp(1, 64), true),
+        };
+    let target_fps =
+        resolve_effective_target_fps(spec.max_display_refresh_hz, TARGET_FPS_AUTO, effective);
+    let target_frame_budget_us = frame_budget_us_for_fps(target_fps);
 
     let advisory = if requested != PerformanceProfile::Auto && effective.rank() > recommended.rank()
     {
@@ -366,6 +428,7 @@ pub fn recommend_profile(
         recommended,
         effective,
         max_quality_tier,
+        target_fps,
         target_frame_budget_us,
         force_q0_on_battery,
         max_worker_threads,
@@ -396,10 +459,13 @@ mod tests {
             power_source: PowerSource::Ac,
             battery_saver: false,
             total_display_megapixels: 8.3,
+            max_display_refresh_hz: 240,
         };
         let rec = recommend_profile(&spec, PerformanceProfile::Auto);
         assert_eq!(rec.recommended, PerformanceProfile::Ultra);
         assert_eq!(rec.effective, PerformanceProfile::Ultra);
+        assert_eq!(rec.target_fps, 240);
+        assert_eq!(rec.target_frame_budget_us, 4_166);
         assert_eq!(rec.max_worker_threads, 32);
         assert!(rec.prefer_high_perf_gpu);
         assert!(rec.advisory.is_none());
@@ -423,6 +489,7 @@ mod tests {
             power_source: PowerSource::Battery,
             battery_saver: false,
             total_display_megapixels: 4.1,
+            max_display_refresh_hz: 144,
         };
 
         let auto_rec = recommend_profile(&spec, PerformanceProfile::Auto);
@@ -459,6 +526,7 @@ mod tests {
             power_source: PowerSource::Ac,
             battery_saver: false,
             total_display_megapixels: 2.1,
+            max_display_refresh_hz: 120,
         };
         let rec = recommend_profile(&spec, PerformanceProfile::Performance);
         assert_eq!(rec.recommended, PerformanceProfile::Eco);
@@ -489,5 +557,57 @@ mod tests {
             Some(PerformanceProfile::Balanced)
         );
         assert_eq!(PerformanceProfile::from_str_lossy("bad"), None);
+    }
+
+    #[test]
+    fn adaptive_refresh_rate_and_explicit_fps_caps_work_across_60_to_480hz() {
+        assert_eq!(
+            resolve_effective_target_fps(360, TARGET_FPS_AUTO, PerformanceProfile::Ultra),
+            360
+        );
+        assert_eq!(
+            resolve_effective_target_fps(480, TARGET_FPS_AUTO, PerformanceProfile::Performance),
+            480
+        );
+        assert_eq!(
+            resolve_effective_target_fps(144, TARGET_FPS_AUTO, PerformanceProfile::Balanced),
+            144
+        );
+        // Eco caps automatic refresh to 60 Hz unless user explicitly requests another cap.
+        assert_eq!(
+            resolve_effective_target_fps(240, TARGET_FPS_AUTO, PerformanceProfile::Eco),
+            60
+        );
+        assert_eq!(
+            resolve_effective_target_fps(240, 120, PerformanceProfile::Ultra),
+            120
+        );
+        assert_eq!(
+            resolve_effective_target_fps(60, 360, PerformanceProfile::Eco),
+            360
+        );
+        assert_eq!(
+            resolve_effective_target_fps(60, TARGET_FPS_UNCAPPED, PerformanceProfile::Performance),
+            1000
+        );
+
+        assert_eq!(frame_budget_us_for_fps(60), 16_666);
+        assert_eq!(frame_budget_us_for_fps(120), 8_333);
+        assert_eq!(frame_budget_us_for_fps(240), 4_166);
+        assert_eq!(frame_budget_us_for_fps(360), 2_777);
+        assert_eq!(animation_timer_ms_for_fps(60), 16);
+        assert_eq!(animation_timer_ms_for_fps(144), 6);
+        assert_eq!(animation_timer_ms_for_fps(240), 4);
+        assert_eq!(animation_timer_ms_for_fps(480), 4);
+
+        assert_eq!(parse_target_fps_override("auto"), Some(TARGET_FPS_AUTO));
+        assert_eq!(parse_target_fps_override("native"), Some(TARGET_FPS_AUTO));
+        assert_eq!(parse_target_fps_override("144"), Some(144));
+        assert_eq!(
+            parse_target_fps_override("uncapped"),
+            Some(TARGET_FPS_UNCAPPED)
+        );
+        assert_eq!(parse_target_fps_override("10"), Some(TARGET_FPS_MIN));
+        assert_eq!(parse_target_fps_override("invalid"), None);
     }
 }

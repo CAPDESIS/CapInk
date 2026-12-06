@@ -103,9 +103,9 @@ impl TelemetryRing {
         let max_us = *sorted.last().unwrap_or(&0);
         let avg_us = (sorted.iter().map(|&v| u128::from(v)).sum::<u128>() / (n as u128)) as f32;
         let fps = if avg_us > 0.0 {
-            (1_000_000.0 / avg_us).min(240.0)
+            (1_000_000.0 / avg_us).min(1000.0)
         } else {
-            240.0
+            1000.0
         };
 
         PerfSummary {
@@ -1235,7 +1235,7 @@ mod tests {
 
         let mut zero_ring = TelemetryRing::new(16, 10_000);
         zero_ring.record_frame_us(0);
-        assert_eq!(zero_ring.summary().estimated_fps, 240.0);
+        assert_eq!(zero_ring.summary().estimated_fps, 1000.0);
 
         // Exact drop budget boundary: 10_000 -> 0 drops, 10_001 -> 1 drop
         ring.record_frame_us(10_000);

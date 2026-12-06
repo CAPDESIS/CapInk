@@ -888,9 +888,22 @@ impl CapInkEngine {
         effective_cfg
             .performance
             .quality_policy
-            .target_frame_budget_us = rec.target_frame_budget_us;
+            .target_frame_budget_us = if effective_cfg.performance.target_fps > 0 {
+            crate::hardware::frame_budget_us_for_fps(effective_cfg.performance.target_fps)
+        } else {
+            rec.target_frame_budget_us
+        };
         effective_cfg.performance.quality_policy.force_q0_on_battery = rec.force_q0_on_battery;
         self.apply_app_config_with_max_tier(&effective_cfg, rec.max_quality_tier);
+    }
+
+    /// Updates frame budget live (`1_000..=100_000 µs`) when monitor refresh rate or FPS limit changes.
+    pub fn set_target_frame_budget_us(&mut self, budget_us: u64) {
+        self.config.quality_policy.target_frame_budget_us = budget_us.clamp(1_000, 100_000);
+        let max_tier = self.quality.max_tier();
+        self.quality
+            .set_policy_and_max_tier(self.config.quality_policy, max_tier);
+        self.quality.set_on_battery(self.on_battery);
     }
 
     /// Updates quality policy and hardware tier ceiling live without resetting ink strokes or active tools.

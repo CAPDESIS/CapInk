@@ -15,7 +15,10 @@ pub use overlay::{
     run_overlay_event_loop_with_config_path,
 };
 
-use crate::{PlatformCapabilities, detect_simd_tier, logical_cores, sum_display_megapixels};
+use crate::{
+    PlatformCapabilities, detect_simd_tier, logical_cores, max_display_refresh_hz,
+    sum_display_megapixels,
+};
 use capink_core::hardware::{
     GpuVendor, HardwareProfileSpec, PerformanceProfile, PowerSource, recommend_profile,
 };
@@ -162,6 +165,7 @@ pub fn probe_hardware_spec() -> HardwareProfileSpec {
         power_source,
         battery_saver,
         total_display_megapixels: sum_display_megapixels(&mons),
+        max_display_refresh_hz: max_display_refresh_hz(&mons),
     }
 }
 
@@ -182,6 +186,7 @@ pub fn probe_capabilities() -> PlatformCapabilities {
         power_source,
         battery_saver,
         total_display_megapixels: sum_display_megapixels(&mons),
+        max_display_refresh_hz: max_display_refresh_hz(&mons),
     };
     let rec = recommend_profile(&hw_spec, PerformanceProfile::Auto);
     let (gpu_vendor, gpu_name, gpu_vram_mb) = match &primary_gpu {

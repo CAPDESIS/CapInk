@@ -40,14 +40,18 @@ pub use filter::{
 pub use hardware::{
     GpuAdapterInfo, GpuClass, GpuVendor, HardwareProfileSpec, HardwareRecommendation,
     PerformanceProfile, PowerSource, ProfileAdvisory, ProfileAdvisoryCode, SimdTier,
-    recommend_profile,
+    TARGET_FPS_AUTO, TARGET_FPS_MIN, TARGET_FPS_UNCAPPED, animation_timer_ms_for_fps,
+    frame_budget_us_for_fps, parse_target_fps_override, recommend_profile,
+    resolve_effective_target_fps, sanitize_target_fps,
 };
 pub use history::{HistoryOp, HistoryStack};
 pub use hotkeys::{
     Action, HotkeyBinding, HotkeyError, HotkeyProfile, HotkeyScope, KeyCode, KeyboardLayout,
     Modifiers,
 };
-pub use i18n::{LanguageSetting, Locale, UiKey, format_monitor_label, tr};
+pub use i18n::{
+    LanguageSetting, Locale, UiKey, format_monitor_label, format_refresh_auto_label, tr,
+};
 pub use model::{
     Aabb2D, ActiveTextSession, BoardDeck, BoardDocument, BoardMode, CHUNK_SIZE, ColorRgba,
     FrozenFrame, GridStyle, MarkdownBlock, MarkdownLine, MarkdownLineRef, ModelError, MonitorId,

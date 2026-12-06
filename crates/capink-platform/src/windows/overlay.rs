@@ -23,9 +23,11 @@ use capink_core::{
     Action, ActionDebouncer, AppConfig, BoardMode, CapInkEngine, ColorRgba, DebounceKey,
     FrozenFrame, HotkeyBinding, HotkeyProfile, HotkeyScope, KeyCode, LanguageSetting, Locale,
     MonitorRect, MonitorTargetMode, MotionPreference, PenButton, PerformanceProfile, PointSample,
-    PointerPhase, PointerSource, RendererBackend, TabletBackend, ToolKind, ToolbarPosition,
-    ToolbarTheme, UiKey, compute_toolbar_origin_for_dims, export_deck_to_pdf,
-    format_export_pdf_filename, recommend_profile, tr,
+    PointerPhase, PointerSource, RendererBackend, TARGET_FPS_UNCAPPED, TabletBackend, ToolKind,
+    ToolbarPosition, ToolbarTheme, UiKey, animation_timer_ms_for_fps,
+    compute_toolbar_origin_for_dims, export_deck_to_pdf, format_export_pdf_filename,
+    frame_budget_us_for_fps, recommend_profile, resolve_effective_target_fps, sanitize_target_fps,
+    tr,
 };
 use capink_diag::{DiagSystemInfo, TelemetryRing, export_diag_zip};
 use capink_render::WindowsD2dSurface;
@@ -84,7 +86,6 @@ const MI_WP_SIGNATURE_MASK: usize = 0xFFFF_FF00;
 const MI_WP_SIGNATURE: usize = 0xFF51_5700;
 
 const ANIMATION_TIMER_ID: usize = 1;
-const ANIMATION_TIMER_MS: u32 = 16;
 const CONFIG_PERSIST_TIMER_ID: usize = 2;
 const CONFIG_PERSIST_DEBOUNCE_MS: u32 = 600;
 
@@ -154,6 +155,8 @@ struct OverlayState {
     visible_hotkeys_registered: bool,
     canvas_hotkeys_registered: bool,
     timer_active: bool,
+    timer_interval_ms: u32,
+    last_present_qpc_us: u64,
     text_focus_active: bool,
     last_effective_click_through: bool,
     last_overlay_visible: bool,
@@ -171,6 +174,7 @@ struct OverlayState {
     high_contrast: bool,
     perf_profile: PerformanceProfile,
     recommended_profile: PerformanceProfile,
+    target_fps: u16,
     prefer_high_perf_gpu: bool,
     debouncer: ActionDebouncer,
     action_debounce_ms: u64,
@@ -342,6 +346,44 @@ fn exit_text_focus_mode_rc(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
     }
 }
 
+/// Returns `true` when an intermediate pointer move should wait for the user's explicit FPS cap.
+/// `Auto` (`0`) and `Uncapped` (`1000`) never artificially throttle live pointer-driven presents.
+#[inline]
+fn should_pace_intermediate_present(target_fps: u16, effective_fps: u16, elapsed_us: u64) -> bool {
+    target_fps > 0
+        && target_fps < TARGET_FPS_UNCAPPED
+        && elapsed_us < frame_budget_us_for_fps(effective_fps)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_surface_paced(
+    surface: &mut WindowsD2dSurface,
+    eng: &mut CapInkEngine,
+    telemetry: &mut TelemetryRing,
+    last_present_qpc_us: &mut u64,
+    target_fps: u16,
+    monitor_hz: u16,
+    effective_profile: PerformanceProfile,
+    can_throttle: bool,
+) {
+    let now_us = qpc_now_us();
+    if can_throttle {
+        let effective_fps = resolve_effective_target_fps(monitor_hz, target_fps, effective_profile);
+        let elapsed = now_us.saturating_sub(*last_present_qpc_us);
+        if should_pace_intermediate_present(target_fps, effective_fps, elapsed) {
+            return;
+        }
+    }
+    let t0 = Instant::now();
+    if matches!(surface.render_if_dirty(eng), Ok(true)) {
+        *last_present_qpc_us = now_us;
+        let frame_us = t0.elapsed().as_micros() as u64;
+        eng.record_frame_time_us(frame_us);
+        telemetry.record_frame_us(frame_us);
+        telemetry.quality_tier = eng.quality_tier();
+    }
+}
+
 fn render_surface_and_record(
     surface: &mut WindowsD2dSurface,
     eng: &mut CapInkEngine,
@@ -361,21 +403,29 @@ fn sync_animation_timer(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, has_animatio
         let Ok(st) = rc.try_borrow() else {
             return;
         };
-        if has_animations && !st.timer_active {
-            Some(true)
+        let eff_profile = match st.perf_profile {
+            PerformanceProfile::Auto => st.recommended_profile,
+            explicit => explicit,
+        };
+        let eff_fps =
+            resolve_effective_target_fps(st.monitor.refresh_rate_hz, st.target_fps, eff_profile);
+        let desired_ms = animation_timer_ms_for_fps(eff_fps);
+        if has_animations && (!st.timer_active || st.timer_interval_ms != desired_ms) {
+            Some(Some(desired_ms))
         } else if !has_animations && st.timer_active {
-            Some(false)
+            Some(None)
         } else {
             None
         }
     };
-    let Some(start) = action else {
+    let Some(interval_opt) = action else {
         return;
     };
-    if start {
-        // SAFETY: Arming 16ms animation timer only while fading ink / laser strokes are active.
+    let active = interval_opt.is_some();
+    if let Some(ms) = interval_opt {
+        // SAFETY: Arming adaptive display-matched animation timer while fading ink / laser strokes are active.
         unsafe {
-            let _ = SetTimer(Some(hwnd), ANIMATION_TIMER_ID, ANIMATION_TIMER_MS, None);
+            let _ = SetTimer(Some(hwnd), ANIMATION_TIMER_ID, ms, None);
         }
     } else {
         // SAFETY: Killing animation timer as soon as animations complete for 0% idle CPU.
@@ -386,7 +436,10 @@ fn sync_animation_timer(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, has_animatio
     if is_overlay_alive(hwnd)
         && let Ok(mut st) = rc.try_borrow_mut()
     {
-        st.timer_active = start;
+        st.timer_active = active;
+        if let Some(ms) = interval_opt {
+            st.timer_interval_ms = ms;
+        }
     }
 }
 
@@ -1400,6 +1453,13 @@ fn apply_resolved_monitor(
         st.monitor = updated;
         let phys_w = updated.physical_width();
         let phys_h = updated.physical_height();
+        let monitor_hz = updated.refresh_rate_hz;
+        let eff_profile = match st.perf_profile {
+            PerformanceProfile::Auto => st.recommended_profile,
+            explicit => explicit,
+        };
+        let eff_fps = resolve_effective_target_fps(monitor_hz, st.target_fps, eff_profile);
+        let budget_us = frame_budget_us_for_fps(eff_fps);
         let OverlayState {
             engine,
             surface,
@@ -1410,6 +1470,7 @@ fn apply_resolved_monitor(
         {
             let mut eng = engine.lock();
             eng.set_monitor(updated);
+            eng.set_target_frame_budget_us(budget_us);
             eng.mark_all_dirty();
             if let Some(surf) = surface.as_mut() {
                 let _ = surf.resize(phys_w, phys_h, updated.dpi_scale);
@@ -1471,6 +1532,7 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
             st.motion_pref,
             st.high_contrast,
             st.perf_profile,
+            st.target_fps,
             st.auto_hide_while_drawing,
             st.cursor_ring_enabled,
             st.click_ripples_enabled,
@@ -1496,6 +1558,7 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
         motion_pref,
         high_contrast,
         perf_profile,
+        target_fps,
         auto_hide_while_drawing,
         cursor_ring,
         click_ripples,
@@ -1534,6 +1597,7 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
     cfg.accessibility.reduced_motion = motion_pref;
     cfg.accessibility.high_contrast = high_contrast;
     cfg.performance.profile = perf_profile;
+    cfg.performance.target_fps = target_fps;
     cfg.sanitize();
     let _ = cfg.save_atomic(&path);
 }
@@ -1968,6 +2032,8 @@ pub fn run_overlay_event_loop_with_config_path(
             visible_hotkeys_registered: false,
             canvas_hotkeys_registered: false,
             timer_active: false,
+            timer_interval_ms: 0,
+            last_present_qpc_us: 0,
             text_focus_active: false,
             last_effective_click_through: init_effective_ct,
             last_overlay_visible: init_visible,
@@ -1985,6 +2051,7 @@ pub fn run_overlay_event_loop_with_config_path(
             high_contrast: clean_cfg.accessibility.high_contrast,
             perf_profile: clean_cfg.performance.profile,
             recommended_profile: hw_rec.recommended,
+            target_fps: clean_cfg.performance.target_fps,
             prefer_high_perf_gpu: hw_rec.prefer_high_perf_gpu,
             debouncer: ActionDebouncer::new(clean_cfg.accessibility.debounce_ms),
             action_debounce_ms: clean_cfg.accessibility.debounce_ms,
@@ -2303,7 +2370,36 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
                 st.perf_profile = profile;
                 st.recommended_profile = rec.recommended;
                 st.prefer_high_perf_gpu = rec.prefer_high_perf_gpu;
-                st.engine.lock().apply_hardware_recommendation(&rec);
+                let eff_fps = resolve_effective_target_fps(
+                    st.monitor.refresh_rate_hz,
+                    st.target_fps,
+                    rec.effective,
+                );
+                let mut eng = st.engine.lock();
+                eng.apply_hardware_recommendation(&rec);
+                eng.set_target_frame_budget_us(frame_budget_us_for_fps(eff_fps));
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::SetTargetFps(fps) => {
+            let clean_fps = sanitize_target_fps(fps);
+            if let Ok(mut st) = rc.try_borrow_mut() {
+                st.target_fps = clean_fps;
+                let eff_profile = match st.perf_profile {
+                    PerformanceProfile::Auto => st.recommended_profile,
+                    explicit => explicit,
+                };
+                let eff_fps = resolve_effective_target_fps(
+                    st.monitor.refresh_rate_hz,
+                    st.target_fps,
+                    eff_profile,
+                );
+                st.engine
+                    .lock()
+                    .set_target_frame_budget_us(frame_budget_us_for_fps(eff_fps));
             }
             persist_overlay_settings(rc);
             if is_overlay_alive(hwnd) {
@@ -2450,11 +2546,21 @@ fn process_decoded_pointers(
             TabletBackend::WindowsInk | TabletBackend::PointerEvents => false,
         };
 
+        let can_throttle = !decoded_list
+            .iter()
+            .any(|d| !d.is_hover && matches!(d.phase, PointerPhase::Down | PointerPhase::Up));
+        let eff_profile = match st.perf_profile {
+            PerformanceProfile::Auto => st.recommended_profile,
+            explicit => explicit,
+        };
+        let mon_hz = st.monitor.refresh_rate_hz;
+        let tgt_fps = st.target_fps;
         let OverlayState {
             engine,
             surface,
             telemetry,
             active_pen_contact,
+            last_present_qpc_us,
             ..
         } = &mut *st;
         let mut eng = engine.lock();
@@ -2499,7 +2605,16 @@ fn process_decoded_pointers(
             }
         }
         if let Some(surf) = surface.as_mut() {
-            render_surface_and_record(surf, &mut eng, telemetry);
+            render_surface_paced(
+                surf,
+                &mut eng,
+                telemetry,
+                last_present_qpc_us,
+                tgt_fps,
+                mon_hz,
+                eff_profile,
+                can_throttle,
+            );
         }
         has_animations = Some(eng.has_active_animations());
         (hide_tb, show_tb)
@@ -2786,6 +2901,8 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         language: st.language,
                         profile: st.perf_profile,
                         recommended_profile: st.recommended_profile,
+                        target_fps: st.target_fps,
+                        active_monitor_hz: st.monitor.refresh_rate_hz,
                         reduced_motion: resolve_reduced_motion(st.motion_pref),
                         locale: st.locale,
                         auto_hide_while_drawing: st.auto_hide_while_drawing,
@@ -3324,10 +3441,17 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 };
                 st.last_mouse_norm = (nx, ny);
                 let ring_enabled = st.cursor_ring_enabled;
+                let eff_profile = match st.perf_profile {
+                    PerformanceProfile::Auto => st.recommended_profile,
+                    explicit => explicit,
+                };
+                let mon_hz = st.monitor.refresh_rate_hz;
+                let tgt_fps = st.target_fps;
                 let OverlayState {
                     engine,
                     surface,
                     telemetry,
+                    last_present_qpc_us,
                     ..
                 } = &mut *st;
                 let mut eng = engine.lock();
@@ -3344,7 +3468,16 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         update_cursor_ring_overlay(surf, &mut eng, true, Some((nx, ny)));
                     }
                     if !coalesce_move {
-                        render_surface_and_record(surf, &mut eng, telemetry);
+                        render_surface_paced(
+                            surf,
+                            &mut eng,
+                            telemetry,
+                            last_present_qpc_us,
+                            tgt_fps,
+                            mon_hz,
+                            eff_profile,
+                            matches!(phase, PointerPhase::Move),
+                        );
                     }
                 }
                 let enter = eng.active_text_session().is_some();
@@ -3858,6 +3991,8 @@ mod tests {
             visible_hotkeys_registered: false,
             canvas_hotkeys_registered: false,
             timer_active: false,
+            timer_interval_ms: 0,
+            last_present_qpc_us: 0,
             text_focus_active: false,
             last_effective_click_through: false,
             last_overlay_visible: true,
@@ -3874,6 +4009,7 @@ mod tests {
             high_contrast: false,
             perf_profile: PerformanceProfile::Auto,
             recommended_profile: PerformanceProfile::Balanced,
+            target_fps: 0,
             prefer_high_perf_gpu: false,
             debouncer: ActionDebouncer::new(0),
             action_debounce_ms: 0,
@@ -5311,6 +5447,22 @@ mod tests {
             );
         }
         assert!(engine.lock().zoom_center.0 < 0.5);
+
+        // 7. Adaptive frame pacing & SetTargetFps tray action
+        assert!(!should_pace_intermediate_present(0, 240, 100));
+        assert!(!should_pace_intermediate_present(
+            TARGET_FPS_UNCAPPED,
+            1000,
+            100
+        ));
+        assert!(should_pace_intermediate_present(60, 60, 2_000));
+        assert!(!should_pace_intermediate_present(60, 60, 20_000));
+        dispatch_tray_action(hwnd, &rc, TrayAction::SetTargetFps(240));
+        assert_eq!(rc.borrow().target_fps, 240);
+        assert_eq!(
+            engine.lock().config.quality_policy.target_frame_budget_us,
+            4_166
+        );
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

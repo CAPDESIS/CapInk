@@ -92,6 +92,7 @@ pub fn probe_hardware_spec() -> HardwareProfileSpec {
         power_source: probe_linux_power_source(),
         battery_saver: false,
         total_display_megapixels: sum_display_megapixels(&fallback_mon),
+        max_display_refresh_hz: crate::max_display_refresh_hz(&fallback_mon),
     }
 }
 

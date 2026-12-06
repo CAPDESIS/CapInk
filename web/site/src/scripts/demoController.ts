@@ -94,8 +94,8 @@ export function initDemoController(deps: DemoControllerDeps) {
       if (hudFrameEl) hudFrameEl.textContent = `${dtMs.toFixed(2)} ms`;
       if (hudFpsEl) {
         if (lastFrameStamp > 0) {
-          const interval = Math.max(4, now - lastFrameStamp);
-          hudFpsEl.textContent = `${Math.min(240, Math.round(1000 / interval))} FPS`;
+          const interval = Math.max(1, now - lastFrameStamp);
+          hudFpsEl.textContent = `${Math.min(1000, Math.round(1000 / interval))} FPS`;
         } else {
           hudFpsEl.textContent = "60 FPS";
         }

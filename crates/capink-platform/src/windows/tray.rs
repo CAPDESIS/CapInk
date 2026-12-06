@@ -1,8 +1,10 @@
 use crate::PlatformError;
 use capink_core::BoardMode;
 use capink_core::config::{AccountLicenseBadge, MonitorTargetMode, ToolbarTheme};
-use capink_core::hardware::PerformanceProfile;
-use capink_core::i18n::{LanguageSetting, Locale, UiKey, format_monitor_label, tr};
+use capink_core::hardware::{PerformanceProfile, TARGET_FPS_AUTO, TARGET_FPS_UNCAPPED};
+use capink_core::i18n::{
+    LanguageSetting, Locale, UiKey, format_monitor_label, format_refresh_auto_label, tr,
+};
 use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::UI::Shell::{
@@ -105,6 +107,13 @@ const IDM_WIDTH_M: usize = 4074;
 const IDM_WIDTH_L: usize = 4075;
 const IDM_WIDTH_XL: usize = 4076;
 const IDM_ACCOUNT_STATUS: usize = 4077;
+const IDM_FPS_AUTO: usize = 4080;
+const IDM_FPS_60: usize = 4081;
+const IDM_FPS_120: usize = 4082;
+const IDM_FPS_144: usize = 4083;
+const IDM_FPS_240: usize = 4084;
+const IDM_FPS_360: usize = 4085;
+const IDM_FPS_UNCAPPED: usize = 4086;
 const IDM_SWITCH_MONITOR_BASE: usize = 4100;
 const MAX_TRAY_MONITORS: usize = 16;
 
@@ -120,6 +129,7 @@ pub enum TrayAction {
     SetTheme(ToolbarTheme),
     SetLanguage(LanguageSetting),
     SetProfile(PerformanceProfile),
+    SetTargetFps(u16),
     SetStrokeWidthPreset(u8),
     ToggleReducedMotion,
     ToggleAutoHide,
@@ -154,6 +164,8 @@ pub struct TrayMenuState {
     pub language: LanguageSetting,
     pub profile: PerformanceProfile,
     pub recommended_profile: PerformanceProfile,
+    pub target_fps: u16,
+    pub active_monitor_hz: u16,
     pub reduced_motion: bool,
     pub auto_hide_while_drawing: bool,
     pub cursor_ring: bool,
@@ -420,6 +432,40 @@ fn build_context_menu(state: TrayMenuState) -> Option<HMENU> {
             }
         }
 
+        if let Ok(hfps_menu) = CreatePopupMenu() {
+            append_str_item(
+                hfps_menu,
+                state.target_fps == TARGET_FPS_AUTO,
+                IDM_FPS_AUTO,
+                &format_refresh_auto_label(loc, state.active_monitor_hz),
+            );
+            for (cmd, fps, key) in [
+                (IDM_FPS_60, 60u16, UiKey::Refresh60),
+                (IDM_FPS_120, 120u16, UiKey::Refresh120),
+                (IDM_FPS_144, 144u16, UiKey::Refresh144),
+                (IDM_FPS_240, 240u16, UiKey::Refresh240),
+                (IDM_FPS_360, 360u16, UiKey::Refresh360),
+                (
+                    IDM_FPS_UNCAPPED,
+                    TARGET_FPS_UNCAPPED,
+                    UiKey::RefreshUncapped,
+                ),
+            ] {
+                append_str_item(hfps_menu, state.target_fps == fps, cmd, tr(loc, key));
+            }
+            let title = to_wide_z(tr(loc, UiKey::MenuRefreshRate));
+            if AppendMenuW(
+                hmenu,
+                MF_POPUP,
+                hfps_menu.0 as usize,
+                PCWSTR(title.as_ptr()),
+            )
+            .is_err()
+            {
+                let _ = DestroyMenu(hfps_menu);
+            }
+        }
+
         if let Ok(hwidth_menu) = CreatePopupMenu() {
             const PRESET_DEFS: [(usize, f32, UiKey); 5] = [
                 (IDM_WIDTH_XS, 2.0, UiKey::MenuStrokeWidthXs),
@@ -668,6 +714,13 @@ pub(crate) fn map_menu_id_to_action(cmd_id: usize) -> Option<TrayAction> {
         IDM_PROFILE_BALANCED => Some(TrayAction::SetProfile(PerformanceProfile::Balanced)),
         IDM_PROFILE_PERFORMANCE => Some(TrayAction::SetProfile(PerformanceProfile::Performance)),
         IDM_PROFILE_ULTRA => Some(TrayAction::SetProfile(PerformanceProfile::Ultra)),
+        IDM_FPS_AUTO => Some(TrayAction::SetTargetFps(TARGET_FPS_AUTO)),
+        IDM_FPS_60 => Some(TrayAction::SetTargetFps(60)),
+        IDM_FPS_120 => Some(TrayAction::SetTargetFps(120)),
+        IDM_FPS_144 => Some(TrayAction::SetTargetFps(144)),
+        IDM_FPS_240 => Some(TrayAction::SetTargetFps(240)),
+        IDM_FPS_360 => Some(TrayAction::SetTargetFps(360)),
+        IDM_FPS_UNCAPPED => Some(TrayAction::SetTargetFps(TARGET_FPS_UNCAPPED)),
         IDM_WIDTH_XS => Some(TrayAction::SetStrokeWidthPreset(0)),
         IDM_WIDTH_S => Some(TrayAction::SetStrokeWidthPreset(1)),
         IDM_WIDTH_M => Some(TrayAction::SetStrokeWidthPreset(2)),
@@ -777,6 +830,18 @@ mod tests {
         assert_eq!(
             map_menu_id_to_action(IDM_PROFILE_ULTRA),
             Some(TrayAction::SetProfile(PerformanceProfile::Ultra))
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_FPS_AUTO),
+            Some(TrayAction::SetTargetFps(TARGET_FPS_AUTO))
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_FPS_240),
+            Some(TrayAction::SetTargetFps(240))
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_FPS_UNCAPPED),
+            Some(TrayAction::SetTargetFps(TARGET_FPS_UNCAPPED))
         );
         assert_eq!(
             map_menu_id_to_action(IDM_TOGGLE_REDUCED_MOTION),
@@ -938,6 +1003,8 @@ mod tests {
             language: LanguageSetting::Es,
             profile: PerformanceProfile::Ultra,
             recommended_profile: PerformanceProfile::Performance,
+            target_fps: 240,
+            active_monitor_hz: 144,
             reduced_motion: true,
             auto_hide_while_drawing: true,
             cursor_ring: false,
@@ -954,7 +1021,7 @@ mod tests {
         let hmenu1 = build_context_menu(state1).expect("build_context_menu should succeed");
         // SAFETY: Inspecting localized submenus, check states, and cleaning up HMENU.
         unsafe {
-            assert_eq!(GetMenuItemCount(Some(hmenu1)), 30);
+            assert_eq!(GetMenuItemCount(Some(hmenu1)), 31);
             assert_ne!(
                 GetMenuState(hmenu1, IDM_ACCOUNT_STATUS as u32, MF_BYCOMMAND) & MF_GRAYED.0,
                 0
@@ -991,7 +1058,12 @@ mod tests {
             assert_eq!(GetMenuItemCount(Some(prof_sub)), 5);
             assert!(is_checked(prof_sub, IDM_PROFILE_ULTRA));
 
-            let width_sub = GetSubMenu(hmenu1, 9);
+            let fps_sub = GetSubMenu(hmenu1, 9);
+            assert_eq!(GetMenuItemCount(Some(fps_sub)), 7);
+            assert!(is_checked(fps_sub, IDM_FPS_240));
+            assert!(!is_checked(fps_sub, IDM_FPS_AUTO));
+
+            let width_sub = GetSubMenu(hmenu1, 10);
             assert_eq!(GetMenuItemCount(Some(width_sub)), 5);
             assert!(is_checked(width_sub, IDM_WIDTH_M));
             assert!(!is_checked(width_sub, IDM_WIDTH_XL));

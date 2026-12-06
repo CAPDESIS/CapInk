@@ -49,7 +49,7 @@
 
 1. **Overlay HWND & DirectComposition (`capink-render` + `capink-platform`):**
    - `WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` (+ toggleable `WS_EX_TRANSPARENT` click-through) backed by `Direct2D 1.1 + DirectWrite + DirectComposition` (`DXGI_ALPHA_MODE_PREMULTIPLIED`) and `DWMWA_CLOAK` instant show/hide without GDI layered-window flicker.
-   - Animation timers run at 60Hz only while fading/laser ink is active, paired with `240Hz+` stylus input ingestion and **0 idle repaints** when stationary.
+   - Animation timers adapt dynamically to the active monitor's native refresh rate (`60–480Hz+`, `4–33 ms` `SetTimer` intervals) or any user-selected FPS cap (`Auto / 60 / 120 / 144 / 240 / 360 / Uncapped`) only while fading/laser/ripple animations are active, paired with `240Hz+` stylus input ingestion (`Present(0, 0)` unthrottled under `Auto`/`Uncapped`) and **0 idle repaints** when stationary.
 2. **Real Freeze + Live Zoom (`BitBlt` BGRA + `ID2D1Bitmap1` + `Matrix3x2` + Pan):**
    - Entering Freeze+Zoom captures the live desktop region via GDI `BitBlt` into an opaque BGRA buffer (`BgraScreenSnapshot`), uploads it directly to a GPU `ID2D1Bitmap1` without intermediate RGBA channel swizzling, and transforms both the frozen desktop backdrop and vector annotations together via `Matrix3x2` pan/zoom transforms (with middle-mouse drag zoom panning).
 3. **Draggable DPI-Aware Stealth Toolbar with Compact/Full Modes (`WDA_EXCLUDEFROMCAPTURE`):**
@@ -104,7 +104,7 @@
 - **CI & Release Matrix (`.github/workflows/ci.yml`, `release.yml`):**
   - **6 OS × arch targets** (`windows-x86_64` on `windows-latest`, `windows-arm64` on `windows-11-arm`, `linux-x86_64` on `ubuntu-latest`, `linux-arm64` on `ubuntu-24.04-arm`, `macos-arm64` on `macos-latest`, `macos-x86_64` on `macos-latest` via Rosetta) + **`macos-universal`** Mach-O (`lipo` verified under both `arm64` and `arch -x86_64` `P01–P09` smoke/bench runs).
   - **Coverage Job (`cargo-llvm-cov`):** Runs on `ubuntu-latest` and `windows-latest` (`--fail-under-lines 85` on both Linux & Windows; target `>= 90%`), across the workspace unit and integration suites.
-  - **Hard Binary-Size Ceiling:** `< 2.5 MiB` (`2,621,440` bytes) enforced on every single-arch `capink` release binary (`2,586,624` B Win x64 observed; `~3.4 MB` `macos-universal`).
+  - **Hard Binary-Size Ceiling:** `< 2.5 MiB` (`2,621,440` bytes) enforced on every single-arch `capink` release binary (`2,597,888` B Win x64 observed; `~3.4 MB` `macos-universal`).
   - **Memory & Performance Distinction:** P09 enforces `<= 24 MiB` startup RSS on Windows (`9,176 KiB` observed) and `<= 16 MiB` on Unix, with `~20–45 MB` active GPU working set during live D2D sessions. `p95 = 548 µs` (`p50 = 183 µs`, `45,677 seg/s` on Zenbook Intel Arc 140V; `< 16 ms` CI gate) reflects the synthetic 10,000-segment incremental CPU `--smoke --bench` workload, whereas `< 10 ms` is the live interactive GPU overlay target (`240Hz+ stylus input · 0 idle repaints`).
   - **Supporting Infrastructure:** `CHANGELOG.md`, [`docs/SECURITY_COMPLIANCE.md`](SECURITY_COMPLIANCE.md), [`docs/MONETIZATION_AND_UPDATES.md`](MONETIZATION_AND_UPDATES.md), `.gitleaks.toml` (CI secret scan), `cargo audit` + `npm audit` zero-CVE gates, `.github/workflows/deploy-site.yml` (`https://capink.pro/`), `assets/icons/` + `scripts/generate-icons.mjs`, `distribution/homebrew/capink.rb` (release formula template), and `crates/capink-ffi/include/capink.h` (40 C-ABI exports).
 

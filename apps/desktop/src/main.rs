@@ -7,7 +7,7 @@ use capink_core::{
     Locale, MonitorId, MonitorRect, MonitorTargetMode, NetworkControlConfig, PenButton,
     PerformanceProfile, PointSample, PointerPhase, PointerResolution, PointerSource, QualityTier,
     ToolKind, ToolbarTheme, UpdateChannel, adjust_active_tool_width, export_deck_to_pdf,
-    recommend_profile,
+    parse_target_fps_override, recommend_profile,
 };
 use capink_diag::{
     DiagSystemInfo, RollingLogger, TelemetryRing, build_diag_zip_bytes, export_diag_zip,
@@ -78,6 +78,10 @@ struct Cli {
     /// Override hardware performance profile (`auto`, `eco`, `balanced`, `performance`, `ultra`).
     #[arg(long)]
     profile: Option<String>,
+
+    /// Override target frame/animation rate (`auto`, `60`, `120`, `144`, `240`, `360`, `uncapped`).
+    #[arg(long)]
+    max_fps: Option<String>,
 
     /// Override UI language (`system`, `en`, `es`).
     #[arg(long)]
@@ -173,6 +177,11 @@ fn apply_cli_overrides(cfg: &mut AppConfig, cli: &Cli) {
         && let Some(prof) = PerformanceProfile::from_str_lossy(prof_raw)
     {
         cfg.performance.profile = prof;
+    }
+    if let Some(ref fps_raw) = cli.max_fps
+        && let Some(fps) = parse_target_fps_override(fps_raw)
+    {
+        cfg.performance.target_fps = fps;
     }
     if let Some(ref lang_raw) = cli.lang {
         cfg.system.language = LanguageSetting::from_str_lossy(lang_raw)
@@ -279,9 +288,11 @@ fn main() -> Result<()> {
                 caps.gpu_vram_mb
             );
             println!(
-                "  Profile: effective={:?} (recommended={:?}), workers={}, power={}, high_perf_gpu={}",
+                "  Profile: effective={:?} (recommended={:?}), target_fps={} Hz ({}us budget), workers={}, power={}, high_perf_gpu={}",
                 rec.effective,
                 rec.recommended,
+                rec.target_fps,
+                rec.target_frame_budget_us,
                 rec.max_worker_threads,
                 hw.power_source.as_str(),
                 rec.prefer_high_perf_gpu
@@ -296,7 +307,7 @@ fn main() -> Result<()> {
             );
             for m in &caps.monitors {
                 println!(
-                    "  Monitor {:?}: origin=({}, {}), dip={}x{}, scale={:.2}x (phys={}x{})",
+                    "  Monitor {:?}: origin=({}, {}), dip={}x{}, scale={:.2}x (phys={}x{} @ {}Hz)",
                     m.id,
                     m.x,
                     m.y,
@@ -304,7 +315,8 @@ fn main() -> Result<()> {
                     m.height,
                     m.dpi_scale,
                     m.physical_width(),
-                    m.physical_height()
+                    m.physical_height(),
+                    m.refresh_rate_hz
                 );
             }
             for note in &caps.notes {
@@ -1070,7 +1082,7 @@ fn run_smoke_and_bench_with_options(
             "P07_120hz_incremental_frame_budget",
             p07,
             format!(
-                "p50={}µs p95={}µs (<{p07_budget_us}µs), repainted_frames={repainted_frames}/60, samples={}",
+                "p50={}µs p95={}µs (<{p07_budget_us}µs gate; 120–480Hz+ headroom), repainted_frames={repainted_frames}/60, samples={}",
                 inc_summary.p50_us, inc_summary.p95_us, inc_summary.sample_count
             ),
         ));
@@ -3848,6 +3860,7 @@ mod tests {
             diag_zip: None,
             config: None,
             profile: Some("ultra".to_owned()),
+            max_fps: Some("240".to_owned()),
             lang: Some("es".to_owned()),
             theme: Some("light".to_owned()),
             monitor: Some("all".to_owned()),
@@ -3861,9 +3874,17 @@ mod tests {
         let mut cfg = AppConfig::default();
         apply_cli_overrides(&mut cfg, &cli);
         assert_eq!(cfg.performance.profile, PerformanceProfile::Ultra);
+        assert_eq!(cfg.performance.target_fps, 240);
         assert_eq!(cfg.system.language, "es-ES");
         assert_eq!(cfg.toolbar.theme, ToolbarTheme::Light);
         assert_eq!(cfg.display.monitor_target, MonitorTargetMode::AllMonitors);
+
+        let cli_uncapped = Cli {
+            max_fps: Some("uncapped".to_owned()),
+            ..cli
+        };
+        apply_cli_overrides(&mut cfg, &cli_uncapped);
+        assert_eq!(cfg.performance.target_fps, capink_core::TARGET_FPS_UNCAPPED);
 
         let caps = probe_platform_capabilities();
         let low_hw = HardwareProfileSpec {

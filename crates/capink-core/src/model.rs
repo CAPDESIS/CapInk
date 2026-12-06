@@ -212,6 +212,11 @@ impl ColorRgba {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MonitorId(pub u32);
 
+/// Default monitor refresh rate when unspecified (`60 Hz`).
+fn default_refresh_rate_hz() -> u16 {
+    60
+}
+
 /// Physical/DIP monitor rectangle with DPI scale (`1.0` = 96 DPI, `1.5` = 144 DPI).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "RawMonitorRect")]
@@ -239,6 +244,9 @@ pub struct MonitorRect {
     pub height: u32,
     /// Scale factor (`0.25..=8.0`), e.g. `1.0`, `1.25`, `1.5`, `2.0`.
     pub dpi_scale: f32,
+    /// Native display refresh rate in Hz (`30..=1000`, default `60`).
+    #[serde(default = "default_refresh_rate_hz")]
+    pub refresh_rate_hz: u16,
 }
 
 #[derive(Deserialize)]
@@ -257,6 +265,8 @@ struct RawMonitorRect {
     width: u32,
     height: u32,
     dpi_scale: f32,
+    #[serde(default = "default_refresh_rate_hz")]
+    refresh_rate_hz: u16,
 }
 
 impl TryFrom<RawMonitorRect> for MonitorRect {
@@ -281,6 +291,11 @@ impl TryFrom<RawMonitorRect> for MonitorRect {
                 raw.phys_width, raw.phys_height
             ));
         }
+        let refresh_rate_hz = if raw.refresh_rate_hz <= 1 {
+            60
+        } else {
+            raw.refresh_rate_hz.clamp(30, 1000)
+        };
         Ok(Self {
             id: raw.id,
             x: raw.x,
@@ -292,6 +307,7 @@ impl TryFrom<RawMonitorRect> for MonitorRect {
             width: raw.width,
             height: raw.height,
             dpi_scale: raw.dpi_scale,
+            refresh_rate_hz,
         })
     }
 }
@@ -345,6 +361,7 @@ impl MonitorRect {
             width,
             height,
             dpi_scale,
+            refresh_rate_hz: 60,
         })
     }
 
@@ -392,7 +409,15 @@ impl MonitorRect {
             width: width_dip,
             height: height_dip,
             dpi_scale,
+            refresh_rate_hz: 60,
         })
+    }
+
+    /// Sets the detected native monitor refresh rate in Hz (clamped to `30..=1000`, `<= 1` -> `60`).
+    #[must_use]
+    pub fn with_refresh_rate_hz(mut self, hz: u16) -> Self {
+        self.refresh_rate_hz = if hz <= 1 { 60 } else { hz.clamp(30, 1000) };
+        self
     }
 
     /// Physical pixel width.
@@ -1288,5 +1313,25 @@ mod tests {
             ColorRgba::from_hex("ééé"),
             Err(ModelError::InvalidHexColor(_))
         ));
+    }
+
+    #[test]
+    fn monitor_rect_preserves_and_normalizes_refresh_rate_hz() {
+        let m = MonitorRect::new(MonitorId(1), 0, 0, 2560, 1440, 1.0)
+            .unwrap()
+            .with_refresh_rate_hz(240);
+        assert_eq!(m.refresh_rate_hz, 240);
+
+        let fallback = m.with_refresh_rate_hz(0);
+        assert_eq!(fallback.refresh_rate_hz, 60);
+
+        let high = m.with_refresh_rate_hz(2500);
+        assert_eq!(high.refresh_rate_hz, 1000);
+
+        let legacy: MonitorRect = serde_json::from_str(
+            r#"{"id":1,"x":0,"y":0,"width":1920,"height":1080,"dpi_scale":1.0}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.refresh_rate_hz, 60);
     }
 }

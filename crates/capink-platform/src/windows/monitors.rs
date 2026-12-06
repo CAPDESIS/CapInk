@@ -2,15 +2,24 @@ use capink_core::{MonitorId, MonitorRect};
 use std::mem::size_of;
 use windows::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW,
-    MonitorFromPoint,
+    DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplayMonitors, EnumDisplaySettingsW, GetMonitorInfoW,
+    HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW, MonitorFromPoint,
 };
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
     SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, MONITORINFOF_PRIMARY};
-use windows::core::BOOL;
+use windows::core::{BOOL, PCWSTR};
+
+/// Normalizes Win32 `DEVMODEW.dmDisplayFrequency` (`0` / `1` = adapter default -> `60`, clamped to `30..=1000`).
+pub(crate) fn normalize_win32_refresh_hz(raw_hz: u32) -> u16 {
+    if raw_hz <= 1 {
+        60
+    } else {
+        (raw_hz.min(1_000) as u16).clamp(30, 1_000)
+    }
+}
 
 /// Enables Per-Monitor DPI v2 awareness early at startup so coordinates across mixed 150%+100% monitors never drift.
 pub fn enable_per_monitor_dpi_v2() -> bool {
@@ -96,6 +105,12 @@ pub fn virtual_desktop_rect(monitors: &[MonitorRect]) -> MonitorRect {
     let dip_y = ((min_y as f32) / scale).round() as i32;
     let dip_w = ((phys_w as f32) / scale).round().max(1.0) as u32;
     let dip_h = ((phys_h as f32) / scale).round().max(1.0) as u32;
+    let max_hz = monitors
+        .iter()
+        .map(|m| m.refresh_rate_hz)
+        .filter(|&hz| hz >= 30)
+        .max()
+        .unwrap_or(60);
     MonitorRect::with_physical_bounds(
         MonitorId(0),
         dip_x,
@@ -108,6 +123,7 @@ pub fn virtual_desktop_rect(monitors: &[MonitorRect]) -> MonitorRect {
         phys_h,
         scale,
     )
+    .map(|rect| rect.with_refresh_rate_hz(max_hz))
     .unwrap_or(monitors[0])
 }
 
@@ -223,8 +239,26 @@ unsafe extern "system" fn enum_monitor_cb(
             let r = info.monitorInfo.rcMonitor;
             let is_primary = (info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0;
             let id = MonitorId((out.len() as u32) + 1);
+            let mut dm = DEVMODEW {
+                dmSize: size_of::<DEVMODEW>() as u16,
+                ..Default::default()
+            };
+            // SAFETY: `info.szDevice` is NUL-terminated by `GetMonitorInfoW`; `dm.dmSize` is initialized.
+            let hz = if unsafe {
+                EnumDisplaySettingsW(
+                    PCWSTR(info.szDevice.as_ptr()),
+                    ENUM_CURRENT_SETTINGS,
+                    &mut dm,
+                )
+            }
+            .as_bool()
+            {
+                normalize_win32_refresh_hz(dm.dmDisplayFrequency)
+            } else {
+                60
+            };
             if let Some(rect) = monitor_rect_from_win32_rect(id, r, scale) {
-                out.push((is_primary, rect));
+                out.push((is_primary, rect.with_refresh_rate_hz(hz)));
             }
         }
         BOOL(1)
@@ -402,15 +436,25 @@ mod tests {
             1.0,
         )
         .unwrap();
-        let mons = [m1, m2];
+        let mons = [m1.with_refresh_rate_hz(60), m2.with_refresh_rate_hz(240)];
         let vd = virtual_desktop_rect(&mons);
         assert_eq!(vd.phys_x, -2560);
         assert_eq!(vd.phys_y, 0);
         assert_eq!(vd.physical_width(), 4480);
         assert_eq!(vd.physical_height(), 1440);
+        assert_eq!(vd.refresh_rate_hz, 240);
 
         assert_eq!(active_monitor_index_for_point(&mons, 500, 500), 0);
         assert_eq!(active_monitor_index_for_point(&mons, -1200, 700), 1);
         assert_eq!(active_monitor_index_for_point(&mons, 9999, 9999), 0);
+
+        assert_eq!(normalize_win32_refresh_hz(0), 60);
+        assert_eq!(normalize_win32_refresh_hz(1), 60);
+        assert_eq!(normalize_win32_refresh_hz(60), 60);
+        assert_eq!(normalize_win32_refresh_hz(144), 144);
+        assert_eq!(normalize_win32_refresh_hz(240), 240);
+        assert_eq!(normalize_win32_refresh_hz(360), 360);
+        assert_eq!(normalize_win32_refresh_hz(480), 480);
+        assert_eq!(normalize_win32_refresh_hz(2_500), 1_000);
     }
 }

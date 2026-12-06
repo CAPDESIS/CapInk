@@ -135,6 +135,14 @@ pub enum UiKey {
     ProfilePerformance,
     ProfileUltra,
     ProfileRecommendedTag,
+    MenuRefreshRate,
+    RefreshAuto,
+    Refresh60,
+    Refresh120,
+    Refresh144,
+    Refresh240,
+    Refresh360,
+    RefreshUncapped,
     MenuReducedMotion,
     MenuOrientation,
     OrientationHorizontal,
@@ -288,6 +296,14 @@ impl UiKey {
         Self::ProfilePerformance,
         Self::ProfileUltra,
         Self::ProfileRecommendedTag,
+        Self::MenuRefreshRate,
+        Self::RefreshAuto,
+        Self::Refresh60,
+        Self::Refresh120,
+        Self::Refresh144,
+        Self::Refresh240,
+        Self::Refresh360,
+        Self::RefreshUncapped,
         Self::MenuReducedMotion,
         Self::MenuOrientation,
         Self::OrientationHorizontal,
@@ -554,6 +570,22 @@ pub const fn tr(locale: Locale, key: UiKey) -> &'static str {
         (Locale::Es, UiKey::ProfileUltra) => "Ultra (Máx. Núcleos + dGPU)",
         (Locale::En, UiKey::ProfileRecommendedTag) => "(Recommended)",
         (Locale::Es, UiKey::ProfileRecommendedTag) => "(Recomendado)",
+        (Locale::En, UiKey::MenuRefreshRate) => "Refresh Rate / FPS",
+        (Locale::Es, UiKey::MenuRefreshRate) => "Tasa de refresco / FPS",
+        (Locale::En, UiKey::RefreshAuto) => "Auto (Match Monitor Hz)",
+        (Locale::Es, UiKey::RefreshAuto) => "Auto (Hz del monitor)",
+        (Locale::En, UiKey::Refresh60) => "60 Hz (Power Saver)",
+        (Locale::Es, UiKey::Refresh60) => "60 Hz (Ahorro)",
+        (Locale::En, UiKey::Refresh120) => "120 Hz",
+        (Locale::Es, UiKey::Refresh120) => "120 Hz",
+        (Locale::En, UiKey::Refresh144) => "144 Hz",
+        (Locale::Es, UiKey::Refresh144) => "144 Hz",
+        (Locale::En, UiKey::Refresh240) => "240 Hz",
+        (Locale::Es, UiKey::Refresh240) => "240 Hz",
+        (Locale::En, UiKey::Refresh360) => "360 Hz",
+        (Locale::Es, UiKey::Refresh360) => "360 Hz",
+        (Locale::En, UiKey::RefreshUncapped) => "Uncapped (Up to 1000 Hz)",
+        (Locale::Es, UiKey::RefreshUncapped) => "Sin límite (Hasta 1000 Hz)",
         (Locale::En, UiKey::MenuReducedMotion) => "Reduce Motion",
         (Locale::Es, UiKey::MenuReducedMotion) => "Reducir Movimiento",
         (Locale::En, UiKey::MenuOrientation) => "Orientation",
@@ -718,6 +750,12 @@ pub fn format_monitor_label(locale: Locale, one_based_idx: usize, primary: bool)
     } else {
         format!("{} {one_based_idx}", tr(locale, UiKey::MonitorSpecificNth))
     }
+}
+
+/// Formats the `Auto` refresh rate menu entry showing the active monitor's detected Hz.
+pub fn format_refresh_auto_label(locale: Locale, monitor_hz: u16) -> String {
+    let base = tr(locale, UiKey::RefreshAuto);
+    format!("{base} ({monitor_hz} Hz)")
 }
 
 #[cfg(test)]

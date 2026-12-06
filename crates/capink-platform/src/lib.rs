@@ -100,6 +100,19 @@ pub(crate) fn sum_display_megapixels(monitors: &[MonitorRect]) -> f32 {
     (px_sum as f32) / 1_000_000.0
 }
 
+#[cfg_attr(
+    not(any(target_os = "windows", target_os = "macos", target_os = "linux")),
+    allow(dead_code)
+)]
+pub(crate) fn max_display_refresh_hz(monitors: &[MonitorRect]) -> u16 {
+    monitors
+        .iter()
+        .map(|m| m.refresh_rate_hz)
+        .filter(|&hz| hz >= 30)
+        .max()
+        .unwrap_or(60)
+}
+
 pub fn probe_hardware_spec() -> HardwareProfileSpec {
     #[cfg(target_os = "windows")]
     {

@@ -231,6 +231,7 @@ pub fn probe_hardware_spec() -> HardwareProfileSpec {
         power_source: PowerSource::Unknown,
         battery_saver: false,
         total_display_megapixels: 8.3,
+        max_display_refresh_hz: 60,
     }
 }
 
@@ -277,6 +278,7 @@ pub fn probe_capabilities() -> PlatformCapabilities {
 
     let mut hw_spec = probe_hardware_spec();
     hw_spec.total_display_megapixels = sum_display_megapixels(&monitors);
+    hw_spec.max_display_refresh_hz = crate::max_display_refresh_hz(&monitors);
     let rec = recommend_profile(&hw_spec, PerformanceProfile::Auto);
     let (gpu_vendor, gpu_name, gpu_vram_mb) = match &hw_spec.primary_gpu {
         Some(g) => (

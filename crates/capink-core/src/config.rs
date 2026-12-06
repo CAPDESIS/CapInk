@@ -629,6 +629,8 @@ pub struct PerformanceConfig {
     pub profile: PerformanceProfile,
     /// `0` means automatic scaling derived from hardware probe + selected `profile`.
     pub max_worker_threads: usize,
+    /// `0` adapts automatically to active monitor's native Hz (`60–480Hz+`); `30..=1000` sets an explicit FPS cap.
+    pub target_fps: u16,
 }
 
 impl Default for PerformanceConfig {
@@ -639,6 +641,7 @@ impl Default for PerformanceConfig {
             renderer: RendererBackend::Auto,
             profile: PerformanceProfile::Auto,
             max_worker_threads: 0,
+            target_fps: 0,
         }
     }
 }
@@ -651,6 +654,7 @@ impl PerformanceConfig {
             .clamp(1_000, 100_000);
         self.max_undo_depth = self.max_undo_depth.clamp(16, 4_096);
         self.max_worker_threads = self.max_worker_threads.min(64);
+        self.target_fps = crate::hardware::sanitize_target_fps(self.target_fps);
     }
 }
 
@@ -1404,5 +1408,23 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn performance_config_target_fps_defaults_auto_and_sanitizes_bounds() {
+        let mut cfg: AppConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(cfg.performance.target_fps, 0);
+
+        cfg.performance.target_fps = 5;
+        cfg.sanitize();
+        assert_eq!(cfg.performance.target_fps, 30);
+
+        cfg.performance.target_fps = 5_000;
+        cfg.sanitize();
+        assert_eq!(cfg.performance.target_fps, 1_000);
+
+        cfg.performance.target_fps = 240;
+        cfg.sanitize();
+        assert_eq!(cfg.performance.target_fps, 240);
     }
 }
