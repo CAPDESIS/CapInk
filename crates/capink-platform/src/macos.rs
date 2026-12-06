@@ -168,7 +168,7 @@ impl crate::traits::DisplayProbe for MacosDisplayProbe {
 
 #[cfg(all(target_os = "macos", target_pointer_width = "64"))]
 fn query_macos_ram_mb() -> Option<u64> {
-    use std::ffi::{CStr, c_char, c_int, c_void};
+    use std::ffi::{c_char, c_int, c_void};
     unsafe extern "C" {
         fn sysctlbyname(
             name: *const c_char,
@@ -178,7 +178,7 @@ fn query_macos_ram_mb() -> Option<u64> {
             newlen: usize,
         ) -> c_int;
     }
-    let key = CStr::from_bytes_with_nul(b"hw.memsize\0").ok()?;
+    let key = c"hw.memsize";
     let mut mem_bytes: u64 = 0;
     let mut len = std::mem::size_of::<u64>();
     // SAFETY: Standard Darwin sysctlbyname("hw.memsize") querying a u64 byte size.

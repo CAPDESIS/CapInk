@@ -3836,6 +3836,11 @@ mod tests {
         let guard = ToolbarWindowGuard::new(tb.hwnd);
         // SAFETY: Cloning Rc<RefCell<ToolbarState>> on creating test UI thread.
         let rc = unsafe { clone_toolbar_rc(tb.hwnd) }.expect("ToolbarState Rc should exist");
+        {
+            let mut st = rc.borrow_mut();
+            st.motion_pref = MotionPreference::Full;
+            st.anim.set_reduced_motion(false);
+        }
         TestToolbarFixture {
             engine,
             tb,
@@ -4235,6 +4240,21 @@ mod tests {
                     Some(LPARAM(0)),
                 );
             }
+            assert!(!rc.borrow().timer_active);
+            assert!(!rc.borrow().anim.is_animating());
+
+            // Reduced-motion mode snaps immediately without starting a frame timer
+            {
+                let mut st = rc.borrow_mut();
+                st.motion_pref = MotionPreference::Reduced;
+                st.anim.set_reduced_motion(true);
+            }
+            let _ = SendMessageW(
+                tb.hwnd,
+                WM_MOUSEMOVE,
+                Some(WPARAM(0)),
+                Some(pack_xy_lparam(px, py)),
+            );
             assert!(!rc.borrow().timer_active);
             assert!(!rc.borrow().anim.is_animating());
         }

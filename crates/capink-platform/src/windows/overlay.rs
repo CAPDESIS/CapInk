@@ -4271,10 +4271,16 @@ mod tests {
         assert_eq!(rc.borrow().monitor_target, MonitorTargetMode::AllMonitors);
 
         // Theme, Language, Profile & Reduced Motion tray updates persist to config_path
+        rc.borrow_mut().motion_pref = MotionPreference::Full;
         dispatch_tray_action(hwnd, &rc, TrayAction::SetTheme(ToolbarTheme::Light));
         dispatch_tray_action(hwnd, &rc, TrayAction::SetLanguage(LanguageSetting::Es));
         dispatch_tray_action(hwnd, &rc, TrayAction::SetProfile(PerformanceProfile::Ultra));
         dispatch_tray_action(hwnd, &rc, TrayAction::ToggleReducedMotion);
+        assert_eq!(rc.borrow().motion_pref, MotionPreference::Reduced);
+        dispatch_tray_action(hwnd, &rc, TrayAction::ToggleReducedMotion);
+        assert_eq!(rc.borrow().motion_pref, MotionPreference::Full);
+        dispatch_tray_action(hwnd, &rc, TrayAction::ToggleReducedMotion);
+        assert_eq!(rc.borrow().motion_pref, MotionPreference::Reduced);
 
         // Live WM_SETTINGCHANGE refreshes locale cleanly without panics
         unsafe {
