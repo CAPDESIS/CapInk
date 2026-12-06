@@ -2,9 +2,11 @@
 
 use anyhow::Result;
 use capink_core::{
-    Action, AppConfig, BoardMode, CapInkEngine, ColorRgba, EngineConfig, HotkeyProfile,
-    KeyboardLayout, MonitorId, MonitorRect, NetworkControlConfig, PenButton, PointSample,
-    PointerPhase, PointerResolution, PointerSource, QualityTier, ToolKind, export_deck_to_pdf,
+    Action, AppConfig, BoardMode, CapInkEngine, ColorRgba, EngineConfig, HardwareProfileSpec,
+    HardwareRecommendation, HotkeyProfile, KeyboardLayout, LanguageSetting, Locale, MonitorId,
+    MonitorRect, MonitorTargetMode, NetworkControlConfig, PenButton, PerformanceProfile,
+    PointSample, PointerPhase, PointerResolution, PointerSource, QualityTier, ToolKind,
+    ToolbarTheme, export_deck_to_pdf, recommend_profile,
 };
 use capink_diag::{
     DiagSystemInfo, RollingLogger, TelemetryRing, build_diag_zip_bytes, export_diag_zip,
@@ -13,7 +15,9 @@ use capink_license::{
     LicenseChannel, LicenseError, LicensePayload, LicenseTier, public_key_from_seed, sign_token,
     verify_token,
 };
-use capink_platform::{current_process_rss_kb, probe_platform_capabilities};
+use capink_platform::{
+    PlatformCapabilities, current_process_rss_kb, probe_hardware_spec, probe_platform_capabilities,
+};
 use capink_protocol::{
     ControlRequest, ControlResponse, MAX_OSC_PACKET_BYTES, OscArg, OscError, OscMessage,
     RemoteCommand, sanitize_svg,
@@ -69,6 +73,132 @@ struct Cli {
     /// Path to persistent JSON configuration file (defaults to OS-conventional CapInk config path).
     #[arg(long)]
     config: Option<PathBuf>,
+
+    /// Override hardware performance profile (`auto`, `eco`, `balanced`, `performance`, `ultra`).
+    #[arg(long)]
+    profile: Option<String>,
+
+    /// Override UI language (`system`, `en`, `es`).
+    #[arg(long)]
+    lang: Option<String>,
+
+    /// Override overlay/toolbar visual theme (`system`, `dark`, `light`, `high-contrast`).
+    #[arg(long)]
+    theme: Option<String>,
+
+    /// Override target monitor mode (`all`, `active`, or 0-based monitor index).
+    #[arg(long)]
+    monitor: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct CheckEnvReport {
+    #[serde(flatten)]
+    capabilities: PlatformCapabilities,
+    hardware: HardwareProfileSpec,
+    recommendation: HardwareRecommendation,
+    advisory_message: Option<String>,
+}
+
+fn resolve_host_locale(lang: LanguageSetting) -> Locale {
+    #[cfg(target_os = "windows")]
+    let sys_loc = capink_platform::windows::detect_system_locale();
+    #[cfg(not(target_os = "windows"))]
+    let sys_loc = {
+        let env_raw = std::env::var("LC_ALL")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| std::env::var("LANG").ok())
+            .unwrap_or_default();
+        if env_raw.trim().to_ascii_lowercase().starts_with("es") {
+            Locale::Es
+        } else {
+            Locale::En
+        }
+    };
+    lang.resolve(sys_loc)
+}
+
+fn parse_theme_override(raw: &str) -> Option<ToolbarTheme> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "system" | "auto" => Some(ToolbarTheme::System),
+        "dark" => Some(ToolbarTheme::Dark),
+        "light" => Some(ToolbarTheme::Light),
+        "high-contrast" | "high_contrast" | "highcontrast" | "hc" => {
+            Some(ToolbarTheme::HighContrast)
+        }
+        _ => None,
+    }
+}
+
+fn parse_monitor_override(raw: &str) -> Option<MonitorTargetMode> {
+    let lower = raw.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "all" | "span" | "virtual" => Some(MonitorTargetMode::AllMonitors),
+        "active" | "cursor" | "follow" => Some(MonitorTargetMode::ActiveMonitor),
+        _ => lower
+            .parse::<usize>()
+            .ok()
+            .map(|index| MonitorTargetMode::SpecificMonitor { index }),
+    }
+}
+
+fn apply_cli_overrides(cfg: &mut AppConfig, cli: &Cli) {
+    if let Some(ref prof_raw) = cli.profile
+        && let Some(prof) = PerformanceProfile::from_str_lossy(prof_raw)
+    {
+        cfg.performance.profile = prof;
+    }
+    if let Some(ref lang_raw) = cli.lang {
+        cfg.system.language = LanguageSetting::from_str_lossy(lang_raw)
+            .canonical_tag()
+            .to_owned();
+    }
+    if let Some(ref theme_raw) = cli.theme
+        && let Some(theme) = parse_theme_override(theme_raw)
+    {
+        cfg.toolbar.theme = theme;
+        match theme {
+            ToolbarTheme::HighContrast => cfg.accessibility.high_contrast = true,
+            ToolbarTheme::Dark | ToolbarTheme::Light => cfg.accessibility.high_contrast = false,
+            ToolbarTheme::System => {
+                #[cfg(target_os = "windows")]
+                {
+                    cfg.accessibility.high_contrast =
+                        capink_platform::windows::detect_system_theme()
+                            == capink_core::toolbar::ResolvedTheme::HighContrast;
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    cfg.accessibility.high_contrast = false;
+                }
+            }
+        }
+    }
+    if let Some(ref mon_raw) = cli.monitor
+        && let Some(mode) = parse_monitor_override(mon_raw)
+    {
+        cfg.display.monitor_target = mode;
+    }
+    cfg.sanitize();
+}
+
+fn build_check_env_report(
+    capabilities: PlatformCapabilities,
+    hardware: HardwareProfileSpec,
+    requested: PerformanceProfile,
+    locale: Locale,
+) -> CheckEnvReport {
+    let recommendation = recommend_profile(&hardware, requested);
+    let advisory_message = recommendation
+        .advisory
+        .map(|adv| adv.code.localized_message(locale).to_owned());
+    CheckEnvReport {
+        capabilities,
+        hardware,
+        recommendation,
+        advisory_message,
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -91,19 +221,49 @@ fn main() -> Result<()> {
 
     let cli = Cli::parse();
     let config_path = cli.config.clone().unwrap_or_else(AppConfig::default_path);
-    let app_config = AppConfig::load_or_default(&config_path);
+    let mut app_config = AppConfig::load_or_default(&config_path);
+    apply_cli_overrides(&mut app_config, &cli);
 
     if cli.check_env {
         let caps = probe_platform_capabilities();
+        let hw_spec = probe_hardware_spec();
+        let active_locale =
+            resolve_host_locale(LanguageSetting::from_str_lossy(&app_config.system.language));
+        let report =
+            build_check_env_report(caps, hw_spec, app_config.performance.profile, active_locale);
         if cli.json {
-            println!("{}", serde_json::to_string_pretty(&caps)?);
+            println!("{}", serde_json::to_string_pretty(&report)?);
         } else {
+            let caps = &report.capabilities;
+            let hw = &report.hardware;
+            let rec = &report.recommendation;
             println!("CapInk Environment Check:");
             println!("  OS: {} ({})", caps.os, caps.session_type);
             println!(
-                "  GPU Backend: {} (available={})",
-                caps.gpu_backend, caps.gpu_available
+                "  CPU: {} logical cores, SIMD={}, RAM={} MiB",
+                hw.logical_cores,
+                hw.simd_tier.as_str(),
+                hw.total_ram_mb
             );
+            println!(
+                "  GPU Backend: {} (available={}), Adapter: {} ({:?}, {} MiB VRAM)",
+                caps.gpu_backend,
+                caps.gpu_available,
+                caps.gpu_name,
+                caps.gpu_vendor,
+                caps.gpu_vram_mb
+            );
+            println!(
+                "  Profile: effective={:?} (recommended={:?}), workers={}, power={}, high_perf_gpu={}",
+                rec.effective,
+                rec.recommended,
+                rec.max_worker_threads,
+                hw.power_source.as_str(),
+                rec.prefer_high_perf_gpu
+            );
+            if let Some(ref adv) = report.advisory_message {
+                println!("  Advisory: {adv}");
+            }
             println!("  Wintab32.dll present: {}", caps.wintab_dll_present);
             println!(
                 "  Capture exclusion supported: {}",
@@ -152,7 +312,13 @@ fn main() -> Result<()> {
     }
 
     if cli.smoke || cli.bench {
-        let report = run_smoke_and_bench_with_rss(cli.smoke, cli.bench, startup_rss_kb)?;
+        let report = run_smoke_and_bench_with_options(
+            cli.smoke,
+            cli.bench,
+            startup_rss_kb,
+            app_config.performance.profile,
+            app_config.performance.max_worker_threads,
+        )?;
         if cli.json {
             println!("{}", serde_json::to_string_pretty(&report)?);
         } else {
@@ -324,13 +490,21 @@ fn decode_rendered_png_ink_pixels(renderer: &SoftwareTiledRenderer) -> Result<(u
 #[cfg(test)]
 fn run_smoke_and_bench(run_smoke: bool, run_bench: bool) -> Result<SmokeReport> {
     let startup_rss_kb = current_process_rss_kb().unwrap_or(0);
-    run_smoke_and_bench_with_rss(run_smoke, run_bench, startup_rss_kb)
+    run_smoke_and_bench_with_options(
+        run_smoke,
+        run_bench,
+        startup_rss_kb,
+        PerformanceProfile::Auto,
+        0,
+    )
 }
 
-fn run_smoke_and_bench_with_rss(
+fn run_smoke_and_bench_with_options(
     run_smoke: bool,
     run_bench: bool,
     startup_rss_kb: u64,
+    perf_profile: PerformanceProfile,
+    max_worker_override: usize,
 ) -> Result<SmokeReport> {
     let mut checks: Vec<(&'static str, bool, String)> = Vec::new();
     let mut all_ok = true;
@@ -901,9 +1075,19 @@ fn run_smoke_and_bench_with_rss(
     let mut throughput = 0;
 
     if run_bench {
+        let hw_spec = probe_hardware_spec();
+        let hw_rec = recommend_profile(&hw_spec, perf_profile);
         let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0)?;
         let mut engine = CapInkEngine::new(mon, EngineConfig::default());
         let mut renderer = SoftwareTiledRenderer::new(1920, 1080);
+        let workers = if max_worker_override > 0 {
+            max_worker_override.min(64)
+        } else {
+            hw_rec.max_worker_threads
+        };
+        if workers > 0 {
+            renderer.set_max_threads(workers);
+        }
         let _ = renderer.render_incremental(&mut engine);
 
         // 5 untimed warmup frames eliminate first-touch page faults and JIT/translation spikes.
@@ -3170,5 +3354,55 @@ mod tests {
         assert!(!is_transient_udp_err(&std::io::Error::from_raw_os_error(
             99999
         )));
+    }
+
+    #[test]
+    fn cli_overrides_and_localized_hardware_advisory_work() {
+        let cli = Cli {
+            smoke: false,
+            bench: false,
+            json: true,
+            check_env: true,
+            diag_zip: None,
+            config: None,
+            profile: Some("ultra".to_owned()),
+            lang: Some("es".to_owned()),
+            theme: Some("light".to_owned()),
+            monitor: Some("all".to_owned()),
+        };
+        let mut cfg = AppConfig::default();
+        apply_cli_overrides(&mut cfg, &cli);
+        assert_eq!(cfg.performance.profile, PerformanceProfile::Ultra);
+        assert_eq!(cfg.system.language, "es-ES");
+        assert_eq!(cfg.toolbar.theme, ToolbarTheme::Light);
+        assert_eq!(cfg.display.monitor_target, MonitorTargetMode::AllMonitors);
+
+        let caps = probe_platform_capabilities();
+        let low_hw = HardwareProfileSpec {
+            logical_cores: 2,
+            total_ram_mb: 2_048,
+            ..Default::default()
+        };
+        let rep_en = build_check_env_report(
+            caps.clone(),
+            low_hw.clone(),
+            PerformanceProfile::Ultra,
+            Locale::En,
+        );
+        let rep_es = build_check_env_report(caps, low_hw, PerformanceProfile::Ultra, Locale::Es);
+        assert_eq!(rep_en.recommendation.effective, PerformanceProfile::Ultra);
+        assert!(
+            rep_en
+                .advisory_message
+                .as_ref()
+                .is_some_and(|m| !m.is_empty())
+        );
+        assert!(
+            rep_es
+                .advisory_message
+                .as_ref()
+                .is_some_and(|m| !m.is_empty())
+        );
+        assert_ne!(rep_en.advisory_message, rep_es.advisory_message);
     }
 }

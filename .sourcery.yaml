@@ -1,0 +1,76 @@
+# Sourcery OSS Configuration for CapInk (https://docs.sourcery.ai/)
+version: '1'
+
+ignore:
+  - target/
+  - web/site/node_modules/
+  - web/site/dist/
+  - assets/icons/*.png
+
+rule_settings:
+  enable:
+    - default
+  rule_types:
+    - refactoring
+    - suggestion
+    - comment
+
+rules:
+  - id: capink-forbid-unsafe-core-crates
+    description: >-
+      Keep #![forbid(unsafe_code)] on capink-core, capink-license, capink-protocol,
+      capink-diag, and apps/desktop/src/main.rs. Never introduce unsafe blocks outside
+      capink-render, capink-platform, and capink-ffi, and always include a // SAFETY: comment.
+    paths:
+      include:
+        - crates/
+        - apps/
+  - id: capink-mitre-t1056-001-ban
+    description: >-
+      Reject SetWindowsHookEx, GetAsyncKeyState, and GetKeyboardState anywhere in crates/
+      or apps/ (MITRE ATT&CK T1056.001). Use scoped RegisterHotKey with AltGr-safe defaults.
+    paths:
+      include:
+        - crates/
+        - apps/
+  - id: capink-i18n-uikey-completeness
+    description: >-
+      Never hardcode English-only UI strings in toolbar, tray, menus, or advisories.
+      Route all UI text through capink_core::i18n::{UiKey, tr} with both Locale::En and
+      Locale::Es entries in UiKey::ALL.
+    paths:
+      include:
+        - crates/capink-core/
+        - crates/capink-platform/
+        - apps/desktop/
+  - id: capink-theme-palette-usage
+    description: >-
+      Never hardcode dark/obsidian colors in UI rendering paths. Resolve colors via
+      ToolbarPalette::for_theme(ResolvedTheme::{Dark, Light, HighContrast}).
+    paths:
+      include:
+        - crates/capink-core/src/toolbar.rs
+        - crates/capink-platform/
+  - id: capink-perf-zero-idle-and-size-ceiling
+    description: >-
+      Preserve 256x256 dirty-tile incremental rendering (0 idle repaints), P01-P09 budgets,
+      non-blocking HardwareProfileSpec overrides, and the < 2.5 MiB single-arch binary ceiling.
+      Do not add tokio, winit, egui, tracing-subscriber, or WebView dependencies.
+    paths:
+      include:
+        - crates/
+        - apps/
+        - Cargo.toml
+  - id: capink-web-csp-and-canonical-domain
+    description: >-
+      Use https://capink.pro/ (zero deprecated .com domain references). In web/site, enforce strict
+      CSP (script-src 'self'): reject executable <script is:inline> without src=, <script set:html> without type="application/ld+json", inline on*= handlers, eval(),
+      and innerHTML assignments.
+    paths:
+      include:
+        - web/site/
+        - docs/
+        - .github/
+
+metrics:
+  quality_threshold: 25.0

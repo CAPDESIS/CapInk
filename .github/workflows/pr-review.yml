@@ -1,0 +1,302 @@
+name: Automated PR Guardrails
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-guardrails-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guardrails:
+    name: Multi-Agent PR Guardrails
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Run automated safety, security, web CSP, and config guardrails
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+          import subprocess
+          import sys
+          import tomllib
+          import yaml
+
+          root = pathlib.Path(".").resolve()
+          results = []
+          failed = False
+
+          def record(name: str, ok: bool, detail: str) -> None:
+              global failed
+              if not ok:
+                  failed = True
+              results.append((name, ok, detail))
+
+          def run_git(args: list[str]) -> subprocess.CompletedProcess[str]:
+              return subprocess.run(
+                  ["git", *args],
+                  cwd=root,
+                  text=True,
+                  capture_output=True,
+                  check=False,
+              )
+
+          # 1. Verify #![forbid(unsafe_code)] at top of safe-only crates + desktop binary
+          forbid_targets = [
+              "crates/capink-core/src/lib.rs",
+              "crates/capink-license/src/lib.rs",
+              "crates/capink-protocol/src/lib.rs",
+              "crates/capink-diag/src/lib.rs",
+              "apps/desktop/src/main.rs",
+          ]
+          missing_forbid = []
+          for rel in forbid_targets:
+              p = root / rel
+              if not p.is_file():
+                  missing_forbid.append(f"{rel} (missing)")
+                  continue
+              top_lines = p.read_text(encoding="utf-8", errors="replace").splitlines()[:5]
+              if not any("#![forbid(unsafe_code)]" in line for line in top_lines):
+                  missing_forbid.append(rel)
+          record(
+              "#![forbid(unsafe_code)] on safe crates",
+              len(missing_forbid) == 0,
+              "All 5 targets verified" if not missing_forbid else "Missing in: " + ", ".join(missing_forbid),
+          )
+
+          # 2. Check added `unsafe` lines in PR diff
+          allowed_unsafe_prefixes = (
+              "crates/capink-platform/",
+              "crates/capink-render/",
+              "crates/capink-ffi/",
+          )
+          base_sha = os.environ.get("BASE_SHA", "").strip()
+          head_sha = os.environ.get("HEAD_SHA", "").strip()
+          if base_sha and head_sha:
+              diff_range = f"{base_sha}...{head_sha}"
+          else:
+              prev = run_git(["rev-parse", "--verify", "HEAD^"])
+              diff_range = "HEAD^...HEAD" if prev.returncode == 0 else ""
+
+          unsafe_violations = []
+          diff_checked_detail = "No PR diff range available (workflow_dispatch on single commit)"
+          if diff_range:
+              diff_proc = run_git(["diff", "--unified=5", diff_range, "--", "*.rs"])
+              if diff_proc.returncode != 0:
+                  unsafe_violations.append(f"git diff failed: {diff_proc.stderr.strip()}")
+              else:
+                  cur_file = None
+                  new_line_no = 0
+                  hunk_re = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+                  unsafe_kw_re = re.compile(r"\bunsafe\b")
+                  added_unsafe_count = 0
+                  file_lines_cache: dict[str, list[str]] = {}
+
+                  for raw_line in diff_proc.stdout.splitlines():
+                      if raw_line.startswith("+++ b/"):
+                          cur_file = raw_line[6:]
+                          new_line_no = 0
+                          continue
+                      if raw_line.startswith("--- "):
+                          continue
+                      m = hunk_re.match(raw_line)
+                      if m:
+                          new_line_no = int(m.group(1))
+                          continue
+                      if cur_file is None:
+                          continue
+                      if raw_line.startswith("+"):
+                          code = raw_line[1:]
+                          stripped = code.strip()
+                          is_comment = (
+                              stripped.startswith("//")
+                              or stripped.startswith("/*")
+                              or stripped.startswith("*")
+                              or "#![forbid(unsafe_code)]" in stripped
+                          )
+                          if not is_comment and unsafe_kw_re.search(code):
+                              added_unsafe_count += 1
+                              if not cur_file.startswith(allowed_unsafe_prefixes):
+                                  unsafe_violations.append(
+                                      f"{cur_file}:{new_line_no}: `unsafe` not allowed outside capink-platform/capink-render/capink-ffi"
+                                  )
+                              else:
+                                  if cur_file not in file_lines_cache:
+                                      fp = root / cur_file
+                                      file_lines_cache[cur_file] = (
+                                          fp.read_text(encoding="utf-8", errors="replace").splitlines()
+                                          if fp.is_file()
+                                          else []
+                                      )
+                                  lines = file_lines_cache[cur_file]
+                                  start_idx = max(0, new_line_no - 9)
+                                  end_idx = min(len(lines), new_line_no + 1)
+                                  window = "\n".join(lines[start_idx:end_idx])
+                                  has_safety = (
+                                      "// SAFETY:" in window
+                                      or (re.search(r"\bunsafe\s+(?:extern\b.*\s+)?fn\b", code) and "/// # Safety" in window)
+                                  )
+                                  if not has_safety:
+                                      unsafe_violations.append(
+                                          f"{cur_file}:{new_line_no}: added `unsafe` missing nearby `// SAFETY:` comment"
+                                      )
+                          new_line_no += 1
+                      elif raw_line.startswith(" "):
+                          new_line_no += 1
+                  diff_checked_detail = f"Inspected {added_unsafe_count} added `unsafe` line(s) in {diff_range}"
+
+          record(
+              "PR diff `unsafe` isolation & `// SAFETY:` comments",
+              len(unsafe_violations) == 0,
+              diff_checked_detail if not unsafe_violations else "; ".join(unsafe_violations[:8]),
+          )
+
+          # 3. MITRE T1056.001 keylogger / global hook API ban
+          hook_proc = run_git([
+              "grep",
+              "-nE",
+              r"\b(SetWindowsHookEx[AW]?|GetAsyncKeyState|GetKeyboardState)\b",
+              "--",
+              "crates",
+              "apps",
+          ])
+          hook_hits = [ln for ln in hook_proc.stdout.splitlines() if ln.strip()]
+          record(
+              "MITRE T1056.001 banned hook APIs",
+              len(hook_hits) == 0,
+              "0 banned APIs in crates/ and apps/" if not hook_hits else f"Found {len(hook_hits)} hit(s): {hook_hits[0]}",
+          )
+
+          # 4. Canonical domain check (zero deprecated .com references)
+          com_proc = run_git(["grep", "-nE", "capink[.]com"])
+          com_hits = [ln for ln in com_proc.stdout.splitlines() if ln.strip()]
+          record(
+              "Canonical domain https://capink.pro/ (zero deprecated .com)",
+              len(com_hits) == 0,
+              "0 deprecated domain references" if not com_hits else f"Found {len(com_hits)} hit(s): {com_hits[0]}",
+          )
+
+          # 5. Web CSP & zero inline executable <script> in web/site/src/pages/
+          pages_dir = root / "web" / "site" / "src" / "pages"
+          web_violations = []
+          page_files = sorted(pages_dir.rglob("*")) if pages_dir.is_dir() else []
+          if not page_files:
+              web_violations.append("web/site/src/pages/ is missing or empty")
+          script_tag_re = re.compile(r"<script\b([^>]*)>", re.IGNORECASE)
+          inline_handler_re = re.compile(
+              r"\bon(?:click|dblclick|load|error|change|submit|input|mouseover|mouseout|focus|blur|keydown|keyup|keypress)\s*=",
+              re.IGNORECASE,
+          )
+          for pf in page_files:
+              if not pf.is_file():
+                  continue
+              text = pf.read_text(encoding="utf-8", errors="replace")
+              rel = pf.relative_to(root).as_posix()
+              for attrs in script_tag_re.findall(text):
+                  attrs_l = attrs.lower()
+                  is_external = "src=" in attrs_l
+                  is_jsonld = "application/ld+json" in attrs_l
+                  if "set:html" in attrs_l and not is_jsonld:
+                      web_violations.append(f"{rel}: forbidden executable `<script set:html>` found")
+                  if "is:inline" in attrs_l and not is_external and not is_jsonld:
+                      web_violations.append(f"{rel}: forbidden executable `<script is:inline>` without `src=` found")
+              if inline_handler_re.search(text):
+                  web_violations.append(f"{rel}: inline DOM event handler `on*=` found")
+          index_astro = pages_dir / "index.astro"
+          if index_astro.is_file():
+              idx_text = index_astro.read_text(encoding="utf-8", errors="replace")
+              if 'http-equiv="Content-Security-Policy"' not in idx_text or "script-src 'self'" not in idx_text:
+                  web_violations.append("web/site/src/pages/index.astro: missing strict CSP meta with script-src 'self'")
+          else:
+              web_violations.append("web/site/src/pages/index.astro missing")
+          record(
+              "Web CSP (`script-src 'self'`) & zero inline scripts",
+              len(web_violations) == 0,
+              f"Verified {len([p for p in page_files if p.is_file()])} page file(s)"
+              if not web_violations
+              else "; ".join(web_violations[:6]),
+          )
+
+          # 6. Validate PR review configs, CODEOWNERS, and YAML issue templates
+          yaml_targets = [
+              ".coderabbit.yaml",
+              ".sourcery.yaml",
+              ".github/ISSUE_TEMPLATE/bug_report.yml",
+              ".github/ISSUE_TEMPLATE/feature_request.yml",
+              ".github/ISSUE_TEMPLATE/performance_or_hardware.yml",
+              ".github/ISSUE_TEMPLATE/config.yml",
+          ]
+          cfg_errors = []
+          for rel in yaml_targets:
+              p = root / rel
+              if not p.is_file():
+                  cfg_errors.append(f"{rel} missing")
+                  continue
+              try:
+                  data = yaml.safe_load(p.read_text(encoding="utf-8"))
+                  if not isinstance(data, dict):
+                      cfg_errors.append(f"{rel} top-level YAML must be a mapping")
+              except Exception as exc:
+                  cfg_errors.append(f"{rel} invalid YAML: {exc}")
+
+          pr_agent = root / ".pr_agent.toml"
+          if not pr_agent.is_file():
+              cfg_errors.append(".pr_agent.toml missing")
+          else:
+              try:
+                  tomllib.loads(pr_agent.read_text(encoding="utf-8"))
+              except Exception as exc:
+                  cfg_errors.append(f".pr_agent.toml invalid TOML: {exc}")
+
+          codeowners = root / ".github" / "CODEOWNERS"
+          if not codeowners.is_file() or not codeowners.read_text(encoding="utf-8").strip():
+              cfg_errors.append(".github/CODEOWNERS missing or empty")
+
+          record(
+              "Multi-agent review configs & issue templates",
+              len(cfg_errors) == 0,
+              f"Validated {len(yaml_targets)} YAML files + .pr_agent.toml + CODEOWNERS"
+              if not cfg_errors
+              else "; ".join(cfg_errors),
+          )
+
+          # Write structured report to $GITHUB_STEP_SUMMARY and stdout
+          lines = [
+              "## CapInk Automated PR Guardrail Report",
+              "",
+              "| Check | Status | Details |",
+              "|---|---|---|",
+          ]
+          for name, ok, detail in results:
+              icon = "PASS" if ok else "FAIL"
+              safe_detail = detail.replace("|", "\\|").replace("\n", " ")
+              lines.append(f"| {name} | **{icon}** | {safe_detail} |")
+          lines.append("")
+          lines.append(f"Overall Guardrail Status: **{'PASSED' if not failed else 'FAILED'}**")
+          report = "\n".join(lines) + "\n"
+
+          print(report)
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write(report)
+
+          if failed:
+              sys.exit(1)
+          PY

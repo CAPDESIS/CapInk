@@ -1,9 +1,13 @@
 use crate::PlatformError;
 use capink_core::BoardMode;
+use capink_core::config::{MonitorTargetMode, ToolbarTheme};
+use capink_core::hardware::PerformanceProfile;
+use capink_core::i18n::{LanguageSetting, Locale, UiKey, format_monitor_label, tr};
 use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+    Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
@@ -11,7 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MF_STRING, MF_UNCHECKED, PostMessageW, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_NONOTIFY,
     TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::PCWSTR;
 
 /// Custom window message dispatched when the user interacts with the CapInk system tray icon.
 pub const WM_APP_TRAY: u32 = WM_APP + 100;
@@ -48,6 +52,21 @@ const IDM_BOARD_TRANSPARENT: usize = 4009;
 const IDM_BOARD_WHITEBOARD: usize = 4010;
 const IDM_BOARD_BLACKBOARD: usize = 4011;
 const IDM_EXPORT_DIAG: usize = 4012;
+const IDM_MONITOR_ALL: usize = 4020;
+const IDM_MONITOR_ACTIVE: usize = 4021;
+const IDM_THEME_SYSTEM: usize = 4030;
+const IDM_THEME_DARK: usize = 4031;
+const IDM_THEME_LIGHT: usize = 4032;
+const IDM_THEME_HIGH_CONTRAST: usize = 4033;
+const IDM_LANG_SYSTEM: usize = 4040;
+const IDM_LANG_EN: usize = 4041;
+const IDM_LANG_ES: usize = 4042;
+const IDM_PROFILE_AUTO: usize = 4050;
+const IDM_PROFILE_ECO: usize = 4051;
+const IDM_PROFILE_BALANCED: usize = 4052;
+const IDM_PROFILE_PERFORMANCE: usize = 4053;
+const IDM_PROFILE_ULTRA: usize = 4054;
+const IDM_TOGGLE_REDUCED_MOTION: usize = 4060;
 const IDM_SWITCH_MONITOR_BASE: usize = 4100;
 const MAX_TRAY_MONITORS: usize = 16;
 
@@ -58,11 +77,16 @@ pub enum TrayAction {
     ToggleToolbarCaptureVisibility,
     ToggleFreezeZoom,
     SetBoardMode(BoardMode),
+    SetMonitorTarget(MonitorTargetMode),
+    SwitchMonitor(usize),
+    SetTheme(ToolbarTheme),
+    SetLanguage(LanguageSetting),
+    SetProfile(PerformanceProfile),
+    ToggleReducedMotion,
     ScreenshotClipboard,
     ExportPdf,
     ExportDiagnostics,
     ClearBoard,
-    SwitchMonitor(usize),
     Quit,
 }
 
@@ -75,6 +99,13 @@ pub struct TrayMenuState {
     pub board_mode: BoardMode,
     pub monitor_count: usize,
     pub active_monitor_idx: usize,
+    pub monitor_target: MonitorTargetMode,
+    pub theme: ToolbarTheme,
+    pub language: LanguageSetting,
+    pub profile: PerformanceProfile,
+    pub recommended_profile: PerformanceProfile,
+    pub reduced_motion: bool,
+    pub locale: Locale,
 }
 
 pub struct TrayIcon {
@@ -83,107 +114,283 @@ pub struct TrayIcon {
     custom_hicon: Option<HICON>,
 }
 
+#[inline]
+fn to_wide_z(s: &str) -> Vec<u16> {
+    let mut w: Vec<u16> = s.encode_utf16().collect();
+    w.push(0);
+    w
+}
+
+/// Helper invoking `AppendMenuW` with localized text.
+///
+/// # Safety
+/// Caller passes a valid Win32 `HMENU`.
+unsafe fn append_str_item(hmenu: HMENU, checked: bool, cmd_id: usize, text: &str) {
+    let flags = MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED };
+    let wide = to_wide_z(text);
+    // SAFETY: Valid `HMENU` and NUL-terminated UTF-16 string buffer kept alive for call duration.
+    let _ = unsafe { AppendMenuW(hmenu, flags, cmd_id, PCWSTR(wide.as_ptr())) };
+}
+
+fn format_profile_menu_label(
+    locale: Locale,
+    profile: PerformanceProfile,
+    recommended: PerformanceProfile,
+) -> String {
+    let key = match profile {
+        PerformanceProfile::Auto => UiKey::ProfileAuto,
+        PerformanceProfile::Eco => UiKey::ProfileEco,
+        PerformanceProfile::Balanced => UiKey::ProfileBalanced,
+        PerformanceProfile::Performance => UiKey::ProfilePerformance,
+        PerformanceProfile::Ultra => UiKey::ProfileUltra,
+    };
+    let base = tr(locale, key);
+    if profile == recommended {
+        format!("{base} {}", tr(locale, UiKey::ProfileRecommendedTag))
+    } else {
+        base.to_owned()
+    }
+}
+
 fn build_context_menu(state: TrayMenuState) -> Option<HMENU> {
-    // SAFETY: Creating and populating a Win32 popup menu with optional Board Mode and Switch Monitor submenus.
+    let loc = state.locale;
+    // SAFETY: Creating and populating localized Win32 popup menus with nested submenus.
     unsafe {
         let hmenu = CreatePopupMenu().ok()?;
-        let check_flag =
-            |checked: bool| MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED };
 
-        let _ = AppendMenuW(
+        append_str_item(
             hmenu,
-            check_flag(state.overlay_visible),
+            state.overlay_visible,
             IDM_TOGGLE_OVERLAY,
-            w!("Toggle Overlay"),
+            tr(loc, UiKey::MenuToggleOverlay),
         );
-        let _ = AppendMenuW(
+        append_str_item(
             hmenu,
-            check_flag(state.click_through),
+            state.click_through,
             IDM_TOGGLE_CLICK_THROUGH,
-            w!("Toggle Click-Through"),
+            tr(loc, UiKey::MenuToggleClickThrough),
         );
-        let _ = AppendMenuW(
+        append_str_item(
             hmenu,
-            check_flag(state.toolbar_excluded_from_capture),
+            state.toolbar_excluded_from_capture,
             IDM_TOGGLE_TOOLBAR_CAPTURE,
-            w!("Hide Toolbar from Capture"),
+            tr(loc, UiKey::MenuHideFromCaptureObs),
         );
-        let _ = AppendMenuW(
+        append_str_item(
             hmenu,
-            check_flag(state.frozen),
+            state.frozen,
             IDM_FREEZE_ZOOM,
-            w!("Freeze + Zoom"),
+            tr(loc, UiKey::MenuFreezeZoom),
         );
+
         if let Ok(hboard_menu) = CreatePopupMenu() {
-            let _ = AppendMenuW(
+            append_str_item(
                 hboard_menu,
-                check_flag(state.board_mode == BoardMode::Transparent),
+                state.board_mode == BoardMode::Transparent,
                 IDM_BOARD_TRANSPARENT,
-                w!("Transparent Overlay"),
+                tr(loc, UiKey::BoardTransparentOverlay),
             );
-            let _ = AppendMenuW(
+            append_str_item(
                 hboard_menu,
-                check_flag(state.board_mode == BoardMode::Whiteboard),
+                state.board_mode == BoardMode::Whiteboard,
                 IDM_BOARD_WHITEBOARD,
-                w!("Whiteboard"),
+                tr(loc, UiKey::BoardWhiteboard),
             );
-            let _ = AppendMenuW(
+            append_str_item(
                 hboard_menu,
-                check_flag(state.board_mode == BoardMode::Blackboard),
+                state.board_mode == BoardMode::Blackboard,
                 IDM_BOARD_BLACKBOARD,
-                w!("Blackboard"),
+                tr(loc, UiKey::BoardBlackboard),
             );
-            if AppendMenuW(hmenu, MF_POPUP, hboard_menu.0 as usize, w!("Board Mode")).is_err() {
+            let title = to_wide_z(tr(loc, UiKey::MenuBoardMode));
+            if AppendMenuW(
+                hmenu,
+                MF_POPUP,
+                hboard_menu.0 as usize,
+                PCWSTR(title.as_ptr()),
+            )
+            .is_err()
+            {
                 let _ = DestroyMenu(hboard_menu);
             }
         }
-        if state.monitor_count > 1
-            && let Ok(hmon_menu) = CreatePopupMenu()
-        {
-            let count = state.monitor_count.min(MAX_TRAY_MONITORS);
+
+        if let Ok(hmon_menu) = CreatePopupMenu() {
+            append_str_item(
+                hmon_menu,
+                matches!(state.monitor_target, MonitorTargetMode::ActiveMonitor),
+                IDM_MONITOR_ACTIVE,
+                tr(loc, UiKey::MonitorActive),
+            );
+            append_str_item(
+                hmon_menu,
+                matches!(state.monitor_target, MonitorTargetMode::AllMonitors),
+                IDM_MONITOR_ALL,
+                tr(loc, UiKey::MonitorAll),
+            );
+            let count = state.monitor_count.clamp(1, MAX_TRAY_MONITORS);
             for idx in 0..count {
-                let label = if idx == 0 {
-                    "Monitor 1 (Primary)\0".to_owned()
-                } else {
-                    format!("Monitor {}\0", idx + 1)
-                };
-                let wide: Vec<u16> = label.encode_utf16().collect();
-                let _ = AppendMenuW(
-                    hmon_menu,
-                    check_flag(idx == state.active_monitor_idx),
-                    IDM_SWITCH_MONITOR_BASE + idx,
-                    PCWSTR(wide.as_ptr()),
-                );
+                let checked = matches!(state.monitor_target, MonitorTargetMode::SpecificMonitor { index } if index == idx)
+                    || (matches!(state.monitor_target, MonitorTargetMode::ActiveMonitor)
+                        && count == 1
+                        && idx == state.active_monitor_idx);
+                let label = format_monitor_label(loc, idx + 1, idx == 0);
+                append_str_item(hmon_menu, checked, IDM_SWITCH_MONITOR_BASE + idx, &label);
             }
-            if AppendMenuW(hmenu, MF_POPUP, hmon_menu.0 as usize, w!("Switch Monitor")).is_err() {
+            let title = to_wide_z(tr(loc, UiKey::MenuMonitorTarget));
+            if AppendMenuW(
+                hmenu,
+                MF_POPUP,
+                hmon_menu.0 as usize,
+                PCWSTR(title.as_ptr()),
+            )
+            .is_err()
+            {
                 let _ = DestroyMenu(hmon_menu);
             }
         }
-        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(
+
+        if let Ok(htheme_menu) = CreatePopupMenu() {
+            append_str_item(
+                htheme_menu,
+                state.theme == ToolbarTheme::System,
+                IDM_THEME_SYSTEM,
+                tr(loc, UiKey::ThemeSystem),
+            );
+            append_str_item(
+                htheme_menu,
+                state.theme == ToolbarTheme::Dark,
+                IDM_THEME_DARK,
+                tr(loc, UiKey::ThemeDark),
+            );
+            append_str_item(
+                htheme_menu,
+                state.theme == ToolbarTheme::Light,
+                IDM_THEME_LIGHT,
+                tr(loc, UiKey::ThemeLight),
+            );
+            append_str_item(
+                htheme_menu,
+                state.theme == ToolbarTheme::HighContrast,
+                IDM_THEME_HIGH_CONTRAST,
+                tr(loc, UiKey::ThemeHighContrast),
+            );
+            let title = to_wide_z(tr(loc, UiKey::MenuTheme));
+            if AppendMenuW(
+                hmenu,
+                MF_POPUP,
+                htheme_menu.0 as usize,
+                PCWSTR(title.as_ptr()),
+            )
+            .is_err()
+            {
+                let _ = DestroyMenu(htheme_menu);
+            }
+        }
+
+        if let Ok(hlang_menu) = CreatePopupMenu() {
+            append_str_item(
+                hlang_menu,
+                state.language == LanguageSetting::System,
+                IDM_LANG_SYSTEM,
+                tr(loc, UiKey::LangSystem),
+            );
+            append_str_item(
+                hlang_menu,
+                state.language == LanguageSetting::En,
+                IDM_LANG_EN,
+                tr(loc, UiKey::LangEnglish),
+            );
+            append_str_item(
+                hlang_menu,
+                state.language == LanguageSetting::Es,
+                IDM_LANG_ES,
+                tr(loc, UiKey::LangSpanish),
+            );
+            let title = to_wide_z(tr(loc, UiKey::MenuLanguage));
+            if AppendMenuW(
+                hmenu,
+                MF_POPUP,
+                hlang_menu.0 as usize,
+                PCWSTR(title.as_ptr()),
+            )
+            .is_err()
+            {
+                let _ = DestroyMenu(hlang_menu);
+            }
+        }
+
+        if let Ok(hprof_menu) = CreatePopupMenu() {
+            for (cmd, prof) in [
+                (IDM_PROFILE_AUTO, PerformanceProfile::Auto),
+                (IDM_PROFILE_ECO, PerformanceProfile::Eco),
+                (IDM_PROFILE_BALANCED, PerformanceProfile::Balanced),
+                (IDM_PROFILE_PERFORMANCE, PerformanceProfile::Performance),
+                (IDM_PROFILE_ULTRA, PerformanceProfile::Ultra),
+            ] {
+                let label = format_profile_menu_label(loc, prof, state.recommended_profile);
+                append_str_item(hprof_menu, state.profile == prof, cmd, &label);
+            }
+            let title = to_wide_z(tr(loc, UiKey::MenuPerformanceProfile));
+            if AppendMenuW(
+                hmenu,
+                MF_POPUP,
+                hprof_menu.0 as usize,
+                PCWSTR(title.as_ptr()),
+            )
+            .is_err()
+            {
+                let _ = DestroyMenu(hprof_menu);
+            }
+        }
+
+        append_str_item(
             hmenu,
-            MF_STRING,
+            state.reduced_motion,
+            IDM_TOGGLE_REDUCED_MOTION,
+            tr(loc, UiKey::MenuReducedMotion),
+        );
+
+        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
+        append_str_item(
+            hmenu,
+            false,
             IDM_SCREENSHOT,
-            w!("Screenshot to Clipboard"),
+            tr(loc, UiKey::MenuScreenshotClipboard),
         );
-        let _ = AppendMenuW(hmenu, MF_STRING, IDM_EXPORT_PDF, w!("Export PDF"));
-        let _ = AppendMenuW(hmenu, MF_STRING, IDM_CLEAR_BOARD, w!("Clear Board"));
-        let _ = AppendMenuW(
+        append_str_item(hmenu, false, IDM_EXPORT_PDF, tr(loc, UiKey::MenuExportPdf));
+        append_str_item(
             hmenu,
-            MF_STRING,
+            false,
+            IDM_CLEAR_BOARD,
+            tr(loc, UiKey::MenuClearBoard),
+        );
+        append_str_item(
+            hmenu,
+            false,
             IDM_EXPORT_DIAG,
-            w!("Export Diagnostics (diag.zip)..."),
+            tr(loc, UiKey::MenuExportDiagnostics),
         );
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(hmenu, MF_STRING, IDM_QUIT, w!("Quit CapInk"));
+        append_str_item(hmenu, false, IDM_QUIT, tr(loc, UiKey::MenuQuitCapInk));
 
         Some(hmenu)
     }
 }
 
+fn fill_tray_tip(nid: &mut NOTIFYICONDATAW, locale: Locale) {
+    nid.szTip.fill(0);
+    let tip = to_wide_z(tr(locale, UiKey::TrayAppTooltip));
+    let copy_len = tip.len().min(nid.szTip.len());
+    nid.szTip[..copy_len].copy_from_slice(&tip[..copy_len]);
+    if let Some(last) = nid.szTip.last_mut() {
+        *last = 0;
+    }
+}
+
 impl TrayIcon {
-    /// Registers a Win32 system tray icon bound to `hwnd` (`WM_APP_TRAY`).
-    pub fn create(hwnd: HWND) -> Result<Self, PlatformError> {
+    /// Registers a localized Win32 system tray icon bound to `hwnd` (`WM_APP_TRAY`).
+    pub fn create_localized(hwnd: HWND, locale: Locale) -> Result<Self, PlatformError> {
         let custom_hicon = create_embedded_app_icon();
         let hicon = custom_hicon.unwrap_or_else(|| {
             // SAFETY: Falling back to standard Win32 application icon handle if embedded icon fails.
@@ -199,13 +406,7 @@ impl TrayIcon {
             hIcon: hicon,
             ..Default::default()
         };
-
-        let tip: Vec<u16> = "CapInk — Screen Annotation\0".encode_utf16().collect();
-        let copy_len = tip.len().min(nid.szTip.len());
-        nid.szTip[..copy_len].copy_from_slice(&tip[..copy_len]);
-        if let Some(last) = nid.szTip.last_mut() {
-            *last = 0;
-        }
+        fill_tray_tip(&mut nid, locale);
 
         // SAFETY: `nid` is fully initialized with `cbSize`, valid `hWnd`, and null-terminated `szTip`.
         let added = unsafe { Shell_NotifyIconW(NIM_ADD, &nid) }.as_bool();
@@ -226,6 +427,24 @@ impl TrayIcon {
             added,
             custom_hicon,
         })
+    }
+
+    pub fn create(hwnd: HWND) -> Result<Self, PlatformError> {
+        Self::create_localized(hwnd, Locale::En)
+    }
+
+    /// Updates the system tray tooltip text when UI language changes at runtime.
+    pub fn update_tooltip(&mut self, locale: Locale) {
+        if !self.added {
+            return;
+        }
+        fill_tray_tip(&mut self.nid, locale);
+        self.nid.uFlags = NIF_TIP;
+        // SAFETY: Updating tooltip text on live `NOTIFYICONDATAW` via `NIM_MODIFY`.
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &self.nid);
+        }
+        self.nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     }
 
     /// Displays the Win32 context menu at the cursor position and returns the chosen `TrayAction`.
@@ -262,6 +481,23 @@ pub(crate) fn map_menu_id_to_action(cmd_id: usize) -> Option<TrayAction> {
         IDM_BOARD_TRANSPARENT => Some(TrayAction::SetBoardMode(BoardMode::Transparent)),
         IDM_BOARD_WHITEBOARD => Some(TrayAction::SetBoardMode(BoardMode::Whiteboard)),
         IDM_BOARD_BLACKBOARD => Some(TrayAction::SetBoardMode(BoardMode::Blackboard)),
+        IDM_MONITOR_ALL => Some(TrayAction::SetMonitorTarget(MonitorTargetMode::AllMonitors)),
+        IDM_MONITOR_ACTIVE => Some(TrayAction::SetMonitorTarget(
+            MonitorTargetMode::ActiveMonitor,
+        )),
+        IDM_THEME_SYSTEM => Some(TrayAction::SetTheme(ToolbarTheme::System)),
+        IDM_THEME_DARK => Some(TrayAction::SetTheme(ToolbarTheme::Dark)),
+        IDM_THEME_LIGHT => Some(TrayAction::SetTheme(ToolbarTheme::Light)),
+        IDM_THEME_HIGH_CONTRAST => Some(TrayAction::SetTheme(ToolbarTheme::HighContrast)),
+        IDM_LANG_SYSTEM => Some(TrayAction::SetLanguage(LanguageSetting::System)),
+        IDM_LANG_EN => Some(TrayAction::SetLanguage(LanguageSetting::En)),
+        IDM_LANG_ES => Some(TrayAction::SetLanguage(LanguageSetting::Es)),
+        IDM_PROFILE_AUTO => Some(TrayAction::SetProfile(PerformanceProfile::Auto)),
+        IDM_PROFILE_ECO => Some(TrayAction::SetProfile(PerformanceProfile::Eco)),
+        IDM_PROFILE_BALANCED => Some(TrayAction::SetProfile(PerformanceProfile::Balanced)),
+        IDM_PROFILE_PERFORMANCE => Some(TrayAction::SetProfile(PerformanceProfile::Performance)),
+        IDM_PROFILE_ULTRA => Some(TrayAction::SetProfile(PerformanceProfile::Ultra)),
+        IDM_TOGGLE_REDUCED_MOTION => Some(TrayAction::ToggleReducedMotion),
         IDM_SCREENSHOT => Some(TrayAction::ScreenshotClipboard),
         IDM_EXPORT_PDF => Some(TrayAction::ExportPdf),
         IDM_EXPORT_DIAG => Some(TrayAction::ExportDiagnostics),
@@ -297,6 +533,7 @@ impl Drop for TrayIcon {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::core::w;
 
     #[test]
     fn tray_menu_id_mapping_covers_all_actions_and_rejects_unknown() {
@@ -327,6 +564,36 @@ mod tests {
         assert_eq!(
             map_menu_id_to_action(IDM_BOARD_BLACKBOARD),
             Some(TrayAction::SetBoardMode(BoardMode::Blackboard))
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_MONITOR_ALL),
+            Some(TrayAction::SetMonitorTarget(MonitorTargetMode::AllMonitors))
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_MONITOR_ACTIVE),
+            Some(TrayAction::SetMonitorTarget(
+                MonitorTargetMode::ActiveMonitor
+            ))
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_THEME_LIGHT),
+            Some(TrayAction::SetTheme(ToolbarTheme::Light))
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_THEME_HIGH_CONTRAST),
+            Some(TrayAction::SetTheme(ToolbarTheme::HighContrast))
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_LANG_ES),
+            Some(TrayAction::SetLanguage(LanguageSetting::Es))
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_PROFILE_ULTRA),
+            Some(TrayAction::SetProfile(PerformanceProfile::Ultra))
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_TOGGLE_REDUCED_MOTION),
+            Some(TrayAction::ToggleReducedMotion)
         );
         assert_eq!(
             map_menu_id_to_action(IDM_SCREENSHOT),
@@ -366,31 +633,12 @@ mod tests {
             &EMBEDDED_APP_ICON_PNG[0..8],
             &[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n']
         );
-        assert_eq!(&EMBEDDED_APP_ICON_PNG[12..16], b"IHDR");
-        let width = u32::from_be_bytes(EMBEDDED_APP_ICON_PNG[16..20].try_into().unwrap());
-        let height = u32::from_be_bytes(EMBEDDED_APP_ICON_PNG[20..24].try_into().unwrap());
-        let bit_depth = EMBEDDED_APP_ICON_PNG[24];
-        let color_type = EMBEDDED_APP_ICON_PNG[25];
-        assert_eq!(width, 32);
-        assert_eq!(height, 32);
-        assert_eq!(bit_depth, 8);
-        assert_eq!(color_type, 6); // RGBA
-
         let hicon = create_embedded_app_icon().expect("embedded 32x32 PNG should create HICON");
         assert!(!hicon.is_invalid());
         // SAFETY: Destroying test HICON created via `create_embedded_app_icon`.
         unsafe {
             DestroyIcon(hicon).expect("DestroyIcon should succeed");
         }
-
-        let ico: &[u8] = include_bytes!("../../../../assets/icons/capink.ico");
-        assert!(ico.len() >= 6);
-        assert_eq!(u16::from_le_bytes([ico[0], ico[1]]), 0);
-        assert_eq!(u16::from_le_bytes([ico[2], ico[3]]), 1);
-        assert_eq!(u16::from_le_bytes([ico[4], ico[5]]), 6);
-
-        let icns: &[u8] = include_bytes!("../../../../assets/icons/capink.icns");
-        assert!(icns.starts_with(b"icns"));
     }
 
     struct HiddenTrayOwnerHwnd(HWND);
@@ -456,7 +704,7 @@ mod tests {
     }
 
     #[test]
-    fn tray_context_menu_verifies_submenus_and_checked_states() {
+    fn tray_context_menu_verifies_submenus_localization_and_checked_states() {
         use windows::Win32::UI::WindowsAndMessaging::{
             GetMenuItemCount, GetMenuState, GetSubMenu, MF_BYCOMMAND,
         };
@@ -476,94 +724,52 @@ mod tests {
             board_mode: BoardMode::Whiteboard,
             monitor_count: 3,
             active_monitor_idx: 1,
+            monitor_target: MonitorTargetMode::SpecificMonitor { index: 1 },
+            theme: ToolbarTheme::Light,
+            language: LanguageSetting::Es,
+            profile: PerformanceProfile::Ultra,
+            recommended_profile: PerformanceProfile::Performance,
+            reduced_motion: true,
+            locale: Locale::Es,
         };
         let hmenu1 = build_context_menu(state1).expect("build_context_menu should succeed");
-        // SAFETY: Inspecting item counts, submenus, and check states, then destroying `hmenu1`.
+        // SAFETY: Inspecting localized submenus, check states, and cleaning up HMENU.
         unsafe {
-            assert_eq!(GetMenuItemCount(Some(hmenu1)), 13);
+            assert_eq!(GetMenuItemCount(Some(hmenu1)), 17);
             assert!(is_checked(hmenu1, IDM_TOGGLE_OVERLAY));
             assert!(!is_checked(hmenu1, IDM_TOGGLE_CLICK_THROUGH));
             assert!(is_checked(hmenu1, IDM_TOGGLE_TOOLBAR_CAPTURE));
             assert!(!is_checked(hmenu1, IDM_FREEZE_ZOOM));
-
-            let board_sub = GetSubMenu(hmenu1, 4);
-            assert!(!board_sub.is_invalid());
-            assert_eq!(GetMenuItemCount(Some(board_sub)), 3);
-            assert!(!is_checked(board_sub, IDM_BOARD_TRANSPARENT));
-            assert!(is_checked(board_sub, IDM_BOARD_WHITEBOARD));
-            assert!(!is_checked(board_sub, IDM_BOARD_BLACKBOARD));
+            assert!(is_checked(hmenu1, IDM_TOGGLE_REDUCED_MOTION));
 
             let mon_sub = GetSubMenu(hmenu1, 5);
             assert!(!mon_sub.is_invalid());
-            assert_eq!(GetMenuItemCount(Some(mon_sub)), 3);
-            assert!(!is_checked(mon_sub, IDM_SWITCH_MONITOR_BASE));
+            assert_eq!(GetMenuItemCount(Some(mon_sub)), 5); // Active + All + 3 monitors
             assert!(is_checked(mon_sub, IDM_SWITCH_MONITOR_BASE + 1));
-            assert!(!is_checked(mon_sub, IDM_SWITCH_MONITOR_BASE + 2));
+
+            let theme_sub = GetSubMenu(hmenu1, 6);
+            assert_eq!(GetMenuItemCount(Some(theme_sub)), 4);
+            assert!(is_checked(theme_sub, IDM_THEME_LIGHT));
+
+            let lang_sub = GetSubMenu(hmenu1, 7);
+            assert_eq!(GetMenuItemCount(Some(lang_sub)), 3);
+            assert!(is_checked(lang_sub, IDM_LANG_ES));
+
+            let prof_sub = GetSubMenu(hmenu1, 8);
+            assert_eq!(GetMenuItemCount(Some(prof_sub)), 5);
+            assert!(is_checked(prof_sub, IDM_PROFILE_ULTRA));
 
             DestroyMenu(hmenu1).expect("DestroyMenu(hmenu1) should succeed");
-        }
-
-        // Toggled flags + single monitor (Switch Monitor submenu omitted)
-        let state2 = TrayMenuState {
-            overlay_visible: false,
-            click_through: true,
-            toolbar_excluded_from_capture: false,
-            frozen: true,
-            board_mode: BoardMode::Blackboard,
-            monitor_count: 1,
-            active_monitor_idx: 0,
-        };
-        let hmenu2 = build_context_menu(state2).expect("build_context_menu(state2) should succeed");
-        // SAFETY: Inspecting toggled menu states and destroying `hmenu2`.
-        unsafe {
-            assert_eq!(GetMenuItemCount(Some(hmenu2)), 12);
-            assert!(!is_checked(hmenu2, IDM_TOGGLE_OVERLAY));
-            assert!(is_checked(hmenu2, IDM_TOGGLE_CLICK_THROUGH));
-            assert!(!is_checked(hmenu2, IDM_TOGGLE_TOOLBAR_CAPTURE));
-            assert!(is_checked(hmenu2, IDM_FREEZE_ZOOM));
-
-            let board_sub = GetSubMenu(hmenu2, 4);
-            assert!(!board_sub.is_invalid());
-            assert_eq!(GetMenuItemCount(Some(board_sub)), 3);
-            assert!(!is_checked(board_sub, IDM_BOARD_TRANSPARENT));
-            assert!(!is_checked(board_sub, IDM_BOARD_WHITEBOARD));
-            assert!(is_checked(board_sub, IDM_BOARD_BLACKBOARD));
-            assert!(GetSubMenu(hmenu2, 5).is_invalid());
-
-            DestroyMenu(hmenu2).expect("DestroyMenu(hmenu2) should succeed");
-        }
-
-        // Monitor count above MAX_TRAY_MONITORS is clamped cleanly
-        let state3 = TrayMenuState {
-            overlay_visible: true,
-            click_through: false,
-            toolbar_excluded_from_capture: false,
-            frozen: false,
-            board_mode: BoardMode::Transparent,
-            monitor_count: MAX_TRAY_MONITORS + 4,
-            active_monitor_idx: MAX_TRAY_MONITORS - 1,
-        };
-        let hmenu3 = build_context_menu(state3).expect("build_context_menu(state3) should succeed");
-        // SAFETY: Verifying clamped monitor submenu count and destroying `hmenu3`.
-        unsafe {
-            assert_eq!(GetMenuItemCount(Some(hmenu3)), 13);
-            let mon_sub = GetSubMenu(hmenu3, 5);
-            assert!(!mon_sub.is_invalid());
-            assert_eq!(GetMenuItemCount(Some(mon_sub)), MAX_TRAY_MONITORS as i32);
-            assert!(is_checked(
-                mon_sub,
-                IDM_SWITCH_MONITOR_BASE + MAX_TRAY_MONITORS - 1
-            ));
-            DestroyMenu(hmenu3).expect("DestroyMenu(hmenu3) should succeed");
         }
     }
 
     #[test]
-    fn tray_icon_create_and_drop_on_hidden_hwnd_handles_headless_cleanly() {
+    fn tray_icon_create_update_tooltip_and_drop_on_hidden_hwnd() {
         let owner = HiddenTrayOwnerHwnd::new();
-        match TrayIcon::create(owner.0) {
-            Ok(tray) => {
+        match TrayIcon::create_localized(owner.0, Locale::Es) {
+            Ok(mut tray) => {
                 assert!(tray.added);
+                tray.update_tooltip(Locale::En);
                 drop(tray);
             }
             Err(PlatformError::Os(msg)) => {

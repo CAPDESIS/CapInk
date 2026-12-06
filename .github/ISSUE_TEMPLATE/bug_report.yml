@@ -1,23 +1,84 @@
 name: Bug Report
-description: Report a performance regression, input bug, or OS integration issue in CapInk.
+description: Report a rendering bug, stylus/palm-rejection issue, hotkey conflict, or OS integration problem in CapInk.
+title: "[Bug]: "
 labels: ["bug"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug in CapInk. Please include `capink --check-env` output and attach a privacy-scrubbed `diag.zip` (`capink --diag-zip diag.zip`) when possible.
   - type: textarea
     id: summary
     attributes:
       label: What happened?
-      description: Clear description of the bug and expected behavior.
+      description: Clear description of the bug and what you expected to happen.
+      placeholder: "Example: Switching monitors from 150% DPI to 100% DPI clipped the compact toolbar..."
+    validations:
+      required: true
+  - type: dropdown
+    id: os_arch
+    attributes:
+      label: OS & Architecture
+      options:
+        - "Windows 11 (x86_64)"
+        - "Windows 11 (ARM64)"
+        - "Windows 10 (x86_64)"
+        - "macOS (Apple Silicon arm64)"
+        - "macOS (Intel x86_64)"
+        - "Linux (x86_64)"
+        - "Linux (ARM64)"
     validations:
       required: true
   - type: input
-    id: env
+    id: monitor_dpi
     attributes:
-      label: Environment (`capink --check-env`)
-      description: OS, display DPI, GPU, pen/tablet hardware, and CapInk version.
+      label: Monitor Count, Resolution & DPI Scaling
+      description: "From `capink --check-env` (e.g., 2 monitors: 2560x1440@150%, 1920x1080@100%)."
+      placeholder: "2 monitors: 3840x2160@150% + 1920x1080@100%"
     validations:
       required: true
+  - type: input
+    id: gpu_profile
+    attributes:
+      label: GPU Vendor & Performance Profile
+      description: "GPU model/vendor (NVIDIA, AMD, Intel, Apple, Software/WARP) and active profile (`Auto`, `Eco`, `Balanced`, `Performance`, `Ultra`)."
+      placeholder: "NVIDIA RTX 4070 / Auto (on AC)"
+    validations:
+      required: true
+  - type: input
+    id: input_device
+    attributes:
+      label: Stylus / Tablet / Keyboard Layout
+      description: "Pen hardware & backend (`Windows Ink`, `Wintab32`, `Mouse/Trackpad`) and keyboard layout (`US ANSI`, `LATAM ES`)."
+      placeholder: "Surface Slim Pen 2 (Windows Ink), LATAM ES"
+    validations:
+      required: false
+  - type: textarea
+    id: check_env_output
+    attributes:
+      label: "`capink --check-env` Output"
+      description: Paste the output of `capink --check-env` (or `capink --check-env --json`).
+      render: shell
+    validations:
+      required: false
   - type: textarea
     id: steps
     attributes:
-      label: Steps to reproduce & scrubbed diag.zip summary
-      description: Attach `diag.zip` generated via `capink --diag-zip` if applicable.
+      label: Steps to Reproduce
+      description: Minimal numbered steps to reproduce the issue consistently.
+      placeholder: |
+        1. Launch `capink`
+        2. Switch to Whiteboard / Freeze+Zoom
+        3. Draw with pen while resting palm...
+    validations:
+      required: true
+  - type: checkboxes
+    id: diag_checklist
+    attributes:
+      label: Privacy-Scrubbed Diagnostics (`diag.zip`) Checklist
+      description: "Generate via `capink --diag-zip diag.zip` or tray -> Export Diagnostics."
+      options:
+        - label: "I verified `diag.zip` contains no personal secrets/tokens before attaching (CapInk scrubs paths, emails, `CAPINK1.*`, and `auth_token` automatically)."
+          required: false
+        - label: "I attached or pasted relevant `capink --smoke --bench` / `diag.zip` details if reproducible."
+          required: false

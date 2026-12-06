@@ -9,6 +9,16 @@ pub mod windows;
 pub use traits::{DisplayProbe, PlatformMonitorProbe};
 
 use capink_core::MonitorRect;
+#[cfg(test)]
+use capink_core::hardware::GpuAdapterInfo;
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+use capink_core::hardware::PowerSource;
+#[cfg(any(
+    test,
+    not(any(target_os = "windows", target_os = "macos", target_os = "linux"))
+))]
+use capink_core::hardware::{GpuVendor, PerformanceProfile, recommend_profile};
+use capink_core::hardware::{HardwareProfileSpec, SimdTier};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -35,7 +45,103 @@ pub struct PlatformCapabilities {
     pub gpu_available: bool,
     pub wintab_dll_present: bool,
     pub capture_exclusion_supported: bool,
+    pub logical_cores: usize,
+    pub total_ram_mb: u64,
+    pub simd_tier: String,
+    pub gpu_vendor: String,
+    pub gpu_name: String,
+    pub gpu_vram_mb: u64,
+    pub power_source: String,
+    pub recommended_profile: String,
     pub notes: Vec<String>,
+}
+
+/// Returns logical CPU cores visible to this process (respecting affinity/cgroups).
+pub fn logical_cores() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+}
+
+/// Detects the highest CPU SIMD tier supported at runtime (`#![forbid(unsafe_code)]`-safe macro).
+pub fn detect_simd_tier() -> SimdTier {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        if std::is_x86_feature_detected!("avx512f") {
+            return SimdTier::Avx512;
+        }
+        if std::is_x86_feature_detected!("avx2") {
+            return SimdTier::Avx2;
+        }
+        if std::is_x86_feature_detected!("sse4.2") {
+            return SimdTier::Sse42;
+        }
+        SimdTier::Scalar
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        if std::arch::is_aarch64_feature_detected!("neon") {
+            SimdTier::Neon
+        } else {
+            SimdTier::Scalar
+        }
+    }
+    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        SimdTier::Scalar
+    }
+}
+
+pub(crate) fn sum_display_megapixels(monitors: &[MonitorRect]) -> f32 {
+    let px_sum: u64 = monitors
+        .iter()
+        .map(|m| u64::from(m.physical_width()) * u64::from(m.physical_height()))
+        .sum();
+    (px_sum as f32) / 1_000_000.0
+}
+
+pub fn probe_hardware_spec() -> HardwareProfileSpec {
+    #[cfg(target_os = "windows")]
+    {
+        windows::probe_hardware_spec()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::probe_hardware_spec()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::probe_hardware_spec()
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+    {
+        HardwareProfileSpec {
+            logical_cores: logical_cores(),
+            simd_tier: detect_simd_tier(),
+            ..Default::default()
+        }
+    }
+}
+
+pub(crate) fn parse_proc_meminfo_mb(meminfo: &str) -> Option<u64> {
+    for line in meminfo.lines() {
+        let Some(rest) = line.strip_prefix("MemTotal:") else {
+            continue;
+        };
+        let kb_str = rest.split_whitespace().next()?;
+        let kb = kb_str.parse::<u64>().ok()?;
+        return Some(kb / 1024);
+    }
+    None
+}
+
+pub(crate) fn parse_pci_vendor_hex(raw: &str) -> Option<u32> {
+    let trimmed = raw.trim();
+    let hex = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+        .unwrap_or(trimmed);
+    u32::from_str_radix(hex, 16).ok()
 }
 
 pub fn probe_platform_capabilities() -> PlatformCapabilities {
@@ -53,6 +159,8 @@ pub fn probe_platform_capabilities() -> PlatformCapabilities {
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
+        let spec = probe_hardware_spec();
+        let rec = recommend_profile(&spec, PerformanceProfile::Auto);
         PlatformCapabilities {
             os: std::env::consts::OS.to_owned(),
             session_type: "unknown".to_owned(),
@@ -61,6 +169,14 @@ pub fn probe_platform_capabilities() -> PlatformCapabilities {
             gpu_available: false,
             wintab_dll_present: false,
             capture_exclusion_supported: false,
+            logical_cores: spec.logical_cores,
+            total_ram_mb: spec.total_ram_mb,
+            simd_tier: spec.simd_tier.as_str().to_owned(),
+            gpu_vendor: GpuVendor::Unknown.as_str().to_owned(),
+            gpu_name: "None".to_owned(),
+            gpu_vram_mb: 0,
+            power_source: PowerSource::Unknown.as_str().to_owned(),
+            recommended_profile: rec.recommended.as_str().to_owned(),
             notes: vec!["Unsupported desktop target".to_owned()],
         }
     }
@@ -809,7 +925,28 @@ mod tests {
             decoded.capture_exclusion_supported,
             original.capture_exclusion_supported
         );
+        assert_eq!(decoded.logical_cores, original.logical_cores);
+        assert_eq!(decoded.total_ram_mb, original.total_ram_mb);
+        assert_eq!(decoded.simd_tier, original.simd_tier);
+        assert_eq!(decoded.gpu_vendor, original.gpu_vendor);
+        assert_eq!(decoded.gpu_name, original.gpu_name);
+        assert_eq!(decoded.gpu_vram_mb, original.gpu_vram_mb);
+        assert_eq!(decoded.power_source, original.power_source);
+        assert_eq!(decoded.recommended_profile, original.recommended_profile);
         assert_eq!(decoded.notes, original.notes);
+
+        let hw_spec = probe_hardware_spec();
+        assert!(hw_spec.logical_cores >= 1);
+        let rec = recommend_profile(&hw_spec, PerformanceProfile::Auto);
+        assert_eq!(rec.recommended.as_str(), original.recommended_profile);
+        assert_eq!(
+            parse_proc_meminfo_mb("MemTotal:       32768000 kB\n"),
+            Some(32_000)
+        );
+        assert_eq!(parse_proc_meminfo_mb("MemFree: 1000 kB\n"), None);
+        assert_eq!(parse_pci_vendor_hex("0x10de\n"), Some(0x10DE));
+        assert_eq!(parse_pci_vendor_hex("0x1002\n"), Some(0x1002));
+        assert_eq!(GpuAdapterInfo::default().vendor, GpuVendor::Unknown);
 
         let vis_json = test_to_json(&CaptureVisibility::ExcludedFromCapture);
         let vis_decoded: CaptureVisibility = test_from_json(&vis_json);

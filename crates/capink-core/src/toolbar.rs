@@ -1,11 +1,111 @@
 use crate::config::{ToolbarConfig, ToolbarItem, ToolbarPosition};
 use crate::hotkeys::{Action, HotkeyProfile, KeyboardLayout};
+use crate::i18n::{Locale, UiKey, tr};
 use crate::model::{ColorRgba, MonitorRect, ToolKind};
 
 pub const BASE_GRIP_W: i32 = 24;
 pub const BASE_BTN_W: i32 = 38;
 pub const BASE_BTN_H: i32 = 36;
 pub const ANIM_SETTLE_EPS: f32 = 0.002;
+
+/// Resolved visual theme for CapInk surfaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ResolvedTheme {
+    #[default]
+    Dark,
+    Light,
+    HighContrast,
+}
+
+/// Complete color palette for toolbar, tooltips, badges, and boards under a resolved theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToolbarPalette {
+    pub theme: ResolvedTheme,
+    pub bg: ColorRgba,
+    pub border: ColorRgba,
+    pub divider: ColorRgba,
+    pub hover_glass: ColorRgba,
+    pub press_glass: ColorRgba,
+    pub active_accent: ColorRgba,
+    pub stealth_emerald: ColorRgba,
+    pub freeze_amber: ColorRgba,
+    pub close_rose: ColorRgba,
+    pub click_sky: ColorRgba,
+    pub fg_muted: ColorRgba,
+    pub fg_icon: ColorRgba,
+    pub fg_bright: ColorRgba,
+    pub fg_on_active: ColorRgba,
+    pub tooltip_bg: ColorRgba,
+    pub tooltip_border: ColorRgba,
+    pub tooltip_fg: ColorRgba,
+}
+
+impl ToolbarPalette {
+    pub const fn for_theme(theme: ResolvedTheme) -> Self {
+        match theme {
+            ResolvedTheme::Dark => Self {
+                theme: ResolvedTheme::Dark,
+                bg: COL_OBSIDIAN_BG,
+                border: COL_BORDER_SLATE,
+                divider: COL_DIVIDER,
+                hover_glass: COL_HOVER_GLASS,
+                press_glass: ColorRgba::new(0x28, 0x35, 0x4E, 0xFF),
+                active_accent: COL_ACTIVE_COBALT,
+                stealth_emerald: COL_STEALTH_EMERALD,
+                freeze_amber: COL_FREEZE_AMBER,
+                close_rose: COL_CLOSE_ROSE,
+                click_sky: COL_CLICK_SKY,
+                fg_muted: COL_FG_MUTED,
+                fg_icon: COL_FG_ICON,
+                fg_bright: COL_FG_BRIGHT,
+                fg_on_active: COL_WHITE,
+                tooltip_bg: COL_OBSIDIAN_BG,
+                tooltip_border: COL_BORDER_SLATE,
+                tooltip_fg: COL_FG_BRIGHT,
+            },
+            ResolvedTheme::Light => Self {
+                theme: ResolvedTheme::Light,
+                bg: ColorRgba::new(0xF8, 0xFA, 0xFC, 0xFF),
+                border: ColorRgba::new(0xCB, 0xD5, 0xE1, 0xFF),
+                divider: ColorRgba::new(0xE2, 0xE8, 0xF0, 0xFF),
+                hover_glass: ColorRgba::new(0xE2, 0xE8, 0xF0, 0xFF),
+                press_glass: ColorRgba::new(0xCB, 0xD5, 0xE1, 0xFF),
+                active_accent: ColorRgba::new(0x25, 0x63, 0xEB, 0xFF),
+                stealth_emerald: ColorRgba::new(0x05, 0x96, 0x69, 0xFF),
+                freeze_amber: ColorRgba::new(0xD9, 0x77, 0x06, 0xFF),
+                close_rose: ColorRgba::new(0xE1, 0x1D, 0x48, 0xFF),
+                click_sky: ColorRgba::new(0x02, 0x84, 0xC7, 0xFF),
+                fg_muted: ColorRgba::new(0x64, 0x74, 0x8B, 0xFF),
+                fg_icon: ColorRgba::new(0x33, 0x41, 0x55, 0xFF),
+                fg_bright: ColorRgba::new(0x0F, 0x17, 0x2A, 0xFF),
+                fg_on_active: COL_WHITE,
+                tooltip_bg: ColorRgba::new(0xFF, 0xFF, 0xFF, 0xFF),
+                tooltip_border: ColorRgba::new(0x94, 0xA3, 0xB8, 0xFF),
+                tooltip_fg: ColorRgba::new(0x0F, 0x17, 0x2A, 0xFF),
+            },
+            ResolvedTheme::HighContrast => Self {
+                theme: ResolvedTheme::HighContrast,
+                bg: ColorRgba::new(0x00, 0x00, 0x00, 0xFF),
+                border: COL_WHITE,
+                divider: ColorRgba::new(0xFF, 0xFF, 0x00, 0xFF),
+                hover_glass: ColorRgba::new(0x1A, 0x1A, 0x1A, 0xFF),
+                press_glass: ColorRgba::new(0x33, 0x33, 0x33, 0xFF),
+                active_accent: ColorRgba::new(0x00, 0xFF, 0xFF, 0xFF),
+                stealth_emerald: ColorRgba::new(0x00, 0xFF, 0x7F, 0xFF),
+                freeze_amber: ColorRgba::new(0xFF, 0xD7, 0x00, 0xFF),
+                close_rose: ColorRgba::new(0xFF, 0x4D, 0x6D, 0xFF),
+                click_sky: ColorRgba::new(0x38, 0xBD, 0xF8, 0xFF),
+                fg_muted: ColorRgba::new(0xD4, 0xD4, 0xD8, 0xFF),
+                fg_icon: COL_WHITE,
+                fg_bright: COL_WHITE,
+                fg_on_active: ColorRgba::new(0x00, 0x00, 0x00, 0xFF),
+                tooltip_bg: ColorRgba::new(0x00, 0x00, 0x00, 0xFF),
+                tooltip_border: COL_WHITE,
+                tooltip_fg: COL_WHITE,
+            },
+        }
+    }
+}
 
 // Obsidian Stealth Pill Palette
 pub const OBS_BG_RGBA: [u8; 4] = [0x0B, 0x11, 0x20, 0xFF];
@@ -151,6 +251,7 @@ pub struct ToolbarAnimState {
     pub active_pill_alpha: f32,
     target_pill_alpha: f32,
     active_pill_vel: f32,
+    pub reduced_motion: bool,
 }
 
 impl ToolbarAnimState {
@@ -173,15 +274,50 @@ impl ToolbarAnimState {
             active_pill_alpha: alpha,
             target_pill_alpha: alpha,
             active_pill_vel: 0.0,
+            reduced_motion: false,
         }
+    }
+
+    /// Snaps all hover, press, and active-pill transitions immediately when `enabled == true`.
+    pub fn set_reduced_motion(&mut self, enabled: bool) {
+        self.reduced_motion = enabled;
+        if enabled {
+            self.snap_all_to_targets();
+        }
+    }
+
+    pub fn snap_all_to_targets(&mut self) {
+        for (i, h) in self.hover_t.iter_mut().enumerate() {
+            *h = if self.hovered_btn == Some(i) {
+                1.0
+            } else {
+                0.0
+            };
+        }
+        for (i, p) in self.press_t.iter_mut().enumerate() {
+            *p = if self.pressed_btn == Some(i) {
+                1.0
+            } else {
+                0.0
+            };
+        }
+        self.active_pill_x = self.target_pill_x;
+        self.active_pill_vel = 0.0;
+        self.active_pill_alpha = self.target_pill_alpha;
     }
 
     pub fn set_hover(&mut self, idx: Option<usize>) {
         self.hovered_btn = idx.filter(|&i| i < self.hover_t.len());
+        if self.reduced_motion {
+            self.snap_all_to_targets();
+        }
     }
 
     pub fn set_pressed(&mut self, idx: Option<usize>) {
         self.pressed_btn = idx.filter(|&i| i < self.press_t.len());
+        if self.reduced_motion {
+            self.snap_all_to_targets();
+        }
     }
 
     pub fn set_active_tool(
@@ -204,6 +340,54 @@ impl ToolbarAnimState {
         } else {
             self.active_pill_idx = None;
             self.target_pill_alpha = 0.0;
+        }
+        if self.reduced_motion {
+            self.snap_all_to_targets();
+        }
+    }
+
+    pub fn set_active_tool_with_layout(
+        &mut self,
+        slots: &[ToolbarSlot],
+        tool: ToolKind,
+        layout: ResponsiveToolbarLayout,
+    ) {
+        if let Some(idx) = tool_slot_index(slots, tool) {
+            let next_x = slot_left_px_layout(idx, layout);
+            if self.active_pill_idx.is_none() && self.active_pill_alpha <= ANIM_SETTLE_EPS {
+                self.active_pill_x = next_x;
+                self.active_pill_vel = 0.0;
+            }
+            self.active_pill_idx = Some(idx);
+            self.target_pill_x = next_x;
+            self.target_pill_alpha = 1.0;
+        } else {
+            self.active_pill_idx = None;
+            self.target_pill_alpha = 0.0;
+        }
+        if self.reduced_motion {
+            self.snap_all_to_targets();
+        }
+    }
+
+    pub fn sync_layout_responsive(
+        &mut self,
+        slots: &[ToolbarSlot],
+        layout: ResponsiveToolbarLayout,
+    ) {
+        let count = slots.len().max(1);
+        self.hover_t.resize(count, 0.0);
+        self.press_t.resize(count, 0.0);
+        self.hovered_btn = self.hovered_btn.filter(|&i| i < count);
+        self.pressed_btn = self.pressed_btn.filter(|&i| i < count);
+        if let Some(idx) = self.active_pill_idx.filter(|&i| i < count) {
+            let next_x = slot_left_px_layout(idx, layout);
+            self.target_pill_x = next_x;
+            self.active_pill_x = next_x;
+            self.active_pill_vel = 0.0;
+        }
+        if self.reduced_motion {
+            self.snap_all_to_targets();
         }
     }
 
@@ -275,6 +459,13 @@ impl ToolbarAnimState {
 
     /// Advances active animations by `dt_sec`; returns `true` if any state changed.
     pub fn step(&mut self, dt_sec: f32) -> bool {
+        if self.reduced_motion {
+            if self.is_animating() {
+                self.snap_all_to_targets();
+                return true;
+            }
+            return false;
+        }
         if !self.is_animating() {
             return false;
         }
@@ -437,6 +628,153 @@ pub fn slot_bounds_px(idx: usize, grip_w: i32, btn_w: i32) -> (f32, f32) {
     }
 }
 
+/// Work-area-aware responsive toolbar dimensions & ergonomic ultrawide insets.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResponsiveToolbarLayout {
+    pub effective_scale: f32,
+    pub grip_w: i32,
+    pub btn_w: i32,
+    pub btn_h: i32,
+    pub total_w: i32,
+    pub total_h: i32,
+    pub margin_x: i32,
+    pub margin_y: i32,
+}
+
+/// Computes toolbar dimensions clamped to `work_w × work_h` and comfort-banded on ultrawide displays.
+pub fn compute_responsive_toolbar_layout(
+    slot_count: usize,
+    dpi: u32,
+    cfg_scale: f32,
+    work_w: u32,
+    work_h: u32,
+) -> ResponsiveToolbarLayout {
+    let pw = work_w.max(64).min(i32::MAX as u32) as i32;
+    let ph = work_h.max(64).min(i32::MAX as u32) as i32;
+    let base_scale = effective_scale(dpi, cfg_scale);
+    let dpi_scale = dpi.max(96) as f32 / 96.0;
+
+    let (mut grip_w, mut btn_w, mut btn_h, mut total_w) =
+        toolbar_dimensions_for_scale(slot_count, dpi, cfg_scale);
+    let action_count = slot_count.saturating_sub(1) as i32;
+    let max_tb_w = pw.saturating_sub(16).max(32);
+
+    let eff_scale = if total_w > max_tb_w && action_count > 0 {
+        let fit = (max_tb_w as f32 / total_w as f32).clamp(0.25, 1.0);
+        grip_w = ((grip_w as f32) * fit).round().max(8.0) as i32;
+        btn_w = ((btn_w as f32) * fit).floor().max(12.0) as i32;
+        btn_h = ((btn_h as f32) * fit).round().max(18.0) as i32;
+        total_w = grip_w + action_count * btn_w;
+        while total_w > max_tb_w && btn_w > 8 {
+            btn_w -= 1;
+            total_w = grip_w + action_count * btn_w;
+        }
+        base_scale * fit
+    } else {
+        base_scale
+    };
+
+    let max_tb_h = ph.saturating_sub(16).max(20);
+    if btn_h > max_tb_h {
+        btn_h = max_tb_h;
+    }
+
+    let base_margin_x = (24.0 * dpi_scale).round() as i32;
+    let base_margin_y = (24.0 * dpi_scale).round() as i32;
+    let comfort_band_w = (2160.0 * dpi_scale).round() as i32;
+    let margin_x = if pw >= 2560 && pw > comfort_band_w + 160 {
+        let inset = (pw - comfort_band_w) / 2;
+        let max_safe_inset = ((pw - total_w) / 2).max(base_margin_x);
+        inset.max(base_margin_x).min(max_safe_inset)
+    } else {
+        base_margin_x.min((pw - total_w).max(0))
+    };
+
+    ResponsiveToolbarLayout {
+        effective_scale: eff_scale,
+        grip_w,
+        btn_w,
+        btn_h,
+        total_w,
+        total_h: btn_h,
+        margin_x,
+        margin_y: base_margin_y,
+    }
+}
+
+#[inline]
+pub fn slot_left_px_layout(idx: usize, layout: ResponsiveToolbarLayout) -> f32 {
+    if idx == 0 {
+        0.0
+    } else {
+        (layout.grip_w + (idx as i32 - 1) * layout.btn_w) as f32
+    }
+}
+
+#[inline]
+pub fn slot_bounds_px_layout(idx: usize, layout: ResponsiveToolbarLayout) -> (f32, f32) {
+    slot_bounds_px(idx, layout.grip_w, layout.btn_w)
+}
+
+pub fn hit_test_slot_index_layout(
+    x: i32,
+    slot_count: usize,
+    layout: ResponsiveToolbarLayout,
+) -> usize {
+    if slot_count <= 1 {
+        return 0;
+    }
+    if x < layout.grip_w {
+        0
+    } else {
+        let action_count = (slot_count - 1) as i32;
+        1 + ((x - layout.grip_w) / layout.btn_w.max(1)).clamp(0, action_count - 1) as usize
+    }
+}
+
+/// Computes toolbar `(x, y)` inside `work_rect` honoring `ResponsiveToolbarLayout` ultrawide insets.
+pub fn compute_toolbar_origin_responsive(
+    work_x: i32,
+    work_y: i32,
+    work_w: u32,
+    work_h: u32,
+    pos: ToolbarPosition,
+    layout: ResponsiveToolbarLayout,
+) -> (i32, i32) {
+    let pw = work_w.max(1).min(i32::MAX as u32) as i32;
+    let ph = work_h.max(1).min(i32::MAX as u32) as i32;
+    let w = layout.total_w.max(1).min(pw.saturating_sub(16).max(1));
+    let h = layout.total_h.max(1).min(ph.saturating_sub(16).max(1));
+    let mx = layout.margin_x.min((pw - w).max(0));
+    let my = layout.margin_y.min((ph - h).max(0));
+
+    let (dx, dy) = match pos {
+        ToolbarPosition::TopLeft => (mx, my),
+        ToolbarPosition::TopCenter => (((pw - w) / 2).max(0), my),
+        ToolbarPosition::TopRight => ((pw - w - mx).max(0), my),
+        ToolbarPosition::BottomLeft => (mx, (ph - h - my).max(0)),
+        ToolbarPosition::BottomCenter => (((pw - w) / 2).max(0), (ph - h - my).max(0)),
+        ToolbarPosition::BottomRight => ((pw - w - mx).max(0), (ph - h - my).max(0)),
+        ToolbarPosition::Custom { x_norm, y_norm } => {
+            let xn = if x_norm.is_finite() {
+                x_norm.clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+            let yn = if y_norm.is_finite() {
+                y_norm.clamp(0.0, 1.0)
+            } else {
+                0.9
+            };
+            (
+                ((xn * pw as f32).round() as i32).min((pw - w).max(0)),
+                ((yn * ph as f32).round() as i32).min((ph - h).max(0)),
+            )
+        }
+    };
+    (work_x.saturating_add(dx), work_y.saturating_add(dy))
+}
+
 /// Computes pixel-exact toolbar `(x, y)` inside an arbitrary work rectangle `(work_x, work_y, work_w, work_h)`.
 #[allow(clippy::too_many_arguments)]
 pub fn compute_toolbar_origin_in_rect(
@@ -533,47 +871,49 @@ fn toolbar_item_action(item: ToolbarItem) -> Option<Action> {
     }
 }
 
-/// Returns a concise human-readable tooltip label for any `ToolbarSlot`, dynamically reflecting `hotkeys`.
-pub fn button_tooltip_for_slot(
+/// Returns a concise human-readable tooltip label for any `ToolbarSlot`, dynamically reflecting `hotkeys` and `locale`.
+pub fn button_tooltip_for_slot_localized(
     slot: ToolbarSlot,
     compact: bool,
     hotkeys: Option<&HotkeyProfile>,
+    locale: Locale,
 ) -> String {
     match slot {
-        ToolbarSlot::Grip => "Move Toolbar (Drag)".to_owned(),
+        ToolbarSlot::Grip => tr(locale, UiKey::ToolbarGripTooltip).to_owned(),
         ToolbarSlot::ToggleCompact => {
             if compact {
-                "Expand Toolbar".to_owned()
+                tr(locale, UiKey::ToolbarExpandTooltip).to_owned()
             } else {
-                "Collapse Toolbar".to_owned()
+                tr(locale, UiKey::ToolbarCollapseTooltip).to_owned()
             }
         }
         ToolbarSlot::Item(item) => {
-            let base = match item {
-                ToolbarItem::Pen => "Pen — Draw",
-                ToolbarItem::Highlighter => "Highlighter",
-                ToolbarItem::Eraser => "Eraser",
-                ToolbarItem::Arrow => "Arrow",
-                ToolbarItem::Rect => "Rectangle",
-                ToolbarItem::Ellipse => "Ellipse",
-                ToolbarItem::Line => "Line",
-                ToolbarItem::Text => "Text Block",
-                ToolbarItem::StepBadge => "Step Badge",
-                ToolbarItem::Laser => "Laser Pointer",
-                ToolbarItem::Spotlight => "Spotlight",
-                ToolbarItem::BoardMode => "Board Mode (White / Black / Clear)",
-                ToolbarItem::GridStyle => "Cycle Canvas Grid",
-                ToolbarItem::FreezeZoom => "Freeze + Zoom",
-                ToolbarItem::ColorCycle => "Cycle Color",
-                ToolbarItem::Undo => "Undo",
-                ToolbarItem::Redo => "Redo",
-                ToolbarItem::ClearBoard => "Clear Board",
-                ToolbarItem::PrevPage => "Previous Page",
-                ToolbarItem::NextPage => "Next Page",
-                ToolbarItem::StealthCapture => "Hide from Capture",
-                ToolbarItem::ClickThrough => "Click-Through",
-                ToolbarItem::HideOrQuit => "Hide to Tray (Shift+Click to Quit)",
+            let key = match item {
+                ToolbarItem::Pen => UiKey::ToolPen,
+                ToolbarItem::Highlighter => UiKey::ToolHighlighter,
+                ToolbarItem::Eraser => UiKey::ToolEraser,
+                ToolbarItem::Arrow => UiKey::ToolArrow,
+                ToolbarItem::Rect => UiKey::ToolRectangle,
+                ToolbarItem::Ellipse => UiKey::ToolEllipse,
+                ToolbarItem::Line => UiKey::ToolLine,
+                ToolbarItem::Text => UiKey::ToolTextBlock,
+                ToolbarItem::StepBadge => UiKey::ToolStepBadge,
+                ToolbarItem::Laser => UiKey::ToolLaserPointer,
+                ToolbarItem::Spotlight => UiKey::ToolSpotlight,
+                ToolbarItem::BoardMode => UiKey::ToolBoardMode,
+                ToolbarItem::GridStyle => UiKey::ToolCycleGrid,
+                ToolbarItem::FreezeZoom => UiKey::ToolFreezeZoom,
+                ToolbarItem::ColorCycle => UiKey::ToolCycleColor,
+                ToolbarItem::Undo => UiKey::ToolUndo,
+                ToolbarItem::Redo => UiKey::ToolRedo,
+                ToolbarItem::ClearBoard => UiKey::ToolClearBoard,
+                ToolbarItem::PrevPage => UiKey::ToolPrevPage,
+                ToolbarItem::NextPage => UiKey::ToolNextPage,
+                ToolbarItem::StealthCapture => UiKey::ToolHideFromCapture,
+                ToolbarItem::ClickThrough => UiKey::ToolClickThrough,
+                ToolbarItem::HideOrQuit => UiKey::ToolHideOrQuit,
             };
+            let base = tr(locale, key);
             let shortcut = toolbar_item_action(item).and_then(|action| {
                 hotkeys.and_then(|hp| hp.binding_label(action)).or_else(|| {
                     HotkeyProfile::default_for(KeyboardLayout::UsAnsi).binding_label(action)
@@ -585,6 +925,15 @@ pub fn button_tooltip_for_slot(
             }
         }
     }
+}
+
+/// Returns a concise English tooltip label for any `ToolbarSlot`, dynamically reflecting `hotkeys`.
+pub fn button_tooltip_for_slot(
+    slot: ToolbarSlot,
+    compact: bool,
+    hotkeys: Option<&HotkeyProfile>,
+) -> String {
+    button_tooltip_for_slot_localized(slot, compact, hotkeys, Locale::En)
 }
 
 pub fn hit_test_slot_index(x: i32, slot_count: usize, dpi: u32, cfg_scale: f32) -> usize {
@@ -978,5 +1327,54 @@ mod tests {
         );
         assert_eq!(hx, i32::MAX - 400 - 24);
         assert_eq!(hy, i32::MAX - 36 - 24);
+    }
+
+    #[test]
+    fn palettes_cover_dark_light_high_contrast_and_responsive_ultrawide_layouts() {
+        let dark = ToolbarPalette::for_theme(ResolvedTheme::Dark);
+        let light = ToolbarPalette::for_theme(ResolvedTheme::Light);
+        let hc = ToolbarPalette::for_theme(ResolvedTheme::HighContrast);
+        assert_ne!(dark.bg, light.bg);
+        assert_ne!(light.fg_bright, dark.fg_bright);
+        assert_eq!(hc.bg, ColorRgba::new(0, 0, 0, 255));
+        assert_eq!(hc.fg_on_active, ColorRgba::new(0, 0, 0, 255));
+
+        // Small screen (1280x720, full 18 slots @ 200% DPI + 2.0 scale) must clamp inside 1280px
+        let small = compute_responsive_toolbar_layout(18, 192, 2.0, 1280, 720);
+        assert!(small.total_w <= 1280 - 16);
+        assert_eq!(
+            hit_test_slot_index_layout(small.grip_w + small.btn_w, 18, small),
+            2
+        );
+
+        // Ultrawide 3440x1440 pulls Left/Right corners into ergonomic central comfort band
+        let uw = compute_responsive_toolbar_layout(9, 96, 1.0, 3440, 1440);
+        assert!(
+            uw.margin_x >= 400,
+            "ultrawide inset should pull corners inward: {}",
+            uw.margin_x
+        );
+        let (rx, _) =
+            compute_toolbar_origin_responsive(0, 0, 3440, 1440, ToolbarPosition::BottomRight, uw);
+        assert!(rx + uw.total_w <= 3440 - uw.margin_x + 1);
+
+        // Reduced motion snaps animation immediately with zero pending steps
+        let slots = build_slots(&ToolbarConfig::default());
+        let mut anim = ToolbarAnimState::new(&slots, ToolKind::Pen, 96, 1.0);
+        anim.set_reduced_motion(true);
+        anim.set_hover(Some(2));
+        anim.set_active_tool_with_layout(&slots, ToolKind::EraserStroke, uw);
+        assert!(!anim.is_animating());
+        assert_eq!(anim.hover_t[2], 1.0);
+        assert!(!anim.step(0.016));
+
+        // Localized ES tooltips
+        let es_tip = button_tooltip_for_slot_localized(
+            ToolbarSlot::Item(ToolbarItem::Eraser),
+            true,
+            None,
+            Locale::Es,
+        );
+        assert!(es_tip.contains("Borrador"));
     }
 }

@@ -1,0 +1,35 @@
+---
+description: CapInk Rust, Win32/Direct2D, i18n, Theme, Hardware Profile, Security, and Astro Web CSP engineering rules
+alwaysApply: true
+---
+
+# CapInk Project Rules
+
+Read `AGENTS.md` for the full engineering specification.
+
+## Safety & Architecture
+- Keep `#![forbid(unsafe_code)]` on `crates/capink-core`, `crates/capink-license`, `crates/capink-protocol`, `crates/capink-diag`, and `apps/desktop/src/main.rs`.
+- Every `unsafe` block in `crates/capink-render`, `crates/capink-platform`, or `crates/capink-ffi` must include a `// SAFETY:` comment immediately above it.
+- Separate OS-agnostic traits (`crates/capink-platform/src/traits.rs`, `crates/capink-core/src/hardware.rs`) from OS backends (`windows/`, `macos.rs`, `linux.rs`). Never leak Win32 types into `capink-core` or `apps/desktop`.
+- Never add `tokio`, `winit`, `egui`, `tracing-subscriber`, or WebView dependencies.
+
+## Security & Privacy
+- Never use `SetWindowsHookEx`, `GetAsyncKeyState`, or `GetKeyboardState` (MITRE `T1056.001`). Use `RegisterHotKey` with LATAM `AltGr`-safe bindings.
+- Never log pointer coordinates, stroke payloads, screenshots, emails, `CAPINK1.*` tokens, or `auth_token`; scrub diagnostics via `capink_diag::scrub_sensitive`.
+- Stream Deck bridge (`plugins/streamdeck/com.capdesis.capink.sdPlugin/bridge.js`) must remain loopback-default (`127.0.0.1:9002`), refuse sending tokens off-loopback without `allowRemote`, and cap responses at `8192` bytes.
+
+## Performance, i18n, Theme & Hardware Profiles
+- Preserve `256×256` dirty-tile invalidation (`TileGrid`), `0` idle repaints (`P01`), all `P01–P09` budgets, and `< 2.5 MiB` (`2,621,440` bytes) single-arch release binary ceiling.
+- All UI strings must go through `capink_core::i18n::{UiKey, tr}` with non-empty `Locale::En` and `Locale::Es` entries in `UiKey::ALL`.
+- All UI colors must go through `ToolbarPalette::for_theme(ResolvedTheme::{Dark, Light, HighContrast})`.
+- Explicit `PerformanceProfile` overrides above `recommend_profile` must stay non-blocking and emit `ProfileAdvisory`.
+
+## Web & Canonical Domain
+- Canonical domain is `https://capink.pro/` — zero deprecated `.com` domain references anywhere.
+- `web/site` (Astro + Tailwind v4) enforces `script-src 'self'`: never use executable `<script is:inline>` without `src=`, `<script set:html>` without `type="application/ld+json"`, inline `on*=` event handlers, or `innerHTML`.
+
+## Required Verification
+- `cargo fmt --all -- --check`
+- `cargo clippy --locked --workspace --all-targets -- -D warnings`
+- `cargo test --locked --workspace`
+- `cargo run --locked --release -p capink -- --smoke --bench --json`

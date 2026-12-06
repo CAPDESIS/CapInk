@@ -1,0 +1,83 @@
+name: Performance or Hardware Profile Report
+description: Report a frame-time regression, RSS footprint issue, multi-core scaling behavior, or GPU/profile advisory issue.
+title: "[Perf/Hardware]: "
+labels: ["performance", "hardware"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for `P01–P09` budget regressions, multi-monitor DPI lag, GPU adapter detection (`NVIDIA`, `AMD`, `Intel`, `Apple`, `Software/WARP`), or CPU thread scaling (`Auto`, `Eco`, `Balanced`, `Performance`, `Ultra`).
+  - type: dropdown
+    id: os_arch
+    attributes:
+      label: OS & Architecture
+      options:
+        - "Windows 11 (x86_64)"
+        - "Windows 11 (ARM64)"
+        - "Windows 10 (x86_64)"
+        - "macOS (Apple Silicon arm64)"
+        - "macOS (Intel x86_64)"
+        - "Linux (x86_64)"
+        - "Linux (ARM64)"
+    validations:
+      required: true
+  - type: input
+    id: cpu_ram
+    attributes:
+      label: CPU Model, Logical Cores, SIMD & RAM
+      description: "e.g., Ryzen 9 7950X (32 logical cores, AVX2, 64 GiB RAM) or Snapdragon X Elite (12 cores, NEON, 16 GiB)."
+      placeholder: "16 logical cores, AVX2, 32 GiB RAM"
+    validations:
+      required: true
+  - type: input
+    id: gpu_power
+    attributes:
+      label: GPU Vendor, VRAM & Power Source
+      description: "GPU vendor/model, dedicated VRAM, and whether running on AC or Battery / Battery Saver."
+      placeholder: "AMD Radeon 880M (2048 MB), Battery"
+    validations:
+      required: true
+  - type: input
+    id: monitor_dpi
+    attributes:
+      label: Monitor Count, Resolution & DPI
+      description: "Total display megapixels and per-monitor DPI scales."
+      placeholder: "2 monitors: 3840x2160@150% + 2560x1440@100%"
+    validations:
+      required: true
+  - type: dropdown
+    id: active_profile
+    attributes:
+      label: Selected Performance Profile
+      options:
+        - "Auto (Hardware-Adaptive)"
+        - "Eco"
+        - "Balanced"
+        - "Performance"
+        - "Ultra"
+    validations:
+      required: true
+  - type: textarea
+    id: bench_json
+    attributes:
+      label: "`capink --smoke --bench --json` & `--check-env` Output"
+      description: Run a release build if possible (`cargo run --release --bin capink -- --smoke --bench --json`).
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Observed Behavior & Expected Budget
+      description: Mention which P01–P09 metric, QualityTier (`Q3→Q0`), or ProfileAdvisory behaved unexpectedly.
+    validations:
+      required: true
+  - type: checkboxes
+    id: diag_checklist
+    attributes:
+      label: Privacy-Scrubbed Diagnostics Checklist
+      options:
+        - label: "Tested with a release binary (`--release`) rather than an unoptimized debug build."
+          required: false
+        - label: "Attached a privacy-scrubbed `diag.zip` (`capink --diag-zip diag.zip`) with no personal tokens/secrets."
+          required: false

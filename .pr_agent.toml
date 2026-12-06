@@ -1,0 +1,39 @@
+# Qodo / PR-Agent OSS Configuration for CapInk
+# https://qodo-merge-docs.qodo.ai/usage-guide/configuration_options/
+
+[config]
+ignore_repositories = []
+verbosity_level = 1
+
+[pr_reviewer]
+require_score_review = true
+require_tests_review = true
+require_estimate_effort_to_review = true
+require_security_review = true
+require_can_be_split_review = false
+num_code_suggestions = 4
+inline_code_comments = true
+ask_and_decorate = false
+extra_instructions = """
+Review against CapInk's engineering invariants in AGENTS.md:
+1. Safety boundaries: #![forbid(unsafe_code)] must stay at top of capink-core, capink-license, capink-protocol, capink-diag, and apps/desktop/src/main.rs. Any unsafe block in capink-render, capink-platform, or capink-ffi must have a // SAFETY: comment.
+2. MITRE T1056.001 & T1574.001: Reject SetWindowsHookEx*, GetAsyncKeyState, GetKeyboardState, and unsafe DLL search paths.
+3. Dependency hygiene: Reject tokio, winit, egui, tracing-subscriber, or WebView crates in capink.
+4. Performance budgets (P01-P09): Preserve 256x256 dirty-tile incremental rendering, 0 idle repaints, < 2.5 MiB release binary ceiling, and non-blocking HardwareProfileSpec overrides.
+5. i18n & Theme: All UI strings must use UiKey + tr(En/Es); all UI colors must use ToolbarPalette::for_theme (System/Dark/Light/HighContrast).
+6. Web CSP & Domain: Canonical domain is https://capink.pro/ (zero deprecated .com domain references). Reject executable <script is:inline> without src=, <script set:html> without type="application/ld+json", inline on*= handlers, and innerHTML in web/site.
+"""
+
+[pr_description]
+publish_labels = false
+add_original_user_description = true
+keep_original_user_description = true
+use_bullet_points = true
+enable_semantic_files_types = true
+
+[pr_code_suggestions]
+num_code_suggestions_per_chunk = 4
+suggestions_score_threshold = 6
+extra_instructions = """
+Focus on correctness, Win32/COM handle lifetime safety, zero-allocation hot paths, EN/ES UiKey parity, HighContrast accessibility, and edge/negative unit tests.
+"""

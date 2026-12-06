@@ -77,6 +77,42 @@ fn cli_check_env_json_outputs_valid_capabilities() {
     assert!(!v["os"].as_str().unwrap_or_default().is_empty());
     assert!(v["monitors"].as_array().is_some_and(|m| !m.is_empty()));
     assert!(!v["gpu_backend"].as_str().unwrap_or_default().is_empty());
+    assert!(
+        v["hardware"]["logical_cores"]
+            .as_u64()
+            .is_some_and(|c| c >= 1)
+    );
+    assert!(
+        v["recommendation"]["max_worker_threads"]
+            .as_u64()
+            .is_some_and(|t| t >= 1)
+    );
+    assert!(
+        !v["recommendation"]["effective"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty()
+    );
+
+    let out_override = capink_bin()
+        .args([
+            "--profile",
+            "ultra",
+            "--lang",
+            "es",
+            "--theme",
+            "light",
+            "--monitor",
+            "all",
+            "--check-env",
+            "--json",
+        ])
+        .output()
+        .expect("failed to execute capink --profile ultra --check-env --json");
+    assert!(out_override.status.success());
+    let v_ov: serde_json::Value =
+        serde_json::from_str(&String::from_utf8(out_override.stdout).unwrap()).unwrap();
+    assert_eq!(v_ov["recommendation"]["effective"].as_str(), Some("Ultra"));
 }
 
 #[test]

@@ -5,11 +5,14 @@
 //! history, and pure-Rust PDF 1.4 export.
 
 pub mod config;
+pub mod debounce;
 pub mod engine;
 pub mod export_pdf;
 pub mod filter;
+pub mod hardware;
 pub mod history;
 pub mod hotkeys;
+pub mod i18n;
 pub mod model;
 pub mod palm;
 pub mod quality;
@@ -18,11 +21,13 @@ pub mod tiles;
 pub mod toolbar;
 
 pub use config::{
-    AppConfig, CanvasConfig, ConfigError, FadingInkConfig, HotkeysConfig, InputConfig,
-    NetworkControlConfig, PaletteConfig, PerformanceConfig, RendererBackend, SpotlightConfig,
-    SystemConfig, TabletBackend, ToolbarConfig, ToolbarItem, ToolbarOrientation, ToolbarPosition,
-    ToolbarTheme, ToolsConfig,
+    AccessibilityConfig, AppConfig, CanvasConfig, ConfigError, DisplayConfig, FadingInkConfig,
+    HotkeysConfig, InputConfig, MonitorTargetMode, MotionPreference, NetworkControlConfig,
+    PaletteConfig, PerformanceConfig, RendererBackend, SpotlightConfig, SystemConfig,
+    TabletBackend, ToolbarConfig, ToolbarItem, ToolbarOrientation, ToolbarPosition, ToolbarTheme,
+    ToolsConfig,
 };
+pub use debounce::{ActionDebouncer, DebounceKey};
 pub use engine::{
     BoardPageState, CapInkEngine, EngineConfig, PointerPhase, PointerResolution, PointerStats,
 };
@@ -31,11 +36,17 @@ pub use filter::{
     OneEuroFilter2D, RibbonVertex, StrokeRibbon, pressure_radius_dip, pressure_radius_dip_with,
     tessellate_stroke,
 };
+pub use hardware::{
+    GpuAdapterInfo, GpuClass, GpuVendor, HardwareProfileSpec, HardwareRecommendation,
+    PerformanceProfile, PowerSource, ProfileAdvisory, ProfileAdvisoryCode, SimdTier,
+    recommend_profile,
+};
 pub use history::{HistoryOp, HistoryStack};
 pub use hotkeys::{
     Action, HotkeyBinding, HotkeyError, HotkeyProfile, HotkeyScope, KeyCode, KeyboardLayout,
     Modifiers,
 };
+pub use i18n::{LanguageSetting, Locale, UiKey, format_monitor_label, tr};
 pub use model::{
     Aabb2D, ActiveTextSession, BoardDeck, BoardDocument, BoardMode, CHUNK_SIZE, ColorRgba,
     FrozenFrame, GridStyle, MarkdownBlock, MarkdownLine, ModelError, MonitorId, MonitorRect,
@@ -50,9 +61,12 @@ pub use toolbar::{
     ANIM_SETTLE_EPS, BASE_BTN_H, BASE_BTN_W, BASE_GRIP_W, COL_ACTIVE_COBALT, COL_BLACKBOARD_BG,
     COL_BORDER_SLATE, COL_CLICK_SKY, COL_CLOSE_ROSE, COL_DIVIDER, COL_FG_BRIGHT, COL_FG_ICON,
     COL_FG_MUTED, COL_FREEZE_AMBER, COL_HOVER_GLASS, COL_OBSIDIAN_BG, COL_STEALTH_EMERALD,
-    COL_WHITE, COL_WHITEBOARD_BG, OBS_BG_RGBA, ToolbarAnimState, ToolbarSlot, build_slots,
-    button_tooltip_for_slot, compute_toolbar_origin_for_dims, compute_toolbar_origin_in_rect,
-    effective_scale, hit_test_slot_index, is_divider_before, is_tool_slot, item_matches_tool,
-    lerp_color, scale_px_with, slot_bounds_px, slot_left_px, tool_slot_index,
-    toolbar_dimensions_for, toolbar_dimensions_for_scale,
+    COL_WHITE, COL_WHITEBOARD_BG, OBS_BG_RGBA, ResolvedTheme, ResponsiveToolbarLayout,
+    ToolbarAnimState, ToolbarPalette, ToolbarSlot, build_slots, button_tooltip_for_slot,
+    button_tooltip_for_slot_localized, compute_responsive_toolbar_layout,
+    compute_toolbar_origin_for_dims, compute_toolbar_origin_in_rect,
+    compute_toolbar_origin_responsive, effective_scale, hit_test_slot_index,
+    hit_test_slot_index_layout, is_divider_before, is_tool_slot, item_matches_tool, lerp_color,
+    scale_px_with, slot_bounds_px, slot_bounds_px_layout, slot_left_px, slot_left_px_layout,
+    tool_slot_index, toolbar_dimensions_for, toolbar_dimensions_for_scale,
 };

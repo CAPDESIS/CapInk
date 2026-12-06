@@ -8,6 +8,7 @@ use crate::scene::{
 };
 use capink_core::config::RendererBackend;
 use capink_core::filter::pressure_radius_dip_with;
+use capink_core::hardware::{GpuAdapterInfo, GpuVendor};
 use capink_core::model::{
     ActiveTextSession, BoardMode, ColorRgba, FrozenFrame, GridStyle, MarkdownLine, PointSample,
     ShapeItem, ShapeKind, StepBadgeItem, Stroke, StrokeStyleKind, TextItem, ToolKind,
@@ -32,7 +33,8 @@ use windows::Win32::Graphics::Direct2D::{
     ID2D1StrokeStyle,
 };
 use windows::Win32::Graphics::Direct3D::{
-    D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0,
+    D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_WARP,
+    D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
 };
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device,
@@ -50,9 +52,12 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_PRESENT, DXGI_SWAP_CHAIN_DESC1,
-    DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIDevice3,
-    IDXGIFactory2, IDXGISurface, IDXGISwapChain1,
+    CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_DEVICE_REMOVED,
+    DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_NOT_FOUND, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+    DXGI_GPU_PREFERENCE_MINIMUM_POWER, DXGI_PRESENT, DXGI_SWAP_CHAIN_DESC1,
+    DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter, IDXGIAdapter1,
+    IDXGIDevice, IDXGIDevice3, IDXGIFactory1, IDXGIFactory2, IDXGIFactory6, IDXGISurface,
+    IDXGISwapChain1,
 };
 use windows::core::{HRESULT, HSTRING, Interface, Result as WinResult};
 use windows_numerics::{Matrix3x2, Vector2};
@@ -113,10 +118,15 @@ struct DWriteResources {
 }
 
 impl DWriteResources {
-    fn create() -> WinResult<Self> {
+    fn create(locale_tag: &str) -> WinResult<Self> {
         // SAFETY: Creating shared DirectWrite factory and cached text formats.
         let factory: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
-        let locale = HSTRING::from("en-US");
+        let clean_tag = if locale_tag.trim().is_empty() {
+            "en-US"
+        } else {
+            locale_tag.trim()
+        };
+        let locale = HSTRING::from(clean_tag);
         let sans_family = HSTRING::from("Segoe UI");
         let mono_family = HSTRING::from("Consolas");
 
@@ -181,6 +191,7 @@ struct DeviceResources {
     dashed_stroke_style: ID2D1StrokeStyle,
     dotted_stroke_style: ID2D1StrokeStyle,
     dwrite: Option<DWriteResources>,
+    dwrite_locale: String,
     backbuffer_target: Option<ID2D1Bitmap1>,
     frozen_bitmap: Option<ID2D1Bitmap1>,
     frozen_dims: (u32, u32),
@@ -196,8 +207,11 @@ impl DeviceResources {
         height: u32,
         dpi: f32,
         preferred_backend: RendererBackend,
+        prefer_high_perf_gpu: bool,
+        locale_tag: &str,
     ) -> WinResult<Self> {
-        let d3d_device = create_d3d_device(preferred_backend)?;
+        let d3d_device =
+            create_d3d_device_with_preference(preferred_backend, prefer_high_perf_gpu)?;
         let dxgi_device: IDXGIDevice = d3d_device.cast()?;
 
         // SAFETY: Valid D2D1 factory creation with single-threaded options.
@@ -297,6 +311,7 @@ impl DeviceResources {
             dashed_stroke_style,
             dotted_stroke_style,
             dwrite: None,
+            dwrite_locale: locale_tag.to_owned(),
             backbuffer_target: None,
             frozen_bitmap: None,
             frozen_dims: (0, 0),
@@ -334,7 +349,7 @@ impl DeviceResources {
 
     fn ensure_dwrite(&mut self) -> WinResult<()> {
         if self.dwrite.is_none() {
-            self.dwrite = Some(DWriteResources::create()?);
+            self.dwrite = Some(DWriteResources::create(&self.dwrite_locale)?);
         }
         Ok(())
     }
@@ -383,6 +398,8 @@ impl DeviceResources {
 pub struct WindowsD2dSurface {
     hwnd: HWND,
     preferred_backend: RendererBackend,
+    prefer_high_perf_gpu: bool,
+    locale_tag: String,
     res: Option<DeviceResources>,
     width: u32,
     height: u32,
@@ -399,12 +416,60 @@ impl WindowsD2dSurface {
         create_d3d_device(RendererBackend::Auto).is_ok()
     }
 
-    pub fn new_with_backend(
+    /// Enumerates DXGI GPU adapters sorted by `prefer_high_perf` (`NVIDIA/AMD` dGPU vs iGPU vs WARP).
+    pub fn enumerate_adapters(prefer_high_perf: bool) -> Vec<GpuAdapterInfo> {
+        enumerate_dxgi_adapters_inner(prefer_high_perf)
+            .into_iter()
+            .map(|(info, _)| info)
+            .collect()
+    }
+
+    /// Probes hardware Direct3D availability + primary adapter + truthful backend label.
+    pub fn probe_gpu_summary() -> (bool, Option<GpuAdapterInfo>, usize, String) {
+        let adapters = Self::enumerate_adapters(true);
+        let hardware_adapters: Vec<&GpuAdapterInfo> =
+            adapters.iter().filter(|a| !a.is_software).collect();
+        let count = hardware_adapters.len();
+        let primary = hardware_adapters
+            .first()
+            .copied()
+            .cloned()
+            .or_else(|| adapters.first().cloned());
+
+        if let Some(hw) = primary.as_ref().filter(|a| !a.is_software)
+            && create_d3d_device_with_preference(RendererBackend::Direct2D, true).is_ok()
+        {
+            return (
+                true,
+                primary.clone(),
+                count,
+                format!(
+                    "Direct2D1 + DirectComposition ({} / {} — {} MB VRAM)",
+                    hw.vendor.as_str(),
+                    hw.name,
+                    hw.dedicated_vram_mb
+                ),
+            );
+        }
+        if create_d3d_device(RendererBackend::Software).is_ok() {
+            return (
+                false,
+                primary,
+                count,
+                "Direct2D1 + DirectComposition (WARP Software Fallback)".to_owned(),
+            );
+        }
+        (false, primary, count, "SoftwareTiledRenderer".to_owned())
+    }
+
+    pub fn new_with_options(
         hwnd: isize,
         width: u32,
         height: u32,
         dpi_scale: f32,
         backend: RendererBackend,
+        prefer_high_perf_gpu: bool,
+        locale_tag: &str,
     ) -> Result<Self, RenderError> {
         let hwnd = HWND(hwnd as *mut core::ffi::c_void);
         let w = width.clamp(1, 16_384);
@@ -414,11 +479,26 @@ impl WindowsD2dSurface {
         } else {
             96.0
         };
-        let res = DeviceResources::create(hwnd, w, h, dpi, backend)?;
+        let clean_locale = if locale_tag.trim().is_empty() {
+            "en-US".to_owned()
+        } else {
+            locale_tag.trim().to_owned()
+        };
+        let res = DeviceResources::create(
+            hwnd,
+            w,
+            h,
+            dpi,
+            backend,
+            prefer_high_perf_gpu,
+            &clean_locale,
+        )?;
 
         Ok(Self {
             hwnd,
             preferred_backend: backend,
+            prefer_high_perf_gpu,
+            locale_tag: clean_locale,
             res: Some(res),
             width: w,
             height: h,
@@ -430,13 +510,25 @@ impl WindowsD2dSurface {
         })
     }
 
+    pub fn new_with_backend(
+        hwnd: isize,
+        width: u32,
+        height: u32,
+        dpi_scale: f32,
+        backend: RendererBackend,
+    ) -> Result<Self, RenderError> {
+        Self::new_with_options(hwnd, width, height, dpi_scale, backend, true, "en-US")
+    }
+
     pub fn new(hwnd: HWND, width: u32, height: u32, dpi_scale: f32) -> Result<Self, RenderError> {
-        Self::new_with_backend(
+        Self::new_with_options(
             hwnd.0 as isize,
             width,
             height,
             dpi_scale,
             RendererBackend::Auto,
+            true,
+            "en-US",
         )
     }
 
@@ -449,6 +541,8 @@ impl WindowsD2dSurface {
             self.height,
             self.dpi,
             self.preferred_backend,
+            self.prefer_high_perf_gpu,
+            &self.locale_tag,
         )?;
         self.res = Some(res);
         Ok(())
@@ -472,6 +566,8 @@ impl WindowsD2dSurface {
         Self {
             hwnd: HWND::default(),
             preferred_backend: RendererBackend::Auto,
+            prefer_high_perf_gpu: false,
+            locale_tag: "en-US".to_owned(),
             res: None,
             width: 1920,
             height: 1080,
@@ -1835,11 +1931,96 @@ fn create_text_layout(
     }
 }
 
-fn create_d3d_device(preferred_backend: RendererBackend) -> WinResult<ID3D11Device> {
+fn utf16_z_to_string(buf: &[u16]) -> String {
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..end]).trim().to_owned()
+}
+
+fn enumerate_dxgi_adapters_inner(prefer_high_perf: bool) -> Vec<(GpuAdapterInfo, IDXGIAdapter1)> {
+    let mut out = Vec::new();
+    // SAFETY: Standard DXGI factory creation and adapter enumeration.
+    let Ok(factory1) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
+        return out;
+    };
+    let factory6 = factory1.cast::<IDXGIFactory6>().ok();
+    let pref = if prefer_high_perf {
+        DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE
+    } else {
+        DXGI_GPU_PREFERENCE_MINIMUM_POWER
+    };
+
+    for idx in 0..32u32 {
+        let adapter_res: WinResult<IDXGIAdapter1> = if let Some(ref f6) = factory6 {
+            // SAFETY: Enumerating DXGI adapters by GPU power/performance preference.
+            unsafe { f6.EnumAdapterByGpuPreference(idx, pref) }
+        } else {
+            // SAFETY: Fallback DXGI 1.1 adapter enumeration.
+            unsafe { factory1.EnumAdapters1(idx) }
+        };
+        let adapter = match adapter_res {
+            Ok(a) => a,
+            Err(err) if err.code() == DXGI_ERROR_NOT_FOUND => break,
+            Err(_) => break,
+        };
+        // SAFETY: Querying DXGI_ADAPTER_DESC1 for valid IDXGIAdapter1.
+        let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
+            continue;
+        };
+        let is_software =
+            (desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32)) != 0 || desc.VendorId == 0x1414;
+        let vendor = GpuVendor::from_pci_vendor_id(desc.VendorId);
+        let name = utf16_z_to_string(&desc.Description);
+        let dedicated_vram_mb = (desc.DedicatedVideoMemory as u64) / (1024 * 1024);
+        let shared_memory_mb = (desc.SharedSystemMemory as u64) / (1024 * 1024);
+        let info = GpuAdapterInfo::classify(
+            name,
+            vendor,
+            desc.DeviceId,
+            dedicated_vram_mb,
+            shared_memory_mb,
+            is_software,
+        );
+        out.push((info, adapter));
+    }
+    out
+}
+
+fn create_d3d_device_with_preference(
+    preferred_backend: RendererBackend,
+    prefer_high_perf_gpu: bool,
+) -> WinResult<ID3D11Device> {
     let flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-    let levels = [D3D_FEATURE_LEVEL_11_0];
+    let levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
 
     if preferred_backend != RendererBackend::Software {
+        for (info, adapter) in enumerate_dxgi_adapters_inner(prefer_high_perf_gpu) {
+            if info.is_software {
+                continue;
+            }
+            if let Ok(base_adapter) = adapter.cast::<IDXGIAdapter>() {
+                let mut device: Option<ID3D11Device> = None;
+                // SAFETY: When specifying an explicit IDXGIAdapter, D3D11CreateDevice requires D3D_DRIVER_TYPE_UNKNOWN.
+                let res = unsafe {
+                    D3D11CreateDevice(
+                        Some(&base_adapter),
+                        D3D_DRIVER_TYPE_UNKNOWN,
+                        Default::default(),
+                        flags,
+                        Some(&levels),
+                        D3D11_SDK_VERSION,
+                        Some(&mut device),
+                        None,
+                        None,
+                    )
+                };
+                if res.is_ok()
+                    && let Some(dev) = device
+                {
+                    return Ok(dev);
+                }
+            }
+        }
+
         let mut device: Option<ID3D11Device> = None;
         // SAFETY: Standard D3D11CreateDevice trying hardware first, falling back to WARP software rasterizer.
         let res = unsafe {
@@ -1878,6 +2059,10 @@ fn create_d3d_device(preferred_backend: RendererBackend) -> WinResult<ID3D11Devi
         )?;
     }
     warp.ok_or_else(|| windows::core::Error::from_hresult(HRESULT(-1)))
+}
+
+fn create_d3d_device(preferred_backend: RendererBackend) -> WinResult<ID3D11Device> {
+    create_d3d_device_with_preference(preferred_backend, true)
 }
 
 #[cfg(test)]
@@ -3052,8 +3237,21 @@ mod tests {
         }
         drop(surface);
 
-        // WindowsD2dSurface::new(...) + RenderError::from
-        let _default_surface = WindowsD2dSurface::new(win.hwnd, 640, 360, 1.0).unwrap();
+        // WindowsD2dSurface::new(...) + DXGI adapter enumeration + RenderError::from
+        let adapters = WindowsD2dSurface::enumerate_adapters(true);
+        assert!(!adapters.is_empty());
+        let (_hw_avail, _primary, _count, desc) = WindowsD2dSurface::probe_gpu_summary();
+        assert!(!desc.is_empty());
+        let _default_surface = WindowsD2dSurface::new_with_options(
+            win.hwnd.0 as isize,
+            640,
+            360,
+            1.0,
+            RendererBackend::Software,
+            false,
+            "es-ES",
+        )
+        .unwrap();
         let err = RenderError::from(windows::core::Error::from_hresult(D2DERR_RECREATE_TARGET));
         assert!(matches!(err, RenderError::Backend(_)));
     }

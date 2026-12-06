@@ -1,17 +1,45 @@
 name: Feature Request
-description: Propose an improvement for teaching, live coding, or platform support.
+description: Propose an improvement for teaching, live coding, accessibility, hardware scaling, or cross-platform support.
+title: "[Feature]: "
 labels: ["enhancement"]
 body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - "Live Ink / Authoring Tools"
+        - "Toolbar / Theme / Accessibility / i18n"
+        - "Multi-Monitor / DPI / Hardware Profile"
+        - "macOS / Linux Native Overlay Shell"
+        - "Stream Deck / OSC / TCP / Mobile Companion"
+        - "Export (PDF / PNG) / Diagnostics"
+        - "Website (capink.pro)"
+    validations:
+      required: true
   - type: textarea
     id: problem
     attributes:
       label: Teaching / Presentation Use Case
-      description: What workflow problem does this solve?
+      description: What real classroom, live-coding, or streaming workflow problem does this solve?
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: Proposed Solution
+      label: Proposed Solution & Constraints
+      description: Describe the desired behavior, keeping zero-WebView, zero-idle-repaint, AltGr-safety, and `< 2.5 MiB` binary budgets in mind.
+    validations:
+      required: false
+  - type: dropdown
+    id: os_arch
+    attributes:
+      label: Primary Target OS / Architecture
+      options:
+        - "All Platforms"
+        - "Windows 10/11 (x86_64 / ARM64)"
+        - "macOS (Apple Silicon / Intel)"
+        - "Linux (X11 / Wayland)"
+        - "Android / iOS (capink-ffi)"
     validations:
       required: false

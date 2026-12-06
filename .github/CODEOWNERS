@@ -1,0 +1,12 @@
+# CapInk Code Owners
+# Default maintainer & owner for CAPDESIS/CapInk (see .github/FUNDING.yml)
+* @chochy2001
+
+# Core architecture, security, workflows & compliance surfaces
+/Cargo.toml @chochy2001
+/AGENTS.md @chochy2001
+/.github/ @chochy2001
+/crates/capink-license/ @chochy2001
+/crates/capink-protocol/ @chochy2001
+/crates/capink-diag/ @chochy2001
+/web/site/ @chochy2001

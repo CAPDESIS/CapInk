@@ -9,7 +9,7 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
     SetProcessDpiAwarenessContext,
 };
-use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, MONITORINFOF_PRIMARY};
 use windows::core::BOOL;
 
 /// Enables Per-Monitor DPI v2 awareness early at startup so coordinates across mixed 150%+100% monitors never drift.
@@ -57,6 +57,87 @@ pub struct WindowsDisplayProbe;
 impl crate::traits::DisplayProbe for WindowsDisplayProbe {
     fn enumerate_monitors(&self) -> Vec<MonitorRect> {
         enumerate_monitors()
+    }
+}
+
+/// Computes the bounding virtual-desktop `MonitorRect` spanning all connected displays (`AllMonitors` mode).
+pub fn virtual_desktop_rect(monitors: &[MonitorRect]) -> MonitorRect {
+    if monitors.is_empty() {
+        return MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+    }
+    if monitors.len() == 1 {
+        return monitors[0];
+    }
+    let mut min_x = i32::MAX;
+    let mut min_y = i32::MAX;
+    let mut max_x = i32::MIN;
+    let mut max_y = i32::MIN;
+    let primary_scale = monitors[0].dpi_scale;
+    for m in monitors {
+        min_x = min_x.min(m.phys_x);
+        min_y = min_y.min(m.phys_y);
+        max_x = max_x.max(
+            m.phys_x
+                .saturating_add(m.physical_width().min(i32::MAX as u32) as i32),
+        );
+        max_y = max_y.max(
+            m.phys_y
+                .saturating_add(m.physical_height().min(i32::MAX as u32) as i32),
+        );
+    }
+    let phys_w = (max_x.saturating_sub(min_x)).clamp(1, 16_384) as u32;
+    let phys_h = (max_y.saturating_sub(min_y)).clamp(1, 16_384) as u32;
+    let scale = if primary_scale.is_finite() {
+        primary_scale.clamp(0.5, 8.0)
+    } else {
+        1.0
+    };
+    let dip_x = ((min_x as f32) / scale).round() as i32;
+    let dip_y = ((min_y as f32) / scale).round() as i32;
+    let dip_w = ((phys_w as f32) / scale).round().max(1.0) as u32;
+    let dip_h = ((phys_h as f32) / scale).round().max(1.0) as u32;
+    MonitorRect::with_physical_bounds(
+        MonitorId(0),
+        dip_x,
+        dip_y,
+        dip_w,
+        dip_h,
+        min_x,
+        min_y,
+        phys_w,
+        phys_h,
+        scale,
+    )
+    .unwrap_or(monitors[0])
+}
+
+/// Returns the index into `monitors` containing `(px, py)` in physical screen pixels, defaulting to `0`.
+pub fn active_monitor_index_for_point(monitors: &[MonitorRect], px: i32, py: i32) -> usize {
+    for (idx, m) in monitors.iter().enumerate() {
+        let right = m
+            .phys_x
+            .saturating_add(m.physical_width().min(i32::MAX as u32) as i32);
+        let bottom = m
+            .phys_y
+            .saturating_add(m.physical_height().min(i32::MAX as u32) as i32);
+        if px >= m.phys_x && px < right && py >= m.phys_y && py < bottom {
+            return idx;
+        }
+    }
+    0
+}
+
+/// Returns the monitor index currently under the Win32 cursor (`ActiveMonitor` mode).
+pub fn active_monitor_index_for_cursor(monitors: &[MonitorRect]) -> usize {
+    if monitors.len() <= 1 {
+        return 0;
+    }
+    let mut pt = POINT::default();
+    // SAFETY: Querying OS cursor position into stack-allocated `POINT`.
+    if unsafe { GetCursorPos(&mut pt) }.is_ok() {
+        active_monitor_index_for_point(monitors, pt.x, pt.y)
+    } else {
+        0
     }
 }
 
@@ -291,5 +372,45 @@ mod tests {
             )
         };
         assert_eq!(res, BOOL(0));
+    }
+
+    #[test]
+    fn virtual_desktop_rect_and_point_hit_test_cover_multi_monitor_layouts() {
+        let m1 = MonitorRect::with_physical_bounds(
+            MonitorId(1),
+            0,
+            0,
+            1920,
+            1080,
+            0,
+            0,
+            1920,
+            1080,
+            1.0,
+        )
+        .unwrap();
+        let m2 = MonitorRect::with_physical_bounds(
+            MonitorId(2),
+            -2560,
+            0,
+            2560,
+            1440,
+            -2560,
+            0,
+            2560,
+            1440,
+            1.0,
+        )
+        .unwrap();
+        let mons = [m1, m2];
+        let vd = virtual_desktop_rect(&mons);
+        assert_eq!(vd.phys_x, -2560);
+        assert_eq!(vd.phys_y, 0);
+        assert_eq!(vd.physical_width(), 4480);
+        assert_eq!(vd.physical_height(), 1440);
+
+        assert_eq!(active_monitor_index_for_point(&mons, 500, 500), 0);
+        assert_eq!(active_monitor_index_for_point(&mons, -1200, 700), 1);
+        assert_eq!(active_monitor_index_for_point(&mons, 9999, 9999), 0);
     }
 }

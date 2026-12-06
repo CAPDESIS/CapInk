@@ -1,0 +1,93 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+tone_instructions: >-
+  Be concise, direct, and technically rigorous. Prioritize memory safety,
+  Win32/Direct2D invariants, zero-idle-repaint latency budgets (P01-P09),
+  localization completeness (EN/ES UiKey), theme parity (System/Dark/Light/HighContrast),
+  strict CSP on capink.pro, and MITRE ATT&CK guardrails.
+
+reviews:
+  profile: assertive
+  request_changes_workflow: false
+  high_level_summary: true
+  high_level_summary_placeholder: "@coderabbitai summary"
+  poem: false
+  collapse_walkthrough: false
+  sequence_diagrams: true
+  review_status: true
+  commit_status: true
+  auto_review:
+    enabled: true
+    drafts: false
+    auto_incremental_review: true
+    ignore_title_keywords:
+      - "WIP"
+      - "DO NOT MERGE"
+  path_filters:
+    - "!target/**"
+    - "!web/site/node_modules/**"
+    - "!web/site/dist/**"
+    - "!assets/icons/*.png"
+  path_instructions:
+    - path: "crates/capink-core/**"
+      instructions: >-
+        1. Enforce `#![forbid(unsafe_code)]` at the top of `src/lib.rs` (zero `unsafe`).
+        2. Enforce zero banned heavy crates (`tokio`, `winit`, `egui`, `tracing-subscriber`) and zero OS/Win32 imports.
+        3. Verify `TileGrid` (`256x256` dirty tiles) keeps idle frames at 0 repaints (`P01`).
+        4. Verify every new user-facing string uses `UiKey` + `UiKey::ALL` with non-empty `Locale::En` and `Locale::Es` translations in `tr()`.
+        5. Verify toolbar/UI colors use `ToolbarPalette::for_theme(ResolvedTheme::{Dark, Light, HighContrast})` (no hardcoded dark colors).
+        6. Verify `HardwareProfileSpec` / `recommend_profile` keeps explicit user overrides non-blocking (emitting `ProfileAdvisory` only) and `AppConfig::sanitize()` clamps all numeric/NaN inputs.
+        7. Verify LATAM `AltGr` (`Ctrl+RightAlt`) collision checks remain intact on hotkey defaults.
+    - path: "crates/capink-render/**"
+      instructions: >-
+        1. Verify every `unsafe` block (isolated to `windows_d2d.rs` Direct2D/Direct3D/DirectComposition COM calls) has an immediately preceding `// SAFETY:` comment explaining pointer/COM lifetime invariants.
+        2. Verify `SoftwareTiledRenderer` preserves `256x256` per-tile clipping, zero idle repaints, and finite clamping on scale/opacity/coordinates.
+        3. Verify `WindowsD2dSurface` preserves `committed_cache` invalidation keys and Freeze+Zoom transform parity with the software renderer.
+    - path: "crates/capink-platform/**"
+      instructions: >-
+        1. Verify OS-agnostic interfaces live in `traits.rs` and OS-specific backends stay isolated in `windows/`, `macos.rs`, and `linux.rs`.
+        2. Verify every `unsafe` block has a clear `// SAFETY:` comment explaining Win32 handle, thread-affinity, or FFI invariants.
+        3. Strictly reject `SetWindowsHookEx`, `SetWindowsHookExA`, `SetWindowsHookExW`, `GetAsyncKeyState`, and `GetKeyboardState` (MITRE T1056.001).
+        4. Verify Windows DLL search-order hardening (`LOAD_LIBRARY_SEARCH_SYSTEM32`) and `WDA_EXCLUDEFROMCAPTURE` / `WM_POINTERLEAVE` palm proximity reset remain intact.
+    - path: "crates/capink-license/**"
+      instructions: >-
+        Preserve `#![forbid(unsafe_code)]`, constant-time `subtle`/`zeroize` Ed25519 verification, canonical scalar checks, and small-order torsion point rejection.
+    - path: "crates/capink-protocol/**"
+      instructions: >-
+        Preserve `#![forbid(unsafe_code)]`, bounded OSC/TCP frame limits, `require_auth: true` defaults, and strict XML-AST allowlist SVG sanitization (reject `<script>`, `on*`, `<foreignObject>`, external URIs).
+    - path: "crates/capink-diag/**"
+      instructions: >-
+        Preserve `#![forbid(unsafe_code)]` and verify `scrub_sensitive` redacts home paths, email addresses, `CAPINK1.*` license tokens, and `auth_token` before writing `diag.zip`.
+    - path: "crates/capink-ffi/**"
+      instructions: >-
+        Verify every `unsafe` FFI entrypoint validates null pointers, bounds C strings, catches panics (`catch_unwind`), carries a `// SAFETY:` comment, and stays synced with `include/capink.h`.
+    - path: "apps/desktop/**"
+      instructions: >-
+        Preserve `#![forbid(unsafe_code)]` in `src/main.rs`, keep `P01-P09` budgets intact (never relax assertions), maintain `< 2.5 MiB` release binary footprint, and avoid banned crates.
+    - path: "plugins/streamdeck/**"
+      instructions: >-
+        Verify `bridge.js` enforces loopback defaults (`127.0.0.1:9002`), refuses transmitting `auth_token` to non-loopback hosts without explicit `allowRemote` opt-in, validates ports `1..=65535`, and caps responses at `8192` bytes.
+    - path: "web/site/**"
+      instructions: >-
+        1. Enforce canonical domain `https://capink.pro/` and zero deprecated `.com` domain references.
+        2. Enforce strict CSP (`script-src 'self'`): reject `<script is:inline>`, inline `on*=` attributes, `eval()`, and `innerHTML` sinks (use `.textContent`).
+        3. Verify Tailwind v4 compatibility, accessible focus rings/ARIA states, and `prefers-reduced-motion` support.
+    - path: ".github/workflows/**"
+      instructions: >-
+        Verify least-privilege `permissions` (`contents: read` by default), pinned action versions, no unquoted shell expansions on untrusted PR inputs, and no deprecated `.com` domain references.
+  tools:
+    gitleaks:
+      enabled: true
+    shellcheck:
+      enabled: true
+    markdownlint:
+      enabled: true
+    clippy:
+      enabled: true
+    actionlint:
+      enabled: true
+    yamllint:
+      enabled: true
+
+chat:
+  auto_reply: true

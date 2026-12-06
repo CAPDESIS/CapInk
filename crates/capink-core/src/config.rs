@@ -1,4 +1,6 @@
+use crate::hardware::PerformanceProfile;
 use crate::hotkeys::{Action, HotkeyBinding, HotkeyError, HotkeyProfile, KeyboardLayout};
+use crate::i18n::LanguageSetting;
 use crate::model::{BoardMode, ColorRgba, GridStyle, StrokeStyleKind, ToolKind};
 use crate::palm::PalmRejectionConfig;
 use crate::quality::QualityPolicy;
@@ -271,10 +273,75 @@ pub enum ToolbarOrientation {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum ToolbarTheme {
-    #[default]
     Dark,
     Light,
+    #[default]
     System,
+    HighContrast,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum MotionPreference {
+    #[default]
+    System,
+    Reduced,
+    Full,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AccessibilityConfig {
+    pub reduced_motion: MotionPreference,
+    pub high_contrast: bool,
+    pub debounce_ms: u64,
+}
+
+impl Default for AccessibilityConfig {
+    fn default() -> Self {
+        Self {
+            reduced_motion: MotionPreference::System,
+            high_contrast: false,
+            debounce_ms: 220,
+        }
+    }
+}
+
+impl AccessibilityConfig {
+    pub fn sanitize(&mut self) {
+        self.debounce_ms = self.debounce_ms.min(1_000);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum MonitorTargetMode {
+    #[default]
+    ActiveMonitor,
+    AllMonitors,
+    SpecificMonitor {
+        index: usize,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DisplayConfig {
+    pub monitor_target: MonitorTargetMode,
+}
+
+impl Default for DisplayConfig {
+    fn default() -> Self {
+        Self {
+            monitor_target: MonitorTargetMode::ActiveMonitor,
+        }
+    }
+}
+
+impl DisplayConfig {
+    pub fn sanitize(&mut self) {
+        if let MonitorTargetMode::SpecificMonitor { index } = &mut self.monitor_target {
+            *index = (*index).min(15);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -326,7 +393,7 @@ impl Default for ToolbarConfig {
             visible: true,
             position: ToolbarPosition::BottomCenter,
             orientation: ToolbarOrientation::Horizontal,
-            theme: ToolbarTheme::Dark,
+            theme: ToolbarTheme::System,
             opacity: 0.94,
             scale: 1.0,
             excluded_from_capture: true,
@@ -511,6 +578,9 @@ pub struct PerformanceConfig {
     pub quality_policy: QualityPolicy,
     pub max_undo_depth: usize,
     pub renderer: RendererBackend,
+    pub profile: PerformanceProfile,
+    /// `0` means automatic scaling derived from hardware probe + selected `profile`.
+    pub max_worker_threads: usize,
 }
 
 impl Default for PerformanceConfig {
@@ -519,6 +589,8 @@ impl Default for PerformanceConfig {
             quality_policy: QualityPolicy::default(),
             max_undo_depth: 256,
             renderer: RendererBackend::Auto,
+            profile: PerformanceProfile::Auto,
+            max_worker_threads: 0,
         }
     }
 }
@@ -530,6 +602,7 @@ impl PerformanceConfig {
             .target_frame_budget_us
             .clamp(1_000, 100_000);
         self.max_undo_depth = self.max_undo_depth.clamp(16, 4_096);
+        self.max_worker_threads = self.max_worker_threads.min(64);
     }
 }
 
@@ -604,19 +677,16 @@ impl Default for SystemConfig {
     fn default() -> Self {
         Self {
             autostart: false,
-            language: "en-US".to_owned(),
+            language: "system".to_owned(),
         }
     }
 }
 
 impl SystemConfig {
     pub fn sanitize(&mut self) {
-        let trimmed = self.language.trim();
-        if trimmed.is_empty() {
-            self.language = "en-US".to_owned();
-        } else if trimmed.len() != self.language.len() {
-            self.language = trimmed.to_owned();
-        }
+        self.language = LanguageSetting::from_str_lossy(&self.language)
+            .canonical_tag()
+            .to_owned();
     }
 }
 
@@ -634,6 +704,8 @@ pub struct AppConfig {
     pub performance: PerformanceConfig,
     pub network: NetworkControlConfig,
     pub system: SystemConfig,
+    pub accessibility: AccessibilityConfig,
+    pub display: DisplayConfig,
 }
 
 impl Default for AppConfig {
@@ -649,6 +721,8 @@ impl Default for AppConfig {
             performance: PerformanceConfig::default(),
             network: NetworkControlConfig::default(),
             system: SystemConfig::default(),
+            accessibility: AccessibilityConfig::default(),
+            display: DisplayConfig::default(),
         }
     }
 }
@@ -710,6 +784,8 @@ impl AppConfig {
         self.performance.sanitize();
         self.network.sanitize();
         self.system.sanitize();
+        self.accessibility.sanitize();
+        self.display.sanitize();
     }
 
     /// Loads config from `path`, falling back to `Self::default()` if missing or malformed,
@@ -847,7 +923,20 @@ mod tests {
         assert_eq!(cfg.performance.max_undo_depth, 16);
         assert_eq!(cfg.network.osc_port, 9001);
         assert_eq!(cfg.network.tcp_bind_addr, "127.0.0.1");
-        assert_eq!(cfg.system.language, "en-US");
+        assert_eq!(cfg.system.language, "system");
+
+        cfg.system.language = "  es-MX ".to_owned();
+        cfg.accessibility.debounce_ms = 9_999;
+        cfg.performance.max_worker_threads = 512;
+        cfg.display.monitor_target = MonitorTargetMode::SpecificMonitor { index: 99 };
+        cfg.sanitize();
+        assert_eq!(cfg.system.language, "es-ES");
+        assert_eq!(cfg.accessibility.debounce_ms, 1_000);
+        assert_eq!(cfg.performance.max_worker_threads, 64);
+        assert_eq!(
+            cfg.display.monitor_target,
+            MonitorTargetMode::SpecificMonitor { index: 15 }
+        );
     }
 
     #[test]
@@ -1033,6 +1122,29 @@ mod tests {
         assert!(legacy.compact);
         assert_eq!(legacy.compact_items, ToolbarConfig::default_compact_items());
         assert_eq!(legacy.full_items, ToolbarConfig::default_full_items());
+
+        // Legacy top-level AppConfig JSON omitting newer accessibility/display/profile fields
+        let legacy_app_json = r#"{
+            "performance": { "renderer": "Auto" },
+            "system": { "language": "es-MX" }
+        }"#;
+        let mut legacy_app: AppConfig = serde_json::from_str(legacy_app_json).unwrap();
+        legacy_app.sanitize();
+        assert_eq!(legacy_app.toolbar.theme, ToolbarTheme::System);
+        assert_eq!(
+            legacy_app.display.monitor_target,
+            MonitorTargetMode::ActiveMonitor
+        );
+        assert_eq!(
+            legacy_app.accessibility.reduced_motion,
+            MotionPreference::System
+        );
+        assert_eq!(
+            legacy_app.performance.profile,
+            crate::hardware::PerformanceProfile::Auto
+        );
+        assert_eq!(legacy_app.performance.max_worker_threads, 0);
+        assert_eq!(legacy_app.system.language, "es-ES");
 
         // Deduplication + ClickThrough safety insertion before HideOrQuit
         let mut cfg = ToolbarConfig {

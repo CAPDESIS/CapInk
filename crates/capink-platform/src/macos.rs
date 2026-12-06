@@ -1,4 +1,8 @@
-use crate::PlatformCapabilities;
+use crate::{PlatformCapabilities, detect_simd_tier, logical_cores, sum_display_megapixels};
+use capink_core::hardware::{
+    GpuAdapterInfo, GpuVendor, HardwareProfileSpec, PerformanceProfile, PowerSource,
+    recommend_profile,
+};
 use capink_core::{MonitorId, MonitorRect};
 
 #[cfg(all(target_os = "macos", target_pointer_width = "64"))]
@@ -162,6 +166,74 @@ impl crate::traits::DisplayProbe for MacosDisplayProbe {
     }
 }
 
+#[cfg(all(target_os = "macos", target_pointer_width = "64"))]
+fn query_macos_ram_mb() -> Option<u64> {
+    use std::ffi::{CStr, c_char, c_int, c_void};
+    unsafe extern "C" {
+        fn sysctlbyname(
+            name: *const c_char,
+            oldp: *mut c_void,
+            oldlenp: *mut usize,
+            newp: *const c_void,
+            newlen: usize,
+        ) -> c_int;
+    }
+    let key = CStr::from_bytes_with_nul(b"hw.memsize\0").ok()?;
+    let mut mem_bytes: u64 = 0;
+    let mut len = std::mem::size_of::<u64>();
+    // SAFETY: Standard Darwin sysctlbyname("hw.memsize") querying a u64 byte size.
+    let rc = unsafe {
+        sysctlbyname(
+            key.as_ptr(),
+            (&mut mem_bytes as *mut u64).cast::<c_void>(),
+            &mut len,
+            std::ptr::null(),
+            0,
+        )
+    };
+    if rc == 0 && mem_bytes > 0 {
+        Some(mem_bytes / (1024 * 1024))
+    } else {
+        None
+    }
+}
+
+pub fn probe_hardware_spec() -> HardwareProfileSpec {
+    #[cfg(all(target_os = "macos", target_pointer_width = "64"))]
+    let total_ram_mb = query_macos_ram_mb().unwrap_or(8192);
+    #[cfg(not(all(target_os = "macos", target_pointer_width = "64")))]
+    let total_ram_mb = 8192;
+
+    let vendor = if cfg!(target_arch = "aarch64") {
+        GpuVendor::Apple
+    } else {
+        GpuVendor::Unknown
+    };
+    let gpu = if vendor == GpuVendor::Apple {
+        Some(GpuAdapterInfo::classify(
+            "Apple Silicon Integrated GPU (Metal pending)".to_owned(),
+            GpuVendor::Apple,
+            0,
+            0,
+            (total_ram_mb / 2).min(16_384),
+            false,
+        ))
+    } else {
+        None
+    };
+
+    HardwareProfileSpec {
+        logical_cores: logical_cores(),
+        total_ram_mb,
+        simd_tier: detect_simd_tier(),
+        gpu_count: usize::from(gpu.is_some()),
+        primary_gpu: gpu,
+        power_source: PowerSource::Unknown,
+        battery_saver: false,
+        total_display_megapixels: 8.3,
+    }
+}
+
 /// Reports macOS overlay/sandbox strategy (`NSApplicationActivationPolicyAccessory`,
 /// `[.canJoinAllSpaces, .fullScreenAuxiliary]`, `NSWindow.sharingType = .none`).
 /// Uses real `CoreGraphics` display enumeration on macOS (falling back to 1920x1080 @ 2.0x in headless CI)
@@ -196,11 +268,23 @@ pub fn probe_capabilities() -> PlatformCapabilities {
     };
 
     #[cfg(not(all(target_os = "macos", target_pointer_width = "64")))]
-    let (monitors, session_type) = {
-        let fallback_mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 2.0)
+    let (monitors, session_type): (Vec<MonitorRect>, String) = {
+        let fallback_mon: Vec<MonitorRect> = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 2.0)
             .into_iter()
             .collect();
         (fallback_mon, "Cocoa / CoreGraphics (stub)".to_owned())
+    };
+
+    let mut hw_spec = probe_hardware_spec();
+    hw_spec.total_display_megapixels = sum_display_megapixels(&monitors);
+    let rec = recommend_profile(&hw_spec, PerformanceProfile::Auto);
+    let (gpu_vendor, gpu_name, gpu_vram_mb) = match &hw_spec.primary_gpu {
+        Some(g) => (
+            g.vendor.as_str().to_owned(),
+            g.name.clone(),
+            g.dedicated_vram_mb,
+        ),
+        None => (GpuVendor::Unknown.as_str().to_owned(), "None".to_owned(), 0),
     };
 
     PlatformCapabilities {
@@ -211,6 +295,14 @@ pub fn probe_capabilities() -> PlatformCapabilities {
         gpu_available: false,
         wintab_dll_present: false,
         capture_exclusion_supported: false,
+        logical_cores: hw_spec.logical_cores,
+        total_ram_mb: hw_spec.total_ram_mb,
+        simd_tier: hw_spec.simd_tier.as_str().to_owned(),
+        gpu_vendor,
+        gpu_name,
+        gpu_vram_mb,
+        power_source: hw_spec.power_source.as_str().to_owned(),
+        recommended_profile: rec.recommended.as_str().to_owned(),
         notes: vec![
             "Native Cocoa/Metal overlay backend not yet built; reporting truthful gpu_available=false and capture_exclusion_supported=false."
                 .to_owned(),

@@ -1,4 +1,11 @@
-use crate::PlatformCapabilities;
+use crate::{
+    PlatformCapabilities, detect_simd_tier, logical_cores, parse_pci_vendor_hex,
+    parse_proc_meminfo_mb, sum_display_megapixels,
+};
+use capink_core::hardware::{
+    GpuAdapterInfo, GpuVendor, HardwareProfileSpec, PerformanceProfile, PowerSource,
+    recommend_profile,
+};
 use capink_core::{MonitorId, MonitorRect};
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -7,6 +14,84 @@ pub struct LinuxDisplayProbe;
 impl crate::traits::DisplayProbe for LinuxDisplayProbe {
     fn enumerate_monitors(&self) -> Vec<MonitorRect> {
         probe_capabilities().monitors
+    }
+}
+
+fn probe_linux_power_source() -> PowerSource {
+    let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") else {
+        return PowerSource::Unknown;
+    };
+    let mut saw_battery = false;
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        let kind = std::fs::read_to_string(dir.join("type")).unwrap_or_default();
+        let trimmed = kind.trim();
+        if trimmed.eq_ignore_ascii_case("Mains")
+            && let Ok(online) = std::fs::read_to_string(dir.join("online"))
+        {
+            if online.trim() == "1" {
+                return PowerSource::Ac;
+            }
+            if online.trim() == "0" {
+                return PowerSource::Battery;
+            }
+        } else if trimmed.eq_ignore_ascii_case("Battery") {
+            saw_battery = true;
+        }
+    }
+    if saw_battery {
+        PowerSource::Battery
+    } else {
+        PowerSource::Ac
+    }
+}
+
+fn probe_linux_drm_gpus() -> Vec<GpuAdapterInfo> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir("/sys/class/drm") else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("card") || name.contains('-') {
+            continue;
+        }
+        let dev_dir = entry.path().join("device");
+        let Ok(vendor_raw) = std::fs::read_to_string(dev_dir.join("vendor")) else {
+            continue;
+        };
+        let Some(vendor_id) = parse_pci_vendor_hex(&vendor_raw) else {
+            continue;
+        };
+        let vendor = GpuVendor::from_pci_vendor_id(vendor_id);
+        let device_id = std::fs::read_to_string(dev_dir.join("device"))
+            .ok()
+            .and_then(|s| parse_pci_vendor_hex(&s))
+            .unwrap_or(0);
+        let label = format!("{} DRM ({name})", vendor.as_str());
+        out.push(GpuAdapterInfo::classify(
+            label, vendor, device_id, 0, 0, false,
+        ));
+    }
+    out
+}
+
+pub fn probe_hardware_spec() -> HardwareProfileSpec {
+    let total_ram_mb = std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|s| parse_proc_meminfo_mb(&s))
+        .unwrap_or(8192);
+    let gpus = probe_linux_drm_gpus();
+    let fallback_mon = [MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap()];
+    HardwareProfileSpec {
+        logical_cores: logical_cores(),
+        total_ram_mb,
+        simd_tier: detect_simd_tier(),
+        primary_gpu: gpus.first().cloned(),
+        gpu_count: gpus.len(),
+        power_source: probe_linux_power_source(),
+        battery_saver: false,
+        total_display_megapixels: sum_display_megapixels(&fallback_mon),
     }
 }
 
@@ -84,6 +169,16 @@ pub(crate) fn probe_capabilities_from_env(
     let fallback_mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0)
         .into_iter()
         .collect();
+    let hw_spec = probe_hardware_spec();
+    let rec = recommend_profile(&hw_spec, PerformanceProfile::Auto);
+    let (gpu_vendor, gpu_name, gpu_vram_mb) = match &hw_spec.primary_gpu {
+        Some(g) => (
+            g.vendor.as_str().to_owned(),
+            g.name.clone(),
+            g.dedicated_vram_mb,
+        ),
+        None => (GpuVendor::Unknown.as_str().to_owned(), "None".to_owned(), 0),
+    };
 
     PlatformCapabilities {
         os: "linux".to_owned(),
@@ -93,6 +188,14 @@ pub(crate) fn probe_capabilities_from_env(
         gpu_available: false,
         wintab_dll_present: false,
         capture_exclusion_supported: false,
+        logical_cores: hw_spec.logical_cores,
+        total_ram_mb: hw_spec.total_ram_mb,
+        simd_tier: hw_spec.simd_tier.as_str().to_owned(),
+        gpu_vendor,
+        gpu_name,
+        gpu_vram_mb,
+        power_source: hw_spec.power_source.as_str().to_owned(),
+        recommended_profile: rec.recommended.as_str().to_owned(),
         notes,
     }
 }

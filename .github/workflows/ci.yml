@@ -254,4 +254,7 @@ jobs:
           npm ci
           npm audit --audit-level=moderate
           npm run build
+          test -f dist/theme-init.js
           grep -Fq '<meta http-equiv="Content-Security-Policy"' dist/index.html
+          grep -Fq 'application/ld+json' dist/index.html
+          python3 -c 'import re, pathlib; html = pathlib.Path("dist/index.html").read_text("utf-8"); bad = [m for m in re.findall(r"<script\b([^>]*)>", html, re.I) if "src=" not in m.lower() and "application/ld+json" not in m.lower()]; assert not bad, f"Unexpected executable inline script(s): {bad}"'

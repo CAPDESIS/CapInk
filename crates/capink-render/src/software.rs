@@ -8,6 +8,259 @@ use capink_core::model::{
 };
 use capink_core::{CapInkEngine, DirtyRect, DirtyTile, QualityTier};
 use std::io::{Cursor, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const PARALLEL_TILE_THRESHOLD: usize = 4;
+const MAX_SOFTWARE_WORKERS: usize = 64;
+
+trait PixelSurface {
+    fn width(&self) -> u32;
+    fn height(&self) -> u32;
+    fn fill_rect_zero(&mut self, rect: DirtyRect);
+    fn fill_rect_solid(&mut self, rect: DirtyRect, rgba: [u8; 4]);
+    fn copy_frozen_premul_rect(&mut self, rect: DirtyRect, frame: &FrozenFrame);
+    fn write_pixel(&mut self, x: u32, y: u32, rgba: [u8; 4]);
+    fn blend_pixel(&mut self, x: u32, y: u32, color: ColorRgba, coverage: f32);
+}
+
+#[inline]
+fn blend_over_rgba_bytes(buf: &mut [u8], idx: usize, color: ColorRgba, coverage: f32) {
+    let cov_u16 = (coverage.clamp(0.0, 1.0) * 255.0 + 0.5) as u16;
+    let sa = (u16::from(color.a) * cov_u16 + 127) / 255;
+    if sa == 0 {
+        return;
+    }
+    if sa == 255 {
+        buf[idx] = color.r;
+        buf[idx + 1] = color.g;
+        buf[idx + 2] = color.b;
+        buf[idx + 3] = 255;
+        return;
+    }
+
+    let sr = (u16::from(color.r) * sa + 127) / 255;
+    let sg = (u16::from(color.g) * sa + 127) / 255;
+    let sb = (u16::from(color.b) * sa + 127) / 255;
+
+    let dr = u16::from(buf[idx]);
+    let dg = u16::from(buf[idx + 1]);
+    let db = u16::from(buf[idx + 2]);
+    let da = u16::from(buf[idx + 3]);
+
+    let inv = 255 - sa;
+    buf[idx] = (sr + (dr * inv + 127) / 255).min(255) as u8;
+    buf[idx + 1] = (sg + (dg * inv + 127) / 255).min(255) as u8;
+    buf[idx + 2] = (sb + (db * inv + 127) / 255).min(255) as u8;
+    buf[idx + 3] = (sa + (da * inv + 127) / 255).min(255) as u8;
+}
+
+struct SliceSurface<'a> {
+    width: u32,
+    height: u32,
+    rgba_buf: &'a mut [u8],
+}
+
+impl PixelSurface for SliceSurface<'_> {
+    #[inline]
+    fn width(&self) -> u32 {
+        self.width
+    }
+
+    #[inline]
+    fn height(&self) -> u32 {
+        self.height
+    }
+
+    fn fill_rect_zero(&mut self, rect: DirtyRect) {
+        if rect.x == 0 && rect.width == self.width {
+            let start = ((rect.y * self.width) as usize) * 4;
+            let len = ((rect.height * self.width) as usize) * 4;
+            self.rgba_buf[start..start + len].fill(0);
+            return;
+        }
+        let row_bytes = (rect.width as usize) * 4;
+        for py in rect.y..rect.y + rect.height {
+            let row_start = ((py * self.width + rect.x) as usize) * 4;
+            self.rgba_buf[row_start..row_start + row_bytes].fill(0);
+        }
+    }
+
+    fn fill_rect_solid(&mut self, rect: DirtyRect, rgba: [u8; 4]) {
+        for py in rect.y..rect.y + rect.height {
+            let row_start = ((py * self.width + rect.x) as usize) * 4;
+            let row = &mut self.rgba_buf[row_start..row_start + (rect.width as usize) * 4];
+            for px in row.as_chunks_mut::<4>().0 {
+                px.copy_from_slice(&rgba);
+            }
+        }
+    }
+
+    fn copy_frozen_premul_rect(&mut self, rect: DirtyRect, frame: &FrozenFrame) {
+        let row_bytes = (rect.width as usize) * 4;
+        for py in rect.y..rect.y + rect.height {
+            let offset = ((py * self.width + rect.x) as usize) * 4;
+            let src_row = &frame.rgba[offset..offset + row_bytes];
+            let dst_row = &mut self.rgba_buf[offset..offset + row_bytes];
+            for (src, dst) in src_row
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(dst_row.as_chunks_mut::<4>().0.iter_mut())
+            {
+                *dst = premultiply_rgba(*src);
+            }
+        }
+    }
+
+    #[inline]
+    fn write_pixel(&mut self, x: u32, y: u32, rgba: [u8; 4]) {
+        let idx = ((y * self.width + x) as usize) * 4;
+        self.rgba_buf[idx..idx + 4].copy_from_slice(&rgba);
+    }
+
+    #[inline]
+    fn blend_pixel(&mut self, x: u32, y: u32, color: ColorRgba, coverage: f32) {
+        let idx = ((y * self.width + x) as usize) * 4;
+        blend_over_rgba_bytes(self.rgba_buf, idx, color, coverage);
+    }
+}
+
+struct DisjointFramebuffer {
+    ptr: *mut u8,
+    len: usize,
+    width: u32,
+    height: u32,
+}
+
+// SAFETY: `DisjointFramebuffer` is only shared across `std::thread::scope` workers where each
+// worker operates strictly inside unique, mutually disjoint 256×256 `DirtyRect` pixel bounds.
+unsafe impl Sync for DisjointFramebuffer {}
+
+impl DisjointFramebuffer {
+    fn new(rgba_buf: &mut [u8], width: u32, height: u32) -> Self {
+        Self {
+            ptr: rgba_buf.as_mut_ptr(),
+            len: rgba_buf.len(),
+            width,
+            height,
+        }
+    }
+
+    #[inline]
+    fn write_tile_row(&self, tile_rect: DirtyRect, py: u32, mut f: impl FnMut(&mut [u8])) {
+        if py < tile_rect.y || py >= tile_rect.y + tile_rect.height || py >= self.height {
+            return;
+        }
+        let start = ((py * self.width + tile_rect.x) as usize) * 4;
+        let row_bytes = (tile_rect.width as usize) * 4;
+        if start.saturating_add(row_bytes) > self.len {
+            return;
+        }
+        // SAFETY: `tile_rect` belongs exclusively to this worker after tile-coordinate deduplication,
+        // `py` is within `[tile_rect.y, tile_rect.y + tile_rect.height)`, and `start + row_bytes <= len`.
+        let row = unsafe { std::slice::from_raw_parts_mut(self.ptr.add(start), row_bytes) };
+        f(row);
+    }
+}
+
+struct DisjointTileSurface<'a> {
+    fb: &'a DisjointFramebuffer,
+    rect: DirtyRect,
+}
+
+impl DisjointTileSurface<'_> {
+    #[inline]
+    fn contains(&self, x: u32, y: u32) -> bool {
+        x >= self.rect.x
+            && x < self.rect.x + self.rect.width
+            && y >= self.rect.y
+            && y < self.rect.y + self.rect.height
+    }
+}
+
+impl PixelSurface for DisjointTileSurface<'_> {
+    #[inline]
+    fn width(&self) -> u32 {
+        self.fb.width
+    }
+
+    #[inline]
+    fn height(&self) -> u32 {
+        self.fb.height
+    }
+
+    fn fill_rect_zero(&mut self, rect: DirtyRect) {
+        let y0 = rect.y.max(self.rect.y);
+        let y1 = (rect.y + rect.height).min(self.rect.y + self.rect.height);
+        for py in y0..y1 {
+            self.fb.write_tile_row(self.rect, py, |row| row.fill(0));
+        }
+    }
+
+    fn fill_rect_solid(&mut self, rect: DirtyRect, rgba: [u8; 4]) {
+        let y0 = rect.y.max(self.rect.y);
+        let y1 = (rect.y + rect.height).min(self.rect.y + self.rect.height);
+        for py in y0..y1 {
+            self.fb.write_tile_row(self.rect, py, |row| {
+                for px in row.as_chunks_mut::<4>().0 {
+                    px.copy_from_slice(&rgba);
+                }
+            });
+        }
+    }
+
+    fn copy_frozen_premul_rect(&mut self, rect: DirtyRect, frame: &FrozenFrame) {
+        let row_bytes = (self.rect.width as usize) * 4;
+        let y0 = rect.y.max(self.rect.y);
+        let y1 = (rect.y + rect.height).min(self.rect.y + self.rect.height);
+        for py in y0..y1 {
+            let offset = ((py * self.fb.width + self.rect.x) as usize) * 4;
+            let src_row = &frame.rgba[offset..offset + row_bytes];
+            self.fb.write_tile_row(self.rect, py, |dst_row| {
+                for (src, dst) in src_row
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(dst_row.as_chunks_mut::<4>().0.iter_mut())
+                {
+                    *dst = premultiply_rgba(*src);
+                }
+            });
+        }
+    }
+
+    #[inline]
+    fn write_pixel(&mut self, x: u32, y: u32, rgba: [u8; 4]) {
+        if !self.contains(x, y) {
+            return;
+        }
+        let idx = ((y * self.fb.width + x) as usize) * 4;
+        if idx + 4 > self.fb.len {
+            return;
+        }
+        // SAFETY: `(x, y)` is verified strictly within this worker's exclusive `self.rect`.
+        let px = unsafe { std::slice::from_raw_parts_mut(self.fb.ptr.add(idx), 4) };
+        px.copy_from_slice(&rgba);
+    }
+
+    #[inline]
+    fn blend_pixel(&mut self, x: u32, y: u32, color: ColorRgba, coverage: f32) {
+        if !self.contains(x, y) {
+            return;
+        }
+        let idx = ((y * self.fb.width + x) as usize) * 4;
+        if idx + 4 > self.fb.len {
+            return;
+        }
+        // SAFETY: `(x, y)` is verified strictly within this worker's exclusive `self.rect`.
+        let px = unsafe { std::slice::from_raw_parts_mut(self.fb.ptr.add(idx), 4) };
+        blend_over_rgba_bytes(px, 0, color, coverage);
+    }
+}
+
+struct SurfacePainter<S: PixelSurface> {
+    surface: S,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RenderStats {
@@ -114,18 +367,32 @@ pub struct SoftwareTiledRenderer {
     /// Premultiplied RGBA8 framebuffer (`width * height * 4`).
     pub rgba_buf: Vec<u8>,
     dirty_buf: Vec<DirtyTile>,
+    max_threads: usize,
 }
 
 impl SoftwareTiledRenderer {
     pub fn new(width: u32, height: u32) -> Self {
         let w = width.clamp(1, MAX_RENDER_DIM);
         let h = height.clamp(1, MAX_RENDER_DIM);
+        let default_threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .clamp(1, MAX_SOFTWARE_WORKERS);
         Self {
             width: w,
             height: h,
             rgba_buf: vec![0u8; (w as usize) * (h as usize) * 4],
             dirty_buf: Vec::with_capacity(64),
+            max_threads: default_threads,
         }
+    }
+
+    pub const fn max_threads(&self) -> usize {
+        self.max_threads
+    }
+
+    pub fn set_max_threads(&mut self, threads: usize) {
+        self.max_threads = threads.clamp(1, MAX_SOFTWARE_WORKERS);
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -178,44 +445,86 @@ impl SoftwareTiledRenderer {
         );
         let mon_w_dip = engine.doc.monitor.width as f32;
         let mon_h_dip = engine.doc.monitor.height as f32;
-        let mut total_dirty_pixels = 0usize;
 
-        for tile in &dirty {
-            let rect = tile.to_pixel_rect(self.width, self.height);
-            if rect.width == 0 || rect.height == 0 {
-                continue;
+        let total_dirty_pixels = if dirty.len() < PARALLEL_TILE_THRESHOLD || self.max_threads <= 1 {
+            let mut pixels = 0usize;
+            let mut painter = SurfacePainter {
+                surface: SliceSurface {
+                    width: self.width,
+                    height: self.height,
+                    rgba_buf: &mut self.rgba_buf,
+                },
+            };
+            for tile in &dirty {
+                let rect = tile.to_pixel_rect(self.width, self.height);
+                if rect.width == 0 || rect.height == 0 {
+                    continue;
+                }
+                pixels += (rect.width as usize) * (rect.height as usize);
+                painter.paint_tile(
+                    rect,
+                    engine,
+                    tier,
+                    pressure_params,
+                    spotlight_radius_norm,
+                    spotlight_dim_alpha,
+                    dpi,
+                    xform,
+                    mon_w_dip,
+                    mon_h_dip,
+                );
             }
-            total_dirty_pixels += (rect.width as usize) * (rect.height as usize);
-            let doc_clip = xform.rect_to_doc_aabb(rect);
+            pixels
+        } else {
+            // Ensure unique tile coordinates before sharing disjoint sub-rectangles across threads.
+            dirty.sort_unstable_by_key(|t| (t.ty, t.tx));
+            dirty.dedup();
+            let workers = self
+                .max_threads
+                .min(dirty.len() / 2)
+                .clamp(1, MAX_SOFTWARE_WORKERS);
+            let fb = DisjointFramebuffer::new(&mut self.rgba_buf, self.width, self.height);
+            let cursor = AtomicUsize::new(0);
+            let pixels = AtomicUsize::new(0);
+            let engine_ref: &CapInkEngine = engine;
+            let dirty_slice: &[DirtyTile] = &dirty;
 
-            self.clear_rect_for_mode(rect, engine.doc.mode, engine.frozen_frame.as_ref(), xform);
-            self.draw_grid_clipped(rect, engine.doc.grid, engine.doc.mode, dpi, xform);
-
-            for stroke in &engine.doc.strokes {
-                self.draw_stroke_clipped(stroke, rect, doc_clip, dpi, tier, pressure_params, xform);
-            }
-            if let Some(active) = engine.active_stroke() {
-                self.draw_stroke_clipped(active, rect, doc_clip, dpi, tier, pressure_params, xform);
-            }
-            for shape in &engine.doc.shapes {
-                self.draw_shape_clipped(shape, rect, doc_clip, dpi, xform);
-            }
-            if let Some(preview) = engine.active_shape_preview() {
-                self.draw_shape_clipped(preview, rect, doc_clip, dpi, xform);
-            }
-            for text in &engine.doc.texts {
-                self.draw_text_clipped(text, rect, doc_clip, dpi, mon_w_dip, mon_h_dip, xform);
-            }
-            if let Some(session) = engine.active_text_session() {
-                self.draw_active_text_session_clipped(session, rect, dpi, xform);
-            }
-            for step in &engine.doc.steps {
-                self.draw_step_badge_clipped(step, rect, doc_clip, dpi, xform);
-            }
-            if let Some((sx, sy)) = engine.spotlight_pos {
-                self.apply_spotlight(rect, sx, sy, spotlight_radius_norm, spotlight_dim_alpha);
-            }
-        }
+            std::thread::scope(|s| {
+                for _ in 0..workers {
+                    s.spawn(|| {
+                        let mut local_px = 0usize;
+                        loop {
+                            let idx = cursor.fetch_add(1, Ordering::Relaxed);
+                            if idx >= dirty_slice.len() {
+                                break;
+                            }
+                            let rect = dirty_slice[idx].to_pixel_rect(fb.width, fb.height);
+                            if rect.width == 0 || rect.height == 0 {
+                                continue;
+                            }
+                            local_px += (rect.width as usize) * (rect.height as usize);
+                            let mut painter = SurfacePainter {
+                                surface: DisjointTileSurface { fb: &fb, rect },
+                            };
+                            painter.paint_tile(
+                                rect,
+                                engine_ref,
+                                tier,
+                                pressure_params,
+                                spotlight_radius_norm,
+                                spotlight_dim_alpha,
+                                dpi,
+                                xform,
+                                mon_w_dip,
+                                mon_h_dip,
+                            );
+                        }
+                        pixels.fetch_add(local_px, Ordering::Relaxed);
+                    });
+                }
+            });
+            pixels.load(Ordering::Relaxed)
+        };
 
         let repainted_tiles = dirty.len();
         self.dirty_buf = dirty;
@@ -223,6 +532,100 @@ impl SoftwareTiledRenderer {
         RenderStats {
             repainted_tiles,
             total_dirty_pixels,
+        }
+    }
+
+    pub fn export_png_bytes(&self) -> Result<Vec<u8>, RenderError> {
+        encode_rgba_png(self.width, self.height, &self.rgba_buf)
+    }
+
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    fn draw_styled_segment_clipped(
+        &mut self,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        r: f32,
+        color: ColorRgba,
+        style: StrokeStyleKind,
+        dist_acc: &mut f32,
+        clip: DirtyRect,
+        aa: bool,
+    ) {
+        let mut painter = SurfacePainter {
+            surface: SliceSurface {
+                width: self.width,
+                height: self.height,
+                rgba_buf: &mut self.rgba_buf,
+            },
+        };
+        painter.draw_styled_segment_clipped(x0, y0, x1, y1, r, color, style, dist_acc, clip, aa);
+    }
+
+    #[cfg(test)]
+    fn draw_active_text_session_clipped(
+        &mut self,
+        session: &ActiveTextSession,
+        clip: DirtyRect,
+        dpi: f32,
+        xform: ZoomXform,
+    ) {
+        let mut painter = SurfacePainter {
+            surface: SliceSurface {
+                width: self.width,
+                height: self.height,
+                rgba_buf: &mut self.rgba_buf,
+            },
+        };
+        painter.draw_active_text_session_clipped(session, clip, dpi, xform);
+    }
+}
+
+impl<S: PixelSurface> SurfacePainter<S> {
+    #[allow(clippy::too_many_arguments)]
+    fn paint_tile(
+        &mut self,
+        rect: DirtyRect,
+        engine: &CapInkEngine,
+        tier: QualityTier,
+        pressure_params: (f32, f32, f32),
+        spotlight_radius_norm: f32,
+        spotlight_dim_alpha: u8,
+        dpi: f32,
+        xform: ZoomXform,
+        mon_w_dip: f32,
+        mon_h_dip: f32,
+    ) {
+        let doc_clip = xform.rect_to_doc_aabb(rect);
+
+        self.clear_rect_for_mode(rect, engine.doc.mode, engine.frozen_frame.as_ref(), xform);
+        self.draw_grid_clipped(rect, engine.doc.grid, engine.doc.mode, dpi, xform);
+
+        for stroke in &engine.doc.strokes {
+            self.draw_stroke_clipped(stroke, rect, doc_clip, dpi, tier, pressure_params, xform);
+        }
+        if let Some(active) = engine.active_stroke() {
+            self.draw_stroke_clipped(active, rect, doc_clip, dpi, tier, pressure_params, xform);
+        }
+        for shape in &engine.doc.shapes {
+            self.draw_shape_clipped(shape, rect, doc_clip, dpi, xform);
+        }
+        if let Some(preview) = engine.active_shape_preview() {
+            self.draw_shape_clipped(preview, rect, doc_clip, dpi, xform);
+        }
+        for text in &engine.doc.texts {
+            self.draw_text_clipped(text, rect, doc_clip, dpi, mon_w_dip, mon_h_dip, xform);
+        }
+        if let Some(session) = engine.active_text_session() {
+            self.draw_active_text_session_clipped(session, rect, dpi, xform);
+        }
+        for step in &engine.doc.steps {
+            self.draw_step_badge_clipped(step, rect, doc_clip, dpi, xform);
+        }
+        if let Some((sx, sy)) = engine.spotlight_pos {
+            self.apply_spotlight(rect, sx, sy, spotlight_radius_norm, spotlight_dim_alpha);
         }
     }
 
@@ -259,27 +662,11 @@ impl SoftwareTiledRenderer {
             BoardMode::Blackboard => [18, 22, 29, 255],
             BoardMode::Transparent | BoardMode::FrozenScreen => [0, 0, 0, 0],
         };
-        for py in rect.y..rect.y + rect.height {
-            let row_start = ((py * self.width + rect.x) as usize) * 4;
-            for px in 0..rect.width as usize {
-                let idx = row_start + px * 4;
-                self.rgba_buf[idx..idx + 4].copy_from_slice(&bg);
-            }
-        }
+        self.surface.fill_rect_solid(rect, bg);
     }
 
     fn fill_rect_zero(&mut self, rect: DirtyRect) {
-        if rect.x == 0 && rect.width == self.width {
-            let start = ((rect.y * self.width) as usize) * 4;
-            let len = ((rect.height * self.width) as usize) * 4;
-            self.rgba_buf[start..start + len].fill(0);
-            return;
-        }
-        let row_bytes = (rect.width as usize) * 4;
-        for py in rect.y..rect.y + rect.height {
-            let row_start = ((py * self.width + rect.x) as usize) * 4;
-            self.rgba_buf[row_start..row_start + row_bytes].fill(0);
-        }
+        self.surface.fill_rect_zero(rect);
     }
 
     fn blit_frozen_frame_clipped(
@@ -290,21 +677,8 @@ impl SoftwareTiledRenderer {
     ) {
         let fw = frame.width;
         let fh = frame.height;
-        if xform.is_identity() && fw == self.width && fh == self.height {
-            let row_bytes = (rect.width as usize) * 4;
-            for py in rect.y..rect.y + rect.height {
-                let offset = ((py * self.width + rect.x) as usize) * 4;
-                let src_row = &frame.rgba[offset..offset + row_bytes];
-                let dst_row = &mut self.rgba_buf[offset..offset + row_bytes];
-                for (src, dst) in src_row
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .zip(dst_row.as_chunks_mut::<4>().0.iter_mut())
-                {
-                    *dst = premultiply_rgba(*src);
-                }
-            }
+        if xform.is_identity() && fw == self.surface.width() && fh == self.surface.height() {
+            self.surface.copy_frozen_premul_rect(rect, frame);
             return;
         }
 
@@ -314,13 +688,11 @@ impl SoftwareTiledRenderer {
         let max_sy = (fh - 1) as i32;
 
         for py in rect.y..rect.y + rect.height {
-            let row_start = ((py * self.width + rect.x) as usize) * 4;
             for dx in 0..rect.width {
                 let px = rect.x + dx;
                 let (nx, ny) = xform.screen_px_to_doc_norm(px as f32 + 0.5, py as f32 + 0.5);
-                let idx = row_start + (dx as usize) * 4;
                 if !(0.0..1.0).contains(&nx) || !(0.0..1.0).contains(&ny) {
-                    self.rgba_buf[idx..idx + 4].copy_from_slice(&[0, 0, 0, 0]);
+                    self.surface.write_pixel(px, py, [0, 0, 0, 0]);
                     continue;
                 }
                 let fx = (nx * fwf - 0.5).clamp(0.0, max_sx as f32);
@@ -346,6 +718,7 @@ impl SoftwareTiledRenderer {
                 let w01 = wx0 * wy1;
                 let w11 = wx1 * wy1;
 
+                let mut out_px = [0u8; 4];
                 for ch in 0..4 {
                     let val = (u32::from(p00[ch]) * w00
                         + u32::from(p10[ch]) * w10
@@ -353,8 +726,9 @@ impl SoftwareTiledRenderer {
                         + u32::from(p11[ch]) * w11
                         + 32_768)
                         >> 16;
-                    self.rgba_buf[idx + ch] = val.min(255) as u8;
+                    out_px[ch] = val.min(255) as u8;
                 }
+                self.surface.write_pixel(px, py, out_px);
             }
         }
     }
@@ -1414,9 +1788,9 @@ impl SoftwareTiledRenderer {
         {
             return;
         }
-        let cx = norm_x * self.width as f32;
-        let cy = norm_y * self.height as f32;
-        let radius = (self.height as f32 * radius_norm.clamp(0.0, 4.0)).max(80.0);
+        let cx = norm_x * self.surface.width() as f32;
+        let cy = norm_y * self.surface.height() as f32;
+        let radius = (self.surface.height() as f32 * radius_norm.clamp(0.0, 4.0)).max(80.0);
         let r2 = radius * radius;
         let vignette = ColorRgba::new(0, 0, 0, dim_alpha);
 
@@ -1529,38 +1903,7 @@ impl SoftwareTiledRenderer {
 
     #[inline]
     fn blend_pixel_unchecked(&mut self, x: u32, y: u32, color: ColorRgba, coverage: f32) {
-        let cov_u16 = (coverage.clamp(0.0, 1.0) * 255.0 + 0.5) as u16;
-        let sa = (u16::from(color.a) * cov_u16 + 127) / 255;
-        if sa == 0 {
-            return;
-        }
-        let idx = ((y * self.width + x) as usize) * 4;
-        if sa == 255 {
-            self.rgba_buf[idx] = color.r;
-            self.rgba_buf[idx + 1] = color.g;
-            self.rgba_buf[idx + 2] = color.b;
-            self.rgba_buf[idx + 3] = 255;
-            return;
-        }
-
-        let sr = (u16::from(color.r) * sa + 127) / 255;
-        let sg = (u16::from(color.g) * sa + 127) / 255;
-        let sb = (u16::from(color.b) * sa + 127) / 255;
-
-        let dr = u16::from(self.rgba_buf[idx]);
-        let dg = u16::from(self.rgba_buf[idx + 1]);
-        let db = u16::from(self.rgba_buf[idx + 2]);
-        let da = u16::from(self.rgba_buf[idx + 3]);
-
-        let inv = 255 - sa;
-        self.rgba_buf[idx] = (sr + (dr * inv + 127) / 255).min(255) as u8;
-        self.rgba_buf[idx + 1] = (sg + (dg * inv + 127) / 255).min(255) as u8;
-        self.rgba_buf[idx + 2] = (sb + (db * inv + 127) / 255).min(255) as u8;
-        self.rgba_buf[idx + 3] = (sa + (da * inv + 127) / 255).min(255) as u8;
-    }
-
-    pub fn export_png_bytes(&self) -> Result<Vec<u8>, RenderError> {
-        encode_rgba_png(self.width, self.height, &self.rgba_buf)
+        self.surface.blend_pixel(x, y, color, coverage);
     }
 }
 
@@ -2905,5 +3248,86 @@ mod tests {
             };
             renderer.draw_active_text_session_clipped(&session, clip, 1.0, xform);
         }
+    }
+
+    #[test]
+    fn parallel_multi_core_tile_rasterizer_matches_single_threaded_byte_for_byte() {
+        use capink_core::{
+            BoardMode, MonitorId, MonitorRect, PenButton, PointerPhase, PointerSource,
+        };
+
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap();
+        let make_scene = || {
+            let mut eng = CapInkEngine::new(mon, capink_core::EngineConfig::default());
+            eng.doc.mode = BoardMode::Blackboard;
+            eng.handle_pointer(
+                PointerSource::Pen,
+                PenButton::Primary,
+                PointerPhase::Down,
+                capink_core::PointSample::new(0.1, 0.2, 0.4, 0),
+            );
+            eng.handle_pointer(
+                PointerSource::Pen,
+                PenButton::Primary,
+                PointerPhase::Move,
+                capink_core::PointSample::new(0.85, 0.78, 0.9, 10_000),
+            );
+            eng.handle_pointer(
+                PointerSource::Pen,
+                PenButton::Primary,
+                PointerPhase::Up,
+                capink_core::PointSample::new(0.92, 0.84, 0.6, 20_000),
+            );
+            eng.doc.shapes.push(ShapeItem {
+                id: 90,
+                kind: ShapeKind::Arrow,
+                color: ColorRgba::EMERALD,
+                width_dip: 4.0,
+                start: (0.2, 0.8),
+                end: (0.75, 0.2),
+                filled: false,
+                style: StrokeStyleKind::Solid,
+                bounds: Aabb2D::from_points(0.2, 0.2, 0.75, 0.8),
+            });
+            eng.doc.texts.push(TextItem {
+                id: 91,
+                pos: (0.3, 0.3),
+                font_size_dip: 18.0,
+                color: ColorRgba::CHALK_WHITE,
+                markdown: "# Multi-Core\n- Exact tile parity".to_owned(),
+                bounds: Aabb2D::from_points(0.3, 0.3, 0.7, 0.5),
+            });
+            eng.doc.steps.push(StepBadgeItem {
+                id: 92,
+                number: 1,
+                pos: (0.5, 0.5),
+                radius_dip: 16.0,
+                color: ColorRgba::BLUE_ACCENT,
+            });
+            eng.spotlight_pos = Some((0.5, 0.5));
+            eng.mark_all_dirty();
+            eng
+        };
+
+        let mut e1 = make_scene();
+        let mut r1 = SoftwareTiledRenderer::new(1280, 720);
+        r1.set_max_threads(1);
+        let s1 = r1.render_incremental(&mut e1);
+
+        let mut e4 = make_scene();
+        let mut r4 = SoftwareTiledRenderer::new(1280, 720);
+        r4.set_max_threads(4);
+        let s4 = r4.render_incremental(&mut e4);
+
+        let mut e32 = make_scene();
+        let mut r32 = SoftwareTiledRenderer::new(1280, 720);
+        r32.set_max_threads(32);
+        let s32 = r32.render_incremental(&mut e32);
+
+        assert!(s1.repainted_tiles >= 15);
+        assert_eq!(s1, s4);
+        assert_eq!(s1, s32);
+        assert_eq!(r1.rgba_buf, r4.rgba_buf);
+        assert_eq!(r1.rgba_buf, r32.rgba_buf);
     }
 }

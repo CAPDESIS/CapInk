@@ -1,14 +1,16 @@
 use crate::{CaptureVisibility, PlatformError};
-use capink_core::toolbar::{
-    COL_ACTIVE_COBALT, COL_BLACKBOARD_BG, COL_BORDER_SLATE, COL_CLICK_SKY, COL_CLOSE_ROSE,
-    COL_DIVIDER, COL_FG_BRIGHT, COL_FG_ICON, COL_FG_MUTED, COL_FREEZE_AMBER, COL_HOVER_GLASS,
-    COL_OBSIDIAN_BG, COL_STEALTH_EMERALD, COL_WHITE, COL_WHITEBOARD_BG,
-};
+use capink_core::config::{MotionPreference, ToolbarTheme};
+use capink_core::debounce::{ActionDebouncer, DebounceKey};
+use capink_core::i18n::{LanguageSetting, Locale, UiKey, tr};
+use capink_core::toolbar::{COL_BLACKBOARD_BG, COL_WHITE, COL_WHITEBOARD_BG};
 pub use capink_core::toolbar::{
-    ToolbarAnimState, ToolbarSlot, build_slots, button_tooltip_for_slot,
-    compute_toolbar_origin_for_dims, compute_toolbar_origin_in_rect, effective_scale,
-    hit_test_slot_index, is_divider_before, is_tool_slot, item_matches_tool, lerp_color,
-    scale_px_with, slot_bounds_px, slot_left_px, tool_slot_index, toolbar_dimensions_for,
+    ResolvedTheme, ResponsiveToolbarLayout, ToolbarAnimState, ToolbarPalette, ToolbarSlot,
+    build_slots, button_tooltip_for_slot, button_tooltip_for_slot_localized,
+    compute_responsive_toolbar_layout, compute_toolbar_origin_for_dims,
+    compute_toolbar_origin_in_rect, compute_toolbar_origin_responsive, effective_scale,
+    hit_test_slot_index, hit_test_slot_index_layout, is_divider_before, is_tool_slot,
+    item_matches_tool, lerp_color, scale_px_with, slot_bounds_px, slot_bounds_px_layout,
+    slot_left_px, slot_left_px_layout, tool_slot_index, toolbar_dimensions_for,
     toolbar_dimensions_for_scale,
 };
 use capink_core::{
@@ -20,7 +22,8 @@ use std::cell::RefCell;
 use std::mem::size_of;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 use windows::Win32::Foundation::{
     COLORREF, D2DERR_RECREATE_TARGET, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
 };
@@ -66,11 +69,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_APP,
     WM_CAPTURECHANGED, WM_CREATE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST,
-    WM_NCMOUSEMOVE, WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SHOWWINDOW, WM_TIMER,
-    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-    WS_POPUP,
+    WM_NCMOUSEMOVE, WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SHOWWINDOW,
+    WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
-use windows::core::w;
+use windows::core::{PCWSTR, w};
 use windows_numerics::{Matrix3x2, Vector2};
 
 /// Window message sent from OS to suppress touch flicks/hold-right-click on toolbar.
@@ -85,6 +88,7 @@ pub(crate) const WM_APP_SYNC_AND_RENDER: u32 = WM_APP + 1;
 pub(crate) const WM_APP_EXEC_ACTION: u32 = WM_APP + 2;
 pub(crate) const WM_APP_SET_TOOLBAR_MONITOR: u32 = WM_APP + 3;
 pub(crate) const WM_APP_SET_CAPTURE_VISIBILITY: u32 = WM_APP + 5;
+pub(crate) const WM_APP_REFRESH_APPEARANCE: u32 = WM_APP + 6;
 
 pub const EXEC_ACTION_TOGGLE_FREEZE_ZOOM: usize = 1;
 pub const EXEC_ACTION_TOGGLE_OVERLAY: usize = 2;
@@ -104,8 +108,59 @@ const IDM_TB_POS_BOTTOM_CENTER: usize = 5020;
 const IDM_TB_POS_TOP_CENTER: usize = 5021;
 const IDM_TB_POS_TOP_RIGHT: usize = 5022;
 const IDM_TB_POS_BOTTOM_RIGHT: usize = 5023;
+const IDM_TB_THEME_SYSTEM: usize = 5040;
+const IDM_TB_THEME_DARK: usize = 5041;
+const IDM_TB_THEME_LIGHT: usize = 5042;
+const IDM_TB_THEME_HC: usize = 5043;
+const IDM_TB_LANG_SYSTEM: usize = 5050;
+const IDM_TB_LANG_EN: usize = 5051;
+const IDM_TB_LANG_ES: usize = 5052;
 const IDM_TB_RESET: usize = 5030;
 const IDM_TB_QUIT: usize = 5031;
+
+static MONOTONIC_EPOCH: OnceLock<Instant> = OnceLock::new();
+
+#[inline]
+fn monotonic_now_ms() -> u64 {
+    MONOTONIC_EPOCH
+        .get_or_init(Instant::now)
+        .elapsed()
+        .as_millis() as u64
+}
+
+#[inline]
+fn to_wide_z(s: &str) -> Vec<u16> {
+    let mut w: Vec<u16> = s.encode_utf16().collect();
+    w.push(0);
+    w
+}
+
+#[inline]
+pub(crate) fn resolve_theme_from_config(theme: ToolbarTheme, force_hc: bool) -> ResolvedTheme {
+    if force_hc {
+        return ResolvedTheme::HighContrast;
+    }
+    match theme {
+        ToolbarTheme::System => super::detect_system_theme(),
+        ToolbarTheme::Dark => ResolvedTheme::Dark,
+        ToolbarTheme::Light => ResolvedTheme::Light,
+        ToolbarTheme::HighContrast => ResolvedTheme::HighContrast,
+    }
+}
+
+#[inline]
+pub(crate) fn resolve_locale_from_setting(setting: LanguageSetting) -> Locale {
+    setting.resolve(super::detect_system_locale())
+}
+
+#[inline]
+pub(crate) fn resolve_reduced_motion(pref: MotionPreference) -> bool {
+    match pref {
+        MotionPreference::System => super::detect_system_reduced_motion(),
+        MotionPreference::Reduced => true,
+        MotionPreference::Full => false,
+    }
+}
 
 struct CachedIconGeometries {
     pen_nib: Option<ID2D1PathGeometry>,
@@ -209,6 +264,7 @@ struct TooltipState {
     text: String,
     font: Option<HFONT>,
     font_height: i32,
+    palette: ToolbarPalette,
 }
 
 impl Drop for TooltipState {
@@ -250,17 +306,36 @@ fn create_tooltip_font(scale: f32) -> (Option<HFONT>, i32) {
     }
 }
 
+#[derive(Clone, Copy)]
+struct PendingAppearance {
+    theme: ToolbarTheme,
+    language: LanguageSetting,
+    motion_pref: MotionPreference,
+    high_contrast: bool,
+    debounce_ms: u64,
+}
+
 struct ToolbarState {
     engine: Arc<Mutex<CapInkEngine>>,
     overlay_hwnd: HWND,
     monitor: MonitorRect,
+    work_rect: (i32, i32, u32, u32),
+    responsive: ResponsiveToolbarLayout,
     pending_monitor: Arc<Mutex<Option<MonitorRect>>>,
+    pending_appearance: Arc<Mutex<Option<PendingAppearance>>>,
+    live_appearance: Arc<Mutex<PendingAppearance>>,
     config: ToolbarConfig,
     config_path: Option<PathBuf>,
     hotkeys: HotkeyProfile,
     slots: Vec<ToolbarSlot>,
     visibility: CaptureVisibility,
     palette: Vec<ColorRgba>,
+    theme_palette: ToolbarPalette,
+    language_setting: LanguageSetting,
+    locale: Locale,
+    motion_pref: MotionPreference,
+    high_contrast: bool,
+    debouncer: ActionDebouncer,
     dpi: u32,
     anim: ToolbarAnimState,
     timer_active: bool,
@@ -280,6 +355,8 @@ struct ToolbarState {
 pub struct ToolbarWindow {
     pub hwnd: HWND,
     pending_monitor: Arc<Mutex<Option<MonitorRect>>>,
+    pending_appearance: Arc<Mutex<Option<PendingAppearance>>>,
+    live_appearance: Arc<Mutex<PendingAppearance>>,
 }
 
 #[inline]
@@ -382,6 +459,8 @@ fn create_tooltip_window(
     hinstance: HINSTANCE,
     owner: HWND,
     visibility: CaptureVisibility,
+    locale: Locale,
+    palette: ToolbarPalette,
 ) -> Option<HWND> {
     // SAFETY: Creating owned floating non-activating tooltip HWND with click-through and capture affinity.
     unsafe {
@@ -399,12 +478,14 @@ fn create_tooltip_window(
             text: String::new(),
             font,
             font_height,
+            palette,
         }));
+        let tip_title = to_wide_z(tr(locale, UiKey::WindowTooltipTitle));
 
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
             class_name,
-            w!("CapInk Tooltip"),
+            PCWSTR(tip_title.as_ptr()),
             WS_POPUP,
             0,
             0,
@@ -493,8 +574,9 @@ unsafe fn tooltip_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                     let mem_bmp = CreateCompatibleBitmap(hdc, w, h);
                     let prev_bmp = SelectObject(mem_dc, mem_bmp.into());
 
-                    let bg_brush = CreateSolidBrush(color_to_colorref(COL_OBSIDIAN_BG));
-                    let border_brush = CreateSolidBrush(color_to_colorref(COL_BORDER_SLATE));
+                    let bg_brush = CreateSolidBrush(color_to_colorref(st.palette.tooltip_bg));
+                    let border_brush =
+                        CreateSolidBrush(color_to_colorref(st.palette.tooltip_border));
                     let mut full = RECT {
                         left: 0,
                         top: 0,
@@ -510,7 +592,7 @@ unsafe fn tooltip_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                         .unwrap_or_else(|| GetStockObject(DEFAULT_GUI_FONT));
                     let prev_font = SelectObject(mem_dc, font);
                     let _ = SetBkMode(mem_dc, TRANSPARENT);
-                    let _ = SetTextColor(mem_dc, color_to_colorref(COL_FG_BRIGHT));
+                    let _ = SetTextColor(mem_dc, color_to_colorref(st.palette.tooltip_fg));
                     let mut wide: Vec<u16> = st.text.encode_utf16().collect();
                     let _ = DrawTextW(
                         mem_dc,
@@ -537,7 +619,7 @@ unsafe fn tooltip_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
 }
 
 fn show_tooltip_for_slot(toolbar_hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>, idx: usize) {
-    let (tip_hwnd, label, slots_len, dpi, cfg_scale, monitor) = {
+    let (tip_hwnd, label, layout, work_rect, theme_palette) = {
         let Ok(st) = rc.try_borrow() else {
             return;
         };
@@ -547,14 +629,18 @@ fn show_tooltip_for_slot(toolbar_hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>, idx
         let Some(&slot) = st.slots.get(idx) else {
             return;
         };
-        let label = button_tooltip_for_slot(slot, st.config.compact, Some(&st.hotkeys));
+        let label = button_tooltip_for_slot_localized(
+            slot,
+            st.config.compact,
+            Some(&st.hotkeys),
+            st.locale,
+        );
         (
             tip_hwnd,
             label,
-            st.slots.len(),
-            st.dpi,
-            st.config.scale,
-            st.monitor,
+            st.responsive,
+            st.work_rect,
+            st.theme_palette,
         )
     };
 
@@ -563,12 +649,11 @@ fn show_tooltip_for_slot(toolbar_hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>, idx
         return;
     }
 
-    let (grip_w, btn_w, _, _) = toolbar_dimensions_for_scale(slots_len, dpi, cfg_scale);
-    let (left_f, right_f) = slot_bounds_px(idx, grip_w, btn_w);
-    let s = effective_scale(dpi, cfg_scale);
+    let (left_f, right_f) = slot_bounds_px_layout(idx, layout);
+    let s = layout.effective_scale;
     let desired_font_height = -((12.0 * s).round().max(10.0) as i32);
 
-    // SAFETY: Querying text metrics, positioning tooltip above/below hovered slot within monitor bounds.
+    // SAFETY: Querying text metrics, positioning tooltip above/below hovered slot within work rect bounds.
     unsafe {
         let mut tb_rc = RECT::default();
         if GetWindowRect(toolbar_hwnd, &mut tb_rc).is_err() {
@@ -586,6 +671,7 @@ fn show_tooltip_for_slot(toolbar_hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>, idx
                 tip.font = new_font;
                 tip.font_height = new_h;
             }
+            tip.palette = theme_palette;
             tip.text.clear();
             tip.text.push_str(&label);
             tip.font
@@ -606,19 +692,21 @@ fn show_tooltip_for_slot(toolbar_hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>, idx
             ReleaseDC(None, screen_dc);
         }
 
+        let (wx, wy, ww, wh) = work_rect;
+        let max_tip_w = (ww as i32).saturating_sub(8).max(40);
         let pad_x = (12.0 * s).round() as i32;
         let pad_y = (8.0 * s).round() as i32;
-        let tip_w = (text_sz.cx + pad_x * 2).max(40);
+        let tip_w = (text_sz.cx + pad_x * 2).clamp(40, max_tip_w);
         let tip_h = (text_sz.cy + pad_y).max(20);
         let gap = (6.0 * s).round() as i32;
 
         let slot_cx = tb_rc.left + ((left_f + right_f) * 0.5).round() as i32;
-        let mon_left = monitor.phys_x + 4;
-        let mon_right = monitor.phys_x + (monitor.physical_width() as i32) - tip_w - 4;
+        let mon_left = wx + 4;
+        let mon_right = wx + (ww as i32) - tip_w - 4;
         let tip_x = (slot_cx - tip_w / 2).clamp(mon_left, mon_right.max(mon_left));
 
-        let mon_top = monitor.phys_y + 4;
-        let mon_bottom = monitor.phys_y + (monitor.physical_height() as i32) - tip_h - 4;
+        let mon_top = wy + 4;
+        let mon_bottom = wy + (wh as i32) - tip_h - 4;
         let above_y = tb_rc.top - tip_h - gap;
         let tip_y = if above_y >= mon_top {
             above_y
@@ -729,6 +817,34 @@ impl ToolbarWindow {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub fn create_with_app_config(
+        hinstance: HINSTANCE,
+        engine: Arc<Mutex<CapInkEngine>>,
+        overlay_hwnd: HWND,
+        monitor: MonitorRect,
+        app_config: &AppConfig,
+        config_path: Option<PathBuf>,
+        hotkeys: Option<&HotkeyProfile>,
+    ) -> Result<Self, PlatformError> {
+        let mut clean = app_config.clone();
+        clean.sanitize();
+        Self::create_internal(
+            hinstance,
+            engine,
+            overlay_hwnd,
+            monitor,
+            clean.toolbar,
+            clean.palette.colors,
+            config_path,
+            hotkeys,
+            LanguageSetting::from_str_lossy(&clean.system.language),
+            clean.accessibility.reduced_motion,
+            clean.accessibility.high_contrast,
+            clean.accessibility.debounce_ms,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn create_with_config(
         hinstance: HINSTANCE,
         engine: Arc<Mutex<CapInkEngine>>,
@@ -738,6 +854,38 @@ impl ToolbarWindow {
         palette: Vec<ColorRgba>,
         config_path: Option<PathBuf>,
         hotkeys: Option<&HotkeyProfile>,
+    ) -> Result<Self, PlatformError> {
+        toolbar_config.sanitize();
+        Self::create_internal(
+            hinstance,
+            engine,
+            overlay_hwnd,
+            monitor,
+            toolbar_config,
+            palette,
+            config_path,
+            hotkeys,
+            LanguageSetting::System,
+            MotionPreference::System,
+            false,
+            220,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn create_internal(
+        hinstance: HINSTANCE,
+        engine: Arc<Mutex<CapInkEngine>>,
+        overlay_hwnd: HWND,
+        monitor: MonitorRect,
+        mut toolbar_config: ToolbarConfig,
+        palette: Vec<ColorRgba>,
+        config_path: Option<PathBuf>,
+        hotkeys: Option<&HotkeyProfile>,
+        language_setting: LanguageSetting,
+        motion_pref: MotionPreference,
+        high_contrast: bool,
+        debounce_ms: u64,
     ) -> Result<Self, PlatformError> {
         toolbar_config.sanitize();
         let palette = if palette.is_empty() {
@@ -758,6 +906,18 @@ impl ToolbarWindow {
             .cloned()
             .unwrap_or_else(|| HotkeyProfile::default_for(KeyboardLayout::UsAnsi));
         let pending_monitor = Arc::new(Mutex::new(None));
+        let pending_appearance = Arc::new(Mutex::new(None));
+        let live_appearance = Arc::new(Mutex::new(PendingAppearance {
+            theme: toolbar_config.theme,
+            language: language_setting,
+            motion_pref,
+            high_contrast,
+            debounce_ms,
+        }));
+        let resolved_theme = resolve_theme_from_config(toolbar_config.theme, high_contrast);
+        let theme_palette = ToolbarPalette::for_theme(resolved_theme);
+        let locale = resolve_locale_from_setting(language_setting);
+        let reduced_motion = resolve_reduced_motion(motion_pref);
 
         // SAFETY: Creating independent floating owned toolbar window (`WS_EX_NOACTIVATE`) with capture exclusion.
         unsafe {
@@ -772,36 +932,52 @@ impl ToolbarWindow {
             RegisterClassW(&wc);
 
             let initial_dpi = GetDpiForWindow(overlay_hwnd).max(96);
-            let (_, _, btn_h, total_w) =
-                toolbar_dimensions_for_scale(slots.len(), initial_dpi, toolbar_config.scale);
-            let (wx, wy, ww, wh) = super::monitors::work_rect_for_monitor(&monitor);
-            let (origin_x, origin_y) = compute_toolbar_origin_in_rect(
+            let work_rect = super::monitors::work_rect_for_monitor(&monitor);
+            let (wx, wy, ww, wh) = work_rect;
+            let responsive = compute_responsive_toolbar_layout(
+                slots.len(),
+                initial_dpi,
+                toolbar_config.scale,
+                ww,
+                wh,
+            );
+            let (origin_x, origin_y) = compute_toolbar_origin_responsive(
                 wx,
                 wy,
                 ww,
                 wh,
-                monitor.dpi_scale,
                 toolbar_config.position,
-                total_w,
-                btn_h,
+                responsive,
             );
             let (d2d_factory, round_stroke) = create_d2d_factory_and_stroke();
             let cached_icons = d2d_factory.as_ref().map(CachedIconGeometries::build);
-            let anim =
+            let mut anim =
                 ToolbarAnimState::new(&slots, initial_tool, initial_dpi, toolbar_config.scale);
+            anim.set_reduced_motion(reduced_motion);
+            anim.sync_layout_responsive(&slots, responsive);
 
             // Ownership (`Option<Rc<RefCell<ToolbarState>>>`) guarantees zero leaks even if `CreateWindowExW` fails.
             let mut init_state = Some(Rc::new(RefCell::new(ToolbarState {
                 engine,
                 overlay_hwnd,
                 monitor,
+                work_rect,
+                responsive,
                 pending_monitor: Arc::clone(&pending_monitor),
+                pending_appearance: Arc::clone(&pending_appearance),
+                live_appearance: Arc::clone(&live_appearance),
                 config: toolbar_config,
                 config_path,
                 hotkeys: resolved_hotkeys,
                 slots,
                 visibility,
                 palette,
+                theme_palette,
+                language_setting,
+                locale,
+                motion_pref,
+                high_contrast,
+                debouncer: ActionDebouncer::new(debounce_ms),
                 dpi: initial_dpi,
                 anim,
                 timer_active: false,
@@ -821,16 +997,17 @@ impl ToolbarWindow {
             if toolbar_opacity < 0.999 {
                 ex_style |= WS_EX_LAYERED;
             }
+            let tb_title = to_wide_z(tr(locale, UiKey::WindowToolbarTitle));
 
             let hwnd = CreateWindowExW(
                 ex_style,
                 class_name,
-                w!("CapInk Toolbar"),
+                PCWSTR(tb_title.as_ptr()),
                 WS_POPUP,
                 origin_x,
                 origin_y,
-                total_w,
-                btn_h,
+                responsive.total_w,
+                responsive.total_h,
                 Some(overlay_hwnd), // Owner HWND ensures toolbar always stays above overlay in Z-order
                 None,
                 Some(hinstance),
@@ -842,7 +1019,8 @@ impl ToolbarWindow {
             apply_capture_visibility(hwnd, visibility);
             apply_toolbar_opacity(hwnd, toolbar_opacity);
 
-            let tip_hwnd = create_tooltip_window(hinstance, hwnd, visibility);
+            let tip_hwnd =
+                create_tooltip_window(hinstance, hwnd, visibility, locale, theme_palette);
             if let Some(rc) = clone_toolbar_rc(hwnd) {
                 let live_dpi = GetDpiForWindow(hwnd).max(96);
                 let reposition = {
@@ -850,33 +1028,35 @@ impl ToolbarWindow {
                         return Ok(Self {
                             hwnd,
                             pending_monitor,
+                            pending_appearance,
+                            live_appearance,
                         });
                     };
                     st.tooltip_hwnd = tip_hwnd;
                     if live_dpi != initial_dpi {
                         st.dpi = live_dpi;
                         let st_ref: &mut ToolbarState = &mut st;
-                        let (_, _, h2, w2) = toolbar_dimensions_for_scale(
+                        let work2 = super::monitors::work_rect_for_monitor(&st_ref.monitor);
+                        st_ref.work_rect = work2;
+                        let (wx2, wy2, ww2, wh2) = work2;
+                        let resp2 = compute_responsive_toolbar_layout(
                             st_ref.slots.len(),
                             live_dpi,
                             st_ref.config.scale,
+                            ww2,
+                            wh2,
                         );
-                        let (wx2, wy2, ww2, wh2) =
-                            super::monitors::work_rect_for_monitor(&st_ref.monitor);
-                        let (nx, ny) = compute_toolbar_origin_in_rect(
+                        st_ref.responsive = resp2;
+                        let (nx, ny) = compute_toolbar_origin_responsive(
                             wx2,
                             wy2,
                             ww2,
                             wh2,
-                            st_ref.monitor.dpi_scale,
                             st_ref.config.position,
-                            w2,
-                            h2,
+                            resp2,
                         );
-                        st_ref
-                            .anim
-                            .sync_layout(&st_ref.slots, live_dpi, st_ref.config.scale);
-                        Some((nx, ny, w2, h2))
+                        st_ref.anim.sync_layout_responsive(&st_ref.slots, resp2);
+                        Some((nx, ny, resp2.total_w, resp2.total_h))
                     } else {
                         None
                     }
@@ -903,7 +1083,50 @@ impl ToolbarWindow {
             Ok(Self {
                 hwnd,
                 pending_monitor,
+                pending_appearance,
+                live_appearance,
             })
+        }
+    }
+
+    pub(crate) fn appearance_snapshot(
+        &self,
+    ) -> (ToolbarTheme, LanguageSetting, MotionPreference, bool) {
+        let guard = self.live_appearance.lock();
+        (
+            guard.theme,
+            guard.language,
+            guard.motion_pref,
+            guard.high_contrast,
+        )
+    }
+
+    /// Updates theme, locale, reduced-motion, and debounce settings cleanly on the toolbar thread.
+    pub fn refresh_appearance(
+        &self,
+        theme: ToolbarTheme,
+        language: LanguageSetting,
+        motion_pref: MotionPreference,
+        high_contrast: bool,
+        debounce_ms: u64,
+    ) {
+        let app = PendingAppearance {
+            theme,
+            language,
+            motion_pref,
+            high_contrast,
+            debounce_ms,
+        };
+        *self.live_appearance.lock() = app;
+        *self.pending_appearance.lock() = Some(app);
+        // SAFETY: Posting appearance refresh message to toolbar HWND.
+        unsafe {
+            let _ = PostMessageW(
+                Some(self.hwnd),
+                WM_APP_REFRESH_APPEARANCE,
+                WPARAM(0),
+                LPARAM(0),
+            );
         }
     }
 
@@ -997,7 +1220,7 @@ fn save_toolbar_config_snapshot(path: Option<&PathBuf>, tb_cfg: &ToolbarConfig) 
 }
 
 fn apply_toolbar_layout_change(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
-    let (visibility, tip_hwnd, monitor, pos, new_w, new_h, opacity) = {
+    let (visibility, tip_hwnd, work_rect, pos, layout, opacity) = {
         let Ok(mut st) = rc.try_borrow_mut() else {
             return;
         };
@@ -1008,24 +1231,33 @@ fn apply_toolbar_layout_change(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
         } else {
             CaptureVisibility::VisibleInCapture
         };
+        let resolved_theme = resolve_theme_from_config(st.config.theme, st.high_contrast);
+        st.theme_palette = ToolbarPalette::for_theme(resolved_theme);
+        st.locale = resolve_locale_from_setting(st.language_setting);
+        let reduced_motion = resolve_reduced_motion(st.motion_pref);
+        st.work_rect = super::monitors::work_rect_for_monitor(&st.monitor);
+        let (_, _, ww, wh) = st.work_rect;
+        st.responsive =
+            compute_responsive_toolbar_layout(st.slots.len(), st.dpi, st.config.scale, ww, wh);
         let active_tool = {
             let mut eng = st.engine.lock();
             eng.toolbar_excluded_from_capture = st.config.excluded_from_capture;
             eng.active_tool
         };
         let st_ref: &mut ToolbarState = &mut st;
+        st_ref.anim.set_reduced_motion(reduced_motion);
         st_ref
             .anim
             .reset_for_slots(&st_ref.slots, active_tool, st_ref.dpi, st_ref.config.scale);
-        let (_, _, new_h, new_w) =
-            toolbar_dimensions_for_scale(st.slots.len(), st.dpi, st.config.scale);
+        st_ref
+            .anim
+            .sync_layout_responsive(&st_ref.slots, st_ref.responsive);
         (
             st.visibility,
             st.tooltip_hwnd,
-            st.monitor,
+            st.work_rect,
             st.config.position,
-            new_w,
-            new_h,
+            st.responsive,
             st.config.opacity,
         )
     };
@@ -1036,9 +1268,8 @@ fn apply_toolbar_layout_change(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
     }
     apply_toolbar_opacity(hwnd, opacity);
 
-    let (wx, wy, ww, wh) = super::monitors::work_rect_for_monitor(&monitor);
-    let (nx, ny) =
-        compute_toolbar_origin_in_rect(wx, wy, ww, wh, monitor.dpi_scale, pos, new_w, new_h);
+    let (wx, wy, ww, wh) = work_rect;
+    let (nx, ny) = compute_toolbar_origin_responsive(wx, wy, ww, wh, pos, layout);
 
     // SAFETY: Resizing and repositioning toolbar HWND without holding a `RefCell` borrow.
     unsafe {
@@ -1047,8 +1278,8 @@ fn apply_toolbar_layout_change(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
             None,
             nx,
             ny,
-            new_w,
-            new_h,
+            layout.total_w,
+            layout.total_h,
             SWP_NOZORDER | SWP_NOACTIVATE,
         );
     }
@@ -1060,8 +1291,8 @@ fn apply_toolbar_layout_change(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
         && let Some(rt) = st.d2d_target.as_ref()
     {
         let sz = D2D_SIZE_U {
-            width: new_w.max(1) as u32,
-            height: new_h.max(1) as u32,
+            width: layout.total_w.max(1) as u32,
+            height: layout.total_h.max(1) as u32,
         };
         // SAFETY: Resizing Direct2D render target to match new toolbar bounds.
         if unsafe { rt.Resize(&sz) }.is_err() {
@@ -1077,12 +1308,36 @@ fn apply_toolbar_layout_change(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
     sync_toolbar_timer(hwnd, rc);
 }
 
+#[inline]
+fn debounce_key_for_slot(slot: ToolbarSlot) -> DebounceKey {
+    match slot {
+        ToolbarSlot::ToggleCompact => DebounceKey::ToggleCompact,
+        ToolbarSlot::Item(ToolbarItem::FreezeZoom) => DebounceKey::ToggleFreezeZoom,
+        ToolbarSlot::Item(ToolbarItem::BoardMode) => DebounceKey::CycleBoardMode,
+        ToolbarSlot::Item(ToolbarItem::GridStyle) => DebounceKey::CycleGridStyle,
+        ToolbarSlot::Item(ToolbarItem::ClearBoard) => DebounceKey::ClearBoard,
+        ToolbarSlot::Item(ToolbarItem::StealthCapture) => DebounceKey::ToggleStealthCapture,
+        ToolbarSlot::Item(ToolbarItem::ClickThrough) => DebounceKey::ToggleClickThrough,
+        ToolbarSlot::Item(ToolbarItem::HideOrQuit) => DebounceKey::HideOrQuit,
+        _ => DebounceKey::Repeatable,
+    }
+}
+
 fn execute_slot_action(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>, idx: usize) {
     let slot_opt = {
-        let Ok(st) = rc.try_borrow() else {
+        let Ok(mut st) = rc.try_borrow_mut() else {
             return;
         };
-        st.slots.get(idx).copied()
+        let Some(&slot) = st.slots.get(idx) else {
+            return;
+        };
+        if !st
+            .debouncer
+            .try_trigger(debounce_key_for_slot(slot), monotonic_now_ms())
+        {
+            return;
+        }
+        Some(slot)
     };
     let Some(slot) = slot_opt else {
         return;
@@ -1138,11 +1393,10 @@ fn execute_slot_action(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>, idx: usize) {
             None
         };
         let st_ref: &mut ToolbarState = &mut st;
-        st_ref.anim.set_active_tool(
+        st_ref.anim.set_active_tool_with_layout(
             &st_ref.slots,
             active_tool_after,
-            st_ref.dpi,
-            st_ref.config.scale,
+            st_ref.responsive,
         );
         (st_ref.overlay_hwnd, effect, stealth_update)
     };
@@ -1193,98 +1447,201 @@ fn execute_slot_action(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>, idx: usize) {
     }
 }
 
+unsafe fn append_tb_item(hmenu: HMENU, checked: bool, cmd_id: usize, text: &str) {
+    let flags = MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED };
+    let wide = to_wide_z(text);
+    // SAFETY: Valid `HMENU` and NUL-terminated UTF-16 buffer live for duration of `AppendMenuW`.
+    let _ = unsafe { AppendMenuW(hmenu, flags, cmd_id, PCWSTR(wide.as_ptr())) };
+}
+
 fn build_toolbar_context_menu(
     compact: bool,
     excluded_from_capture: bool,
     scale: f32,
     position: ToolbarPosition,
+    theme: ToolbarTheme,
+    language: LanguageSetting,
+    locale: Locale,
 ) -> Option<HMENU> {
-    // SAFETY: Creating and populating a native Win32 toolbar customization popup menu.
+    // SAFETY: Creating and populating a localized native Win32 toolbar customization popup menu.
     unsafe {
         let hmenu = CreatePopupMenu().ok()?;
-        let check_flag =
-            |checked: bool| MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED };
 
-        let _ = AppendMenuW(
+        append_tb_item(
             hmenu,
-            check_flag(compact),
+            compact,
             IDM_TB_COMPACT,
-            w!("Compact Mode"),
+            tr(locale, UiKey::MenuCompactMode),
         );
-        let _ = AppendMenuW(
+        append_tb_item(
             hmenu,
-            check_flag(excluded_from_capture),
+            excluded_from_capture,
             IDM_TB_STEALTH,
-            w!("Hide from Capture (OBS/Zoom)"),
+            tr(locale, UiKey::MenuHideFromCaptureObs),
         );
 
         if let Ok(scale_menu) = CreatePopupMenu() {
-            let _ = AppendMenuW(
+            append_tb_item(
                 scale_menu,
-                check_flag((scale - 0.8).abs() < 0.05),
+                (scale - 0.8).abs() < 0.05,
                 IDM_TB_SCALE_80,
-                w!("80%"),
+                "80%",
             );
-            let _ = AppendMenuW(
+            append_tb_item(
                 scale_menu,
-                check_flag((scale - 1.0).abs() < 0.05),
+                (scale - 1.0).abs() < 0.05,
                 IDM_TB_SCALE_100,
-                w!("100%"),
+                "100%",
             );
-            let _ = AppendMenuW(
+            append_tb_item(
                 scale_menu,
-                check_flag((scale - 1.25).abs() < 0.05),
+                (scale - 1.25).abs() < 0.05,
                 IDM_TB_SCALE_125,
-                w!("125%"),
+                "125%",
             );
-            let _ = AppendMenuW(
+            append_tb_item(
                 scale_menu,
-                check_flag((scale - 1.5).abs() < 0.05),
+                (scale - 1.5).abs() < 0.05,
                 IDM_TB_SCALE_150,
-                w!("150%"),
+                "150%",
             );
-            if AppendMenuW(hmenu, MF_POPUP, scale_menu.0 as usize, w!("Scale")).is_err() {
+            let title = to_wide_z(tr(locale, UiKey::MenuScale));
+            if AppendMenuW(
+                hmenu,
+                MF_POPUP,
+                scale_menu.0 as usize,
+                PCWSTR(title.as_ptr()),
+            )
+            .is_err()
+            {
                 let _ = DestroyMenu(scale_menu);
             }
         }
 
         if let Ok(pos_menu) = CreatePopupMenu() {
-            let _ = AppendMenuW(
+            append_tb_item(
                 pos_menu,
-                check_flag(matches!(position, ToolbarPosition::BottomCenter)),
+                matches!(position, ToolbarPosition::BottomCenter),
                 IDM_TB_POS_BOTTOM_CENTER,
-                w!("Bottom Center"),
+                tr(locale, UiKey::PosBottomCenter),
             );
-            let _ = AppendMenuW(
+            append_tb_item(
                 pos_menu,
-                check_flag(matches!(position, ToolbarPosition::TopCenter)),
+                matches!(position, ToolbarPosition::TopCenter),
                 IDM_TB_POS_TOP_CENTER,
-                w!("Top Center"),
+                tr(locale, UiKey::PosTopCenter),
             );
-            let _ = AppendMenuW(
+            append_tb_item(
                 pos_menu,
-                check_flag(matches!(position, ToolbarPosition::TopRight)),
+                matches!(position, ToolbarPosition::TopRight),
                 IDM_TB_POS_TOP_RIGHT,
-                w!("Top Right"),
+                tr(locale, UiKey::PosTopRight),
             );
-            let _ = AppendMenuW(
+            append_tb_item(
                 pos_menu,
-                check_flag(matches!(position, ToolbarPosition::BottomRight)),
+                matches!(position, ToolbarPosition::BottomRight),
                 IDM_TB_POS_BOTTOM_RIGHT,
-                w!("Bottom Right"),
+                tr(locale, UiKey::PosBottomRight),
             );
-            if AppendMenuW(hmenu, MF_POPUP, pos_menu.0 as usize, w!("Position")).is_err() {
+            let title = to_wide_z(tr(locale, UiKey::MenuPosition));
+            if AppendMenuW(hmenu, MF_POPUP, pos_menu.0 as usize, PCWSTR(title.as_ptr())).is_err() {
                 let _ = DestroyMenu(pos_menu);
             }
         }
 
+        if let Ok(theme_menu) = CreatePopupMenu() {
+            append_tb_item(
+                theme_menu,
+                theme == ToolbarTheme::System,
+                IDM_TB_THEME_SYSTEM,
+                tr(locale, UiKey::ThemeSystem),
+            );
+            append_tb_item(
+                theme_menu,
+                theme == ToolbarTheme::Dark,
+                IDM_TB_THEME_DARK,
+                tr(locale, UiKey::ThemeDark),
+            );
+            append_tb_item(
+                theme_menu,
+                theme == ToolbarTheme::Light,
+                IDM_TB_THEME_LIGHT,
+                tr(locale, UiKey::ThemeLight),
+            );
+            append_tb_item(
+                theme_menu,
+                theme == ToolbarTheme::HighContrast,
+                IDM_TB_THEME_HC,
+                tr(locale, UiKey::ThemeHighContrast),
+            );
+            let title = to_wide_z(tr(locale, UiKey::MenuTheme));
+            if AppendMenuW(
+                hmenu,
+                MF_POPUP,
+                theme_menu.0 as usize,
+                PCWSTR(title.as_ptr()),
+            )
+            .is_err()
+            {
+                let _ = DestroyMenu(theme_menu);
+            }
+        }
+
+        if let Ok(lang_menu) = CreatePopupMenu() {
+            append_tb_item(
+                lang_menu,
+                language == LanguageSetting::System,
+                IDM_TB_LANG_SYSTEM,
+                tr(locale, UiKey::LangSystem),
+            );
+            append_tb_item(
+                lang_menu,
+                language == LanguageSetting::En,
+                IDM_TB_LANG_EN,
+                tr(locale, UiKey::LangEnglish),
+            );
+            append_tb_item(
+                lang_menu,
+                language == LanguageSetting::Es,
+                IDM_TB_LANG_ES,
+                tr(locale, UiKey::LangSpanish),
+            );
+            let title = to_wide_z(tr(locale, UiKey::MenuLanguage));
+            if AppendMenuW(
+                hmenu,
+                MF_POPUP,
+                lang_menu.0 as usize,
+                PCWSTR(title.as_ptr()),
+            )
+            .is_err()
+            {
+                let _ = DestroyMenu(lang_menu);
+            }
+        }
+
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(hmenu, MF_STRING, IDM_TB_RESET, w!("Reset Toolbar Defaults"));
+        append_tb_item(
+            hmenu,
+            false,
+            IDM_TB_RESET,
+            tr(locale, UiKey::MenuResetToolbarDefaults),
+        );
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(hmenu, MF_STRING, IDM_TB_QUIT, w!("Quit CapInk"));
+        append_tb_item(hmenu, false, IDM_TB_QUIT, tr(locale, UiKey::MenuQuitCapInk));
 
         Some(hmenu)
     }
+}
+
+fn save_toolbar_app_updates(path: Option<&PathBuf>, tb_cfg: &ToolbarConfig, lang: LanguageSetting) {
+    let Some(path) = path else {
+        return;
+    };
+    let mut cfg = AppConfig::load_or_default(path);
+    cfg.toolbar = tb_cfg.clone();
+    cfg.system.language = lang.canonical_tag().to_owned();
+    cfg.sanitize();
+    let _ = cfg.save_atomic(path);
 }
 
 fn apply_toolbar_context_menu_selection(
@@ -1360,22 +1717,71 @@ fn apply_toolbar_context_menu_selection(
                 st.config.position = ToolbarPosition::BottomRight;
                 true
             }
+            IDM_TB_THEME_SYSTEM => {
+                st.config.theme = ToolbarTheme::System;
+                st.high_contrast =
+                    crate::windows::detect_system_theme() == ResolvedTheme::HighContrast;
+                true
+            }
+            IDM_TB_THEME_DARK => {
+                st.config.theme = ToolbarTheme::Dark;
+                st.high_contrast = false;
+                true
+            }
+            IDM_TB_THEME_LIGHT => {
+                st.config.theme = ToolbarTheme::Light;
+                st.high_contrast = false;
+                true
+            }
+            IDM_TB_THEME_HC => {
+                st.config.theme = ToolbarTheme::HighContrast;
+                st.high_contrast = true;
+                true
+            }
+            IDM_TB_LANG_SYSTEM => {
+                st.language_setting = LanguageSetting::System;
+                true
+            }
+            IDM_TB_LANG_EN => {
+                st.language_setting = LanguageSetting::En;
+                true
+            }
+            IDM_TB_LANG_ES => {
+                st.language_setting = LanguageSetting::Es;
+                true
+            }
             IDM_TB_RESET => {
                 st.config = ToolbarConfig::default();
+                st.high_contrast =
+                    crate::windows::detect_system_theme() == ResolvedTheme::HighContrast;
+                st.motion_pref = MotionPreference::System;
+                st.engine.lock().toolbar_excluded_from_capture = st.config.excluded_from_capture;
                 true
             }
             _ => false,
         };
         if changed {
-            Some((st.config_path.clone(), st.config.clone(), st.overlay_hwnd))
+            *st.live_appearance.lock() = PendingAppearance {
+                theme: st.config.theme,
+                language: st.language_setting,
+                motion_pref: st.motion_pref,
+                high_contrast: st.high_contrast,
+                debounce_ms: 220,
+            };
+            Some((
+                st.config_path.clone(),
+                st.config.clone(),
+                st.language_setting,
+                st.overlay_hwnd,
+            ))
         } else {
             None
         }
     };
 
-    if let Some((cfg_path, cfg_snap, ov_hwnd)) = save_data {
+    if let Some((cfg_path, cfg_snap, lang, ov_hwnd)) = save_data {
         apply_toolbar_layout_change(hwnd, rc);
-        save_toolbar_config_snapshot(cfg_path.as_ref(), &cfg_snap);
+        save_toolbar_app_updates(cfg_path.as_ref(), &cfg_snap, lang);
         // SAFETY: Notifying overlay HWND to sync toolbar capture visibility/state.
         unsafe {
             let _ = PostMessageW(Some(ov_hwnd), WM_APP_SYNC_AND_RENDER, WPARAM(0), LPARAM(0));
@@ -1389,7 +1795,7 @@ fn show_toolbar_context_menu(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
         return;
     }
 
-    let (compact, excluded_from_capture, scale, position) = {
+    let (compact, excluded_from_capture, scale, position, theme, language, locale) = {
         let Ok(st) = rc.try_borrow() else {
             return;
         };
@@ -1398,11 +1804,21 @@ fn show_toolbar_context_menu(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
             st.config.excluded_from_capture,
             st.config.scale,
             st.config.position,
+            st.config.theme,
+            st.language_setting,
+            st.locale,
         )
     };
 
-    let Some(hmenu) = build_toolbar_context_menu(compact, excluded_from_capture, scale, position)
-    else {
+    let Some(hmenu) = build_toolbar_context_menu(
+        compact,
+        excluded_from_capture,
+        scale,
+        position,
+        theme,
+        language,
+        locale,
+    ) else {
         return;
     };
 
@@ -1460,9 +1876,17 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                         && let Ok(mut st) = rc.try_borrow_mut()
                     {
                         st.dpi = live_dpi;
-                        let cfg_scale = st.config.scale;
-                        let slots = st.slots.clone();
-                        st.anim.sync_layout(&slots, live_dpi, cfg_scale);
+                        let st_ref: &mut ToolbarState = &mut st;
+                        let (_, _, ww, wh) = st_ref.work_rect;
+                        let resp = compute_responsive_toolbar_layout(
+                            st_ref.slots.len(),
+                            live_dpi,
+                            st_ref.config.scale,
+                            ww,
+                            wh,
+                        );
+                        st_ref.responsive = resp;
+                        st_ref.anim.sync_layout_responsive(&st_ref.slots, resp);
                     }
                     SetWindowLongPtrW(hwnd, GWLP_USERDATA, Rc::into_raw(rc) as isize);
                 }
@@ -1547,6 +1971,46 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
             }
             LRESULT(0)
         }
+        WM_APP_REFRESH_APPEARANCE => {
+            let updated = {
+                let Ok(mut st) = rc.try_borrow_mut() else {
+                    return LRESULT(0);
+                };
+                let pending = st.pending_appearance.lock().take();
+                if let Some(app) = pending {
+                    st.config.theme = app.theme;
+                    st.language_setting = app.language;
+                    st.motion_pref = app.motion_pref;
+                    st.high_contrast = app.high_contrast;
+                    st.debouncer.set_base_cooldown_ms(app.debounce_ms);
+                    *st.live_appearance.lock() = app;
+                    true
+                } else {
+                    false
+                }
+            };
+            if updated {
+                apply_toolbar_layout_change(hwnd, &rc);
+            }
+            LRESULT(0)
+        }
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
+            if let Ok(mut st) = rc.try_borrow_mut() {
+                let resolved_theme = resolve_theme_from_config(st.config.theme, st.high_contrast);
+                st.theme_palette = ToolbarPalette::for_theme(resolved_theme);
+                st.locale = resolve_locale_from_setting(st.language_setting);
+                let rm = resolve_reduced_motion(st.motion_pref);
+                st.anim.set_reduced_motion(rm);
+            }
+            sync_toolbar_timer(hwnd, &rc);
+            if is_toolbar_alive(hwnd) {
+                // SAFETY: Repainting toolbar for updated Windows theme / high contrast / motion settings.
+                unsafe {
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
+            }
+            LRESULT(0)
+        }
         WM_NCHITTEST => {
             let screen_x = (lparam.0 & 0xFFFF) as i16 as i32;
             let screen_y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
@@ -1558,13 +2022,12 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
             unsafe {
                 let _ = ScreenToClient(hwnd, &mut pt);
             }
-            let dims = {
+            let (grip_w, btn_h) = {
                 let Ok(st) = rc.try_borrow() else {
                     return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
                 };
-                toolbar_dimensions_for_scale(st.slots.len(), st.dpi, st.config.scale)
+                (st.responsive.grip_w, st.responsive.total_h)
             };
-            let (grip_w, _, btn_h, _) = dims;
             if pt.x >= 0 && pt.x < grip_w && pt.y >= 0 && pt.y < btn_h {
                 return LRESULT(HTCAPTION as isize);
             }
@@ -1610,17 +2073,29 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
             // SAFETY: `lparam` is non-null and points to Win32 suggested RECT for the new DPI.
             let suggested = unsafe { *(lparam.0 as *const RECT) };
             let new_dpi = ((wparam.0 & 0xFFFF) as u32).max(96);
-            let (w, h) = {
+            let (clamped_x, clamped_y, w, h) = {
                 let Ok(mut st) = rc.try_borrow_mut() else {
                     return LRESULT(0);
                 };
                 let st_ref: &mut ToolbarState = &mut st;
                 st_ref.dpi = new_dpi;
-                st_ref
-                    .anim
-                    .sync_layout(&st_ref.slots, new_dpi, st_ref.config.scale);
-                let (_, _, h, w) =
-                    toolbar_dimensions_for_scale(st_ref.slots.len(), new_dpi, st_ref.config.scale);
+                st_ref.work_rect = super::monitors::work_rect_for_monitor(&st_ref.monitor);
+                let (wx, wy, ww, wh) = st_ref.work_rect;
+                let resp = compute_responsive_toolbar_layout(
+                    st_ref.slots.len(),
+                    new_dpi,
+                    st_ref.config.scale,
+                    ww,
+                    wh,
+                );
+                st_ref.responsive = resp;
+                st_ref.anim.sync_layout_responsive(&st_ref.slots, resp);
+                let w = resp.total_w;
+                let h = resp.total_h;
+                let max_x = wx + (ww as i32).saturating_sub(w).max(0);
+                let max_y = wy + (wh as i32).saturating_sub(h).max(0);
+                let cx = suggested.left.clamp(wx, max_x.max(wx));
+                let cy = suggested.top.clamp(wy, max_y.max(wy));
                 if let Some(rt) = st.d2d_target.as_ref() {
                     let sz = D2D_SIZE_U {
                         width: w.max(1) as u32,
@@ -1632,15 +2107,15 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                         st.d2d_brush = None;
                     }
                 }
-                (w, h)
+                (cx, cy, w, h)
             };
-            // SAFETY: Resizing toolbar to match new monitor DPI without stealing activation or holding borrow.
+            // SAFETY: Resizing & clamping toolbar to work area for new DPI without stealing focus.
             unsafe {
                 let _ = SetWindowPos(
                     hwnd,
                     None,
-                    suggested.left,
-                    suggested.top,
+                    clamped_x,
+                    clamped_y,
                     w,
                     h,
                     SWP_NOZORDER | SWP_NOACTIVATE,
@@ -1752,7 +2227,7 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                 let Ok(mut st) = rc.try_borrow_mut() else {
                     return LRESULT(0);
                 };
-                let idx = hit_test_slot_index(x, st.slots.len(), st.dpi, st.config.scale);
+                let idx = hit_test_slot_index_layout(x, st.slots.len(), st.responsive);
                 if st.anim.hovered_btn != Some(idx) {
                     st.anim.set_hover(Some(idx));
                     Some(idx)
@@ -1805,7 +2280,7 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                 let Ok(mut st) = rc.try_borrow_mut() else {
                     return LRESULT(0);
                 };
-                let idx = hit_test_slot_index(x, st.slots.len(), st.dpi, st.config.scale);
+                let idx = hit_test_slot_index_layout(x, st.slots.len(), st.responsive);
                 if idx > 0 && idx < st.slots.len() {
                     st.press_anchor_idx = Some(idx);
                     st.anim.set_pressed(Some(idx));
@@ -1847,13 +2322,13 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            let (anchor, slots_len, dpi, cfg_scale) = {
+            let (anchor, slots_len, layout) = {
                 let Ok(mut st) = rc.try_borrow_mut() else {
                     return LRESULT(0);
                 };
                 let anchor = st.press_anchor_idx.take();
                 st.anim.set_pressed(None);
-                (anchor, st.slots.len(), st.dpi, st.config.scale)
+                (anchor, st.slots.len(), st.responsive)
             };
             // SAFETY: Releasing mouse capture on button up with zero borrows held.
             unsafe {
@@ -1864,14 +2339,13 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
             }
             let x = (lparam.0 & 0xFFFF) as i16 as i32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
-            let (_, _, btn_h, total_w) = toolbar_dimensions_for_scale(slots_len, dpi, cfg_scale);
             if let Some(anchor_idx) = anchor
                 && x >= 0
-                && x < total_w
+                && x < layout.total_w
                 && y >= 0
-                && y < btn_h
+                && y < layout.total_h
             {
-                let release_idx = hit_test_slot_index(x, slots_len, dpi, cfg_scale);
+                let release_idx = hit_test_slot_index_layout(x, slots_len, layout);
                 if release_idx == anchor_idx {
                     execute_slot_action(hwnd, &rc, release_idx);
                 }
@@ -1996,7 +2470,7 @@ fn ensure_d2d_resources(hwnd: HWND, st: &mut ToolbarState, width: u32, height: u
                 Ok(rt) => {
                     rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
                     let brush = rt
-                        .CreateSolidColorBrush(&d2d_color(COL_FG_ICON, 1.0), None)
+                        .CreateSolidColorBrush(&d2d_color(st.theme_palette.fg_icon, 1.0), None)
                         .ok();
                     if let Some(b) = brush {
                         st.d2d_target = Some(rt);
@@ -2062,19 +2536,18 @@ fn paint_toolbar(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
                 // Sync active tool pill smoothly even if changed via hotkey/OSC/tray, including re-entry from Line/Ellipse/Spotlight.
                 let expected_idx = tool_slot_index(&st_ref.slots, snap.active_tool);
                 let timer_sync = if expected_idx != st_ref.anim.active_pill_idx {
-                    st_ref.anim.set_active_tool(
+                    st_ref.anim.set_active_tool_with_layout(
                         &st_ref.slots,
                         snap.active_tool,
-                        st_ref.dpi,
-                        st_ref.config.scale,
+                        st_ref.responsive,
                     );
                     true
                 } else {
                     false
                 };
 
-                let (_, _, btn_h, total_w) =
-                    toolbar_dimensions_for_scale(st.slots.len(), st.dpi, st.config.scale);
+                let total_w = st.responsive.total_w;
+                let btn_h = st.responsive.total_h;
 
                 let (d2d_ok, recreate_inval) = if ensure_d2d_resources(
                     hwnd,
@@ -2119,17 +2592,17 @@ fn paint_toolbar_d2d(st: &mut ToolbarState, snap: ToolbarPaintSnapshot) -> (bool
     };
     let stroke_style = st.round_stroke.as_ref();
 
-    let (grip_w, btn_w, btn_h, total_w) =
-        toolbar_dimensions_for_scale(st.slots.len(), st.dpi, st.config.scale);
-    let s = effective_scale(st.dpi, st.config.scale);
-    let w_f = total_w as f32;
-    let h_f = btn_h as f32;
+    let layout = st.responsive;
+    let pal = st.theme_palette;
+    let s = layout.effective_scale;
+    let w_f = layout.total_w as f32;
+    let h_f = layout.total_h as f32;
 
     // SAFETY: Executing Direct2D 1.1 draw commands within BeginDraw/EndDraw on live HwndRenderTarget.
     unsafe {
         rt.BeginDraw();
         rt.SetTransform(&Matrix3x2::identity());
-        rt.Clear(Some(&d2d_color(COL_OBSIDIAN_BG, 1.0)));
+        rt.Clear(Some(&d2d_color(pal.bg, 1.0)));
 
         // Subtle outer rounded pill border
         let border_rr = D2D1_ROUNDED_RECT {
@@ -2142,14 +2615,14 @@ fn paint_toolbar_d2d(st: &mut ToolbarState, snap: ToolbarPaintSnapshot) -> (bool
             radiusX: 8.0 * s,
             radiusY: 8.0 * s,
         };
-        brush.SetColor(&d2d_color(COL_BORDER_SLATE, 0.95));
+        brush.SetColor(&d2d_color(pal.border, 0.95));
         rt.DrawRoundedRectangle(&border_rr, &brush, 1.0 * s, None);
 
         // Group dividers separating grip, tools, board/color, utilities, and collapse/expand
-        brush.SetColor(&d2d_color(COL_DIVIDER, 0.9));
+        brush.SetColor(&d2d_color(pal.divider, 0.9));
         for div_slot in 1..st.slots.len() {
             if is_divider_before(&st.slots, div_slot) {
-                let (left, _) = slot_bounds_px(div_slot, grip_w, btn_w);
+                let (left, _) = slot_bounds_px_layout(div_slot, layout);
                 rt.DrawLine(
                     Vector2 {
                         X: left,
@@ -2172,7 +2645,7 @@ fn paint_toolbar_d2d(st: &mut ToolbarState, snap: ToolbarPaintSnapshot) -> (bool
         // Per-slot hover glass pills and status badges
         for (i, &slot) in st.slots.iter().enumerate() {
             let ht = st.anim.hover_t.get(i).copied().unwrap_or(0.0);
-            let (left, right) = slot_bounds_px(i, grip_w, btn_w);
+            let (left, right) = slot_bounds_px_layout(i, layout);
             let cell = D2D1_ROUNDED_RECT {
                 rect: D2D_RECT_F {
                     left: left + inset,
@@ -2186,30 +2659,30 @@ fn paint_toolbar_d2d(st: &mut ToolbarState, snap: ToolbarPaintSnapshot) -> (bool
 
             if matches!(slot, ToolbarSlot::Item(ToolbarItem::HideOrQuit)) {
                 let tint_alpha = 0.14 + 0.72 * ht;
-                brush.SetColor(&d2d_color(COL_CLOSE_ROSE, tint_alpha));
+                brush.SetColor(&d2d_color(pal.close_rose, tint_alpha));
                 rt.FillRoundedRectangle(&cell, &brush);
             } else if ht > 0.002 {
-                brush.SetColor(&d2d_color(COL_HOVER_GLASS, 0.95 * ht));
+                brush.SetColor(&d2d_color(pal.hover_glass, 0.95 * ht));
                 rt.FillRoundedRectangle(&cell, &brush);
             }
 
             match slot {
                 ToolbarSlot::Item(ToolbarItem::FreezeZoom) if snap.frozen => {
-                    brush.SetColor(&d2d_color(COL_FREEZE_AMBER, 0.18));
+                    brush.SetColor(&d2d_color(pal.freeze_amber, 0.18));
                     rt.FillRoundedRectangle(&cell, &brush);
-                    brush.SetColor(&d2d_color(COL_FREEZE_AMBER, 0.92));
+                    brush.SetColor(&d2d_color(pal.freeze_amber, 0.92));
                     rt.DrawRoundedRectangle(&cell, &brush, 1.3 * s, None);
                 }
                 ToolbarSlot::Item(ToolbarItem::StealthCapture) if snap.excluded => {
-                    brush.SetColor(&d2d_color(COL_STEALTH_EMERALD, 0.22));
+                    brush.SetColor(&d2d_color(pal.stealth_emerald, 0.22));
                     rt.FillRoundedRectangle(&cell, &brush);
-                    brush.SetColor(&d2d_color(COL_STEALTH_EMERALD, 0.85));
+                    brush.SetColor(&d2d_color(pal.stealth_emerald, 0.85));
                     rt.DrawRoundedRectangle(&cell, &brush, 1.2 * s, None);
                 }
                 ToolbarSlot::Item(ToolbarItem::ClickThrough) if snap.click_through => {
-                    brush.SetColor(&d2d_color(COL_CLICK_SKY, 0.22));
+                    brush.SetColor(&d2d_color(pal.click_sky, 0.22));
                     rt.FillRoundedRectangle(&cell, &brush);
-                    brush.SetColor(&d2d_color(COL_CLICK_SKY, 0.85));
+                    brush.SetColor(&d2d_color(pal.click_sky, 0.85));
                     rt.DrawRoundedRectangle(&cell, &brush, 1.2 * s, None);
                 }
                 _ => {}
@@ -2223,21 +2696,21 @@ fn paint_toolbar_d2d(st: &mut ToolbarState, snap: ToolbarPaintSnapshot) -> (bool
                 rect: D2D_RECT_F {
                     left: px + inset,
                     top: inset,
-                    right: px + btn_w as f32 - inset,
+                    right: px + layout.btn_w as f32 - inset,
                     bottom: h_f - inset,
                 },
                 radiusX: pill_r,
                 radiusY: pill_r,
             };
-            brush.SetColor(&d2d_color(COL_ACTIVE_COBALT, st.anim.active_pill_alpha));
+            brush.SetColor(&d2d_color(pal.active_accent, st.anim.active_pill_alpha));
             rt.FillRoundedRectangle(&active_rr, &brush);
-            brush.SetColor(&d2d_color(COL_WHITE, 0.22 * st.anim.active_pill_alpha));
+            brush.SetColor(&d2d_color(pal.border, 0.45 * st.anim.active_pill_alpha));
             rt.DrawRoundedRectangle(&active_rr, &brush, 1.0 * s, None);
         }
 
         // Render pre-cached geometric Direct2D vector icons centered at `(cx, cy)` via transform
         for (i, &slot) in st.slots.iter().enumerate() {
-            let (left, right) = slot_bounds_px(i, grip_w, btn_w);
+            let (left, right) = slot_bounds_px_layout(i, layout);
             let cx = 0.5 * (left + right);
             let cy = 0.5 * h_f;
             let ht = st.anim.hover_t.get(i).copied().unwrap_or(0.0);
@@ -2255,18 +2728,28 @@ fn paint_toolbar_d2d(st: &mut ToolbarState, snap: ToolbarPaintSnapshot) -> (bool
             let is_active_tool = matches!(slot, ToolbarSlot::Item(item) if item_matches_tool(item, snap.active_tool))
                 && is_tool_slot(slot);
             let base_fg = if matches!(slot, ToolbarSlot::Grip) {
-                lerp_color(COL_FG_MUTED, COL_FG_ICON, ht)
+                lerp_color(pal.fg_muted, pal.fg_icon, ht)
             } else if is_active_tool {
-                COL_WHITE
+                pal.fg_on_active
             } else if matches!(slot, ToolbarSlot::Item(ToolbarItem::HideOrQuit)) {
-                lerp_color(ColorRgba::new(0xFD, 0xA4, 0xAF, 0xFF), COL_WHITE, ht)
+                lerp_color(pal.close_rose, pal.fg_on_active, ht)
             } else if matches!(slot, ToolbarSlot::ToggleCompact) {
-                lerp_color(COL_FG_MUTED, COL_FG_BRIGHT, ht)
+                lerp_color(pal.fg_muted, pal.fg_bright, ht)
             } else {
-                lerp_color(COL_FG_ICON, COL_FG_BRIGHT, ht)
+                lerp_color(pal.fg_icon, pal.fg_bright, ht)
             };
 
-            draw_slot_icon_d2d(&rt, &brush, stroke_style, icons, slot, base_fg, ht, snap);
+            draw_slot_icon_d2d(
+                &rt,
+                &brush,
+                stroke_style,
+                icons,
+                slot,
+                base_fg,
+                ht,
+                snap,
+                &pal,
+            );
         }
 
         rt.SetTransform(&Matrix3x2::identity());
@@ -2294,6 +2777,7 @@ unsafe fn draw_slot_icon_d2d(
     fg: ColorRgba,
     hover_t: f32,
     snap: ToolbarPaintSnapshot,
+    pal: &ToolbarPalette,
 ) {
     let pt = |dx: f32, dy: f32| Vector2 { X: dx, Y: dy };
 
@@ -2489,19 +2973,19 @@ unsafe fn draw_slot_icon_d2d(
                             rt.FillRoundedRectangle(&front_rr, brush);
                             brush.SetColor(&d2d_color(COL_WHITE, 0.95));
                             rt.DrawRoundedRectangle(&front_rr, brush, 1.3, stroke_style);
-                            brush.SetColor(&d2d_color(COL_OBSIDIAN_BG, 0.9));
+                            brush.SetColor(&d2d_color(pal.bg, 0.9));
                             rt.DrawLine(pt(-4.5, 1.7), pt(2.0, 1.7), brush, 1.4, stroke_style);
                         }
                         BoardMode::Blackboard => {
                             brush.SetColor(&d2d_color(COL_BLACKBOARD_BG, 1.0));
                             rt.FillRoundedRectangle(&front_rr, brush);
-                            brush.SetColor(&d2d_color(COL_CLICK_SKY, 0.95));
+                            brush.SetColor(&d2d_color(pal.click_sky, 0.95));
                             rt.DrawRoundedRectangle(&front_rr, brush, 1.4, stroke_style);
-                            brush.SetColor(&d2d_color(COL_FG_BRIGHT, 0.9));
+                            brush.SetColor(&d2d_color(pal.fg_bright, 0.9));
                             rt.DrawLine(pt(-4.5, 1.7), pt(2.0, 1.7), brush, 1.4, stroke_style);
                         }
                         BoardMode::Transparent | BoardMode::FrozenScreen => {
-                            brush.SetColor(&d2d_color(COL_OBSIDIAN_BG, 0.9));
+                            brush.SetColor(&d2d_color(pal.bg, 0.9));
                             rt.FillRoundedRectangle(&front_rr, brush);
                             brush.SetColor(&d2d_color(fg, 1.0));
                             rt.DrawRoundedRectangle(&front_rr, brush, 1.5, stroke_style);
@@ -2524,7 +3008,7 @@ unsafe fn draw_slot_icon_d2d(
                     }
                 }
                 ToolbarItem::FreezeZoom => {
-                    let lens_col = if snap.frozen { COL_FREEZE_AMBER } else { fg };
+                    let lens_col = if snap.frozen { pal.freeze_amber } else { fg };
                     brush.SetColor(&d2d_color(lens_col, 1.0));
                     rt.DrawEllipse(
                         &D2D1_ELLIPSE {
@@ -2550,7 +3034,7 @@ unsafe fn draw_slot_icon_d2d(
                     brush.SetColor(&d2d_color(snap.active_color, 1.0));
                     rt.FillEllipse(&swatch, brush);
                     let ring_alpha = 0.40 + 0.60 * hover_t;
-                    brush.SetColor(&d2d_color(COL_WHITE, ring_alpha));
+                    brush.SetColor(&d2d_color(pal.fg_bright, ring_alpha));
                     rt.DrawEllipse(
                         &D2D1_ELLIPSE {
                             point: pt(0.0, 0.0),
@@ -2599,7 +3083,7 @@ unsafe fn draw_slot_icon_d2d(
                 }
                 ToolbarItem::StealthCapture => {
                     let eye_col = if snap.excluded {
-                        COL_STEALTH_EMERALD
+                        pal.stealth_emerald
                     } else {
                         fg
                     };
@@ -2621,7 +3105,7 @@ unsafe fn draw_slot_icon_d2d(
                 }
                 ToolbarItem::ClickThrough => {
                     let cur_col = if snap.click_through {
-                        COL_CLICK_SKY
+                        pal.click_sky
                     } else {
                         fg
                     };
@@ -2739,46 +3223,47 @@ unsafe fn build_double_chevron_geometry(
     }
 }
 
-fn slot_gdi_label(slot: ToolbarSlot, snap: ToolbarPaintSnapshot) -> &'static str {
-    match slot {
-        ToolbarSlot::Grip => "::",
+fn slot_gdi_label(slot: ToolbarSlot, snap: ToolbarPaintSnapshot, locale: Locale) -> &'static str {
+    let key = match slot {
+        ToolbarSlot::Grip => UiKey::GdiGrip,
         ToolbarSlot::ToggleCompact => {
             if snap.compact {
-                ">>"
+                UiKey::GdiExpand
             } else {
-                "<<"
+                UiKey::GdiCollapse
             }
         }
         ToolbarSlot::Item(item) => match item {
-            ToolbarItem::Pen => "Pen",
-            ToolbarItem::Highlighter => "Hi",
-            ToolbarItem::Eraser => "Ers",
-            ToolbarItem::Arrow => "Arr",
-            ToolbarItem::Rect => "Rect",
-            ToolbarItem::Ellipse => "Elp",
-            ToolbarItem::Line => "Lin",
-            ToolbarItem::Text => "Txt",
-            ToolbarItem::StepBadge => "123",
-            ToolbarItem::Laser => "Las",
-            ToolbarItem::Spotlight => "Spt",
+            ToolbarItem::Pen => UiKey::GdiPen,
+            ToolbarItem::Highlighter => UiKey::GdiHighlighter,
+            ToolbarItem::Eraser => UiKey::GdiEraser,
+            ToolbarItem::Arrow => UiKey::GdiArrow,
+            ToolbarItem::Rect => UiKey::GdiRect,
+            ToolbarItem::Ellipse => UiKey::GdiEllipse,
+            ToolbarItem::Line => UiKey::GdiLine,
+            ToolbarItem::Text => UiKey::GdiText,
+            ToolbarItem::StepBadge => UiKey::GdiStep,
+            ToolbarItem::Laser => UiKey::GdiLaser,
+            ToolbarItem::Spotlight => UiKey::GdiSpotlight,
             ToolbarItem::BoardMode => match snap.board_mode {
-                BoardMode::Transparent | BoardMode::FrozenScreen => "Brd",
-                BoardMode::Whiteboard => "Wht",
-                BoardMode::Blackboard => "Blk",
+                BoardMode::Transparent | BoardMode::FrozenScreen => UiKey::GdiBoardClear,
+                BoardMode::Whiteboard => UiKey::GdiBoardWhite,
+                BoardMode::Blackboard => UiKey::GdiBoardBlack,
             },
-            ToolbarItem::GridStyle => "Grd",
-            ToolbarItem::FreezeZoom => "Frz",
-            ToolbarItem::ColorCycle => "Col",
-            ToolbarItem::Undo => "Undo",
-            ToolbarItem::Redo => "Redo",
-            ToolbarItem::ClearBoard => "Clr",
-            ToolbarItem::PrevPage => "<Pg",
-            ToolbarItem::NextPage => "Pg>",
-            ToolbarItem::StealthCapture => "Eye",
-            ToolbarItem::ClickThrough => "Clk",
-            ToolbarItem::HideOrQuit => "X",
+            ToolbarItem::GridStyle => UiKey::GdiGrid,
+            ToolbarItem::FreezeZoom => UiKey::GdiFreeze,
+            ToolbarItem::ColorCycle => UiKey::GdiColor,
+            ToolbarItem::Undo => UiKey::GdiUndo,
+            ToolbarItem::Redo => UiKey::GdiRedo,
+            ToolbarItem::ClearBoard => UiKey::GdiClear,
+            ToolbarItem::PrevPage => UiKey::GdiPrevPage,
+            ToolbarItem::NextPage => UiKey::GdiNextPage,
+            ToolbarItem::StealthCapture => UiKey::GdiCapture,
+            ToolbarItem::ClickThrough => UiKey::GdiClickThrough,
+            ToolbarItem::HideOrQuit => UiKey::GdiClose,
         },
-    }
+    };
+    tr(locale, key)
 }
 
 fn paint_toolbar_gdi_double_buffered(
@@ -2786,8 +3271,10 @@ fn paint_toolbar_gdi_double_buffered(
     st: &ToolbarState,
     snap: ToolbarPaintSnapshot,
 ) {
-    let (grip_w, btn_w, btn_h, total_w) =
-        toolbar_dimensions_for_scale(st.slots.len(), st.dpi, st.config.scale);
+    let layout = st.responsive;
+    let total_w = layout.total_w;
+    let btn_h = layout.total_h;
+    let pal = st.theme_palette;
 
     // SAFETY: Double-buffered GDI fallback rendering into an off-screen compatible DC before blitting to `hdc`.
     unsafe {
@@ -2795,15 +3282,15 @@ fn paint_toolbar_gdi_double_buffered(
         let mem_bmp = CreateCompatibleBitmap(hdc, total_w, btn_h);
         let prev_bmp = SelectObject(mem_dc, mem_bmp.into());
 
-        let bg_brush = CreateSolidBrush(color_to_colorref(COL_OBSIDIAN_BG));
-        let active_brush = CreateSolidBrush(color_to_colorref(COL_ACTIVE_COBALT));
-        let hover_brush = CreateSolidBrush(color_to_colorref(COL_HOVER_GLASS));
-        let stealth_brush = CreateSolidBrush(color_to_colorref(COL_STEALTH_EMERALD));
-        let freeze_brush = CreateSolidBrush(color_to_colorref(COL_FREEZE_AMBER));
+        let bg_brush = CreateSolidBrush(color_to_colorref(pal.bg));
+        let active_brush = CreateSolidBrush(color_to_colorref(pal.active_accent));
+        let hover_brush = CreateSolidBrush(color_to_colorref(pal.hover_glass));
+        let stealth_brush = CreateSolidBrush(color_to_colorref(pal.stealth_emerald));
+        let freeze_brush = CreateSolidBrush(color_to_colorref(pal.freeze_amber));
         let white_board_brush = CreateSolidBrush(color_to_colorref(COL_WHITEBOARD_BG));
         let black_board_brush = CreateSolidBrush(color_to_colorref(COL_BLACKBOARD_BG));
-        let border_brush = CreateSolidBrush(color_to_colorref(COL_BORDER_SLATE));
-        let danger_brush = CreateSolidBrush(color_to_colorref(COL_CLOSE_ROSE));
+        let border_brush = CreateSolidBrush(color_to_colorref(pal.border));
+        let danger_brush = CreateSolidBrush(color_to_colorref(pal.close_rose));
 
         let full = RECT {
             left: 0,
@@ -2818,7 +3305,7 @@ fn paint_toolbar_gdi_double_buffered(
         let _ = SetBkMode(mem_dc, TRANSPARENT);
 
         for (i, &slot) in st.slots.iter().enumerate() {
-            let (left_f, right_f) = slot_bounds_px(i, grip_w, btn_w);
+            let (left_f, right_f) = slot_bounds_px_layout(i, layout);
             let left = left_f as i32;
             let right = right_f as i32;
 
@@ -2831,34 +3318,38 @@ fn paint_toolbar_gdi_double_buffered(
 
             let is_active_tool = matches!(slot, ToolbarSlot::Item(item) if item_matches_tool(item, snap.active_tool))
                 && is_tool_slot(slot);
-            let mut text_color = color_to_colorref(COL_FG_BRIGHT);
+            let mut text_color = color_to_colorref(pal.fg_bright);
             let ht = st.anim.hover_t.get(i).copied().unwrap_or(0.0);
 
             if is_active_tool {
                 FillRect(mem_dc, &cell, active_brush);
+                text_color = color_to_colorref(pal.fg_on_active);
             } else if matches!(slot, ToolbarSlot::Item(ToolbarItem::BoardMode))
                 && snap.board_mode == BoardMode::Whiteboard
             {
                 FillRect(mem_dc, &cell, white_board_brush);
-                text_color = color_to_colorref(COL_OBSIDIAN_BG);
+                text_color = color_to_colorref(COL_BLACKBOARD_BG);
             } else if matches!(slot, ToolbarSlot::Item(ToolbarItem::BoardMode))
                 && snap.board_mode == BoardMode::Blackboard
             {
                 FillRect(mem_dc, &cell, black_board_brush);
+                text_color = color_to_colorref(COL_WHITEBOARD_BG);
             } else if matches!(slot, ToolbarSlot::Item(ToolbarItem::FreezeZoom)) && snap.frozen {
                 FillRect(mem_dc, &cell, freeze_brush);
-                text_color = color_to_colorref(COL_OBSIDIAN_BG);
+                text_color = color_to_colorref(pal.fg_on_active);
             } else if matches!(slot, ToolbarSlot::Item(ToolbarItem::StealthCapture))
                 && snap.excluded
             {
                 FillRect(mem_dc, &cell, stealth_brush);
-                text_color = color_to_colorref(COL_OBSIDIAN_BG);
+                text_color = color_to_colorref(pal.fg_on_active);
             } else if matches!(slot, ToolbarSlot::Item(ToolbarItem::ClickThrough))
                 && snap.click_through
             {
                 FillRect(mem_dc, &cell, active_brush);
+                text_color = color_to_colorref(pal.fg_on_active);
             } else if matches!(slot, ToolbarSlot::Item(ToolbarItem::HideOrQuit)) {
                 FillRect(mem_dc, &cell, danger_brush);
+                text_color = color_to_colorref(pal.fg_on_active);
             } else if ht > 0.25 {
                 FillRect(mem_dc, &cell, hover_brush);
             }
@@ -2888,7 +3379,7 @@ fn paint_toolbar_gdi_double_buffered(
                 FillRect(mem_dc, &div, border_brush);
             }
 
-            let label = slot_gdi_label(slot, snap);
+            let label = slot_gdi_label(slot, snap, st.locale);
             let _ = SetTextColor(mem_dc, text_color);
             let mut wide: Vec<u16> = label.encode_utf16().collect();
             let _ = DrawTextW(
@@ -3575,11 +4066,17 @@ mod tests {
             ..snap_white
         };
         for &slot in &rc.borrow().slots {
-            assert!(!slot_gdi_label(slot, snap_white).is_empty());
-            assert!(!slot_gdi_label(slot, snap_black).is_empty());
+            assert!(!slot_gdi_label(slot, snap_white, Locale::En).is_empty());
+            assert!(!slot_gdi_label(slot, snap_black, Locale::En).is_empty());
         }
-        assert_eq!(slot_gdi_label(ToolbarSlot::ToggleCompact, snap_white), ">>");
-        assert_eq!(slot_gdi_label(ToolbarSlot::ToggleCompact, snap_black), "<<");
+        assert_eq!(
+            slot_gdi_label(ToolbarSlot::ToggleCompact, snap_white, Locale::En),
+            ">"
+        );
+        assert_eq!(
+            slot_gdi_label(ToolbarSlot::ToggleCompact, snap_black, Locale::En),
+            "<"
+        );
     }
 
     #[test]
@@ -3899,6 +4396,7 @@ mod tests {
         }
 
         // ToggleCompact flips compact, changes slot count, and resizes D2D render target
+        rc.borrow_mut().debouncer.set_base_cooldown_ms(0);
         click_slot(tb.hwnd, &slots, ToolbarSlot::ToggleCompact, dpi, scale);
         {
             let st = rc.borrow();
@@ -4065,15 +4563,23 @@ mod tests {
                 LRESULT(0)
             );
             assert_eq!(rc.borrow().dpi, 144);
-            let (_, _, exp_h, exp_w) = toolbar_dimensions_for_scale(
-                rc.borrow().slots.len(),
-                144,
-                rc.borrow().config.scale,
-            );
+            let (wx, wy, ww, wh, exp_w, exp_h) = {
+                let st = rc.borrow();
+                (
+                    st.work_rect.0,
+                    st.work_rect.1,
+                    st.work_rect.2,
+                    st.work_rect.3,
+                    st.responsive.total_w,
+                    st.responsive.total_h,
+                )
+            };
+            let max_x = wx + (ww as i32).saturating_sub(exp_w).max(0);
+            let max_y = wy + (wh as i32).saturating_sub(exp_h).max(0);
             let mut wr = RECT::default();
             GetWindowRect(tb.hwnd, &mut wr).expect("GetWindowRect should succeed");
-            assert_eq!(wr.left, 120);
-            assert_eq!(wr.top, 80);
+            assert_eq!(wr.left, suggested.left.clamp(wx, max_x.max(wx)));
+            assert_eq!(wr.top, suggested.top.clamp(wy, max_y.max(wy)));
             assert_eq!(wr.right - wr.left, exp_w);
             assert_eq!(wr.bottom - wr.top, exp_h);
 
@@ -4143,11 +4649,19 @@ mod tests {
         } = create_hidden_full_toolbar(&owner, Some(tmp.0.clone()));
 
         // Verify build_toolbar_context_menu structure, submenus, checked flags, and DestroyMenu
-        let hmenu = build_toolbar_context_menu(true, true, 1.25, ToolbarPosition::TopRight)
-            .expect("build_toolbar_context_menu should succeed");
+        let hmenu = build_toolbar_context_menu(
+            true,
+            true,
+            1.25,
+            ToolbarPosition::TopRight,
+            ToolbarTheme::Light,
+            LanguageSetting::Es,
+            Locale::Es,
+        )
+        .expect("build_toolbar_context_menu should succeed");
         // SAFETY: Inspecting built HMENU structure and destroying menu handle cleanly.
         unsafe {
-            assert_eq!(GetMenuItemCount(Some(hmenu)), 8);
+            assert_eq!(GetMenuItemCount(Some(hmenu)), 10);
             assert_ne!(
                 GetMenuState(hmenu, IDM_TB_COMPACT as u32, MF_BYCOMMAND) & MF_CHECKED.0,
                 0
@@ -4211,8 +4725,26 @@ mod tests {
             assert_eq!(rc.borrow().config.position, expected_pos);
         }
 
+        apply_toolbar_context_menu_selection(tb.hwnd, &rc, IDM_TB_THEME_LIGHT);
+        assert_eq!(rc.borrow().config.theme, ToolbarTheme::Light);
+        apply_toolbar_context_menu_selection(tb.hwnd, &rc, IDM_TB_LANG_ES);
+        assert_eq!(rc.borrow().locale, Locale::Es);
         apply_toolbar_context_menu_selection(tb.hwnd, &rc, IDM_TB_RESET);
         assert_eq!(rc.borrow().config, ToolbarConfig::default());
+
+        // Verify double-click debounce suppresses rapid accidental repeat toggles
+        rc.borrow_mut().debouncer.set_base_cooldown_ms(500);
+        let toggle_idx = rc
+            .borrow()
+            .slots
+            .iter()
+            .position(|&s| matches!(s, ToolbarSlot::ToggleCompact))
+            .unwrap();
+        let before_compact = rc.borrow().config.compact;
+        execute_slot_action(tb.hwnd, &rc, toggle_idx);
+        assert_ne!(rc.borrow().config.compact, before_compact);
+        execute_slot_action(tb.hwnd, &rc, toggle_idx);
+        assert_ne!(rc.borrow().config.compact, before_compact);
 
         let _ = drain_posted_messages(owner.0);
         apply_toolbar_context_menu_selection(tb.hwnd, &rc, 9999);

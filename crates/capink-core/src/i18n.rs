@@ -1,0 +1,604 @@
+/// Supported resolved UI locales in CapInk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Locale {
+    #[default]
+    En,
+    Es,
+}
+
+impl Locale {
+    #[inline]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::En => "en",
+            Self::Es => "es",
+        }
+    }
+
+    #[inline]
+    pub const fn bcp47_tag(self) -> &'static str {
+        match self {
+            Self::En => "en-US",
+            Self::Es => "es-ES",
+        }
+    }
+}
+
+/// User-configured language preference (`system` auto-detects OS locale).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LanguageSetting {
+    #[default]
+    System,
+    En,
+    Es,
+}
+
+impl LanguageSetting {
+    pub fn from_str_lossy(raw: &str) -> Self {
+        let lower = raw.trim().to_ascii_lowercase();
+        if lower == "es" || lower.starts_with("es-") || lower.starts_with("es_") {
+            Self::Es
+        } else if lower == "en" || lower.starts_with("en-") || lower.starts_with("en_") {
+            Self::En
+        } else {
+            Self::System
+        }
+    }
+
+    #[inline]
+    pub const fn canonical_tag(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::En => "en-US",
+            Self::Es => "es-ES",
+        }
+    }
+
+    #[inline]
+    pub const fn resolve(self, system_locale: Locale) -> Locale {
+        match self {
+            Self::System => system_locale,
+            Self::En => Locale::En,
+            Self::Es => Locale::Es,
+        }
+    }
+}
+
+/// Complete catalog of user-facing UI keys across toolbar, tray, menus, windows, and advisories.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UiKey {
+    WindowOverlayTitle,
+    WindowToolbarTitle,
+    WindowTooltipTitle,
+    TrayAppTooltip,
+    ToolbarGripTooltip,
+    ToolbarExpandTooltip,
+    ToolbarCollapseTooltip,
+    ToolPen,
+    ToolHighlighter,
+    ToolEraser,
+    ToolArrow,
+    ToolRectangle,
+    ToolEllipse,
+    ToolLine,
+    ToolTextBlock,
+    ToolStepBadge,
+    ToolLaserPointer,
+    ToolSpotlight,
+    ToolBoardMode,
+    ToolCycleGrid,
+    ToolFreezeZoom,
+    ToolCycleColor,
+    ToolUndo,
+    ToolRedo,
+    ToolClearBoard,
+    ToolPrevPage,
+    ToolNextPage,
+    ToolHideFromCapture,
+    ToolClickThrough,
+    ToolHideOrQuit,
+    MenuCompactMode,
+    MenuHideFromCaptureObs,
+    MenuScale,
+    MenuPosition,
+    PosTopLeft,
+    PosTopCenter,
+    PosTopRight,
+    PosBottomLeft,
+    PosBottomCenter,
+    PosBottomRight,
+    MenuTheme,
+    ThemeSystem,
+    ThemeDark,
+    ThemeLight,
+    ThemeHighContrast,
+    MenuLanguage,
+    LangSystem,
+    LangEnglish,
+    LangSpanish,
+    MenuMonitorTarget,
+    MonitorAll,
+    MonitorActive,
+    MonitorSpecificPrimary,
+    MonitorSpecificNth,
+    MenuPerformanceProfile,
+    ProfileAuto,
+    ProfileEco,
+    ProfileBalanced,
+    ProfilePerformance,
+    ProfileUltra,
+    ProfileRecommendedTag,
+    MenuReducedMotion,
+    MenuResetToolbarDefaults,
+    MenuToggleOverlay,
+    MenuToggleClickThrough,
+    MenuFreezeZoom,
+    MenuBoardMode,
+    BoardTransparentOverlay,
+    BoardWhiteboard,
+    BoardBlackboard,
+    MenuScreenshotClipboard,
+    MenuExportPdf,
+    MenuClearBoard,
+    MenuExportDiagnostics,
+    MenuQuitCapInk,
+    GdiPen,
+    GdiHighlighter,
+    GdiEraser,
+    GdiArrow,
+    GdiRect,
+    GdiEllipse,
+    GdiLine,
+    GdiText,
+    GdiStep,
+    GdiLaser,
+    GdiSpotlight,
+    GdiBoardClear,
+    GdiBoardWhite,
+    GdiBoardBlack,
+    GdiGrid,
+    GdiFreeze,
+    GdiColor,
+    GdiUndo,
+    GdiRedo,
+    GdiClear,
+    GdiPrevPage,
+    GdiNextPage,
+    GdiCapture,
+    GdiClickThrough,
+    GdiClose,
+    GdiGrip,
+    GdiExpand,
+    GdiCollapse,
+    AdvisoryOnBattery,
+    AdvisoryLowRam,
+    AdvisorySoftwareGpuOnly,
+    AdvisoryIntegratedGpuForUltra,
+    AdvisoryLowCoreCount,
+}
+
+impl UiKey {
+    pub const ALL: &'static [UiKey] = &[
+        Self::WindowOverlayTitle,
+        Self::WindowToolbarTitle,
+        Self::WindowTooltipTitle,
+        Self::TrayAppTooltip,
+        Self::ToolbarGripTooltip,
+        Self::ToolbarExpandTooltip,
+        Self::ToolbarCollapseTooltip,
+        Self::ToolPen,
+        Self::ToolHighlighter,
+        Self::ToolEraser,
+        Self::ToolArrow,
+        Self::ToolRectangle,
+        Self::ToolEllipse,
+        Self::ToolLine,
+        Self::ToolTextBlock,
+        Self::ToolStepBadge,
+        Self::ToolLaserPointer,
+        Self::ToolSpotlight,
+        Self::ToolBoardMode,
+        Self::ToolCycleGrid,
+        Self::ToolFreezeZoom,
+        Self::ToolCycleColor,
+        Self::ToolUndo,
+        Self::ToolRedo,
+        Self::ToolClearBoard,
+        Self::ToolPrevPage,
+        Self::ToolNextPage,
+        Self::ToolHideFromCapture,
+        Self::ToolClickThrough,
+        Self::ToolHideOrQuit,
+        Self::MenuCompactMode,
+        Self::MenuHideFromCaptureObs,
+        Self::MenuScale,
+        Self::MenuPosition,
+        Self::PosTopLeft,
+        Self::PosTopCenter,
+        Self::PosTopRight,
+        Self::PosBottomLeft,
+        Self::PosBottomCenter,
+        Self::PosBottomRight,
+        Self::MenuTheme,
+        Self::ThemeSystem,
+        Self::ThemeDark,
+        Self::ThemeLight,
+        Self::ThemeHighContrast,
+        Self::MenuLanguage,
+        Self::LangSystem,
+        Self::LangEnglish,
+        Self::LangSpanish,
+        Self::MenuMonitorTarget,
+        Self::MonitorAll,
+        Self::MonitorActive,
+        Self::MonitorSpecificPrimary,
+        Self::MonitorSpecificNth,
+        Self::MenuPerformanceProfile,
+        Self::ProfileAuto,
+        Self::ProfileEco,
+        Self::ProfileBalanced,
+        Self::ProfilePerformance,
+        Self::ProfileUltra,
+        Self::ProfileRecommendedTag,
+        Self::MenuReducedMotion,
+        Self::MenuResetToolbarDefaults,
+        Self::MenuToggleOverlay,
+        Self::MenuToggleClickThrough,
+        Self::MenuFreezeZoom,
+        Self::MenuBoardMode,
+        Self::BoardTransparentOverlay,
+        Self::BoardWhiteboard,
+        Self::BoardBlackboard,
+        Self::MenuScreenshotClipboard,
+        Self::MenuExportPdf,
+        Self::MenuClearBoard,
+        Self::MenuExportDiagnostics,
+        Self::MenuQuitCapInk,
+        Self::GdiPen,
+        Self::GdiHighlighter,
+        Self::GdiEraser,
+        Self::GdiArrow,
+        Self::GdiRect,
+        Self::GdiEllipse,
+        Self::GdiLine,
+        Self::GdiText,
+        Self::GdiStep,
+        Self::GdiLaser,
+        Self::GdiSpotlight,
+        Self::GdiBoardClear,
+        Self::GdiBoardWhite,
+        Self::GdiBoardBlack,
+        Self::GdiGrid,
+        Self::GdiFreeze,
+        Self::GdiColor,
+        Self::GdiUndo,
+        Self::GdiRedo,
+        Self::GdiClear,
+        Self::GdiPrevPage,
+        Self::GdiNextPage,
+        Self::GdiCapture,
+        Self::GdiClickThrough,
+        Self::GdiClose,
+        Self::GdiGrip,
+        Self::GdiExpand,
+        Self::GdiCollapse,
+        Self::AdvisoryOnBattery,
+        Self::AdvisoryLowRam,
+        Self::AdvisorySoftwareGpuOnly,
+        Self::AdvisoryIntegratedGpuForUltra,
+        Self::AdvisoryLowCoreCount,
+    ];
+}
+
+/// Returns the localized UI string for `key` under `locale` (zero allocations).
+pub const fn tr(locale: Locale, key: UiKey) -> &'static str {
+    match (locale, key) {
+        // Window titles & tray app tip
+        (Locale::En, UiKey::WindowOverlayTitle) => "CapInk Overlay",
+        (Locale::Es, UiKey::WindowOverlayTitle) => "Lienzo CapInk",
+        (Locale::En, UiKey::WindowToolbarTitle) => "CapInk Toolbar",
+        (Locale::Es, UiKey::WindowToolbarTitle) => "Barra de CapInk",
+        (Locale::En, UiKey::WindowTooltipTitle) => "CapInk Tooltip",
+        (Locale::Es, UiKey::WindowTooltipTitle) => "Sugerencia CapInk",
+        (Locale::En, UiKey::TrayAppTooltip) => "CapInk — Screen Annotation",
+        (Locale::Es, UiKey::TrayAppTooltip) => "CapInk — Anotación en Pantalla",
+
+        // Toolbar tooltips
+        (Locale::En, UiKey::ToolbarGripTooltip) => "Move Toolbar (Drag)",
+        (Locale::Es, UiKey::ToolbarGripTooltip) => "Mover Barra (Arrastrar)",
+        (Locale::En, UiKey::ToolbarExpandTooltip) => "Expand Toolbar",
+        (Locale::Es, UiKey::ToolbarExpandTooltip) => "Expandir Barra",
+        (Locale::En, UiKey::ToolbarCollapseTooltip) => "Collapse Toolbar",
+        (Locale::Es, UiKey::ToolbarCollapseTooltip) => "Contraer Barra",
+        (Locale::En, UiKey::ToolPen) => "Pen — Draw",
+        (Locale::Es, UiKey::ToolPen) => "Pluma — Dibujar",
+        (Locale::En, UiKey::ToolHighlighter) => "Highlighter",
+        (Locale::Es, UiKey::ToolHighlighter) => "Resaltador",
+        (Locale::En, UiKey::ToolEraser) => "Eraser",
+        (Locale::Es, UiKey::ToolEraser) => "Borrador",
+        (Locale::En, UiKey::ToolArrow) => "Arrow",
+        (Locale::Es, UiKey::ToolArrow) => "Flecha",
+        (Locale::En, UiKey::ToolRectangle) => "Rectangle",
+        (Locale::Es, UiKey::ToolRectangle) => "Rectángulo",
+        (Locale::En, UiKey::ToolEllipse) => "Ellipse",
+        (Locale::Es, UiKey::ToolEllipse) => "Elipse",
+        (Locale::En, UiKey::ToolLine) => "Line",
+        (Locale::Es, UiKey::ToolLine) => "Línea",
+        (Locale::En, UiKey::ToolTextBlock) => "Text Block",
+        (Locale::Es, UiKey::ToolTextBlock) => "Bloque de Texto",
+        (Locale::En, UiKey::ToolStepBadge) => "Step Badge",
+        (Locale::Es, UiKey::ToolStepBadge) => "Insignia de Paso",
+        (Locale::En, UiKey::ToolLaserPointer) => "Laser Pointer",
+        (Locale::Es, UiKey::ToolLaserPointer) => "Puntero Láser",
+        (Locale::En, UiKey::ToolSpotlight) => "Spotlight",
+        (Locale::Es, UiKey::ToolSpotlight) => "Foco",
+        (Locale::En, UiKey::ToolBoardMode) => "Board Mode (White / Black / Clear)",
+        (Locale::Es, UiKey::ToolBoardMode) => "Modo Pizarra (Blanca / Negra / Transparente)",
+        (Locale::En, UiKey::ToolCycleGrid) => "Cycle Canvas Grid",
+        (Locale::Es, UiKey::ToolCycleGrid) => "Cambiar Cuadrícula",
+        (Locale::En, UiKey::ToolFreezeZoom) => "Freeze + Zoom",
+        (Locale::Es, UiKey::ToolFreezeZoom) => "Congelar + Zoom",
+        (Locale::En, UiKey::ToolCycleColor) => "Cycle Color",
+        (Locale::Es, UiKey::ToolCycleColor) => "Cambiar Color",
+        (Locale::En, UiKey::ToolUndo) => "Undo",
+        (Locale::Es, UiKey::ToolUndo) => "Deshacer",
+        (Locale::En, UiKey::ToolRedo) => "Redo",
+        (Locale::Es, UiKey::ToolRedo) => "Rehacer",
+        (Locale::En, UiKey::ToolClearBoard) => "Clear Board",
+        (Locale::Es, UiKey::ToolClearBoard) => "Limpiar Pizarra",
+        (Locale::En, UiKey::ToolPrevPage) => "Previous Page",
+        (Locale::Es, UiKey::ToolPrevPage) => "Página Anterior",
+        (Locale::En, UiKey::ToolNextPage) => "Next Page",
+        (Locale::Es, UiKey::ToolNextPage) => "Página Siguiente",
+        (Locale::En, UiKey::ToolHideFromCapture) => "Hide from Capture",
+        (Locale::Es, UiKey::ToolHideFromCapture) => "Ocultar de Captura",
+        (Locale::En, UiKey::ToolClickThrough) => "Click-Through",
+        (Locale::Es, UiKey::ToolClickThrough) => "Modo Passthrough",
+        (Locale::En, UiKey::ToolHideOrQuit) => "Hide to Tray (Shift+Click to Quit)",
+        (Locale::Es, UiKey::ToolHideOrQuit) => "Ocultar en Bandeja (Shift+Clic para Salir)",
+
+        // Context & tray menus
+        (Locale::En, UiKey::MenuCompactMode) => "Compact Mode",
+        (Locale::Es, UiKey::MenuCompactMode) => "Modo Compacto",
+        (Locale::En, UiKey::MenuHideFromCaptureObs) => "Hide from Capture (OBS/Zoom)",
+        (Locale::Es, UiKey::MenuHideFromCaptureObs) => "Ocultar de Captura (OBS/Zoom)",
+        (Locale::En, UiKey::MenuScale) => "Scale",
+        (Locale::Es, UiKey::MenuScale) => "Escala",
+        (Locale::En, UiKey::MenuPosition) => "Position",
+        (Locale::Es, UiKey::MenuPosition) => "Posición",
+        (Locale::En, UiKey::PosTopLeft) => "Top Left",
+        (Locale::Es, UiKey::PosTopLeft) => "Arriba Izquierda",
+        (Locale::En, UiKey::PosTopCenter) => "Top Center",
+        (Locale::Es, UiKey::PosTopCenter) => "Arriba Centro",
+        (Locale::En, UiKey::PosTopRight) => "Top Right",
+        (Locale::Es, UiKey::PosTopRight) => "Arriba Derecha",
+        (Locale::En, UiKey::PosBottomLeft) => "Bottom Left",
+        (Locale::Es, UiKey::PosBottomLeft) => "Abajo Izquierda",
+        (Locale::En, UiKey::PosBottomCenter) => "Bottom Center",
+        (Locale::Es, UiKey::PosBottomCenter) => "Abajo Centro",
+        (Locale::En, UiKey::PosBottomRight) => "Bottom Right",
+        (Locale::Es, UiKey::PosBottomRight) => "Abajo Derecha",
+        (Locale::En, UiKey::MenuTheme) => "Theme",
+        (Locale::Es, UiKey::MenuTheme) => "Tema",
+        (Locale::En, UiKey::ThemeSystem) => "System (Auto)",
+        (Locale::Es, UiKey::ThemeSystem) => "Sistema (Auto)",
+        (Locale::En, UiKey::ThemeDark) => "Dark (Obsidian)",
+        (Locale::Es, UiKey::ThemeDark) => "Oscuro (Obsidiana)",
+        (Locale::En, UiKey::ThemeLight) => "Light (Daylight)",
+        (Locale::Es, UiKey::ThemeLight) => "Claro (Día)",
+        (Locale::En, UiKey::ThemeHighContrast) => "High Contrast (AAA)",
+        (Locale::Es, UiKey::ThemeHighContrast) => "Alto Contraste (AAA)",
+        (Locale::En, UiKey::MenuLanguage) => "Language",
+        (Locale::Es, UiKey::MenuLanguage) => "Idioma",
+        (Locale::En, UiKey::LangSystem) => "System (Auto)",
+        (Locale::Es, UiKey::LangSystem) => "Sistema (Auto)",
+        (Locale::En, UiKey::LangEnglish) => "English",
+        (Locale::Es, UiKey::LangEnglish) => "English (Inglés)",
+        (Locale::En, UiKey::LangSpanish) => "Español",
+        (Locale::Es, UiKey::LangSpanish) => "Español",
+        (Locale::En, UiKey::MenuMonitorTarget) => "Monitor Target",
+        (Locale::Es, UiKey::MenuMonitorTarget) => "Monitor Destino",
+        (Locale::En, UiKey::MonitorAll) => "All Monitors (Virtual Desktop)",
+        (Locale::Es, UiKey::MonitorAll) => "Todos los Monitores (Escritorio Virtual)",
+        (Locale::En, UiKey::MonitorActive) => "Active Monitor (Follow Cursor)",
+        (Locale::Es, UiKey::MonitorActive) => "Monitor Activo (Seguir Cursor)",
+        (Locale::En, UiKey::MonitorSpecificPrimary) => "Monitor 1 (Primary)",
+        (Locale::Es, UiKey::MonitorSpecificPrimary) => "Monitor 1 (Principal)",
+        (Locale::En, UiKey::MonitorSpecificNth) => "Monitor",
+        (Locale::Es, UiKey::MonitorSpecificNth) => "Monitor",
+        (Locale::En, UiKey::MenuPerformanceProfile) => "Performance Profile",
+        (Locale::Es, UiKey::MenuPerformanceProfile) => "Perfil de Rendimiento",
+        (Locale::En, UiKey::ProfileAuto) => "Auto (Hardware-Adaptive)",
+        (Locale::Es, UiKey::ProfileAuto) => "Auto (Adaptado al Hardware)",
+        (Locale::En, UiKey::ProfileEco) => "Eco (Low Power)",
+        (Locale::Es, UiKey::ProfileEco) => "Eco (Bajo Consumo)",
+        (Locale::En, UiKey::ProfileBalanced) => "Balanced",
+        (Locale::Es, UiKey::ProfileBalanced) => "Balanceado",
+        (Locale::En, UiKey::ProfilePerformance) => "Performance",
+        (Locale::Es, UiKey::ProfilePerformance) => "Rendimiento",
+        (Locale::En, UiKey::ProfileUltra) => "Ultra (Max Cores + dGPU)",
+        (Locale::Es, UiKey::ProfileUltra) => "Ultra (Máx. Núcleos + dGPU)",
+        (Locale::En, UiKey::ProfileRecommendedTag) => "(Recommended)",
+        (Locale::Es, UiKey::ProfileRecommendedTag) => "(Recomendado)",
+        (Locale::En, UiKey::MenuReducedMotion) => "Reduce Motion",
+        (Locale::Es, UiKey::MenuReducedMotion) => "Reducir Movimiento",
+        (Locale::En, UiKey::MenuResetToolbarDefaults) => "Reset Toolbar Defaults",
+        (Locale::Es, UiKey::MenuResetToolbarDefaults) => "Restablecer Barra",
+        (Locale::En, UiKey::MenuToggleOverlay) => "Toggle Overlay",
+        (Locale::Es, UiKey::MenuToggleOverlay) => "Alternar Lienzo",
+        (Locale::En, UiKey::MenuToggleClickThrough) => "Toggle Click-Through",
+        (Locale::Es, UiKey::MenuToggleClickThrough) => "Alternar Passthrough",
+        (Locale::En, UiKey::MenuFreezeZoom) => "Freeze + Zoom",
+        (Locale::Es, UiKey::MenuFreezeZoom) => "Congelar + Zoom",
+        (Locale::En, UiKey::MenuBoardMode) => "Board Mode",
+        (Locale::Es, UiKey::MenuBoardMode) => "Modo Pizarra",
+        (Locale::En, UiKey::BoardTransparentOverlay) => "Transparent Overlay",
+        (Locale::Es, UiKey::BoardTransparentOverlay) => "Lienzo Transparente",
+        (Locale::En, UiKey::BoardWhiteboard) => "Whiteboard",
+        (Locale::Es, UiKey::BoardWhiteboard) => "Pizarra Blanca",
+        (Locale::En, UiKey::BoardBlackboard) => "Blackboard",
+        (Locale::Es, UiKey::BoardBlackboard) => "Pizarrón Negro",
+        (Locale::En, UiKey::MenuScreenshotClipboard) => "Screenshot to Clipboard",
+        (Locale::Es, UiKey::MenuScreenshotClipboard) => "Captura al Portapapeles",
+        (Locale::En, UiKey::MenuExportPdf) => "Export PDF",
+        (Locale::Es, UiKey::MenuExportPdf) => "Exportar PDF",
+        (Locale::En, UiKey::MenuClearBoard) => "Clear Board",
+        (Locale::Es, UiKey::MenuClearBoard) => "Limpiar Pizarra",
+        (Locale::En, UiKey::MenuExportDiagnostics) => "Export Diagnostics (diag.zip)...",
+        (Locale::Es, UiKey::MenuExportDiagnostics) => "Exportar Diagnósticos (diag.zip)...",
+        (Locale::En, UiKey::MenuQuitCapInk) => "Quit CapInk",
+        (Locale::Es, UiKey::MenuQuitCapInk) => "Salir de CapInk",
+
+        // GDI fallback short labels
+        (Locale::En, UiKey::GdiPen) => "Pen",
+        (Locale::Es, UiKey::GdiPen) => "Plm",
+        (Locale::En, UiKey::GdiHighlighter) => "Hi",
+        (Locale::Es, UiKey::GdiHighlighter) => "Res",
+        (Locale::En, UiKey::GdiEraser) => "Ers",
+        (Locale::Es, UiKey::GdiEraser) => "Bor",
+        (Locale::En, UiKey::GdiArrow) => "Arr",
+        (Locale::Es, UiKey::GdiArrow) => "Flc",
+        (Locale::En, UiKey::GdiRect) => "Rect",
+        (Locale::Es, UiKey::GdiRect) => "Rect",
+        (Locale::En, UiKey::GdiEllipse) => "Elp",
+        (Locale::Es, UiKey::GdiEllipse) => "Elp",
+        (Locale::En, UiKey::GdiLine) => "Lin",
+        (Locale::Es, UiKey::GdiLine) => "Lín",
+        (Locale::En, UiKey::GdiText) => "Txt",
+        (Locale::Es, UiKey::GdiText) => "Txt",
+        (Locale::En | Locale::Es, UiKey::GdiStep) => "123",
+        (Locale::En, UiKey::GdiLaser) => "Las",
+        (Locale::Es, UiKey::GdiLaser) => "Lás",
+        (Locale::En, UiKey::GdiSpotlight) => "Spt",
+        (Locale::Es, UiKey::GdiSpotlight) => "Foc",
+        (Locale::En, UiKey::GdiBoardClear) => "Brd",
+        (Locale::Es, UiKey::GdiBoardClear) => "Piz",
+        (Locale::En, UiKey::GdiBoardWhite) => "Wht",
+        (Locale::Es, UiKey::GdiBoardWhite) => "Bla",
+        (Locale::En, UiKey::GdiBoardBlack) => "Blk",
+        (Locale::Es, UiKey::GdiBoardBlack) => "Neg",
+        (Locale::En, UiKey::GdiGrid) => "Grd",
+        (Locale::Es, UiKey::GdiGrid) => "Cua",
+        (Locale::En, UiKey::GdiFreeze) => "Frz",
+        (Locale::Es, UiKey::GdiFreeze) => "Cng",
+        (Locale::En | Locale::Es, UiKey::GdiColor) => "Col",
+        (Locale::En, UiKey::GdiUndo) => "Undo",
+        (Locale::Es, UiKey::GdiUndo) => "Desh",
+        (Locale::En, UiKey::GdiRedo) => "Redo",
+        (Locale::Es, UiKey::GdiRedo) => "Reh",
+        (Locale::En, UiKey::GdiClear) => "Clr",
+        (Locale::Es, UiKey::GdiClear) => "Lmp",
+        (Locale::En, UiKey::GdiPrevPage) => "<Pg",
+        (Locale::Es, UiKey::GdiPrevPage) => "<Pá",
+        (Locale::En, UiKey::GdiNextPage) => "Pg>",
+        (Locale::Es, UiKey::GdiNextPage) => "Pá>",
+        (Locale::En, UiKey::GdiCapture) => "Eye",
+        (Locale::Es, UiKey::GdiCapture) => "Ojo",
+        (Locale::En, UiKey::GdiClickThrough) => "Clk",
+        (Locale::Es, UiKey::GdiClickThrough) => "Pas",
+        (Locale::En | Locale::Es, UiKey::GdiClose) => "X",
+        (Locale::En | Locale::Es, UiKey::GdiGrip) => "::",
+        (Locale::En | Locale::Es, UiKey::GdiExpand) => ">",
+        (Locale::En | Locale::Es, UiKey::GdiCollapse) => "<",
+
+        // Hardware profile advisories (non-blocking)
+        (Locale::En, UiKey::AdvisoryOnBattery) => {
+            "Running on battery power: adaptive battery safeguard may throttle quality or increase power draw under this manual profile."
+        }
+        (Locale::Es, UiKey::AdvisoryOnBattery) => {
+            "En modo batería: el perfil manual elegido puede aumentar el consumo eléctrico; la protección adaptativa de energía sigue activa."
+        }
+        (Locale::En, UiKey::AdvisoryLowRam) => {
+            "System RAM is below 8 GiB: large multi-monitor or 4K canvases may trigger adaptive quality reduction."
+        }
+        (Locale::Es, UiKey::AdvisoryLowRam) => {
+            "La RAM del sistema es menor a 8 GiB: lienzos grandes o 4K pueden activar reducción adaptativa de calidad."
+        }
+        (Locale::En, UiKey::AdvisorySoftwareGpuOnly) => {
+            "No hardware GPU detected (software fallback active): manual Performance/Ultra profile relies on multi-core CPU tiles."
+        }
+        (Locale::Es, UiKey::AdvisorySoftwareGpuOnly) => {
+            "No se detectó GPU por hardware (respaldo por software activo): el perfil manual Alto/Ultra dependerá de los núcleos CPU."
+        }
+        (Locale::En, UiKey::AdvisoryIntegratedGpuForUltra) => {
+            "Integrated graphics detected: Ultra profile works normally, though dedicated VRAM or more CPU cores are recommended for 4K+ multi-monitor workloads."
+        }
+        (Locale::Es, UiKey::AdvisoryIntegratedGpuForUltra) => {
+            "Se detectó gráfica integrada: el perfil Ultra funciona normal, aunque se recomienda GPU dedicada o más núcleos para cargas 4K+ multimonitor."
+        }
+        (Locale::En, UiKey::AdvisoryLowCoreCount) => {
+            "Limited CPU core count detected: Ultra worker scaling is bounded to available logical cores."
+        }
+        (Locale::Es, UiKey::AdvisoryLowCoreCount) => {
+            "Pocas unidades de cómputo CPU detectadas: el escalado Ultra se ajustará al máximo de núcleos disponibles."
+        }
+    }
+}
+
+/// Formats a monitor menu entry label cleanly for `1`-based monitor index.
+pub fn format_monitor_label(locale: Locale, one_based_idx: usize, primary: bool) -> String {
+    if primary {
+        tr(locale, UiKey::MonitorSpecificPrimary).to_owned()
+    } else {
+        format!("{} {one_based_idx}", tr(locale, UiKey::MonitorSpecificNth))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_ui_key_has_non_empty_en_and_es_translations() {
+        for &key in UiKey::ALL {
+            let en = tr(Locale::En, key);
+            let es = tr(Locale::Es, key);
+            assert!(!en.trim().is_empty(), "Empty EN translation for {key:?}");
+            assert!(!es.trim().is_empty(), "Empty ES translation for {key:?}");
+        }
+    }
+
+    #[test]
+    fn language_setting_parsing_and_resolution_covers_system_en_and_es() {
+        assert_eq!(
+            LanguageSetting::from_str_lossy("system"),
+            LanguageSetting::System
+        );
+        assert_eq!(
+            LanguageSetting::from_str_lossy("  ES-mx "),
+            LanguageSetting::Es
+        );
+        assert_eq!(
+            LanguageSetting::from_str_lossy("es_419"),
+            LanguageSetting::Es
+        );
+        assert_eq!(
+            LanguageSetting::from_str_lossy("en-GB"),
+            LanguageSetting::En
+        );
+        assert_eq!(
+            LanguageSetting::from_str_lossy("fr-FR"),
+            LanguageSetting::System
+        );
+
+        assert_eq!(LanguageSetting::System.resolve(Locale::Es), Locale::Es);
+        assert_eq!(LanguageSetting::System.resolve(Locale::En), Locale::En);
+        assert_eq!(LanguageSetting::En.resolve(Locale::Es), Locale::En);
+        assert_eq!(LanguageSetting::Es.resolve(Locale::En), Locale::Es);
+        assert_eq!(Locale::En.bcp47_tag(), "en-US");
+        assert_eq!(Locale::Es.bcp47_tag(), "es-ES");
+    }
+
+    #[test]
+    fn monitor_label_formatter_localizes_primary_and_secondary() {
+        assert_eq!(
+            format_monitor_label(Locale::En, 1, true),
+            "Monitor 1 (Primary)"
+        );
+        assert_eq!(
+            format_monitor_label(Locale::Es, 1, true),
+            "Monitor 1 (Principal)"
+        );
+        assert_eq!(format_monitor_label(Locale::Es, 2, false), "Monitor 2");
+    }
+}

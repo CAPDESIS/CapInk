@@ -1,21 +1,26 @@
 use super::capture::{capture_screen_region, copy_rgba_to_clipboard};
-use super::monitors::{enable_per_monitor_dpi_v2, enumerate_monitors};
+use super::monitors::{
+    active_monitor_index_for_cursor, enable_per_monitor_dpi_v2, enumerate_monitors,
+    virtual_desktop_rect,
+};
 use super::pen_input::{
     DecodedPointer, POINTER_PEN_INFO, WT_PACKET, WT_PROXIMITY, WintabContext,
     decode_wm_pointer_into, is_wintab_proximity_entering, qpc_now_us,
 };
-use super::toolbar::ToolbarWindow;
 pub use super::toolbar::{
     EXEC_ACTION_QUIT, EXEC_ACTION_TOGGLE_FREEZE_ZOOM, EXEC_ACTION_TOGGLE_OVERLAY,
 };
+use super::toolbar::{ToolbarWindow, resolve_locale_from_setting, resolve_reduced_motion};
 use super::toolbar::{WM_APP_EXEC_ACTION, WM_APP_SYNC_AND_RENDER, toolbar_dimensions_for};
 use super::tray::{TrayAction, TrayIcon, TrayMenuState, WM_APP_TRAY, create_embedded_app_icon};
-use crate::{CaptureVisibility, PlatformError};
+use crate::{CaptureVisibility, PlatformError, probe_hardware_spec};
 use capink_core::{
-    Action, AppConfig, BoardMode, CapInkEngine, ColorRgba, FrozenFrame, HotkeyBinding,
-    HotkeyProfile, HotkeyScope, KeyCode, MonitorRect, PenButton, PointSample, PointerPhase,
-    PointerSource, RendererBackend, TabletBackend, ToolKind, ToolbarPosition,
-    compute_toolbar_origin_for_dims, export_deck_to_pdf, format_export_pdf_filename,
+    Action, ActionDebouncer, AppConfig, BoardMode, CapInkEngine, ColorRgba, DebounceKey,
+    FrozenFrame, HotkeyBinding, HotkeyProfile, HotkeyScope, KeyCode, LanguageSetting, Locale,
+    MonitorRect, MonitorTargetMode, MotionPreference, PenButton, PerformanceProfile, PointSample,
+    PointerPhase, PointerSource, RendererBackend, TabletBackend, ToolKind, ToolbarPosition,
+    ToolbarTheme, UiKey, compute_toolbar_origin_for_dims, export_deck_to_pdf,
+    format_export_pdf_filename, recommend_profile, tr,
 };
 use capink_diag::{DiagSystemInfo, TelemetryRing, export_diag_zip};
 use capink_render::WindowsD2dSurface;
@@ -53,11 +58,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_KILLFOCUS,
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
     WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERLEAVE, WM_POINTERUP,
-    WM_POINTERUPDATE, WM_RBUTTONUP, WM_SETCURSOR, WM_SETICON, WM_SIZE, WM_TIMER, WNDCLASSW,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP,
+    WM_POINTERUPDATE, WM_RBUTTONUP, WM_SETCURSOR, WM_SETICON, WM_SETTINGCHANGE, WM_SIZE,
+    WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
-use windows::core::w;
+use windows::core::{PCWSTR, w};
 
 /// Window message forwarded from OS to disallow touch flicks/hold-right-click during pen ink.
 const WM_TABLET_QUERYSYSTEMGESTURESTATUS: u32 = 0x02CC;
@@ -138,6 +143,17 @@ struct OverlayState {
     #[cfg(test)]
     export_dir_override: Option<PathBuf>,
     telemetry: TelemetryRing,
+    monitor_target: MonitorTargetMode,
+    theme: ToolbarTheme,
+    language: LanguageSetting,
+    locale: Locale,
+    motion_pref: MotionPreference,
+    high_contrast: bool,
+    perf_profile: PerformanceProfile,
+    recommended_profile: PerformanceProfile,
+    prefer_high_perf_gpu: bool,
+    debouncer: ActionDebouncer,
+    action_debounce_ms: u64,
 }
 
 #[inline]
@@ -370,6 +386,19 @@ fn sync_overlay_and_toolbar(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
         let Ok(mut st) = rc.try_borrow_mut() else {
             return;
         };
+        if let Some(tb) = st.toolbar.as_ref() {
+            let (tb_theme, tb_lang, tb_motion, tb_hc) = tb.appearance_snapshot();
+            let new_loc = resolve_locale_from_setting(tb_lang);
+            let locale_changed = new_loc != st.locale;
+            st.theme = tb_theme;
+            st.language = tb_lang;
+            st.locale = new_loc;
+            st.motion_pref = tb_motion;
+            st.high_contrast = tb_hc;
+            if locale_changed && let Some(tray) = st.tray.as_mut() {
+                tray.update_tooltip(new_loc);
+            }
+        }
         let OverlayState {
             engine,
             surface,
@@ -953,16 +982,68 @@ fn export_diagnostics_from_tray(rc: &Rc<RefCell<OverlayState>>) {
     let _ = export_diag_zip(&out_path, &sys, &perf, &settings_json, &logs_raw);
 }
 
-fn switch_to_monitor(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, idx: usize) {
-    let mons = enumerate_monitors();
-    let (updated, tb_opt, wt_opt) = {
-        let Ok(mut st) = rc.try_borrow_mut() else {
-            return;
-        };
-        if !mons.is_empty() {
-            st.monitors = mons;
+fn to_wide_z(s: &str) -> Vec<u16> {
+    let mut wide: Vec<u16> = s.encode_utf16().collect();
+    wide.push(0);
+    wide
+}
+
+#[inline]
+fn action_to_debounce_key(action: Action) -> DebounceKey {
+    match action {
+        Action::ToggleOverlay => DebounceKey::ToggleOverlay,
+        Action::ToggleClickThrough => DebounceKey::ToggleClickThrough,
+        Action::ToggleToolbarCaptureVisibility => DebounceKey::ToggleStealthCapture,
+        Action::ToggleWhiteboard => DebounceKey::CycleBoardMode,
+        Action::ToggleBlackboard => DebounceKey::CycleBoardMode,
+        Action::ToggleFreezeZoom => DebounceKey::ToggleFreezeZoom,
+        Action::ClearBoard => DebounceKey::ClearBoard,
+        Action::ScreenshotClipboard => DebounceKey::ScreenshotClipboard,
+        Action::ExportPdf => DebounceKey::ExportPdf,
+        Action::SelectTool(_)
+        | Action::CycleColor
+        | Action::Undo
+        | Action::Redo
+        | Action::NextPage
+        | Action::PrevPage
+        | Action::NewPage
+        | Action::IncreaseWidth
+        | Action::DecreaseWidth
+        | Action::ToggleFadingInk => DebounceKey::Repeatable,
+    }
+}
+
+fn resolve_target_monitor(
+    monitors: &[MonitorRect],
+    mode: MonitorTargetMode,
+) -> (usize, MonitorRect) {
+    if monitors.is_empty() {
+        return (
+            0,
+            MonitorRect::new(capink_core::MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap(),
+        );
+    }
+    match mode {
+        MonitorTargetMode::AllMonitors => (0, virtual_desktop_rect(monitors)),
+        MonitorTargetMode::ActiveMonitor => {
+            let idx = active_monitor_index_for_cursor(monitors);
+            (idx, monitors[idx])
         }
-        let Some(&updated) = st.monitors.get(idx) else {
+        MonitorTargetMode::SpecificMonitor { index } => {
+            let clamped = index.min(monitors.len().saturating_sub(1));
+            (clamped, monitors[clamped])
+        }
+    }
+}
+
+fn apply_resolved_monitor(
+    hwnd: HWND,
+    rc: &Rc<RefCell<OverlayState>>,
+    idx: usize,
+    updated: MonitorRect,
+) {
+    let (tb_opt, wt_opt) = {
+        let Ok(mut st) = rc.try_borrow_mut() else {
             return;
         };
         st.active_monitor_idx = idx;
@@ -986,7 +1067,7 @@ fn switch_to_monitor(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, idx: usize) {
                 render_surface_and_record(surf, &mut eng, telemetry);
             }
         }
-        (updated, st.toolbar.clone(), st.wintab.take())
+        (st.toolbar.clone(), st.wintab.take())
     };
 
     let phys_w = updated.physical_width();
@@ -1023,12 +1104,100 @@ fn switch_to_monitor(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, idx: usize) {
     }
 }
 
+fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
+    let snapshot = {
+        let Ok(st) = rc.try_borrow() else {
+            return;
+        };
+        let Some(path) = st.config_path.clone() else {
+            return;
+        };
+        (
+            path,
+            st.monitor_target,
+            st.theme,
+            st.language,
+            st.motion_pref,
+            st.high_contrast,
+            st.perf_profile,
+        )
+    };
+    let (path, monitor_target, theme, language, motion_pref, high_contrast, perf_profile) =
+        snapshot;
+    let mut cfg = AppConfig::load_or_default(&path);
+    cfg.display.monitor_target = monitor_target;
+    cfg.toolbar.theme = theme;
+    cfg.system.language = language.canonical_tag().to_owned();
+    cfg.accessibility.reduced_motion = motion_pref;
+    cfg.accessibility.high_contrast = high_contrast;
+    cfg.performance.profile = perf_profile;
+    cfg.sanitize();
+    let _ = cfg.save_atomic(&path);
+}
+
+fn switch_to_monitor(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, idx: usize) {
+    let mons = enumerate_monitors();
+    let target_opt = {
+        let Ok(mut st) = rc.try_borrow_mut() else {
+            return;
+        };
+        if !mons.is_empty() {
+            st.monitors = mons;
+        }
+        st.monitors.get(idx).copied().map(|m| {
+            st.monitor_target = MonitorTargetMode::SpecificMonitor { index: idx };
+            (idx, m)
+        })
+    };
+    let Some((resolved_idx, updated)) = target_opt else {
+        return;
+    };
+    persist_overlay_settings(rc);
+    apply_resolved_monitor(hwnd, rc, resolved_idx, updated);
+}
+
 fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
+    if let Ok(mut st) = rc.try_borrow_mut() {
+        let now_ms = qpc_now_us() / 1_000;
+        let dkey = action_to_debounce_key(action);
+        if !st.debouncer.try_trigger(dkey, now_ms) {
+            return;
+        }
+    } else {
+        return;
+    }
+
     match action {
         Action::ToggleOverlay => {
-            if let Ok(st) = rc.try_borrow() {
+            let reveal_active_rect = if let Ok(st) = rc.try_borrow() {
                 let mut eng = st.engine.lock();
                 eng.overlay_visible = !eng.overlay_visible;
+                let now_visible = eng.overlay_visible;
+                drop(eng);
+                if now_visible && st.monitor_target == MonitorTargetMode::ActiveMonitor {
+                    let mons = enumerate_monitors();
+                    let list = if mons.is_empty() { &st.monitors } else { &mons };
+                    let (idx, target) =
+                        resolve_target_monitor(list, MonitorTargetMode::ActiveMonitor);
+                    if target != st.monitor {
+                        Some((mons, idx, target))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some((mons, idx, target)) = reveal_active_rect {
+                if !mons.is_empty()
+                    && let Ok(mut st) = rc.try_borrow_mut()
+                {
+                    st.monitors = mons;
+                }
+                apply_resolved_monitor(hwnd, rc, idx, target);
+                return;
             }
         }
         Action::ToggleClickThrough => {
@@ -1318,9 +1487,14 @@ pub fn run_overlay_event_loop_with_config_path(
     clean_cfg.sanitize();
 
     let mons = enumerate_monitors();
-    let Some(primary) = mons.first().copied() else {
+    if mons.is_empty() {
         return Err(PlatformError::Os("no display monitors available".into()));
-    };
+    }
+    let (active_idx, primary) = resolve_target_monitor(&mons, clean_cfg.display.monitor_target);
+    let lang_setting = LanguageSetting::from_str_lossy(&clean_cfg.system.language);
+    let resolved_locale = resolve_locale_from_setting(lang_setting);
+    let hw_spec = probe_hardware_spec();
+    let hw_rec = recommend_profile(&hw_spec, clean_cfg.performance.profile);
     {
         let mut eng = engine.lock();
         eng.set_monitor(primary);
@@ -1367,7 +1541,7 @@ pub fn run_overlay_event_loop_with_config_path(
         let mut init_state = Some(Rc::new(RefCell::new(OverlayState {
             engine: Arc::clone(&engine),
             monitors: mons,
-            active_monitor_idx: 0,
+            active_monitor_idx: active_idx,
             monitor: primary,
             surface: None,
             surface_dims: (primary.physical_width(), primary.physical_height()),
@@ -1399,6 +1573,17 @@ pub fn run_overlay_event_loop_with_config_path(
             #[cfg(test)]
             export_dir_override: None,
             telemetry: TelemetryRing::new(240, 16_000),
+            monitor_target: clean_cfg.display.monitor_target,
+            theme: clean_cfg.toolbar.theme,
+            language: lang_setting,
+            locale: resolved_locale,
+            motion_pref: clean_cfg.accessibility.reduced_motion,
+            high_contrast: clean_cfg.accessibility.high_contrast,
+            perf_profile: clean_cfg.performance.profile,
+            recommended_profile: hw_rec.recommended,
+            prefer_high_perf_gpu: hw_rec.prefer_high_perf_gpu,
+            debouncer: ActionDebouncer::new(clean_cfg.accessibility.debounce_ms),
+            action_debounce_ms: clean_cfg.accessibility.debounce_ms,
         })));
 
         let mut ex_style =
@@ -1406,11 +1591,12 @@ pub fn run_overlay_event_loop_with_config_path(
         if init_effective_ct {
             ex_style |= WS_EX_TRANSPARENT;
         }
+        let overlay_title = to_wide_z(tr(resolved_locale, UiKey::WindowOverlayTitle));
 
         let hwnd = CreateWindowExW(
             ex_style,
             class_name,
-            w!("CapInk Overlay"),
+            PCWSTR(overlay_title.as_ptr()),
             WS_POPUP,
             primary.phys_x,
             primary.phys_y,
@@ -1427,13 +1613,12 @@ pub fn run_overlay_event_loop_with_config_path(
             apply_cloaked(hwnd, true);
         }
 
-        let toolbar_opt = ToolbarWindow::create_with_config(
+        let toolbar_opt = ToolbarWindow::create_with_app_config(
             hinstance.into(),
             Arc::clone(&engine),
             hwnd,
             primary,
-            clean_cfg.toolbar.clone(),
-            clean_cfg.palette.colors.clone(),
+            &clean_cfg,
             config_path,
             Some(&resolved_hotkeys),
         )
@@ -1444,7 +1629,7 @@ pub fn run_overlay_event_loop_with_config_path(
             let _ = ShowWindow(tb.hwnd, SW_HIDE);
         }
 
-        let tray_opt = TrayIcon::create(hwnd).ok();
+        let tray_opt = TrayIcon::create_localized(hwnd, resolved_locale).ok();
 
         let wintab_opt = if matches!(
             clean_cfg.input.tablet_backend,
@@ -1615,8 +1800,124 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
         TrayAction::ClearBoard => {
             dispatch_action(hwnd, rc, Action::ClearBoard);
         }
+        TrayAction::SetMonitorTarget(mode) => {
+            let mons = enumerate_monitors();
+            let resolved = {
+                let Ok(mut st) = rc.try_borrow_mut() else {
+                    return;
+                };
+                if !mons.is_empty() {
+                    st.monitors = mons;
+                }
+                st.monitor_target = mode;
+                resolve_target_monitor(&st.monitors, mode)
+            };
+            persist_overlay_settings(rc);
+            apply_resolved_monitor(hwnd, rc, resolved.0, resolved.1);
+        }
         TrayAction::SwitchMonitor(idx) => {
             switch_to_monitor(hwnd, rc, idx);
+        }
+        TrayAction::SetTheme(theme) => {
+            let refresh_args = {
+                let Ok(mut st) = rc.try_borrow_mut() else {
+                    return;
+                };
+                st.theme = theme;
+                match theme {
+                    ToolbarTheme::HighContrast => st.high_contrast = true,
+                    ToolbarTheme::Dark | ToolbarTheme::Light => st.high_contrast = false,
+                    ToolbarTheme::System => {
+                        st.high_contrast = crate::windows::detect_system_theme()
+                            == capink_core::toolbar::ResolvedTheme::HighContrast;
+                    }
+                }
+                st.toolbar.as_ref().map(|tb| {
+                    (
+                        tb.clone(),
+                        st.theme,
+                        st.language,
+                        st.motion_pref,
+                        st.high_contrast,
+                        st.action_debounce_ms,
+                    )
+                })
+            };
+            persist_overlay_settings(rc);
+            if let Some((tb, t, l, m, hc, db)) = refresh_args {
+                tb.refresh_appearance(t, l, m, hc, db);
+            }
+        }
+        TrayAction::SetLanguage(lang) => {
+            let new_locale = resolve_locale_from_setting(lang);
+            let refresh_args = {
+                let Ok(mut st) = rc.try_borrow_mut() else {
+                    return;
+                };
+                st.language = lang;
+                st.locale = new_locale;
+                if let Some(tray) = st.tray.as_mut() {
+                    tray.update_tooltip(new_locale);
+                }
+                st.toolbar.as_ref().map(|tb| {
+                    (
+                        tb.clone(),
+                        st.theme,
+                        st.language,
+                        st.motion_pref,
+                        st.high_contrast,
+                        st.action_debounce_ms,
+                    )
+                })
+            };
+            persist_overlay_settings(rc);
+            if let Some((tb, t, l, m, hc, db)) = refresh_args {
+                tb.refresh_appearance(t, l, m, hc, db);
+            }
+        }
+        TrayAction::SetProfile(profile) => {
+            let hw = probe_hardware_spec();
+            let rec = recommend_profile(&hw, profile);
+            if let Ok(mut st) = rc.try_borrow_mut() {
+                st.perf_profile = rec.effective;
+                st.recommended_profile = rec.recommended;
+                st.prefer_high_perf_gpu = rec.prefer_high_perf_gpu;
+                let mut eng = st.engine.lock();
+                eng.config.quality_policy.target_frame_budget_us = rec.target_frame_budget_us;
+                eng.config.quality_policy.force_q0_on_battery = rec.force_q0_on_battery;
+                eng.mark_all_dirty();
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::ToggleReducedMotion => {
+            let refresh_args = {
+                let Ok(mut st) = rc.try_borrow_mut() else {
+                    return;
+                };
+                let currently_reduced = resolve_reduced_motion(st.motion_pref);
+                st.motion_pref = if currently_reduced {
+                    MotionPreference::Full
+                } else {
+                    MotionPreference::Reduced
+                };
+                st.toolbar.as_ref().map(|tb| {
+                    (
+                        tb.clone(),
+                        st.theme,
+                        st.language,
+                        st.motion_pref,
+                        st.high_contrast,
+                        st.action_debounce_ms,
+                    )
+                })
+            };
+            persist_overlay_settings(rc);
+            if let Some((tb, t, l, m, hc, db)) = refresh_args {
+                tb.refresh_appearance(t, l, m, hc, db);
+            }
         }
         TrayAction::Quit => {
             // SAFETY: Closing CapInk via tray Quit menu item.
@@ -1736,12 +2037,16 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         let ph = st.monitor.physical_height();
                         let dpi_scale = st.monitor.dpi_scale;
                         let backend = st.renderer_backend;
-                        st.surface = WindowsD2dSurface::new_with_backend(
+                        let prefer_hp_gpu = st.prefer_high_perf_gpu;
+                        let locale_tag = st.locale.bcp47_tag().to_owned();
+                        st.surface = WindowsD2dSurface::new_with_options(
                             hwnd.0 as isize,
                             pw,
                             ph,
                             dpi_scale,
                             backend,
+                            prefer_hp_gpu,
+                            &locale_tag,
                         )
                         .ok();
                         st.surface_dims = (pw, ph);
@@ -1816,6 +2121,37 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 }
             }
             LRESULT(1)
+        }
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
+            let sys_theme = crate::windows::detect_system_theme();
+            let refresh_args = {
+                let Ok(mut st) = rc.try_borrow_mut() else {
+                    return LRESULT(0);
+                };
+                st.locale = resolve_locale_from_setting(st.language);
+                if st.theme == ToolbarTheme::System {
+                    st.high_contrast =
+                        sys_theme == capink_core::toolbar::ResolvedTheme::HighContrast;
+                }
+                let loc = st.locale;
+                if let Some(tray) = st.tray.as_mut() {
+                    tray.update_tooltip(loc);
+                }
+                st.toolbar.as_ref().map(|tb| {
+                    (
+                        tb.clone(),
+                        st.theme,
+                        st.language,
+                        st.motion_pref,
+                        st.high_contrast,
+                        st.action_debounce_ms,
+                    )
+                })
+            };
+            if let Some((tb, t, l, m, hc, db)) = refresh_args {
+                tb.refresh_appearance(t, l, m, hc, db);
+            }
+            LRESULT(0)
         }
         WM_SETCURSOR => {
             let hit = (lparam.0 & 0xFFFF) as u32;
@@ -1915,6 +2251,13 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         board_mode: eng.doc.mode,
                         monitor_count: st.monitors.len(),
                         active_monitor_idx: st.active_monitor_idx,
+                        monitor_target: st.monitor_target,
+                        theme: st.theme,
+                        language: st.language,
+                        profile: st.perf_profile,
+                        recommended_profile: st.recommended_profile,
+                        reduced_motion: resolve_reduced_motion(st.motion_pref),
+                        locale: st.locale,
                     }
                 };
                 // Run modal TrackPopupMenu with zero `RefCell` borrows held.
@@ -2499,12 +2842,9 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 if !mons.is_empty() {
                     st.monitors = mons;
                 }
-                st.active_monitor_idx = st
-                    .active_monitor_idx
-                    .min(st.monitors.len().saturating_sub(1));
-                let Some(&updated) = st.monitors.get(st.active_monitor_idx) else {
-                    return LRESULT(0);
-                };
+                let (resolved_idx, updated) =
+                    resolve_target_monitor(&st.monitors, st.monitor_target);
+                st.active_monitor_idx = resolved_idx;
                 st.monitor = updated;
                 let phys_w = updated.physical_width();
                 let phys_h = updated.physical_height();
@@ -2699,6 +3039,17 @@ mod tests {
             config_path: None,
             export_dir_override: export_dir.clone(),
             telemetry: TelemetryRing::new(64, 16_000),
+            monitor_target: MonitorTargetMode::SpecificMonitor { index: 0 },
+            theme: ToolbarTheme::Dark,
+            language: LanguageSetting::En,
+            locale: Locale::En,
+            motion_pref: MotionPreference::System,
+            high_contrast: false,
+            perf_profile: PerformanceProfile::Auto,
+            recommended_profile: PerformanceProfile::Balanced,
+            prefer_high_perf_gpu: false,
+            debouncer: ActionDebouncer::new(0),
+            action_debounce_ms: 0,
         })));
 
         // SAFETY: Creating hidden WS_EX_NOREDIRECTIONBITMAP overlay HWND without WS_VISIBLE.
@@ -3866,5 +4217,88 @@ mod tests {
             "event loop took {elapsed:?}"
         );
         assert_eq!(OVERLAY_HWND.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn action_debouncer_and_multimonitor_and_tray_settings_persist() {
+        let _lock = OVERLAY_TEST_LOCK.lock();
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(None);
+        let temp_dir = make_test_temp_dir("tray_persist");
+        let cfg_path = temp_dir.join("config.json");
+        let m1 =
+            MonitorRect::with_physical_origin(MonitorId(1), 0, 0, 0, 0, 1920, 1080, 1.0).unwrap();
+        let m2 = MonitorRect::with_physical_origin(MonitorId(2), 1920, 0, 1920, 0, 2560, 1440, 1.0)
+            .unwrap();
+
+        {
+            let mut st = rc.borrow_mut();
+            st.config_path = Some(cfg_path.clone());
+            st.monitors = vec![m1, m2];
+            st.debouncer.set_base_cooldown_ms(500);
+            st.action_debounce_ms = 500;
+        }
+
+        // Rapid double ToggleOverlay is suppressed within 500ms window
+        dispatch_action(hwnd, &rc, Action::ToggleOverlay);
+        assert!(!engine.lock().overlay_visible);
+        dispatch_action(hwnd, &rc, Action::ToggleOverlay);
+        assert!(
+            !engine.lock().overlay_visible,
+            "second rapid toggle within debounce window must be suppressed"
+        );
+
+        // Repeatable actions (Undo / Tool switches) remain unthrottled
+        dispatch_action(hwnd, &rc, Action::SelectTool(ToolKind::Highlighter));
+        assert_eq!(engine.lock().active_tool, ToolKind::Highlighter);
+
+        // Verify virtual desktop spanning math across dual mixed monitors
+        let (span_idx, span_rect) =
+            resolve_target_monitor(&[m1, m2], MonitorTargetMode::AllMonitors);
+        assert_eq!(span_idx, 0);
+        assert_eq!(span_rect.physical_width(), 1920 + 2560);
+        assert_eq!(span_rect.physical_height(), 1440);
+        let (spec_idx, spec_rect) =
+            resolve_target_monitor(&[m1, m2], MonitorTargetMode::SpecificMonitor { index: 1 });
+        assert_eq!(spec_idx, 1);
+        assert_eq!(spec_rect.phys_x, 1920);
+
+        // Tray SetMonitorTarget + Theme + Language + Profile + Reduced Motion persist atomically
+        dispatch_tray_action(
+            hwnd,
+            &rc,
+            TrayAction::SetMonitorTarget(MonitorTargetMode::AllMonitors),
+        );
+        assert_eq!(rc.borrow().monitor_target, MonitorTargetMode::AllMonitors);
+
+        // Theme, Language, Profile & Reduced Motion tray updates persist to config_path
+        dispatch_tray_action(hwnd, &rc, TrayAction::SetTheme(ToolbarTheme::Light));
+        dispatch_tray_action(hwnd, &rc, TrayAction::SetLanguage(LanguageSetting::Es));
+        dispatch_tray_action(hwnd, &rc, TrayAction::SetProfile(PerformanceProfile::Ultra));
+        dispatch_tray_action(hwnd, &rc, TrayAction::ToggleReducedMotion);
+
+        // Live WM_SETTINGCHANGE refreshes locale cleanly without panics
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::SendMessageW(
+                hwnd,
+                WM_SETTINGCHANGE,
+                Some(WPARAM(0)),
+                Some(LPARAM(0)),
+            );
+        }
+
+        let persisted = AppConfig::load_or_default(&cfg_path);
+        assert_eq!(
+            persisted.display.monitor_target,
+            MonitorTargetMode::AllMonitors
+        );
+        assert_eq!(persisted.toolbar.theme, ToolbarTheme::Light);
+        assert_eq!(persisted.system.language, "es-ES");
+        assert_eq!(persisted.performance.profile, PerformanceProfile::Ultra);
+        assert_eq!(
+            persisted.accessibility.reduced_motion,
+            MotionPreference::Reduced
+        );
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }
