@@ -2,7 +2,7 @@
 
 **Fecha:** 2026-12-06 | **Estado:** v2.1 Implementado (Windows Native GPU Live; macOS/Linux Core/CLI Ready; Mobile FFI Ready) | **Organización:** `CAPDESIS` (`CAPDESIS S.A. de C.V.`, México)  
 **Repositorio público primario:** `https://github.com/CAPDESIS/CapInk` (mirror automático a Bitbucket)  
-**Sitio oficial y landing:** `https://capink.com` | **Licencia:** Dual `MIT` OR `Apache-2.0`
+**Sitio oficial y landing:** `https://capink.pro` | **Licencia:** Dual `MIT` OR `Apache-2.0`
 
 > **Visión:** Convertir a **CapInk** en el estándar open source multiplataforma de anotación en pantalla para docencia en vivo, live coding, presentaciones y streaming — con latencia sub-10ms, arquitectura **100% Rust nativo**, cero falsos positivos, cero suscripciones y soporte real de tabletas/stylus profesionales en **Windows, macOS, Linux, Android e iOS/iPadOS**.
 
@@ -134,7 +134,7 @@ CapInk/
 ├── plugins/
 │   └── streamdeck/             # com.capdesis.capink.sdPlugin (manifest v2 + iconos + bridge)
 ├── web/
-│   └── site/                   # Landing oficial https://capink.com (Astro + Tailwind v4 + demo canvas)
+│   └── site/                   # Landing oficial https://capink.pro (Astro + Tailwind v4 + demo canvas)
 └── docs/
     ├── PLAN.md                 # Este plan maestro v2.1
     ├── ARCHITECTURE.md         # Detalle técnico de pipelines y matriz de estado por plataforma

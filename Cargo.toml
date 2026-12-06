@@ -17,6 +17,8 @@ edition = "2024"
 rust-version = "1.90"
 license = "MIT OR Apache-2.0"
 authors = ["CAPDESIS S.A. de C.V. <engineering@capdesis.com>"]
+homepage = "https://capink.pro"
+repository = "https://github.com/CAPDESIS/CapInk"
 
 [workspace.dependencies]
 anyhow = "1.0"

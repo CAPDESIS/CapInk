@@ -5,6 +5,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
 description = "Cross-platform OS overlay, stylus input (WM_POINTER + Wintab32, macOS NSEvent, Linux Wayland/X11), capture, and stealth toolbar."
 
 [dependencies]

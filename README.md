@@ -3,7 +3,7 @@
 > **Ultra-low-latency native Rust screen annotation overlay for live coding, teaching, and technical presentations.**
 
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
-[![Website](https://img.shields.io/badge/web-capink.com-4F7CFF.svg)](https://capink.com)
+[![Website](https://img.shields.io/badge/web-capink.pro-4F7CFF.svg)](https://capink.pro)
 
 CapInk is a pure-Rust, zero-WebView screen annotation workspace engineered by **CAPDESIS S.A. de C.V.** for educators, developers, and live streamers.
 
@@ -53,7 +53,7 @@ CapInk is a pure-Rust, zero-WebView screen annotation workspace engineered by **
 | `crates/capink-ffi` | Stable C-ABI bridge for Android (`.so` / `SYSTEM_ALERT_WINDOW`) and iOS/iPadOS (`.xcframework` / `PencilKit`) | C-ABI boundary |
 | `apps/desktop` | `capink` binary (`AppConfig` persistence, tray, global hotkeys, hardened OSC/TCP listeners, overlay + toolbar, `--smoke`, `--bench`, `--check-env`, `--diag-zip`) | Safe Rust |
 | `plugins/streamdeck` | `com.capdesis.capink.sdPlugin` Stream Deck SDK v2 manifest and bridge | JS/JSON |
-| `web/site` | Official landing page & interactive HTML5 pressure-ink canvas demo for `capink.com` (Astro + Tailwind v4) | Static Web |
+| `web/site` | Official landing page & interactive HTML5 pressure-ink canvas demo for `capink.pro` (Astro + Tailwind v4) | Static Web |
 
 ---
 

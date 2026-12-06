@@ -48,7 +48,7 @@ jobs:
         run: ./target/release/capink --smoke --bench --json
 
   web-site:
-    name: Build Landing (capink.com)
+    name: Build Landing (capink.pro)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

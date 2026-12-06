@@ -1,0 +1,57 @@
+name: Deploy Landing (capink.pro)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/site/**"
+      - ".github/workflows/deploy-site.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Landing for GitHub Pages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      - working-directory: web/site
+        run: |
+          npm ci || bun install
+          bun run build
+      - name: Verify generated static output for capink.pro
+        run: |
+          test -f web/site/dist/index.html
+          test -f web/site/dist/CNAME
+          test -f web/site/dist/robots.txt
+          test -f web/site/dist/sitemap-index.xml
+          grep -Fxq "capink.pro" web/site/dist/CNAME
+          grep -Fq "https://capink.pro/" web/site/dist/index.html
+          grep -Fq "https://capink.pro/sitemap-index.xml" web/site/dist/robots.txt
+          grep -Fq "https://capink.pro/sitemap-0.xml" web/site/dist/sitemap-index.xml
+          ! grep -rn "capink\.com" web/site/dist
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/site/dist
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -5,6 +5,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
 description = "Local-first rolling logger, frame-time percentile telemetry ring, and privacy-scrubbed diag.zip exporter."
 
 [dependencies]

@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://capink.com/sitemap-index.xml
+Sitemap: https://capink.pro/sitemap-index.xml

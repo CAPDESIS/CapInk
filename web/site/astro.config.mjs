@@ -3,7 +3,7 @@ import tailwindcss from "@tailwindcss/vite";
 import sitemap from "@astrojs/sitemap";
 
 export default defineConfig({
-  site: "https://capink.com",
+  site: "https://capink.pro",
   integrations: [sitemap()],
   vite: {
     plugins: [tailwindcss()],

@@ -5,6 +5,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
 description = "Hardware Direct2D/DirectComposition overlay renderer and 256px incremental software tiled renderer."
 
 [dependencies]

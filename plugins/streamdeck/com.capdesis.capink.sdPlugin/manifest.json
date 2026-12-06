@@ -5,7 +5,7 @@
   "Description": "CapInk ultra-low-latency teaching & live-coding screen annotation overlay controls.",
   "Name": "CapInk",
   "Icon": "icons/capink",
-  "URL": "https://capink.com",
+  "URL": "https://capink.pro",
   "Version": "0.1.0",
   "OS": [
     { "Platform": "mac", "MinimumVersion": "13" },

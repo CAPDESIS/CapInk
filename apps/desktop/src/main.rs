@@ -740,8 +740,13 @@ fn run_smoke_and_bench(run_smoke: bool, run_bench: bool) -> Result<SmokeReport> 
             .filter(|px| px[3] > 0)
             .count();
 
+        let p95_budget_us: u64 = if cfg!(debug_assertions) {
+            64_000
+        } else {
+            16_000
+        };
         let budget_ok = summary.sample_count == 1_000
-            && p95 < 16_000
+            && p95 < p95_budget_us
             && (cfg!(debug_assertions) || summary.dropped_frames == 0)
             && non_zero_pixels > 0;
         all_ok &= budget_ok;
@@ -749,7 +754,7 @@ fn run_smoke_and_bench(run_smoke: bool, run_bench: bool) -> Result<SmokeReport> 
             "P03_10k_segments_full_frame_bench",
             budget_ok,
             format!(
-                "samples={}, p95={p95}µs (<16000µs), dropped={}, pixels={non_zero_pixels}, throughput={throughput} seg/s",
+                "samples={}, p95={p95}µs (<{p95_budget_us}µs), dropped={}, pixels={non_zero_pixels}, throughput={throughput} seg/s",
                 summary.sample_count, summary.dropped_frames
             ),
         ));
@@ -850,6 +855,16 @@ fn handle_tcp_connection(
                 message: format!("request exceeds {MAX_TCP_LINE_BYTES} byte limit"),
             },
         );
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
+        let mut drain_buf = [0u8; 1024];
+        let mut drained = 0usize;
+        while drained < 65_536 {
+            match stream.read(&mut drain_buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => drained += n,
+            }
+        }
         return;
     }
 
