@@ -1,6 +1,7 @@
 use capink_core::{
-    CapInkEngine, ColorRgba, DirtyTile, EngineConfig, MonitorId, MonitorRect, PenButton,
-    PointSample, PointerPhase, PointerSource, ToolKind,
+    Aabb2D, CapInkEngine, ColorRgba, DirtyTile, EngineConfig, MonitorId, MonitorRect, PenButton,
+    PointSample, PointerPhase, PointerSource, ShapeItem, ShapeKind, StepBadgeItem, StrokeStyleKind,
+    TextItem, ToolKind,
 };
 use capink_render::SoftwareTiledRenderer;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -166,5 +167,91 @@ fn dirty_tile_drain_and_active_move_zero_allocs_once_warmed() {
     assert_eq!(
         move_allocs, 0,
         "expected 0 allocations during warmed active-move loop, got {move_allocs}"
+    );
+}
+
+#[test]
+fn idle_render_with_text_shape_step_badge_allocates_zero_bytes() {
+    let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+    let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+    let mut renderer = SoftwareTiledRenderer::new(1920, 1080);
+
+    // 1. Committed Stroke
+    engine.active_color = ColorRgba::CORAL_RED;
+    engine.handle_pointer(
+        PointerSource::Pen,
+        PenButton::Primary,
+        PointerPhase::Down,
+        PointSample::new(0.10, 0.15, 0.7, 1_000),
+    );
+    engine.handle_pointer(
+        PointerSource::Pen,
+        PenButton::Primary,
+        PointerPhase::Move,
+        PointSample::new(0.20, 0.25, 0.8, 8_000),
+    );
+    engine.handle_pointer(
+        PointerSource::Pen,
+        PenButton::Primary,
+        PointerPhase::Up,
+        PointSample::new(0.30, 0.20, 0.6, 16_000),
+    );
+
+    // 2. Committed ShapeItem
+    engine.doc.shapes.push(ShapeItem {
+        id: 100,
+        kind: ShapeKind::Arrow,
+        color: ColorRgba::BLUE_ACCENT,
+        width_dip: 4.0,
+        start: (0.35, 0.35),
+        end: (0.55, 0.45),
+        filled: false,
+        style: StrokeStyleKind::Solid,
+        bounds: Aabb2D::from_points(0.35, 0.35, 0.55, 0.45),
+    });
+
+    // 3. Committed TextItem (Markdown)
+    let md = "# Heading\n- Bullet item\n```\nlet x = 42;\n```".to_owned();
+    let text_bounds = TextItem::estimate_bounds((0.15, 0.55), 16.0, &md, 1920.0, 1080.0);
+    engine.doc.texts.push(TextItem {
+        id: 101,
+        color: ColorRgba::CHALK_WHITE,
+        pos: (0.15, 0.55),
+        font_size_dip: 16.0,
+        markdown: md,
+        bounds: text_bounds,
+    });
+
+    // 4. Committed StepBadgeItem
+    engine.doc.steps.push(StepBadgeItem {
+        id: 102,
+        number: 7,
+        pos: (0.75, 0.70),
+        color: ColorRgba::AMBER,
+        radius_dip: 18.0,
+    });
+
+    assert_eq!(engine.doc.strokes.len(), 1);
+    assert_eq!(engine.doc.shapes.len(), 1);
+    assert_eq!(engine.doc.texts.len(), 1);
+    assert_eq!(engine.doc.steps.len(), 1);
+
+    // Warm render until idle.
+    engine.mark_all_dirty();
+    assert!(renderer.render_incremental(&mut engine).repainted_tiles > 0);
+    assert_eq!(renderer.render_incremental(&mut engine).repainted_tiles, 0);
+
+    let allocs = measure_allocs(|| {
+        for i in 0..1_000u64 {
+            let t = 500_000 + i * 16_667;
+            assert!(!engine.tick(t));
+            let stats = renderer.render_incremental(&mut engine);
+            assert_eq!(stats.repainted_tiles, 0);
+        }
+    });
+
+    assert_eq!(
+        allocs, 0,
+        "expected 0 heap allocations during idle tick + render with Stroke/ShapeItem/TextItem/StepBadgeItem, got {allocs}"
     );
 }

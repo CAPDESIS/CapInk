@@ -1,11 +1,25 @@
 use crate::{CaptureVisibility, PlatformError};
+use capink_core::toolbar::{
+    COL_ACTIVE_COBALT, COL_BLACKBOARD_BG, COL_BORDER_SLATE, COL_CLICK_SKY, COL_CLOSE_ROSE,
+    COL_DIVIDER, COL_FG_BRIGHT, COL_FG_ICON, COL_FG_MUTED, COL_FREEZE_AMBER, COL_HOVER_GLASS,
+    COL_OBSIDIAN_BG, COL_STEALTH_EMERALD, COL_WHITE, COL_WHITEBOARD_BG,
+};
+pub use capink_core::toolbar::{
+    ToolbarAnimState, ToolbarSlot, build_slots, button_tooltip_for_slot,
+    compute_toolbar_origin_for_dims, compute_toolbar_origin_in_rect, effective_scale,
+    hit_test_slot_index, is_divider_before, is_tool_slot, item_matches_tool, lerp_color,
+    scale_px_with, slot_bounds_px, slot_left_px, tool_slot_index, toolbar_dimensions_for,
+    toolbar_dimensions_for_scale,
+};
 use capink_core::{
-    AppConfig, BoardMode, CapInkEngine, ColorRgba, MonitorRect, ToolKind, ToolbarConfig,
-    ToolbarItem, ToolbarPosition,
+    AppConfig, BoardMode, CapInkEngine, ColorRgba, HostEffect, HotkeyProfile, KeyboardLayout,
+    MonitorRect, ToolKind, ToolbarConfig, ToolbarItem, ToolbarPosition, apply_toolbar_item,
 };
 use parking_lot::Mutex;
+use std::cell::RefCell;
 use std::mem::size_of;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use windows::Win32::Foundation::{
     COLORREF, D2DERR_RECREATE_TARGET, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
@@ -28,11 +42,12 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush,
-    DEFAULT_GUI_FONT, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW,
-    EndPaint, FillRect, FrameRect, GetDC, GetStockObject, GetTextExtentPoint32W, InvalidateRect,
-    PAINTSTRUCT, ReleaseDC, SRCCOPY, ScreenToClient, SelectObject, SetBkMode, SetTextColor,
-    TRANSPARENT,
+    BeginPaint, BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap,
+    CreateCompatibleDC, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_GUI_FONT,
+    DEFAULT_PITCH, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW,
+    EndPaint, FF_DONTCARE, FW_NORMAL, FillRect, FrameRect, GetDC, GetStockObject,
+    GetTextExtentPoint32W, HFONT, InvalidateRect, OUT_DEFAULT_PRECIS, PAINTSTRUCT, ReleaseDC,
+    SRCCOPY, ScreenToClient, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -42,17 +57,18 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CREATESTRUCTW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    DestroyWindow, GWLP_USERDATA, GetCursorPos, GetWindowLongPtrW, GetWindowRect, HTCAPTION,
-    HWND_TOPMOST, IDC_HAND, IDC_SIZEALL, KillTimer, LoadCursorW, MA_NOACTIVATE, MF_CHECKED,
-    MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, PostMessageW, RegisterClassW, SW_HIDE,
-    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetCursor,
-    SetForegroundWindow, SetTimer, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_APP, WM_CAPTURECHANGED, WM_CREATE, WM_DESTROY,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
-    WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCMOUSEMOVE, WM_NULL, WM_PAINT, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_SHOWWINDOW, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    DestroyWindow, GWL_EXSTYLE, GWLP_USERDATA, GetCursorPos, GetWindowLongPtrW, GetWindowRect,
+    HTCAPTION, HWND_TOPMOST, IDC_HAND, IDC_SIZEALL, KillTimer, LWA_ALPHA, LoadCursorW,
+    MA_NOACTIVATE, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, PostMessageW,
+    RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SetCursor, SetForegroundWindow, SetLayeredWindowAttributes, SetTimer,
+    SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow, TPM_NONOTIFY,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_APP,
+    WM_CAPTURECHANGED, WM_CREATE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST,
+    WM_NCMOUSEMOVE, WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SHOWWINDOW, WM_TIMER,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WS_POPUP,
 };
 use windows::core::w;
 use windows_numerics::{Matrix3x2, Vector2};
@@ -61,23 +77,21 @@ use windows_numerics::{Matrix3x2, Vector2};
 const WM_TABLET_QUERYSYSTEMGESTURESTATUS: u32 = 0x02CC;
 /// Win32 non-client mouse leave notification (`WinUser.h`).
 const WM_NCMOUSELEAVE: u32 = 0x02A2;
+/// Win32 non-client right mouse button release (`WinUser.h`).
+const WM_NCRBUTTONUP: u32 = 0x00A5;
 
 /// Shared custom messages posted between toolbar and `overlay_hwnd`.
 pub(crate) const WM_APP_SYNC_AND_RENDER: u32 = WM_APP + 1;
 pub(crate) const WM_APP_EXEC_ACTION: u32 = WM_APP + 2;
 pub(crate) const WM_APP_SET_TOOLBAR_MONITOR: u32 = WM_APP + 3;
+pub(crate) const WM_APP_SET_CAPTURE_VISIBILITY: u32 = WM_APP + 5;
 
-pub(crate) const EXEC_ACTION_TOGGLE_FREEZE_ZOOM: usize = 1;
-pub(crate) const EXEC_ACTION_TOGGLE_OVERLAY: usize = 2;
-pub(crate) const EXEC_ACTION_QUIT: usize = 3;
-
-const BASE_GRIP_W: i32 = 24;
-const BASE_BTN_W: i32 = 38;
-const BASE_BTN_H: i32 = 36;
+pub const EXEC_ACTION_TOGGLE_FREEZE_ZOOM: usize = 1;
+pub const EXEC_ACTION_TOGGLE_OVERLAY: usize = 2;
+pub const EXEC_ACTION_QUIT: usize = 3;
 
 const TIMER_TOOLBAR_ANIM: usize = 1;
 const ANIM_TIMER_MS: u32 = 16;
-const ANIM_SETTLE_EPS: f32 = 0.002;
 
 // Right-click menu command IDs
 const IDM_TB_COMPACT: usize = 5001;
@@ -91,422 +105,7 @@ const IDM_TB_POS_TOP_CENTER: usize = 5021;
 const IDM_TB_POS_TOP_RIGHT: usize = 5022;
 const IDM_TB_POS_BOTTOM_RIGHT: usize = 5023;
 const IDM_TB_RESET: usize = 5030;
-
-// Obsidian Stealth Pill Palette
-const COL_OBSIDIAN_BG: ColorRgba = ColorRgba::new(0x0B, 0x11, 0x20, 0xFF);
-const COL_BORDER_SLATE: ColorRgba = ColorRgba::new(0x33, 0x41, 0x55, 0xFF);
-const COL_DIVIDER: ColorRgba = ColorRgba::new(0x1E, 0x29, 0x3B, 0xFF);
-const COL_HOVER_GLASS: ColorRgba = ColorRgba::new(0x1A, 0x24, 0x38, 0xFF);
-const COL_ACTIVE_COBALT: ColorRgba = ColorRgba::new(0x4F, 0x7C, 0xFF, 0xFF);
-const COL_STEALTH_EMERALD: ColorRgba = ColorRgba::new(0x10, 0xB9, 0x81, 0xFF);
-const COL_FREEZE_AMBER: ColorRgba = ColorRgba::new(0xF5, 0x9E, 0x0B, 0xFF);
-const COL_CLOSE_ROSE: ColorRgba = ColorRgba::new(0xF4, 0x3F, 0x5E, 0xFF);
-const COL_CLICK_SKY: ColorRgba = ColorRgba::new(0x38, 0xBD, 0xF8, 0xFF);
-const COL_WHITEBOARD_BG: ColorRgba = ColorRgba::new(0xF1, 0xF5, 0xF9, 0xFF);
-const COL_BLACKBOARD_BG: ColorRgba = ColorRgba::new(0x1E, 0x29, 0x3B, 0xFF);
-const COL_FG_MUTED: ColorRgba = ColorRgba::new(0x64, 0x74, 0x8B, 0xFF);
-const COL_FG_ICON: ColorRgba = ColorRgba::new(0xCB, 0xD5, 0xE1, 0xFF);
-const COL_FG_BRIGHT: ColorRgba = ColorRgba::new(0xF8, 0xFA, 0xFC, 0xFF);
-const COL_WHITE: ColorRgba = ColorRgba::new(0xFF, 0xFF, 0xFF, 0xFF);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolbarSlot {
-    Grip,
-    Item(ToolbarItem),
-    ToggleCompact,
-}
-
-/// Builds the ordered toolbar slot list from `ToolbarConfig`.
-pub fn build_slots(cfg: &ToolbarConfig) -> Vec<ToolbarSlot> {
-    let items = if cfg.compact {
-        &cfg.compact_items
-    } else {
-        &cfg.full_items
-    };
-    let mut slots = Vec::with_capacity(items.len() + 2);
-    slots.push(ToolbarSlot::Grip);
-    for &item in items {
-        slots.push(ToolbarSlot::Item(item));
-    }
-    slots.push(ToolbarSlot::ToggleCompact);
-    slots
-}
-
-#[inline]
-pub(crate) fn item_matches_tool(item: ToolbarItem, tool: ToolKind) -> bool {
-    matches!(
-        (item, tool),
-        (ToolbarItem::Pen, ToolKind::Pen)
-            | (ToolbarItem::Highlighter, ToolKind::Highlighter)
-            | (
-                ToolbarItem::Eraser,
-                ToolKind::EraserStroke | ToolKind::EraserArea
-            )
-            | (ToolbarItem::Arrow, ToolKind::Arrow)
-            | (ToolbarItem::Rect, ToolKind::Rect)
-            | (ToolbarItem::Ellipse, ToolKind::Ellipse)
-            | (ToolbarItem::Line, ToolKind::Line)
-            | (ToolbarItem::Text, ToolKind::TextBlock)
-            | (ToolbarItem::StepBadge, ToolKind::StepBadge)
-            | (ToolbarItem::Laser, ToolKind::Laser)
-            | (ToolbarItem::Spotlight, ToolKind::Spotlight)
-    )
-}
-
-#[inline]
-pub(crate) fn tool_slot_index(slots: &[ToolbarSlot], tool: ToolKind) -> Option<usize> {
-    slots
-        .iter()
-        .position(|slot| matches!(slot, ToolbarSlot::Item(item) if item_matches_tool(*item, tool)))
-}
-
-#[inline]
-pub(crate) fn is_tool_slot(slot: ToolbarSlot) -> bool {
-    matches!(
-        slot,
-        ToolbarSlot::Item(
-            ToolbarItem::Pen
-                | ToolbarItem::Highlighter
-                | ToolbarItem::Eraser
-                | ToolbarItem::Arrow
-                | ToolbarItem::Rect
-                | ToolbarItem::Ellipse
-                | ToolbarItem::Line
-                | ToolbarItem::Text
-                | ToolbarItem::StepBadge
-                | ToolbarItem::Laser
-                | ToolbarItem::Spotlight
-        )
-    )
-}
-
-#[inline]
-pub(crate) fn is_divider_before(slots: &[ToolbarSlot], idx: usize) -> bool {
-    if idx == 0 || idx >= slots.len() {
-        return false;
-    }
-    match (slots[idx - 1], slots[idx]) {
-        (ToolbarSlot::Grip, _) => true,
-        (_, ToolbarSlot::ToggleCompact) => true,
-        (ToolbarSlot::Item(prev), ToolbarSlot::Item(cur)) => {
-            let group = |it: ToolbarItem| -> u8 {
-                match it {
-                    ToolbarItem::Pen
-                    | ToolbarItem::Highlighter
-                    | ToolbarItem::Eraser
-                    | ToolbarItem::Arrow
-                    | ToolbarItem::Rect
-                    | ToolbarItem::Ellipse
-                    | ToolbarItem::Line
-                    | ToolbarItem::Text
-                    | ToolbarItem::StepBadge
-                    | ToolbarItem::Laser
-                    | ToolbarItem::Spotlight => 1,
-                    ToolbarItem::BoardMode
-                    | ToolbarItem::GridStyle
-                    | ToolbarItem::FreezeZoom
-                    | ToolbarItem::ColorCycle => 2,
-                    ToolbarItem::Undo
-                    | ToolbarItem::Redo
-                    | ToolbarItem::ClearBoard
-                    | ToolbarItem::PrevPage
-                    | ToolbarItem::NextPage => 3,
-                    ToolbarItem::StealthCapture
-                    | ToolbarItem::ClickThrough
-                    | ToolbarItem::HideOrQuit => 4,
-                }
-            };
-            group(prev) != group(cur)
-        }
-        _ => false,
-    }
-}
-
-/// Pure animation state machine for toolbar hover, press, and active-tool pill transitions.
-#[derive(Debug, Clone)]
-pub(crate) struct ToolbarAnimState {
-    pub(crate) hovered_btn: Option<usize>,
-    pub(crate) hover_t: Vec<f32>,
-    pub(crate) pressed_btn: Option<usize>,
-    pub(crate) press_t: Vec<f32>,
-    pub(crate) active_pill_idx: Option<usize>,
-    pub(crate) active_pill_x: f32,
-    pub(crate) target_pill_x: f32,
-    pub(crate) active_pill_alpha: f32,
-    target_pill_alpha: f32,
-    active_pill_vel: f32,
-}
-
-impl ToolbarAnimState {
-    /// Creates a settled `ToolbarAnimState` for the given slot slice, initial tool, DPI, and user scale.
-    pub(crate) fn new(
-        slots: &[ToolbarSlot],
-        initial_tool: ToolKind,
-        dpi: u32,
-        cfg_scale: f32,
-    ) -> Self {
-        let count = slots.len().max(1);
-        let active_pill_idx = tool_slot_index(slots, initial_tool);
-        let initial_x = active_pill_idx
-            .map(|idx| slot_left_px(idx, dpi, cfg_scale))
-            .unwrap_or(0.0);
-        let alpha = if active_pill_idx.is_some() { 1.0 } else { 0.0 };
-        Self {
-            hovered_btn: None,
-            hover_t: vec![0.0; count],
-            pressed_btn: None,
-            press_t: vec![0.0; count],
-            active_pill_idx,
-            active_pill_x: initial_x,
-            target_pill_x: initial_x,
-            active_pill_alpha: alpha,
-            target_pill_alpha: alpha,
-            active_pill_vel: 0.0,
-        }
-    }
-
-    pub(crate) fn set_hover(&mut self, idx: Option<usize>) {
-        self.hovered_btn = idx.filter(|&i| i < self.hover_t.len());
-    }
-
-    pub(crate) fn set_pressed(&mut self, idx: Option<usize>) {
-        self.pressed_btn = idx.filter(|&i| i < self.press_t.len());
-    }
-
-    pub(crate) fn set_active_tool(
-        &mut self,
-        slots: &[ToolbarSlot],
-        tool: ToolKind,
-        dpi: u32,
-        cfg_scale: f32,
-    ) {
-        if let Some(idx) = tool_slot_index(slots, tool) {
-            let next_x = slot_left_px(idx, dpi, cfg_scale);
-            // Snap X immediately if pill was completely faded out (returning from non-toolbar tool like Line/Ellipse/Spotlight).
-            if self.active_pill_idx.is_none() && self.active_pill_alpha <= ANIM_SETTLE_EPS {
-                self.active_pill_x = next_x;
-                self.active_pill_vel = 0.0;
-            }
-            self.active_pill_idx = Some(idx);
-            self.target_pill_x = next_x;
-            self.target_pill_alpha = 1.0;
-        } else {
-            self.active_pill_idx = None;
-            self.target_pill_alpha = 0.0;
-        }
-    }
-
-    pub(crate) fn sync_layout(&mut self, slots: &[ToolbarSlot], dpi: u32, cfg_scale: f32) {
-        let count = slots.len().max(1);
-        self.hover_t.resize(count, 0.0);
-        self.press_t.resize(count, 0.0);
-        self.hovered_btn = self.hovered_btn.filter(|&i| i < count);
-        self.pressed_btn = self.pressed_btn.filter(|&i| i < count);
-        if let Some(idx) = self.active_pill_idx.filter(|&i| i < count) {
-            let next_x = slot_left_px(idx, dpi, cfg_scale);
-            self.target_pill_x = next_x;
-            self.active_pill_x = next_x;
-            self.active_pill_vel = 0.0;
-        }
-    }
-
-    pub(crate) fn reset_for_slots(
-        &mut self,
-        slots: &[ToolbarSlot],
-        active_tool: ToolKind,
-        dpi: u32,
-        cfg_scale: f32,
-    ) {
-        let count = slots.len().max(1);
-        self.hovered_btn = None;
-        self.pressed_btn = None;
-        self.hover_t.clear();
-        self.hover_t.resize(count, 0.0);
-        self.press_t.clear();
-        self.press_t.resize(count, 0.0);
-        self.active_pill_idx = tool_slot_index(slots, active_tool);
-        if let Some(idx) = self.active_pill_idx {
-            let x = slot_left_px(idx, dpi, cfg_scale);
-            self.active_pill_x = x;
-            self.target_pill_x = x;
-            self.active_pill_alpha = 1.0;
-            self.target_pill_alpha = 1.0;
-        } else {
-            self.active_pill_alpha = 0.0;
-            self.target_pill_alpha = 0.0;
-        }
-        self.active_pill_vel = 0.0;
-    }
-
-    pub(crate) fn is_animating(&self) -> bool {
-        for i in 0..self.hover_t.len() {
-            let h_target = if self.hovered_btn == Some(i) {
-                1.0
-            } else {
-                0.0
-            };
-            if (self.hover_t[i] - h_target).abs() > ANIM_SETTLE_EPS {
-                return true;
-            }
-            let p_target = if self.pressed_btn == Some(i) {
-                1.0
-            } else {
-                0.0
-            };
-            if (self.press_t[i] - p_target).abs() > ANIM_SETTLE_EPS {
-                return true;
-            }
-        }
-        (self.active_pill_x - self.target_pill_x).abs() > ANIM_SETTLE_EPS
-            || self.active_pill_vel.abs() > ANIM_SETTLE_EPS
-            || (self.active_pill_alpha - self.target_pill_alpha).abs() > ANIM_SETTLE_EPS
-    }
-
-    /// Advances active animations by `dt_sec`; returns `true` if any state changed.
-    pub(crate) fn step(&mut self, dt_sec: f32) -> bool {
-        if !self.is_animating() {
-            return false;
-        }
-        let dt = dt_sec.clamp(0.0, 0.1);
-        if dt <= 0.0 {
-            return false;
-        }
-
-        let mut changed = false;
-
-        for i in 0..self.hover_t.len() {
-            let h_target = if self.hovered_btn == Some(i) {
-                1.0
-            } else {
-                0.0
-            };
-            if (self.hover_t[i] - h_target).abs() > ANIM_SETTLE_EPS {
-                let rate = if h_target > self.hover_t[i] {
-                    18.0
-                } else {
-                    12.0
-                };
-                let k = 1.0 - (-rate * dt).exp();
-                self.hover_t[i] += (h_target - self.hover_t[i]) * k;
-                if (self.hover_t[i] - h_target).abs() <= ANIM_SETTLE_EPS {
-                    self.hover_t[i] = h_target;
-                }
-                changed = true;
-            } else if self.hover_t[i] != h_target {
-                self.hover_t[i] = h_target;
-                changed = true;
-            }
-
-            let p_target = if self.pressed_btn == Some(i) {
-                1.0
-            } else {
-                0.0
-            };
-            if (self.press_t[i] - p_target).abs() > ANIM_SETTLE_EPS {
-                let rate = if p_target > self.press_t[i] {
-                    28.0
-                } else {
-                    20.0
-                };
-                let k = 1.0 - (-rate * dt).exp();
-                self.press_t[i] += (p_target - self.press_t[i]) * k;
-                if (self.press_t[i] - p_target).abs() <= ANIM_SETTLE_EPS {
-                    self.press_t[i] = p_target;
-                }
-                changed = true;
-            } else if self.press_t[i] != p_target {
-                self.press_t[i] = p_target;
-                changed = true;
-            }
-        }
-
-        // Critically damped spring for sliding active cobalt pill (zero overshoot from rest).
-        if (self.active_pill_x - self.target_pill_x).abs() > ANIM_SETTLE_EPS
-            || self.active_pill_vel.abs() > ANIM_SETTLE_EPS
-        {
-            const OMEGA: f32 = 22.0;
-            let x = self.active_pill_x - self.target_pill_x;
-            let v = self.active_pill_vel;
-            let exp_term = (-OMEGA * dt).exp();
-            let new_x = (x + (v + OMEGA * x) * dt) * exp_term;
-            let new_v = (v - (v + OMEGA * x) * OMEGA * dt) * exp_term;
-            self.active_pill_x = self.target_pill_x + new_x;
-            self.active_pill_vel = new_v;
-
-            if (self.active_pill_x - self.target_pill_x).abs() <= ANIM_SETTLE_EPS
-                && self.active_pill_vel.abs() <= ANIM_SETTLE_EPS
-            {
-                self.active_pill_x = self.target_pill_x;
-                self.active_pill_vel = 0.0;
-            }
-            changed = true;
-        }
-
-        if (self.active_pill_alpha - self.target_pill_alpha).abs() > ANIM_SETTLE_EPS {
-            let k = 1.0 - (-18.0 * dt).exp();
-            self.active_pill_alpha += (self.target_pill_alpha - self.active_pill_alpha) * k;
-            if (self.active_pill_alpha - self.target_pill_alpha).abs() <= ANIM_SETTLE_EPS {
-                self.active_pill_alpha = self.target_pill_alpha;
-            }
-            changed = true;
-        } else if self.active_pill_alpha != self.target_pill_alpha {
-            self.active_pill_alpha = self.target_pill_alpha;
-            changed = true;
-        }
-
-        changed
-    }
-}
-
-/// Linearly interpolates between two RGBA colors, clamping `t` to `[0.0, 1.0]`.
-pub(crate) fn lerp_color(a: ColorRgba, b: ColorRgba, t: f32) -> ColorRgba {
-    let t = t.clamp(0.0, 1.0);
-    let mix = |ca: u8, cb: u8| -> u8 {
-        (f32::from(ca) + (f32::from(cb) - f32::from(ca)) * t)
-            .round()
-            .clamp(0.0, 255.0) as u8
-    };
-    ColorRgba::new(mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b), mix(a.a, b.a))
-}
-
-/// Returns a concise human-readable tooltip label for any `ToolbarSlot`.
-pub fn button_tooltip_for_slot(slot: &ToolbarSlot, compact: bool) -> &'static str {
-    match slot {
-        ToolbarSlot::Grip => "Move Toolbar (Drag)",
-        ToolbarSlot::ToggleCompact => {
-            if compact {
-                "Expand Toolbar"
-            } else {
-                "Collapse Toolbar"
-            }
-        }
-        ToolbarSlot::Item(item) => match item {
-            ToolbarItem::Pen => "Pen — Draw (Ctrl+Shift+1)",
-            ToolbarItem::Highlighter => "Highlighter (Ctrl+Shift+2)",
-            ToolbarItem::Eraser => "Eraser (Ctrl+Shift+3)",
-            ToolbarItem::Arrow => "Arrow (Ctrl+Shift+4)",
-            ToolbarItem::Rect => "Rectangle (Ctrl+Shift+5)",
-            ToolbarItem::Ellipse => "Ellipse",
-            ToolbarItem::Line => "Line",
-            ToolbarItem::Text => "Text Block (Ctrl+Shift+6)",
-            ToolbarItem::StepBadge => "Step Badge (Ctrl+Shift+7)",
-            ToolbarItem::Laser => "Laser Pointer (Ctrl+Shift+8)",
-            ToolbarItem::Spotlight => "Spotlight",
-            ToolbarItem::BoardMode => "Board Mode (White / Black / Clear)",
-            ToolbarItem::GridStyle => "Cycle Canvas Grid",
-            ToolbarItem::FreezeZoom => "Freeze + Zoom (Ctrl+Shift+F)",
-            ToolbarItem::ColorCycle => "Cycle Color (Ctrl+Shift+K)",
-            ToolbarItem::Undo => "Undo (Ctrl+Shift+Z)",
-            ToolbarItem::Redo => "Redo (Ctrl+Shift+Y)",
-            ToolbarItem::ClearBoard => "Clear Board (Ctrl+Shift+X)",
-            ToolbarItem::PrevPage => "Previous Page (Ctrl+Shift+PgUp)",
-            ToolbarItem::NextPage => "Next Page (Ctrl+Shift+PgDn)",
-            ToolbarItem::StealthCapture => "Hide from Capture (Ctrl+Shift+H)",
-            ToolbarItem::ClickThrough => "Click-Through (Ctrl+Shift+Space)",
-            ToolbarItem::HideOrQuit => "Hide to Tray (Shift+Click to Quit)",
-        },
-    }
-}
+const IDM_TB_QUIT: usize = 5031;
 
 struct CachedIconGeometries {
     pen_nib: Option<ID2D1PathGeometry>,
@@ -608,14 +207,57 @@ impl CachedIconGeometries {
 
 struct TooltipState {
     text: String,
+    font: Option<HFONT>,
+    font_height: i32,
+}
+
+impl Drop for TooltipState {
+    fn drop(&mut self) {
+        if let Some(hfont) = self.font.take() {
+            // SAFETY: Destroying owned GDI HFONT created via `CreateFontW`.
+            unsafe {
+                let _ = DeleteObject(hfont.into());
+            }
+        }
+    }
+}
+
+fn create_tooltip_font(scale: f32) -> (Option<HFONT>, i32) {
+    let height = -((12.0 * scale).round().max(10.0) as i32);
+    // SAFETY: Creating a DPI-scaled `"Segoe UI"` GDI logical font for tooltip measurement and rendering.
+    let hfont = unsafe {
+        CreateFontW(
+            height,
+            0,
+            0,
+            0,
+            FW_NORMAL.0 as i32,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS,
+            CLIP_DEFAULT_PRECIS,
+            CLEARTYPE_QUALITY,
+            u32::from(DEFAULT_PITCH.0) | u32::from(FF_DONTCARE.0),
+            w!("Segoe UI"),
+        )
+    };
+    if hfont.is_invalid() {
+        (None, 0)
+    } else {
+        (Some(hfont), height)
+    }
 }
 
 struct ToolbarState {
     engine: Arc<Mutex<CapInkEngine>>,
     overlay_hwnd: HWND,
     monitor: MonitorRect,
+    pending_monitor: Arc<Mutex<Option<MonitorRect>>>,
     config: ToolbarConfig,
     config_path: Option<PathBuf>,
+    hotkeys: HotkeyProfile,
     slots: Vec<ToolbarSlot>,
     visibility: CaptureVisibility,
     palette: Vec<ColorRgba>,
@@ -634,87 +276,53 @@ struct ToolbarState {
     cached_icons: Option<CachedIconGeometries>,
 }
 
+#[derive(Clone)]
 pub struct ToolbarWindow {
     pub hwnd: HWND,
+    pending_monitor: Arc<Mutex<Option<MonitorRect>>>,
 }
 
 #[inline]
-fn effective_scale(dpi: u32, cfg_scale: f32) -> f32 {
-    (dpi.max(96) as f32 / 96.0) * cfg_scale.clamp(0.6, 2.5)
+fn is_toolbar_alive(hwnd: HWND) -> bool {
+    // SAFETY: Non-zero `GWLP_USERDATA` indicates `ToolbarState` has not yet been reclaimed in `WM_NCDESTROY`.
+    unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) != 0 }
 }
 
-#[inline]
-fn scale_px_with(dip: i32, dpi: u32, cfg_scale: f32) -> i32 {
-    ((dip as f32) * effective_scale(dpi, cfg_scale))
-        .round()
-        .max(1.0) as i32
-}
-
-#[inline]
-pub(crate) fn toolbar_dimensions_for_scale(
-    slot_count: usize,
-    dpi: u32,
-    cfg_scale: f32,
-) -> (i32, i32, i32, i32) {
-    let grip_w = scale_px_with(BASE_GRIP_W, dpi, cfg_scale);
-    let btn_w = scale_px_with(BASE_BTN_W, dpi, cfg_scale);
-    let btn_h = scale_px_with(BASE_BTN_H, dpi, cfg_scale);
-    let action_count = slot_count.saturating_sub(1) as i32;
-    let total_w = grip_w + action_count * btn_w;
-    (grip_w, btn_w, btn_h, total_w)
-}
-
-#[inline]
-pub fn toolbar_dimensions_for(slot_count: usize, dpi: u32) -> (i32, i32, i32, i32) {
-    toolbar_dimensions_for_scale(slot_count, dpi, 1.0)
-}
-
-/// Computes pixel-exact toolbar `(x, y)` inside `monitor` for explicit toolbar pixel dimensions `(tb_w, tb_h)`.
-pub fn compute_toolbar_origin_for_dims(
-    monitor: MonitorRect,
-    pos: ToolbarPosition,
-    tb_w: i32,
-    tb_h: i32,
-) -> (i32, i32) {
-    let pw = monitor.physical_width() as i32;
-    let ph = monitor.physical_height() as i32;
-    let w = tb_w.max(1).min(pw.saturating_sub(16).max(1));
-    let h = tb_h.max(1).min(ph.saturating_sub(16).max(1));
-    let margin = (24.0 * monitor.dpi_scale).round() as i32;
-
-    let (dx, dy) = match pos {
-        ToolbarPosition::TopLeft => (margin.min((pw - w).max(0)), margin.min((ph - h).max(0))),
-        ToolbarPosition::TopCenter => (((pw - w) / 2).max(0), margin.min((ph - h).max(0))),
-        ToolbarPosition::TopRight => ((pw - w - margin).max(0), margin.min((ph - h).max(0))),
-        ToolbarPosition::BottomLeft => (margin.min((pw - w).max(0)), (ph - h - margin).max(0)),
-        ToolbarPosition::BottomCenter => (((pw - w) / 2).max(0), (ph - h - margin).max(0)),
-        ToolbarPosition::BottomRight => ((pw - w - margin).max(0), (ph - h - margin).max(0)),
-        ToolbarPosition::Custom { x_norm, y_norm } => (
-            ((x_norm.clamp(0.0, 1.0) * pw as f32).round() as i32).min((pw - w).max(0)),
-            ((y_norm.clamp(0.0, 1.0) * ph as f32).round() as i32).min((ph - h).max(0)),
-        ),
-    };
-    (monitor.phys_x + dx, monitor.phys_y + dy)
-}
-
-#[inline]
-fn slot_left_px(idx: usize, dpi: u32, cfg_scale: f32) -> f32 {
-    let grip_w = scale_px_with(BASE_GRIP_W, dpi, cfg_scale);
-    let btn_w = scale_px_with(BASE_BTN_W, dpi, cfg_scale);
-    if idx == 0 {
-        0.0
-    } else {
-        (grip_w + (idx as i32 - 1) * btn_w) as f32
+/// Clones the `Rc<RefCell<ToolbarState>>` stored in `GWLP_USERDATA` without taking ownership.
+///
+/// # Safety
+/// Caller must invoke on the UI thread with a valid toolbar `hwnd`.
+unsafe fn clone_toolbar_rc(hwnd: HWND) -> Option<Rc<RefCell<ToolbarState>>> {
+    // SAFETY: `GWLP_USERDATA` holds `Rc::into_raw` until `WM_NCDESTROY` reclaims and zeroes it.
+    unsafe {
+        let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<ToolbarState>;
+        if ptr.is_null() {
+            return None;
+        }
+        Rc::increment_strong_count(ptr);
+        Some(Rc::from_raw(ptr))
     }
 }
 
-#[inline]
-fn slot_bounds_px(idx: usize, grip_w: i32, btn_w: i32) -> (f32, f32) {
-    if idx == 0 {
-        (0.0, grip_w as f32)
+fn apply_toolbar_opacity(hwnd: HWND, opacity: f32) {
+    let clamped = if opacity.is_finite() {
+        opacity.clamp(0.2, 1.0)
     } else {
-        let left = (grip_w + (idx as i32 - 1) * btn_w) as f32;
-        (left, left + btn_w as f32)
+        1.0
+    };
+    // SAFETY: Applying `WS_EX_LAYERED` + `LWA_ALPHA` on the toolbar HWND (HwndRenderTarget/GDI, not DirectComposition).
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if clamped < 0.999 {
+            let layered = ex | (WS_EX_LAYERED.0 as isize);
+            if layered != ex {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, layered);
+            }
+            let alpha = (clamped * 255.0).round().clamp(51.0, 255.0) as u8;
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA);
+        } else if (ex & (WS_EX_LAYERED.0 as isize)) != 0 {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !(WS_EX_LAYERED.0 as isize));
+        }
     }
 }
 
@@ -786,8 +394,11 @@ fn create_tooltip_window(
         };
         RegisterClassW(&wc);
 
+        let (font, font_height) = create_tooltip_font(1.0);
         let mut init_state = Some(Box::new(TooltipState {
             text: String::new(),
+            font,
+            font_height,
         }));
 
         let hwnd = CreateWindowExW(
@@ -821,12 +432,14 @@ unsafe extern "system" fn tooltip_wnd_proc(
     if msg == WM_CREATE {
         // SAFETY: Moving boxed `TooltipState` from `CREATESTRUCTW.lpCreateParams` into `GWLP_USERDATA`.
         unsafe {
-            let cs = &*(lparam.0 as *const CREATESTRUCTW);
-            let init_ptr = cs.lpCreateParams as *mut Option<Box<TooltipState>>;
-            if !init_ptr.is_null()
-                && let Some(boxed) = (*init_ptr).take()
-            {
-                SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(boxed) as isize);
+            if lparam.0 != 0 && GetWindowLongPtrW(hwnd, GWLP_USERDATA) == 0 {
+                let cs = &*(lparam.0 as *const CREATESTRUCTW);
+                let init_ptr = cs.lpCreateParams as *mut Option<Box<TooltipState>>;
+                if !init_ptr.is_null()
+                    && let Some(boxed) = (*init_ptr).take()
+                {
+                    SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(boxed) as isize);
+                }
             }
         }
         return LRESULT(0);
@@ -880,7 +493,10 @@ unsafe extern "system" fn tooltip_wnd_proc(
                     FillRect(mem_dc, &full, bg_brush);
                     FrameRect(mem_dc, &full, border_brush);
 
-                    let font = GetStockObject(DEFAULT_GUI_FONT);
+                    let font = st
+                        .font
+                        .map(Into::into)
+                        .unwrap_or_else(|| GetStockObject(DEFAULT_GUI_FONT));
                     let prev_font = SelectObject(mem_dc, font);
                     let _ = SetBkMode(mem_dc, TRANSPARENT);
                     let _ = SetTextColor(mem_dc, color_to_colorref(COL_FG_BRIGHT));
@@ -909,23 +525,37 @@ unsafe extern "system" fn tooltip_wnd_proc(
     }
 }
 
-fn show_tooltip_for_slot(toolbar_hwnd: HWND, st: &mut ToolbarState, idx: usize) {
-    let Some(tip_hwnd) = st.tooltip_hwnd else {
-        return;
+fn show_tooltip_for_slot(toolbar_hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>, idx: usize) {
+    let (tip_hwnd, label, slots_len, dpi, cfg_scale, monitor) = {
+        let Ok(st) = rc.try_borrow() else {
+            return;
+        };
+        let Some(tip_hwnd) = st.tooltip_hwnd else {
+            return;
+        };
+        let Some(&slot) = st.slots.get(idx) else {
+            return;
+        };
+        let label = button_tooltip_for_slot(slot, st.config.compact, Some(&st.hotkeys));
+        (
+            tip_hwnd,
+            label,
+            st.slots.len(),
+            st.dpi,
+            st.config.scale,
+            st.monitor,
+        )
     };
-    let Some(&slot) = st.slots.get(idx) else {
-        return;
-    };
-    let label = button_tooltip_for_slot(&slot, st.config.compact);
+
     if label.is_empty() {
-        hide_tooltip(st);
+        hide_tooltip(rc);
         return;
     }
 
-    let (grip_w, btn_w, _, _) =
-        toolbar_dimensions_for_scale(st.slots.len(), st.dpi, st.config.scale);
+    let (grip_w, btn_w, _, _) = toolbar_dimensions_for_scale(slots_len, dpi, cfg_scale);
     let (left_f, right_f) = slot_bounds_px(idx, grip_w, btn_w);
-    let s = effective_scale(st.dpi, st.config.scale);
+    let s = effective_scale(dpi, cfg_scale);
+    let desired_font_height = -((12.0 * s).round().max(10.0) as i32);
 
     // SAFETY: Querying text metrics, positioning tooltip above/below hovered slot within monitor bounds.
     unsafe {
@@ -934,11 +564,31 @@ fn show_tooltip_for_slot(toolbar_hwnd: HWND, st: &mut ToolbarState, idx: usize) 
             return;
         }
 
+        let ptr = GetWindowLongPtrW(tip_hwnd, GWLP_USERDATA) as *mut TooltipState;
+        let tip_font = if !ptr.is_null() {
+            let tip = &mut *ptr;
+            if tip.font.is_none() || tip.font_height != desired_font_height {
+                if let Some(old) = tip.font.take() {
+                    let _ = DeleteObject(old.into());
+                }
+                let (new_font, new_h) = create_tooltip_font(s);
+                tip.font = new_font;
+                tip.font_height = new_h;
+            }
+            tip.text.clear();
+            tip.text.push_str(&label);
+            tip.font
+        } else {
+            None
+        };
+
         let wide: Vec<u16> = label.encode_utf16().collect();
         let mut text_sz = SIZE { cx: 80, cy: 16 };
         let screen_dc = GetDC(None);
         if !screen_dc.is_invalid() {
-            let font = GetStockObject(DEFAULT_GUI_FONT);
+            let font = tip_font
+                .map(Into::into)
+                .unwrap_or_else(|| GetStockObject(DEFAULT_GUI_FONT));
             let prev = SelectObject(screen_dc, font);
             let _ = GetTextExtentPoint32W(screen_dc, &wide, &mut text_sz);
             let _ = SelectObject(screen_dc, prev);
@@ -952,12 +602,12 @@ fn show_tooltip_for_slot(toolbar_hwnd: HWND, st: &mut ToolbarState, idx: usize) 
         let gap = (6.0 * s).round() as i32;
 
         let slot_cx = tb_rc.left + ((left_f + right_f) * 0.5).round() as i32;
-        let mon_left = st.monitor.phys_x + 4;
-        let mon_right = st.monitor.phys_x + (st.monitor.physical_width() as i32) - tip_w - 4;
+        let mon_left = monitor.phys_x + 4;
+        let mon_right = monitor.phys_x + (monitor.physical_width() as i32) - tip_w - 4;
         let tip_x = (slot_cx - tip_w / 2).clamp(mon_left, mon_right.max(mon_left));
 
-        let mon_top = st.monitor.phys_y + 4;
-        let mon_bottom = st.monitor.phys_y + (st.monitor.physical_height() as i32) - tip_h - 4;
+        let mon_top = monitor.phys_y + 4;
+        let mon_bottom = monitor.phys_y + (monitor.physical_height() as i32) - tip_h - 4;
         let above_y = tb_rc.top - tip_h - gap;
         let tip_y = if above_y >= mon_top {
             above_y
@@ -965,13 +615,6 @@ fn show_tooltip_for_slot(toolbar_hwnd: HWND, st: &mut ToolbarState, idx: usize) 
             (tb_rc.bottom + gap).min(mon_bottom.max(mon_top))
         };
 
-        let ptr = GetWindowLongPtrW(tip_hwnd, GWLP_USERDATA) as *mut TooltipState;
-        if !ptr.is_null() {
-            (*ptr).text.clear();
-            (*ptr).text.push_str(label);
-        }
-
-        st.tooltip_slot = Some(idx);
         let _ = SetWindowPos(
             tip_hwnd,
             Some(HWND_TOPMOST),
@@ -984,12 +627,26 @@ fn show_tooltip_for_slot(toolbar_hwnd: HWND, st: &mut ToolbarState, idx: usize) 
         let _ = ShowWindow(tip_hwnd, SW_SHOWNOACTIVATE);
         let _ = InvalidateRect(Some(tip_hwnd), None, false);
     }
+
+    if is_toolbar_alive(toolbar_hwnd)
+        && let Ok(mut st) = rc.try_borrow_mut()
+    {
+        st.tooltip_slot = Some(idx);
+    }
 }
 
-fn hide_tooltip(st: &mut ToolbarState) {
-    if st.tooltip_slot.take().is_some()
-        && let Some(tip_hwnd) = st.tooltip_hwnd
-    {
+fn hide_tooltip(rc: &Rc<RefCell<ToolbarState>>) {
+    let tip_to_hide = {
+        let Ok(mut st) = rc.try_borrow_mut() else {
+            return;
+        };
+        if st.tooltip_slot.take().is_some() {
+            st.tooltip_hwnd
+        } else {
+            None
+        }
+    };
+    if let Some(tip_hwnd) = tip_to_hide {
         // SAFETY: Hiding tooltip window without activating it.
         unsafe {
             let _ = ShowWindow(tip_hwnd, SW_HIDE);
@@ -1017,6 +674,7 @@ impl ToolbarWindow {
             cfg,
             ColorRgba::default_palette().to_vec(),
             None,
+            None,
         )
     }
 
@@ -1041,6 +699,7 @@ impl ToolbarWindow {
             fallback_mon,
             cfg,
             palette,
+            None,
             None,
         )?;
         // SAFETY: Honoring explicit caller origin `(origin_x, origin_y)` without changing size/activation.
@@ -1067,6 +726,7 @@ impl ToolbarWindow {
         mut toolbar_config: ToolbarConfig,
         palette: Vec<ColorRgba>,
         config_path: Option<PathBuf>,
+        hotkeys: Option<&HotkeyProfile>,
     ) -> Result<Self, PlatformError> {
         toolbar_config.sanitize();
         let palette = if palette.is_empty() {
@@ -1079,8 +739,14 @@ impl ToolbarWindow {
         } else {
             CaptureVisibility::VisibleInCapture
         };
+        let toolbar_visible = toolbar_config.visible;
+        let toolbar_opacity = toolbar_config.opacity;
         let slots = build_slots(&toolbar_config);
         let initial_tool = engine.lock().active_tool;
+        let resolved_hotkeys = hotkeys
+            .cloned()
+            .unwrap_or_else(|| HotkeyProfile::default_for(KeyboardLayout::UsAnsi));
+        let pending_monitor = Arc::new(Mutex::new(None));
 
         // SAFETY: Creating independent floating owned toolbar window (`WS_EX_NOACTIVATE`) with capture exclusion.
         unsafe {
@@ -1097,20 +763,31 @@ impl ToolbarWindow {
             let initial_dpi = GetDpiForWindow(overlay_hwnd).max(96);
             let (_, _, btn_h, total_w) =
                 toolbar_dimensions_for_scale(slots.len(), initial_dpi, toolbar_config.scale);
-            let (origin_x, origin_y) =
-                compute_toolbar_origin_for_dims(monitor, toolbar_config.position, total_w, btn_h);
+            let (wx, wy, ww, wh) = super::monitors::work_rect_for_monitor(&monitor);
+            let (origin_x, origin_y) = compute_toolbar_origin_in_rect(
+                wx,
+                wy,
+                ww,
+                wh,
+                monitor.dpi_scale,
+                toolbar_config.position,
+                total_w,
+                btn_h,
+            );
             let (d2d_factory, round_stroke) = create_d2d_factory_and_stroke();
             let cached_icons = d2d_factory.as_ref().map(CachedIconGeometries::build);
             let anim =
                 ToolbarAnimState::new(&slots, initial_tool, initial_dpi, toolbar_config.scale);
 
-            // Ownership (`Option<Box<ToolbarState>>`) guarantees zero leaks even if `CreateWindowExW` fails.
-            let mut init_state = Some(Box::new(ToolbarState {
+            // Ownership (`Option<Rc<RefCell<ToolbarState>>>`) guarantees zero leaks even if `CreateWindowExW` fails.
+            let mut init_state = Some(Rc::new(RefCell::new(ToolbarState {
                 engine,
                 overlay_hwnd,
                 monitor,
+                pending_monitor: Arc::clone(&pending_monitor),
                 config: toolbar_config,
                 config_path,
+                hotkeys: resolved_hotkeys,
                 slots,
                 visibility,
                 palette,
@@ -1127,10 +804,15 @@ impl ToolbarWindow {
                 d2d_brush: None,
                 round_stroke,
                 cached_icons,
-            }));
+            })));
+
+            let mut ex_style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            if toolbar_opacity < 0.999 {
+                ex_style |= WS_EX_LAYERED;
+            }
 
             let hwnd = CreateWindowExW(
-                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                ex_style,
                 class_name,
                 w!("CapInk Toolbar"),
                 WS_POPUP,
@@ -1141,40 +823,108 @@ impl ToolbarWindow {
                 Some(overlay_hwnd), // Owner HWND ensures toolbar always stays above overlay in Z-order
                 None,
                 Some(hinstance),
-                Some((&mut init_state as *mut Option<Box<ToolbarState>>).cast()),
+                Some((&mut init_state as *mut Option<Rc<RefCell<ToolbarState>>>).cast()),
             )
             .map_err(|e| PlatformError::Os(e.to_string()))?;
 
             apply_rounded_corners(hwnd);
             apply_capture_visibility(hwnd, visibility);
+            apply_toolbar_opacity(hwnd, toolbar_opacity);
 
-            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut ToolbarState;
-            if !ptr.is_null() {
-                let st = &mut *ptr;
-                st.tooltip_hwnd = create_tooltip_window(hinstance, hwnd, visibility);
+            let tip_hwnd = create_tooltip_window(hinstance, hwnd, visibility);
+            if let Some(rc) = clone_toolbar_rc(hwnd) {
                 let live_dpi = GetDpiForWindow(hwnd).max(96);
-                if live_dpi != initial_dpi {
-                    st.dpi = live_dpi;
-                    let (_, _, h2, w2) =
-                        toolbar_dimensions_for_scale(st.slots.len(), live_dpi, st.config.scale);
-                    let (nx, ny) =
-                        compute_toolbar_origin_for_dims(st.monitor, st.config.position, w2, h2);
-                    st.anim.sync_layout(&st.slots, live_dpi, st.config.scale);
+                let reposition = {
+                    let Ok(mut st) = rc.try_borrow_mut() else {
+                        return Ok(Self {
+                            hwnd,
+                            pending_monitor,
+                        });
+                    };
+                    st.tooltip_hwnd = tip_hwnd;
+                    if live_dpi != initial_dpi {
+                        st.dpi = live_dpi;
+                        let st_ref: &mut ToolbarState = &mut st;
+                        let (_, _, h2, w2) = toolbar_dimensions_for_scale(
+                            st_ref.slots.len(),
+                            live_dpi,
+                            st_ref.config.scale,
+                        );
+                        let (wx2, wy2, ww2, wh2) =
+                            super::monitors::work_rect_for_monitor(&st_ref.monitor);
+                        let (nx, ny) = compute_toolbar_origin_in_rect(
+                            wx2,
+                            wy2,
+                            ww2,
+                            wh2,
+                            st_ref.monitor.dpi_scale,
+                            st_ref.config.position,
+                            w2,
+                            h2,
+                        );
+                        st_ref
+                            .anim
+                            .sync_layout(&st_ref.slots, live_dpi, st_ref.config.scale);
+                        Some((nx, ny, w2, h2))
+                    } else {
+                        None
+                    }
+                };
+                if let Some((nx, ny, w2, h2)) = reposition {
                     let _ = SetWindowPos(hwnd, None, nx, ny, w2, h2, SWP_NOZORDER | SWP_NOACTIVATE);
                 }
+            } else if let Some(tip) = tip_hwnd {
+                let _ = DestroyWindow(tip);
             }
 
-            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            let _ = SetWindowPos(
+            if toolbar_visible {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+            Ok(Self {
                 hwnd,
-                Some(HWND_TOPMOST),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                pending_monitor,
+            })
+        }
+    }
+
+    /// Posts a capture visibility update so both the toolbar and its tooltip update on the UI thread.
+    pub fn set_capture_visibility(&self, visibility: CaptureVisibility) {
+        let flag = usize::from(matches!(visibility, CaptureVisibility::ExcludedFromCapture));
+        // SAFETY: Posting capture-exclusion update to the toolbar UI thread.
+        unsafe {
+            if PostMessageW(
+                Some(self.hwnd),
+                WM_APP_SET_CAPTURE_VISIBILITY,
+                WPARAM(flag),
+                LPARAM(0),
+            )
+            .is_err()
+            {
+                apply_capture_visibility(self.hwnd, visibility);
+            }
+        }
+    }
+
+    /// Updates the toolbar's target monitor safely via the shared `pending_monitor` slot.
+    pub fn reposition_to_monitor(&self, monitor: MonitorRect) {
+        *self.pending_monitor.lock() = Some(monitor);
+        // SAFETY: Notifying the toolbar HWND to take `pending_monitor` and reposition within work area.
+        unsafe {
+            let _ = PostMessageW(
+                Some(self.hwnd),
+                WM_APP_SET_TOOLBAR_MONITOR,
+                WPARAM(0),
+                LPARAM(0),
             );
-            Ok(Self { hwnd })
         }
     }
 }
@@ -1190,91 +940,96 @@ pub fn apply_capture_visibility(hwnd: HWND, visibility: CaptureVisibility) {
     }
 }
 
-/// Updates the toolbar's target monitor and repositions it cleanly within the new monitor bounds.
-pub fn reposition_toolbar_to_monitor(toolbar_hwnd: HWND, monitor: MonitorRect) {
-    let boxed = Box::new(monitor);
-    let raw = Box::into_raw(boxed);
-    // SAFETY: Posting heap-allocated `MonitorRect` across UI-thread HWND; `WM_APP_SET_TOOLBAR_MONITOR` reclaims and frees it.
-    unsafe {
-        if PostMessageW(
-            Some(toolbar_hwnd),
-            WM_APP_SET_TOOLBAR_MONITOR,
-            WPARAM(0),
-            LPARAM(raw as isize),
-        )
-        .is_err()
-        {
-            drop(Box::from_raw(raw));
+fn sync_toolbar_timer(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
+    let timer_action = {
+        let Ok(st) = rc.try_borrow() else {
+            return;
+        };
+        let animating = st.anim.is_animating();
+        if animating && !st.timer_active {
+            Some(true)
+        } else if !animating && st.timer_active {
+            Some(false)
+        } else {
+            None
         }
-    }
-}
-
-pub(crate) fn hit_test_slot_index(x: i32, slot_count: usize, dpi: u32, cfg_scale: f32) -> usize {
-    if slot_count <= 1 {
-        return 0;
-    }
-    let (grip_w, btn_w, _, _) = toolbar_dimensions_for_scale(slot_count, dpi, cfg_scale);
-    if x < grip_w {
-        0
-    } else {
-        let action_count = (slot_count - 1) as i32;
-        1 + ((x - grip_w) / btn_w).clamp(0, action_count - 1) as usize
-    }
-}
-
-fn sync_toolbar_timer(hwnd: HWND, st: &mut ToolbarState) {
-    let animating = st.anim.is_animating();
-    if animating && !st.timer_active {
+    };
+    let Some(start) = timer_action else {
+        return;
+    };
+    if start {
         // SAFETY: Arming 60fps animation timer only while hover/press/slide transitions are active.
         unsafe {
             let _ = SetTimer(Some(hwnd), TIMER_TOOLBAR_ANIM, ANIM_TIMER_MS, None);
         }
-        st.timer_active = true;
-    } else if !animating && st.timer_active {
+    } else {
         // SAFETY: Killing animation timer immediately when settled for 0% idle CPU.
         unsafe {
             let _ = KillTimer(Some(hwnd), TIMER_TOOLBAR_ANIM);
         }
-        st.timer_active = false;
+    }
+    if is_toolbar_alive(hwnd)
+        && let Ok(mut st) = rc.try_borrow_mut()
+    {
+        st.timer_active = start;
     }
 }
 
-fn save_toolbar_config(st: &ToolbarState) {
-    let Some(path) = st.config_path.as_ref() else {
+fn save_toolbar_config_snapshot(path: Option<&PathBuf>, tb_cfg: &ToolbarConfig) {
+    let Some(path) = path else {
         return;
     };
     let mut cfg = AppConfig::load_or_default(path);
-    cfg.toolbar = st.config.clone();
+    cfg.toolbar = tb_cfg.clone();
     cfg.sanitize();
     let _ = cfg.save_atomic(path);
 }
 
-fn apply_toolbar_layout_change(hwnd: HWND, st: &mut ToolbarState) {
-    st.config.sanitize();
-    st.slots = build_slots(&st.config);
-    st.visibility = if st.config.excluded_from_capture {
-        CaptureVisibility::ExcludedFromCapture
-    } else {
-        CaptureVisibility::VisibleInCapture
+fn apply_toolbar_layout_change(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
+    let (visibility, tip_hwnd, monitor, pos, new_w, new_h, opacity) = {
+        let Ok(mut st) = rc.try_borrow_mut() else {
+            return;
+        };
+        st.config.sanitize();
+        st.slots = build_slots(&st.config);
+        st.visibility = if st.config.excluded_from_capture {
+            CaptureVisibility::ExcludedFromCapture
+        } else {
+            CaptureVisibility::VisibleInCapture
+        };
+        let active_tool = {
+            let mut eng = st.engine.lock();
+            eng.toolbar_excluded_from_capture = st.config.excluded_from_capture;
+            eng.active_tool
+        };
+        let st_ref: &mut ToolbarState = &mut st;
+        st_ref
+            .anim
+            .reset_for_slots(&st_ref.slots, active_tool, st_ref.dpi, st_ref.config.scale);
+        let (_, _, new_h, new_w) =
+            toolbar_dimensions_for_scale(st.slots.len(), st.dpi, st.config.scale);
+        (
+            st.visibility,
+            st.tooltip_hwnd,
+            st.monitor,
+            st.config.position,
+            new_w,
+            new_h,
+            st.config.opacity,
+        )
     };
-    {
-        let mut eng = st.engine.lock();
-        eng.toolbar_excluded_from_capture = st.config.excluded_from_capture;
-        let active_tool = eng.active_tool;
-        st.anim
-            .reset_for_slots(&st.slots, active_tool, st.dpi, st.config.scale);
+
+    apply_capture_visibility(hwnd, visibility);
+    if let Some(tip) = tip_hwnd {
+        apply_capture_visibility(tip, visibility);
     }
+    apply_toolbar_opacity(hwnd, opacity);
 
-    apply_capture_visibility(hwnd, st.visibility);
-    if let Some(tip_hwnd) = st.tooltip_hwnd {
-        apply_capture_visibility(tip_hwnd, st.visibility);
-    }
+    let (wx, wy, ww, wh) = super::monitors::work_rect_for_monitor(&monitor);
+    let (nx, ny) =
+        compute_toolbar_origin_in_rect(wx, wy, ww, wh, monitor.dpi_scale, pos, new_w, new_h);
 
-    let (_, _, new_h, new_w) =
-        toolbar_dimensions_for_scale(st.slots.len(), st.dpi, st.config.scale);
-    let (nx, ny) = compute_toolbar_origin_for_dims(st.monitor, st.config.position, new_w, new_h);
-
-    // SAFETY: Resizing and repositioning toolbar HWND and its Direct2D render target without activation.
+    // SAFETY: Resizing and repositioning toolbar HWND without holding a `RefCell` borrow.
     unsafe {
         let _ = SetWindowPos(
             hwnd,
@@ -1285,31 +1040,57 @@ fn apply_toolbar_layout_change(hwnd: HWND, st: &mut ToolbarState) {
             new_h,
             SWP_NOZORDER | SWP_NOACTIVATE,
         );
-        if let Some(rt) = st.d2d_target.as_ref() {
-            let sz = D2D_SIZE_U {
-                width: new_w.max(1) as u32,
-                height: new_h.max(1) as u32,
-            };
-            if rt.Resize(&sz).is_err() {
-                st.d2d_target = None;
-                st.d2d_brush = None;
-            }
+    }
+    if !is_toolbar_alive(hwnd) {
+        return;
+    }
+
+    if let Ok(mut st) = rc.try_borrow_mut()
+        && let Some(rt) = st.d2d_target.as_ref()
+    {
+        let sz = D2D_SIZE_U {
+            width: new_w.max(1) as u32,
+            height: new_h.max(1) as u32,
+        };
+        // SAFETY: Resizing Direct2D render target to match new toolbar bounds.
+        if unsafe { rt.Resize(&sz) }.is_err() {
+            st.d2d_target = None;
+            st.d2d_brush = None;
         }
+    }
+
+    // SAFETY: Requesting repaint after layout update.
+    unsafe {
         let _ = InvalidateRect(Some(hwnd), None, false);
     }
-    sync_toolbar_timer(hwnd, st);
+    sync_toolbar_timer(hwnd, rc);
 }
 
-fn execute_slot_action(hwnd: HWND, st: &mut ToolbarState, idx: usize) {
-    let Some(&slot) = st.slots.get(idx) else {
+fn execute_slot_action(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>, idx: usize) {
+    let slot_opt = {
+        let Ok(st) = rc.try_borrow() else {
+            return;
+        };
+        st.slots.get(idx).copied()
+    };
+    let Some(slot) = slot_opt else {
         return;
     };
 
     if matches!(slot, ToolbarSlot::ToggleCompact) {
-        hide_tooltip(st);
-        st.config.compact = !st.config.compact;
-        apply_toolbar_layout_change(hwnd, st);
-        save_toolbar_config(st);
+        hide_tooltip(rc);
+        if !is_toolbar_alive(hwnd) {
+            return;
+        }
+        let save_data = {
+            let Ok(mut st) = rc.try_borrow_mut() else {
+                return;
+            };
+            st.config.compact = !st.config.compact;
+            (st.config_path.clone(), st.config.clone())
+        };
+        apply_toolbar_layout_change(hwnd, rc);
+        save_toolbar_config_snapshot(save_data.0.as_ref(), &save_data.1);
         return;
     }
 
@@ -1319,125 +1100,109 @@ fn execute_slot_action(hwnd: HWND, st: &mut ToolbarState, idx: usize) {
 
     // SAFETY: Querying instantaneous Shift state for Quit vs Hide toolbar action.
     let shift_held = unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 };
-    let mut post_exec: Option<usize> = None;
 
-    let active_tool_after = {
-        let mut eng = st.engine.lock();
-        match item {
-            ToolbarItem::Pen => eng.active_tool = ToolKind::Pen,
-            ToolbarItem::Highlighter => eng.active_tool = ToolKind::Highlighter,
-            ToolbarItem::Eraser => eng.active_tool = ToolKind::EraserStroke,
-            ToolbarItem::Arrow => eng.active_tool = ToolKind::Arrow,
-            ToolbarItem::Rect => eng.active_tool = ToolKind::Rect,
-            ToolbarItem::Ellipse => eng.active_tool = ToolKind::Ellipse,
-            ToolbarItem::Line => eng.active_tool = ToolKind::Line,
-            ToolbarItem::Text => eng.active_tool = ToolKind::TextBlock,
-            ToolbarItem::StepBadge => eng.active_tool = ToolKind::StepBadge,
-            ToolbarItem::Laser => eng.active_tool = ToolKind::Laser,
-            ToolbarItem::Spotlight => eng.active_tool = ToolKind::Spotlight,
-            ToolbarItem::BoardMode => {
-                let next = match eng.doc.mode {
-                    BoardMode::Transparent => BoardMode::Whiteboard,
-                    BoardMode::Whiteboard => BoardMode::Blackboard,
-                    BoardMode::Blackboard | BoardMode::FrozenScreen => BoardMode::Transparent,
-                };
-                eng.set_board_mode(next);
-            }
-            ToolbarItem::GridStyle => {
-                use capink_core::GridStyle;
-                let next = match eng.doc.grid {
-                    GridStyle::Blank => GridStyle::Dots,
-                    GridStyle::Dots => GridStyle::Ruled,
-                    GridStyle::Ruled => GridStyle::Grid,
-                    GridStyle::Grid => GridStyle::Blank,
-                };
-                eng.set_grid_style(next);
-            }
-            ToolbarItem::FreezeZoom => {
-                post_exec = Some(EXEC_ACTION_TOGGLE_FREEZE_ZOOM);
-            }
-            ToolbarItem::ColorCycle => {
-                let pos = st
-                    .palette
-                    .iter()
-                    .position(|&c| c == eng.active_color)
-                    .unwrap_or(0);
-                eng.active_color = st.palette[(pos + 1) % st.palette.len()];
-            }
-            ToolbarItem::Undo => {
-                let _ = eng.undo();
-            }
-            ToolbarItem::Redo => {
-                let _ = eng.redo();
-            }
-            ToolbarItem::ClearBoard => {
-                eng.clear();
-            }
-            ToolbarItem::PrevPage => {
-                let _ = eng.prev_page();
-            }
-            ToolbarItem::NextPage => {
-                let _ = eng.next_page();
-            }
-            ToolbarItem::StealthCapture => {
-                st.config.excluded_from_capture = !st.config.excluded_from_capture;
-                st.visibility = if st.config.excluded_from_capture {
-                    CaptureVisibility::ExcludedFromCapture
-                } else {
-                    CaptureVisibility::VisibleInCapture
-                };
-                eng.toolbar_excluded_from_capture = st.config.excluded_from_capture;
-                apply_capture_visibility(hwnd, st.visibility);
-                if let Some(tip_hwnd) = st.tooltip_hwnd {
-                    apply_capture_visibility(tip_hwnd, st.visibility);
-                }
-            }
-            ToolbarItem::ClickThrough => {
-                eng.click_through = !eng.click_through;
-            }
-            ToolbarItem::HideOrQuit => {
-                post_exec = Some(if shift_held {
-                    EXEC_ACTION_QUIT
-                } else {
-                    EXEC_ACTION_TOGGLE_OVERLAY
-                });
-            }
-        }
-        eng.active_tool
+    let (overlay_hwnd, effect, stealth_update) = {
+        let Ok(mut st) = rc.try_borrow_mut() else {
+            return;
+        };
+        let (effect, active_tool_after, excluded_after) = {
+            let mut eng = st.engine.lock();
+            let eff = apply_toolbar_item(&mut eng, &st.palette, item, shift_held);
+            (eff, eng.active_tool, eng.toolbar_excluded_from_capture)
+        };
+        let stealth_update = if matches!(item, ToolbarItem::StealthCapture) {
+            st.config.excluded_from_capture = excluded_after;
+            st.visibility = if excluded_after {
+                CaptureVisibility::ExcludedFromCapture
+            } else {
+                CaptureVisibility::VisibleInCapture
+            };
+            Some((
+                st.visibility,
+                st.tooltip_hwnd,
+                st.config_path.clone(),
+                st.config.clone(),
+            ))
+        } else {
+            None
+        };
+        let st_ref: &mut ToolbarState = &mut st;
+        st_ref.anim.set_active_tool(
+            &st_ref.slots,
+            active_tool_after,
+            st_ref.dpi,
+            st_ref.config.scale,
+        );
+        (st_ref.overlay_hwnd, effect, stealth_update)
     };
 
-    if matches!(item, ToolbarItem::StealthCapture) {
-        save_toolbar_config(st);
+    if let Some((vis, tip_hwnd, cfg_path, cfg_snap)) = stealth_update {
+        apply_capture_visibility(hwnd, vis);
+        if let Some(tip) = tip_hwnd {
+            apply_capture_visibility(tip, vis);
+        }
+        save_toolbar_config_snapshot(cfg_path.as_ref(), &cfg_snap);
     }
 
-    st.anim
-        .set_active_tool(&st.slots, active_tool_after, st.dpi, st.config.scale);
-    sync_toolbar_timer(hwnd, st);
+    sync_toolbar_timer(hwnd, rc);
 
-    // SAFETY: Posting sync/action messages to overlay and repainting toolbar without activation.
+    // SAFETY: Posting sync/action messages to overlay and repainting toolbar without holding any borrow.
     unsafe {
-        if let Some(action) = post_exec {
-            let _ = PostMessageW(
-                Some(st.overlay_hwnd),
-                WM_APP_EXEC_ACTION,
-                WPARAM(action),
-                LPARAM(0),
-            );
-        } else {
-            let _ = PostMessageW(
-                Some(st.overlay_hwnd),
-                WM_APP_SYNC_AND_RENDER,
-                WPARAM(0),
-                LPARAM(0),
-            );
+        match effect {
+            HostEffect::CaptureFreezeZoom => {
+                let _ = PostMessageW(
+                    Some(overlay_hwnd),
+                    WM_APP_EXEC_ACTION,
+                    WPARAM(EXEC_ACTION_TOGGLE_FREEZE_ZOOM),
+                    LPARAM(0),
+                );
+            }
+            HostEffect::Quit => {
+                let _ = PostMessageW(
+                    Some(overlay_hwnd),
+                    WM_APP_EXEC_ACTION,
+                    WPARAM(EXEC_ACTION_QUIT),
+                    LPARAM(0),
+                );
+            }
+            HostEffect::SyncOverlay => {
+                let _ = PostMessageW(
+                    Some(overlay_hwnd),
+                    WM_APP_SYNC_AND_RENDER,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+            HostEffect::None
+            | HostEffect::ScreenshotClipboard
+            | HostEffect::ExportPdf
+            | HostEffect::SwitchMonitor(_) => {}
         }
         let _ = InvalidateRect(Some(hwnd), None, false);
     }
 }
 
-fn show_toolbar_context_menu(hwnd: HWND, st: &mut ToolbarState) {
-    hide_tooltip(st);
-    // SAFETY: Creating, populating, tracking, and destroying a native Win32 toolbar customization menu.
+fn show_toolbar_context_menu(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
+    hide_tooltip(rc);
+    if !is_toolbar_alive(hwnd) {
+        return;
+    }
+
+    let (compact, excluded_from_capture, scale, position, overlay_hwnd) = {
+        let Ok(st) = rc.try_borrow() else {
+            return;
+        };
+        (
+            st.config.compact,
+            st.config.excluded_from_capture,
+            st.config.scale,
+            st.config.position,
+            st.overlay_hwnd,
+        )
+    };
+
+    // SAFETY: Creating, populating, tracking, and destroying a native Win32 toolbar customization menu
+    // with zero `RefCell` borrows active across `TrackPopupMenu`.
     let selected = unsafe {
         let Ok(hmenu) = CreatePopupMenu() else {
             return;
@@ -1447,13 +1212,13 @@ fn show_toolbar_context_menu(hwnd: HWND, st: &mut ToolbarState) {
 
         let _ = AppendMenuW(
             hmenu,
-            check_flag(st.config.compact),
+            check_flag(compact),
             IDM_TB_COMPACT,
             w!("Compact Mode"),
         );
         let _ = AppendMenuW(
             hmenu,
-            check_flag(st.config.excluded_from_capture),
+            check_flag(excluded_from_capture),
             IDM_TB_STEALTH,
             w!("Hide from Capture (OBS/Zoom)"),
         );
@@ -1461,61 +1226,67 @@ fn show_toolbar_context_menu(hwnd: HWND, st: &mut ToolbarState) {
         if let Ok(scale_menu) = CreatePopupMenu() {
             let _ = AppendMenuW(
                 scale_menu,
-                check_flag((st.config.scale - 0.8).abs() < 0.05),
+                check_flag((scale - 0.8).abs() < 0.05),
                 IDM_TB_SCALE_80,
                 w!("80%"),
             );
             let _ = AppendMenuW(
                 scale_menu,
-                check_flag((st.config.scale - 1.0).abs() < 0.05),
+                check_flag((scale - 1.0).abs() < 0.05),
                 IDM_TB_SCALE_100,
                 w!("100%"),
             );
             let _ = AppendMenuW(
                 scale_menu,
-                check_flag((st.config.scale - 1.25).abs() < 0.05),
+                check_flag((scale - 1.25).abs() < 0.05),
                 IDM_TB_SCALE_125,
                 w!("125%"),
             );
             let _ = AppendMenuW(
                 scale_menu,
-                check_flag((st.config.scale - 1.5).abs() < 0.05),
+                check_flag((scale - 1.5).abs() < 0.05),
                 IDM_TB_SCALE_150,
                 w!("150%"),
             );
-            let _ = AppendMenuW(hmenu, MF_POPUP, scale_menu.0 as usize, w!("Scale"));
+            if AppendMenuW(hmenu, MF_POPUP, scale_menu.0 as usize, w!("Scale")).is_err() {
+                let _ = DestroyMenu(scale_menu);
+            }
         }
 
         if let Ok(pos_menu) = CreatePopupMenu() {
             let _ = AppendMenuW(
                 pos_menu,
-                check_flag(matches!(st.config.position, ToolbarPosition::BottomCenter)),
+                check_flag(matches!(position, ToolbarPosition::BottomCenter)),
                 IDM_TB_POS_BOTTOM_CENTER,
                 w!("Bottom Center"),
             );
             let _ = AppendMenuW(
                 pos_menu,
-                check_flag(matches!(st.config.position, ToolbarPosition::TopCenter)),
+                check_flag(matches!(position, ToolbarPosition::TopCenter)),
                 IDM_TB_POS_TOP_CENTER,
                 w!("Top Center"),
             );
             let _ = AppendMenuW(
                 pos_menu,
-                check_flag(matches!(st.config.position, ToolbarPosition::TopRight)),
+                check_flag(matches!(position, ToolbarPosition::TopRight)),
                 IDM_TB_POS_TOP_RIGHT,
                 w!("Top Right"),
             );
             let _ = AppendMenuW(
                 pos_menu,
-                check_flag(matches!(st.config.position, ToolbarPosition::BottomRight)),
+                check_flag(matches!(position, ToolbarPosition::BottomRight)),
                 IDM_TB_POS_BOTTOM_RIGHT,
                 w!("Bottom Right"),
             );
-            let _ = AppendMenuW(hmenu, MF_POPUP, pos_menu.0 as usize, w!("Position"));
+            if AppendMenuW(hmenu, MF_POPUP, pos_menu.0 as usize, w!("Position")).is_err() {
+                let _ = DestroyMenu(pos_menu);
+            }
         }
 
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
         let _ = AppendMenuW(hmenu, MF_STRING, IDM_TB_RESET, w!("Reset Toolbar Defaults"));
+        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
+        let _ = AppendMenuW(hmenu, MF_STRING, IDM_TB_QUIT, w!("Quit CapInk"));
 
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
@@ -1534,65 +1305,87 @@ fn show_toolbar_context_menu(hwnd: HWND, st: &mut ToolbarState) {
         cmd.0 as usize
     };
 
-    let changed = match selected {
-        IDM_TB_COMPACT => {
-            st.config.compact = !st.config.compact;
-            true
-        }
-        IDM_TB_STEALTH => {
-            st.config.excluded_from_capture = !st.config.excluded_from_capture;
-            true
-        }
-        IDM_TB_SCALE_80 => {
-            st.config.scale = 0.8;
-            true
-        }
-        IDM_TB_SCALE_100 => {
-            st.config.scale = 1.0;
-            true
-        }
-        IDM_TB_SCALE_125 => {
-            st.config.scale = 1.25;
-            true
-        }
-        IDM_TB_SCALE_150 => {
-            st.config.scale = 1.5;
-            true
-        }
-        IDM_TB_POS_BOTTOM_CENTER => {
-            st.config.position = ToolbarPosition::BottomCenter;
-            true
-        }
-        IDM_TB_POS_TOP_CENTER => {
-            st.config.position = ToolbarPosition::TopCenter;
-            true
-        }
-        IDM_TB_POS_TOP_RIGHT => {
-            st.config.position = ToolbarPosition::TopRight;
-            true
-        }
-        IDM_TB_POS_BOTTOM_RIGHT => {
-            st.config.position = ToolbarPosition::BottomRight;
-            true
-        }
-        IDM_TB_RESET => {
-            st.config = ToolbarConfig::default();
-            true
-        }
-        _ => false,
-    };
+    if !is_toolbar_alive(hwnd) {
+        return;
+    }
 
-    if changed {
-        apply_toolbar_layout_change(hwnd, st);
-        save_toolbar_config(st);
-        // SAFETY: Notifying overlay HWND to sync toolbar capture visibility/state.
+    if selected == IDM_TB_QUIT {
+        // SAFETY: Posting quit request to overlay HWND after user clicked Quit CapInk.
         unsafe {
             let _ = PostMessageW(
-                Some(st.overlay_hwnd),
-                WM_APP_SYNC_AND_RENDER,
-                WPARAM(0),
+                Some(overlay_hwnd),
+                WM_APP_EXEC_ACTION,
+                WPARAM(EXEC_ACTION_QUIT),
                 LPARAM(0),
             );
+        }
+        return;
+    }
+
+    let save_data = {
+        let Ok(mut st) = rc.try_borrow_mut() else {
+            return;
+        };
+        let changed = match selected {
+            IDM_TB_COMPACT => {
+                st.config.compact = !st.config.compact;
+                true
+            }
+            IDM_TB_STEALTH => {
+                st.config.excluded_from_capture = !st.config.excluded_from_capture;
+                true
+            }
+            IDM_TB_SCALE_80 => {
+                st.config.scale = 0.8;
+                true
+            }
+            IDM_TB_SCALE_100 => {
+                st.config.scale = 1.0;
+                true
+            }
+            IDM_TB_SCALE_125 => {
+                st.config.scale = 1.25;
+                true
+            }
+            IDM_TB_SCALE_150 => {
+                st.config.scale = 1.5;
+                true
+            }
+            IDM_TB_POS_BOTTOM_CENTER => {
+                st.config.position = ToolbarPosition::BottomCenter;
+                true
+            }
+            IDM_TB_POS_TOP_CENTER => {
+                st.config.position = ToolbarPosition::TopCenter;
+                true
+            }
+            IDM_TB_POS_TOP_RIGHT => {
+                st.config.position = ToolbarPosition::TopRight;
+                true
+            }
+            IDM_TB_POS_BOTTOM_RIGHT => {
+                st.config.position = ToolbarPosition::BottomRight;
+                true
+            }
+            IDM_TB_RESET => {
+                st.config = ToolbarConfig::default();
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            Some((st.config_path.clone(), st.config.clone(), st.overlay_hwnd))
+        } else {
+            None
+        }
+    };
+
+    if let Some((cfg_path, cfg_snap, ov_hwnd)) = save_data {
+        apply_toolbar_layout_change(hwnd, rc);
+        save_toolbar_config_snapshot(cfg_path.as_ref(), &cfg_snap);
+        // SAFETY: Notifying overlay HWND to sync toolbar capture visibility/state.
+        unsafe {
+            let _ = PostMessageW(Some(ov_hwnd), WM_APP_SYNC_AND_RENDER, WPARAM(0), LPARAM(0));
         }
     }
 }
@@ -1604,46 +1397,48 @@ unsafe extern "system" fn toolbar_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     if msg == WM_CREATE {
-        // SAFETY: Moving boxed `ToolbarState` from `CREATESTRUCTW.lpCreateParams` into `GWLP_USERDATA`.
+        // SAFETY: Moving `Rc<RefCell<ToolbarState>>` from `CREATESTRUCTW.lpCreateParams` into `GWLP_USERDATA`.
         unsafe {
-            let cs = &*(lparam.0 as *const CREATESTRUCTW);
-            let init_ptr = cs.lpCreateParams as *mut Option<Box<ToolbarState>>;
-            if !init_ptr.is_null()
-                && let Some(mut boxed) = (*init_ptr).take()
-            {
-                let live_dpi = GetDpiForWindow(hwnd);
-                if live_dpi >= 96 {
-                    boxed.dpi = live_dpi;
-                    let cfg_scale = boxed.config.scale;
-                    let slots = boxed.slots.clone();
-                    boxed.anim.sync_layout(&slots, live_dpi, cfg_scale);
+            if lparam.0 != 0 && GetWindowLongPtrW(hwnd, GWLP_USERDATA) == 0 {
+                let cs = &*(lparam.0 as *const CREATESTRUCTW);
+                let init_ptr = cs.lpCreateParams as *mut Option<Rc<RefCell<ToolbarState>>>;
+                if !init_ptr.is_null()
+                    && let Some(rc) = (*init_ptr).take()
+                {
+                    let live_dpi = GetDpiForWindow(hwnd);
+                    if live_dpi >= 96
+                        && let Ok(mut st) = rc.try_borrow_mut()
+                    {
+                        st.dpi = live_dpi;
+                        let cfg_scale = st.config.scale;
+                        let slots = st.slots.clone();
+                        st.anim.sync_layout(&slots, live_dpi, cfg_scale);
+                    }
+                    SetWindowLongPtrW(hwnd, GWLP_USERDATA, Rc::into_raw(rc) as isize);
                 }
-                SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(boxed) as isize);
             }
         }
         return LRESULT(0);
     }
 
     if msg == WM_NCDESTROY {
-        // SAFETY: Reclaiming and dropping `ToolbarState` stored in `GWLP_USERDATA`.
+        // SAFETY: Reclaiming owning `Rc<RefCell<ToolbarState>>` from `GWLP_USERDATA` and zeroing slot.
+        // Any outer stack frame holding a cloned `Rc` keeps the state valid until it returns.
         unsafe {
-            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut ToolbarState;
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<ToolbarState>;
             if !ptr.is_null() {
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-                drop(Box::from_raw(ptr));
+                drop(Rc::from_raw(ptr));
             }
             return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
     }
 
-    // SAFETY: Retrieving valid `ToolbarState` pointer stored in `GWLP_USERDATA`.
-    let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut ToolbarState };
-    if ptr.is_null() {
+    // SAFETY: Cloning strong `Rc` handle so `ToolbarState` remains valid even if a nested loop triggers `WM_NCDESTROY`.
+    let Some(rc) = (unsafe { clone_toolbar_rc(hwnd) }) else {
         // SAFETY: Forwarding messages before WM_CREATE / after WM_NCDESTROY to default Win32 proc.
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
-    }
-    // SAFETY: `ptr` is uniquely owned by `hwnd` on the UI thread until `WM_NCDESTROY`.
-    let st = unsafe { &mut *ptr };
+    };
 
     match msg {
         WM_TABLET_QUERYSYSTEMGESTURESTATUS => {
@@ -1654,17 +1449,51 @@ unsafe extern "system" fn toolbar_wnd_proc(
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_SHOWWINDOW => {
             if wparam.0 == 0 {
-                hide_tooltip(st);
+                hide_tooltip(&rc);
             }
-            // SAFETY: Forwarding show-window notification to default Win32 proc.
+            // SAFETY: Forwarding show-window notification to default Win32 proc with zero borrows held.
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_APP_SET_TOOLBAR_MONITOR => {
-            if lparam.0 != 0 {
-                // SAFETY: Reclaiming `MonitorRect` posted by `reposition_toolbar_to_monitor`.
-                let new_mon = unsafe { *Box::from_raw(lparam.0 as *mut MonitorRect) };
-                st.monitor = new_mon;
-                apply_toolbar_layout_change(hwnd, st);
+            let updated = {
+                let Ok(mut st) = rc.try_borrow_mut() else {
+                    return LRESULT(0);
+                };
+                let maybe_mon = st.pending_monitor.lock().take();
+                if let Some(new_mon) = maybe_mon {
+                    st.monitor = new_mon;
+                    st.dpi = (new_mon.dpi_scale * 96.0).round().max(96.0) as u32;
+                    true
+                } else {
+                    false
+                }
+            };
+            if updated {
+                apply_toolbar_layout_change(hwnd, &rc);
+            }
+            LRESULT(0)
+        }
+        WM_APP_SET_CAPTURE_VISIBILITY => {
+            let vis = if wparam.0 != 0 {
+                CaptureVisibility::ExcludedFromCapture
+            } else {
+                CaptureVisibility::VisibleInCapture
+            };
+            let tip_hwnd = if let Ok(mut st) = rc.try_borrow_mut() {
+                st.visibility = vis;
+                st.config.excluded_from_capture =
+                    matches!(vis, CaptureVisibility::ExcludedFromCapture);
+                st.tooltip_hwnd
+            } else {
+                None
+            };
+            apply_capture_visibility(hwnd, vis);
+            if let Some(tip) = tip_hwnd {
+                apply_capture_visibility(tip, vis);
+            }
+            // SAFETY: Repainting toolbar stealth badge state.
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
             }
             LRESULT(0)
         }
@@ -1679,8 +1508,13 @@ unsafe extern "system" fn toolbar_wnd_proc(
             unsafe {
                 let _ = ScreenToClient(hwnd, &mut pt);
             }
-            let (grip_w, _, btn_h, _) =
-                toolbar_dimensions_for_scale(st.slots.len(), st.dpi, st.config.scale);
+            let dims = {
+                let Ok(st) = rc.try_borrow() else {
+                    return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+                };
+                toolbar_dimensions_for_scale(st.slots.len(), st.dpi, st.config.scale)
+            };
+            let (grip_w, _, btn_h, _) = dims;
             if pt.x >= 0 && pt.x < grip_w && pt.y >= 0 && pt.y < btn_h {
                 return LRESULT(HTCAPTION as isize);
             }
@@ -1702,38 +1536,56 @@ unsafe extern "system" fn toolbar_wnd_proc(
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_EXITSIZEMOVE => {
-            let mut rc = RECT::default();
-            // SAFETY: Querying final toolbar window bounds after user drag-move to persist custom position.
-            if unsafe { GetWindowRect(hwnd, &mut rc) }.is_ok() {
-                let pw = st.monitor.physical_width().max(1) as f32;
-                let ph = st.monitor.physical_height().max(1) as f32;
-                let x_norm = ((rc.left - st.monitor.phys_x) as f32 / pw).clamp(0.0, 1.0);
-                let y_norm = ((rc.top - st.monitor.phys_y) as f32 / ph).clamp(0.0, 1.0);
-                st.config.position = ToolbarPosition::Custom { x_norm, y_norm };
-                save_toolbar_config(st);
+            let mut rect = RECT::default();
+            // SAFETY: Querying final toolbar window bounds after user drag-move without holding a borrow.
+            if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok() && is_toolbar_alive(hwnd) {
+                let save_data = {
+                    let Ok(mut st) = rc.try_borrow_mut() else {
+                        return LRESULT(0);
+                    };
+                    let (wx, wy, ww, wh) = super::monitors::work_rect_for_monitor(&st.monitor);
+                    let x_norm = ((rect.left - wx) as f32 / (ww.max(1) as f32)).clamp(0.0, 1.0);
+                    let y_norm = ((rect.top - wy) as f32 / (wh.max(1) as f32)).clamp(0.0, 1.0);
+                    st.config.position = ToolbarPosition::Custom { x_norm, y_norm };
+                    (st.config_path.clone(), st.config.clone())
+                };
+                save_toolbar_config_snapshot(save_data.0.as_ref(), &save_data.1);
             }
             LRESULT(0)
         }
         WM_DPICHANGED => {
-            let new_dpi = ((wparam.0 & 0xFFFF) as u32).max(96);
-            st.dpi = new_dpi;
-            st.anim.sync_layout(&st.slots, new_dpi, st.config.scale);
-            let (_, _, h, w) =
-                toolbar_dimensions_for_scale(st.slots.len(), new_dpi, st.config.scale);
-            if let Some(rt) = st.d2d_target.as_ref() {
-                let sz = D2D_SIZE_U {
-                    width: w.max(1) as u32,
-                    height: h.max(1) as u32,
-                };
-                // SAFETY: Resizing live HwndRenderTarget to match new monitor DPI.
-                if unsafe { rt.Resize(&sz) }.is_err() {
-                    st.d2d_target = None;
-                    st.d2d_brush = None;
-                }
+            if lparam.0 == 0 {
+                return LRESULT(0);
             }
-            // SAFETY: Resizing toolbar to match new monitor DPI without stealing activation.
+            // SAFETY: `lparam` is non-null and points to Win32 suggested RECT for the new DPI.
+            let suggested = unsafe { *(lparam.0 as *const RECT) };
+            let new_dpi = ((wparam.0 & 0xFFFF) as u32).max(96);
+            let (w, h) = {
+                let Ok(mut st) = rc.try_borrow_mut() else {
+                    return LRESULT(0);
+                };
+                let st_ref: &mut ToolbarState = &mut st;
+                st_ref.dpi = new_dpi;
+                st_ref
+                    .anim
+                    .sync_layout(&st_ref.slots, new_dpi, st_ref.config.scale);
+                let (_, _, h, w) =
+                    toolbar_dimensions_for_scale(st_ref.slots.len(), new_dpi, st_ref.config.scale);
+                if let Some(rt) = st.d2d_target.as_ref() {
+                    let sz = D2D_SIZE_U {
+                        width: w.max(1) as u32,
+                        height: h.max(1) as u32,
+                    };
+                    // SAFETY: Resizing live HwndRenderTarget to match new monitor DPI.
+                    if unsafe { rt.Resize(&sz) }.is_err() {
+                        st.d2d_target = None;
+                        st.d2d_brush = None;
+                    }
+                }
+                (w, h)
+            };
+            // SAFETY: Resizing toolbar to match new monitor DPI without stealing activation or holding borrow.
             unsafe {
-                let suggested = &*(lparam.0 as *const RECT);
                 let _ = SetWindowPos(
                     hwnd,
                     None,
@@ -1749,7 +1601,13 @@ unsafe extern "system" fn toolbar_wnd_proc(
         }
         WM_NCMOUSEMOVE => {
             if wparam.0 == HTCAPTION as usize {
-                if !st.tracking_nc_mouse_leave {
+                let need_track = {
+                    let Ok(st) = rc.try_borrow() else {
+                        return LRESULT(0);
+                    };
+                    !st.tracking_nc_mouse_leave
+                };
+                if need_track {
                     let mut tme = TRACKMOUSEEVENT {
                         cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
                         dwFlags: TME_NONCLIENT | TME_LEAVE,
@@ -1757,15 +1615,58 @@ unsafe extern "system" fn toolbar_wnd_proc(
                         dwHoverTime: 0,
                     };
                     // SAFETY: Registering one-shot WM_NCMOUSELEAVE notification for grip slot 0.
-                    if unsafe { TrackMouseEvent(&mut tme) }.is_ok() {
+                    let tracked = unsafe { TrackMouseEvent(&mut tme) }.is_ok();
+                    if tracked
+                        && is_toolbar_alive(hwnd)
+                        && let Ok(mut st) = rc.try_borrow_mut()
+                    {
                         st.tracking_nc_mouse_leave = true;
                     }
                 }
-                if st.anim.hovered_btn != Some(0) {
-                    st.anim.set_hover(Some(0));
-                    sync_toolbar_timer(hwnd, st);
-                    show_tooltip_for_slot(hwnd, st, 0);
-                    // SAFETY: Repainting grip hover highlight.
+                let changed = {
+                    let Ok(mut st) = rc.try_borrow_mut() else {
+                        return LRESULT(0);
+                    };
+                    if st.anim.hovered_btn != Some(0) {
+                        st.anim.set_hover(Some(0));
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if changed {
+                    sync_toolbar_timer(hwnd, &rc);
+                    if is_toolbar_alive(hwnd) {
+                        show_tooltip_for_slot(hwnd, &rc, 0);
+                    }
+                    if is_toolbar_alive(hwnd) {
+                        // SAFETY: Repainting grip hover highlight.
+                        unsafe {
+                            let _ = InvalidateRect(Some(hwnd), None, false);
+                        }
+                    }
+                }
+            }
+            LRESULT(0)
+        }
+        WM_NCMOUSELEAVE => {
+            let was_grip = {
+                let Ok(mut st) = rc.try_borrow_mut() else {
+                    return LRESULT(0);
+                };
+                st.tracking_nc_mouse_leave = false;
+                if st.anim.hovered_btn == Some(0) {
+                    st.anim.set_hover(None);
+                    true
+                } else {
+                    false
+                }
+            };
+            if was_grip {
+                hide_tooltip(&rc);
+                if is_toolbar_alive(hwnd) {
+                    sync_toolbar_timer(hwnd, &rc);
+                    // SAFETY: Repainting grip hover fade-out cleanly.
                     unsafe {
                         let _ = InvalidateRect(Some(hwnd), None, false);
                     }
@@ -1773,21 +1674,14 @@ unsafe extern "system" fn toolbar_wnd_proc(
             }
             LRESULT(0)
         }
-        WM_NCMOUSELEAVE => {
-            st.tracking_nc_mouse_leave = false;
-            if st.anim.hovered_btn == Some(0) {
-                st.anim.set_hover(None);
-                hide_tooltip(st);
-                sync_toolbar_timer(hwnd, st);
-                // SAFETY: Repainting grip hover fade-out cleanly.
-                unsafe {
-                    let _ = InvalidateRect(Some(hwnd), None, false);
-                }
-            }
-            LRESULT(0)
-        }
         WM_MOUSEMOVE => {
-            if !st.tracking_mouse_leave {
+            let need_track = {
+                let Ok(st) = rc.try_borrow() else {
+                    return LRESULT(0);
+                };
+                !st.tracking_mouse_leave
+            };
+            if need_track {
                 let mut tme = TRACKMOUSEEVENT {
                     cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
                     dwFlags: TME_LEAVE,
@@ -1795,125 +1689,209 @@ unsafe extern "system" fn toolbar_wnd_proc(
                     dwHoverTime: 0,
                 };
                 // SAFETY: Registering one-shot WM_MOUSELEAVE notification for `hwnd`.
-                if unsafe { TrackMouseEvent(&mut tme) }.is_ok() {
+                let tracked = unsafe { TrackMouseEvent(&mut tme) }.is_ok();
+                if tracked
+                    && is_toolbar_alive(hwnd)
+                    && let Ok(mut st) = rc.try_borrow_mut()
+                {
                     st.tracking_mouse_leave = true;
                 }
             }
             let x = (lparam.0 & 0xFFFF) as i16 as i32;
-            let idx = hit_test_slot_index(x, st.slots.len(), st.dpi, st.config.scale);
-            if st.anim.hovered_btn != Some(idx) {
-                st.anim.set_hover(Some(idx));
-                sync_toolbar_timer(hwnd, st);
-                show_tooltip_for_slot(hwnd, st, idx);
-                // SAFETY: Repainting hovered slot transition without erasing background.
-                unsafe {
-                    let _ = InvalidateRect(Some(hwnd), None, false);
+            let changed_idx = {
+                let Ok(mut st) = rc.try_borrow_mut() else {
+                    return LRESULT(0);
+                };
+                let idx = hit_test_slot_index(x, st.slots.len(), st.dpi, st.config.scale);
+                if st.anim.hovered_btn != Some(idx) {
+                    st.anim.set_hover(Some(idx));
+                    Some(idx)
+                } else {
+                    None
+                }
+            };
+            if let Some(idx) = changed_idx {
+                sync_toolbar_timer(hwnd, &rc);
+                if is_toolbar_alive(hwnd) {
+                    show_tooltip_for_slot(hwnd, &rc, idx);
+                }
+                if is_toolbar_alive(hwnd) {
+                    // SAFETY: Repainting hovered slot transition without erasing background.
+                    unsafe {
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
                 }
             }
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
-            st.tracking_mouse_leave = false;
-            st.anim.set_hover(None);
-            hide_tooltip(st);
-            sync_toolbar_timer(hwnd, st);
-            // SAFETY: Repainting hover fade-out cleanly.
-            unsafe {
-                let _ = InvalidateRect(Some(hwnd), None, false);
+            let should_clear = {
+                let Ok(mut st) = rc.try_borrow_mut() else {
+                    return LRESULT(0);
+                };
+                st.tracking_mouse_leave = false;
+                if st.anim.hovered_btn != Some(0) {
+                    st.anim.set_hover(None);
+                    true
+                } else {
+                    false
+                }
+            };
+            if should_clear {
+                hide_tooltip(&rc);
+                if is_toolbar_alive(hwnd) {
+                    sync_toolbar_timer(hwnd, &rc);
+                    // SAFETY: Repainting hover fade-out cleanly.
+                    unsafe {
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                }
             }
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
             let x = (lparam.0 & 0xFFFF) as i16 as i32;
-            let idx = hit_test_slot_index(x, st.slots.len(), st.dpi, st.config.scale);
-            if idx > 0 && idx < st.slots.len() {
-                st.press_anchor_idx = Some(idx);
-                st.anim.set_pressed(Some(idx));
-                hide_tooltip(st);
-                // SAFETY: Capturing pointer until WM_LBUTTONUP/WM_CAPTURECHANGED so drag-off safely cancels destructive actions.
-                unsafe {
-                    let _ = SetCapture(hwnd);
-                    let _ = InvalidateRect(Some(hwnd), None, false);
+            let pressed = {
+                let Ok(mut st) = rc.try_borrow_mut() else {
+                    return LRESULT(0);
+                };
+                let idx = hit_test_slot_index(x, st.slots.len(), st.dpi, st.config.scale);
+                if idx > 0 && idx < st.slots.len() {
+                    st.press_anchor_idx = Some(idx);
+                    st.anim.set_pressed(Some(idx));
+                    true
+                } else {
+                    false
                 }
-                sync_toolbar_timer(hwnd, st);
+            };
+            if pressed {
+                hide_tooltip(&rc);
+                if is_toolbar_alive(hwnd) {
+                    // SAFETY: Capturing pointer until WM_LBUTTONUP/WM_CAPTURECHANGED without holding borrow.
+                    unsafe {
+                        let _ = SetCapture(hwnd);
+                    }
+                }
+                if is_toolbar_alive(hwnd) {
+                    // SAFETY: Repainting pressed tactile state.
+                    unsafe {
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                    sync_toolbar_timer(hwnd, &rc);
+                }
             }
             LRESULT(0)
         }
         WM_CAPTURECHANGED => {
-            st.press_anchor_idx = None;
-            st.anim.set_pressed(None);
-            sync_toolbar_timer(hwnd, st);
-            // SAFETY: Repainting press release state cleanly.
-            unsafe {
-                let _ = InvalidateRect(Some(hwnd), None, false);
+            if let Ok(mut st) = rc.try_borrow_mut() {
+                st.press_anchor_idx = None;
+                st.anim.set_pressed(None);
+            }
+            sync_toolbar_timer(hwnd, &rc);
+            if is_toolbar_alive(hwnd) {
+                // SAFETY: Repainting press release state cleanly.
+                unsafe {
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
             }
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            let anchor = st.press_anchor_idx.take();
-            st.anim.set_pressed(None);
-            // SAFETY: Releasing mouse capture on button up.
+            let (anchor, slots_len, dpi, cfg_scale) = {
+                let Ok(mut st) = rc.try_borrow_mut() else {
+                    return LRESULT(0);
+                };
+                let anchor = st.press_anchor_idx.take();
+                st.anim.set_pressed(None);
+                (anchor, st.slots.len(), st.dpi, st.config.scale)
+            };
+            // SAFETY: Releasing mouse capture on button up with zero borrows held.
             unsafe {
                 let _ = ReleaseCapture();
             }
+            if !is_toolbar_alive(hwnd) {
+                return LRESULT(0);
+            }
             let x = (lparam.0 & 0xFFFF) as i16 as i32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
-            let (_, _, btn_h, total_w) =
-                toolbar_dimensions_for_scale(st.slots.len(), st.dpi, st.config.scale);
+            let (_, _, btn_h, total_w) = toolbar_dimensions_for_scale(slots_len, dpi, cfg_scale);
             if let Some(anchor_idx) = anchor
                 && x >= 0
                 && x < total_w
                 && y >= 0
                 && y < btn_h
             {
-                let release_idx = hit_test_slot_index(x, st.slots.len(), st.dpi, st.config.scale);
+                let release_idx = hit_test_slot_index(x, slots_len, dpi, cfg_scale);
                 if release_idx == anchor_idx {
-                    execute_slot_action(hwnd, st, release_idx);
+                    execute_slot_action(hwnd, &rc, release_idx);
                 }
             }
-            sync_toolbar_timer(hwnd, st);
-            // SAFETY: Repainting tactile release spring.
-            unsafe {
-                let _ = InvalidateRect(Some(hwnd), None, false);
+            if is_toolbar_alive(hwnd) {
+                sync_toolbar_timer(hwnd, &rc);
+                // SAFETY: Repainting tactile release spring.
+                unsafe {
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
             }
             LRESULT(0)
         }
+        WM_NCRBUTTONUP => {
+            if wparam.0 == HTCAPTION as usize {
+                show_toolbar_context_menu(hwnd, &rc);
+                return LRESULT(0);
+            }
+            // SAFETY: Forwarding non-grip non-client right-button release to default Win32 proc.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
         WM_RBUTTONUP => {
-            show_toolbar_context_menu(hwnd, st);
+            show_toolbar_context_menu(hwnd, &rc);
             LRESULT(0)
         }
         WM_TIMER => {
             if wparam.0 == TIMER_TOOLBAR_ANIM {
-                if st.anim.step(0.016) {
+                let (changed, still_anim) = {
+                    let Ok(mut st) = rc.try_borrow_mut() else {
+                        return LRESULT(0);
+                    };
+                    (st.anim.step(0.016), st.anim.is_animating())
+                };
+                if changed {
                     // SAFETY: Requesting repaint only when animation state actually changed.
                     unsafe {
                         let _ = InvalidateRect(Some(hwnd), None, false);
                     }
                 }
-                if !st.anim.is_animating() {
-                    sync_toolbar_timer(hwnd, st);
+                if !still_anim && is_toolbar_alive(hwnd) {
+                    sync_toolbar_timer(hwnd, &rc);
                 }
             }
             LRESULT(0)
         }
         WM_PAINT => {
-            paint_toolbar(hwnd, st);
+            paint_toolbar(hwnd, &rc);
             LRESULT(0)
         }
         WM_DESTROY => {
-            hide_tooltip(st);
-            if let Some(tip_hwnd) = st.tooltip_hwnd.take() {
-                // SAFETY: Destroying owned tooltip window on toolbar teardown.
+            hide_tooltip(&rc);
+            let (tip_hwnd, was_timer) = if let Ok(mut st) = rc.try_borrow_mut() {
+                let tip = st.tooltip_hwnd.take();
+                let timer = st.timer_active;
+                st.timer_active = false;
+                (tip, timer)
+            } else {
+                (None, false)
+            };
+            if let Some(tip) = tip_hwnd {
+                // SAFETY: Destroying owned tooltip window on toolbar teardown with zero borrows held.
                 unsafe {
-                    let _ = DestroyWindow(tip_hwnd);
+                    let _ = DestroyWindow(tip);
                 }
             }
-            if st.timer_active {
+            if was_timer {
                 // SAFETY: Killing active animation timer prior to toolbar window destruction.
                 unsafe {
                     let _ = KillTimer(Some(hwnd), TIMER_TOOLBAR_ANIM);
                 }
-                st.timer_active = false;
             }
             LRESULT(0)
         }
@@ -1999,65 +1977,89 @@ fn ensure_d2d_resources(hwnd: HWND, st: &mut ToolbarState, width: u32, height: u
     st.d2d_target.is_some() && st.d2d_brush.is_some()
 }
 
-fn paint_toolbar(hwnd: HWND, st: &mut ToolbarState) {
-    let snap = {
-        let eng = st.engine.lock();
-        st.visibility = if eng.toolbar_excluded_from_capture {
-            CaptureVisibility::ExcludedFromCapture
-        } else {
-            CaptureVisibility::VisibleInCapture
-        };
-        st.config.excluded_from_capture = eng.toolbar_excluded_from_capture;
-        ToolbarPaintSnapshot {
-            active_tool: eng.active_tool,
-            active_color: eng.active_color,
-            board_mode: eng.doc.mode,
-            click_through: eng.click_through,
-            frozen: eng.frozen_frame.is_some() || eng.zoom_scale > 1.05,
-            excluded: eng.toolbar_excluded_from_capture,
-            compact: st.config.compact,
-        }
-    };
-
-    // Sync active tool pill smoothly even if changed via hotkey/OSC/tray, including re-entry from Line/Ellipse/Spotlight.
-    let expected_idx = tool_slot_index(&st.slots, snap.active_tool);
-    if expected_idx != st.anim.active_pill_idx {
-        st.anim
-            .set_active_tool(&st.slots, snap.active_tool, st.dpi, st.config.scale);
-        sync_toolbar_timer(hwnd, st);
-    }
-
-    let (_, _, btn_h, total_w) =
-        toolbar_dimensions_for_scale(st.slots.len(), st.dpi, st.config.scale);
-
-    // SAFETY: Standard BeginPaint/EndPaint envelope; Direct2D renders directly to HWND or falls back to double-buffered GDI.
+fn paint_toolbar(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
+    // SAFETY: Standard BeginPaint/EndPaint envelope; `RefCell` is borrowed only after `BeginPaint` and dropped before `EndPaint`.
     unsafe {
         let mut ps = PAINTSTRUCT::default();
         let hdc = BeginPaint(hwnd, &mut ps);
 
-        let d2d_ok = if ensure_d2d_resources(hwnd, st, total_w as u32, btn_h as u32) {
-            paint_toolbar_d2d(hwnd, st, snap)
-        } else {
-            false
+        let (need_timer_sync, need_inval) = {
+            if let Ok(mut st) = rc.try_borrow_mut() {
+                let st_ref: &mut ToolbarState = &mut st;
+                let (excluded_from_capture, snap) = {
+                    let eng = st_ref.engine.lock();
+                    let excluded = eng.toolbar_excluded_from_capture;
+                    let s = ToolbarPaintSnapshot {
+                        active_tool: eng.active_tool,
+                        active_color: eng.active_color,
+                        board_mode: eng.doc.mode,
+                        click_through: eng.click_through,
+                        frozen: eng.frozen_frame.is_some() || eng.zoom_scale > 1.05,
+                        excluded,
+                        compact: st_ref.config.compact,
+                    };
+                    (excluded, s)
+                };
+                st_ref.visibility = if excluded_from_capture {
+                    CaptureVisibility::ExcludedFromCapture
+                } else {
+                    CaptureVisibility::VisibleInCapture
+                };
+                st_ref.config.excluded_from_capture = excluded_from_capture;
+
+                // Sync active tool pill smoothly even if changed via hotkey/OSC/tray, including re-entry from Line/Ellipse/Spotlight.
+                let expected_idx = tool_slot_index(&st_ref.slots, snap.active_tool);
+                let timer_sync = if expected_idx != st_ref.anim.active_pill_idx {
+                    st_ref.anim.set_active_tool(
+                        &st_ref.slots,
+                        snap.active_tool,
+                        st_ref.dpi,
+                        st_ref.config.scale,
+                    );
+                    true
+                } else {
+                    false
+                };
+
+                let (_, _, btn_h, total_w) =
+                    toolbar_dimensions_for_scale(st.slots.len(), st.dpi, st.config.scale);
+
+                let (d2d_ok, recreate_inval) =
+                    if ensure_d2d_resources(hwnd, &mut st, total_w as u32, btn_h as u32) {
+                        paint_toolbar_d2d(&mut st, snap)
+                    } else {
+                        (false, false)
+                    };
+
+                if !d2d_ok {
+                    paint_toolbar_gdi_double_buffered(hdc, &st, snap);
+                }
+                (timer_sync, recreate_inval)
+            } else {
+                (false, false)
+            }
         };
 
-        if !d2d_ok {
-            paint_toolbar_gdi_double_buffered(hdc, st, snap);
-        }
-
         let _ = EndPaint(hwnd, &ps);
+
+        if need_timer_sync && is_toolbar_alive(hwnd) {
+            sync_toolbar_timer(hwnd, rc);
+        }
+        if need_inval && is_toolbar_alive(hwnd) {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
     }
 }
 
-fn paint_toolbar_d2d(hwnd: HWND, st: &mut ToolbarState, snap: ToolbarPaintSnapshot) -> bool {
+fn paint_toolbar_d2d(st: &mut ToolbarState, snap: ToolbarPaintSnapshot) -> (bool, bool) {
     let Some(rt) = st.d2d_target.as_ref().cloned() else {
-        return false;
+        return (false, false);
     };
     let Some(brush) = st.d2d_brush.as_ref().cloned() else {
-        return false;
+        return (false, false);
     };
     let Some(icons) = st.cached_icons.as_ref() else {
-        return false;
+        return (false, false);
     };
     let stroke_style = st.round_stroke.as_ref();
 
@@ -2213,14 +2215,14 @@ fn paint_toolbar_d2d(hwnd: HWND, st: &mut ToolbarState, snap: ToolbarPaintSnapsh
 
         rt.SetTransform(&Matrix3x2::identity());
         match rt.EndDraw(None, None) {
-            Ok(()) => true,
+            Ok(()) => (true, false),
             Err(err) => {
-                if err.code() == D2DERR_RECREATE_TARGET {
+                let recreate = err.code() == D2DERR_RECREATE_TARGET;
+                if recreate {
                     st.d2d_target = None;
                     st.d2d_brush = None;
-                    let _ = InvalidateRect(Some(hwnd), None, false);
                 }
-                false
+                (false, recreate)
             }
         }
     }
@@ -3086,17 +3088,17 @@ mod tests {
 
         let mut seen = HashSet::new();
         for tip in [
-            button_tooltip_for_slot(&ToolbarSlot::Grip, true),
-            button_tooltip_for_slot(&ToolbarSlot::ToggleCompact, true),
-            button_tooltip_for_slot(&ToolbarSlot::ToggleCompact, false),
+            button_tooltip_for_slot(ToolbarSlot::Grip, true, None),
+            button_tooltip_for_slot(ToolbarSlot::ToggleCompact, true, None),
+            button_tooltip_for_slot(ToolbarSlot::ToggleCompact, false, None),
         ] {
             assert!(!tip.is_empty());
             assert!(seen.insert(tip));
         }
         for item in all_items {
-            let tip = button_tooltip_for_slot(&ToolbarSlot::Item(item), true);
+            let tip = button_tooltip_for_slot(ToolbarSlot::Item(item), true, None);
             assert!(!tip.is_empty(), "empty tooltip for {item:?}");
-            assert!(seen.insert(tip), "duplicate tooltip {tip:?}");
+            assert!(seen.insert(tip.clone()), "duplicate tooltip {tip:?}");
         }
         assert_eq!(seen.len(), 26);
     }

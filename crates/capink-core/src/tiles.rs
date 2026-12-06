@@ -51,8 +51,8 @@ pub struct TileGrid {
 
 impl TileGrid {
     pub fn new(surface_width: u32, surface_height: u32) -> Self {
-        let w = surface_width.max(1);
-        let h = surface_height.max(1);
+        let w = surface_width.clamp(1, 131_072);
+        let h = surface_height.clamp(1, 131_072);
         let cols = w.div_ceil(TILE_SIZE);
         let rows = h.div_ceil(TILE_SIZE);
         let total = (cols as usize).saturating_mul(rows as usize);
@@ -66,8 +66,8 @@ impl TileGrid {
     }
 
     pub fn resize(&mut self, surface_width: u32, surface_height: u32) {
-        let w = surface_width.max(1);
-        let h = surface_height.max(1);
+        let w = surface_width.clamp(1, 131_072);
+        let h = surface_height.clamp(1, 131_072);
         self.surface_width = w;
         self.surface_height = h;
         self.cols = w.div_ceil(TILE_SIZE);
@@ -277,5 +277,18 @@ mod tests {
         assert_eq!(grid4k.surface_size(), (2560, 1440));
         assert_eq!(grid4k.total_tiles(), 60);
         assert_eq!(grid4k.take_dirty_tiles().len(), 60);
+    }
+
+    #[test]
+    fn tile_grid_clamps_new_and_resize_dimensions() {
+        let mut zero_grid = TileGrid::new(0, 0);
+        assert_eq!(zero_grid.surface_size(), (1, 1));
+        assert_eq!(zero_grid.total_tiles(), 1);
+
+        let huge_grid = TileGrid::new(500_000, 131_073);
+        assert_eq!(huge_grid.surface_size(), (131_072, 131_072));
+
+        zero_grid.resize(0, 200_000);
+        assert_eq!(zero_grid.surface_size(), (1, 131_072));
     }
 }

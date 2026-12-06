@@ -127,13 +127,13 @@ int32_t capink_engine_set_pen_width(
 );
 
 /**
- * Sets stroke style (0=Solid, 1=Dashed, 2=Dotted) and shape fill flag.
+ * Sets stroke style (0=Solid, 1=Dashed, 2=Dotted) and shape fill flag (0=unfilled, non-zero=filled).
  * Returns 0 on success, -1 on null/panic, -2 if style is invalid.
  */
 int32_t capink_engine_set_stroke_style(
     CapInkHandle *handle,
     uint8_t style,
-    bool shape_filled
+    uint8_t shape_filled
 );
 
 /**
@@ -190,19 +190,28 @@ void capink_bytes_free(uint8_t *ptr, size_t len);
 /** Frees a C string previously returned by capink_engine_export_json(). Safe to pass NULL. */
 void capink_string_free(char *ptr);
 
-/** Enables or disables click-through passthrough mode. Returns 0 on success, -1 on null/panic. */
-int32_t capink_engine_set_click_through(CapInkHandle *handle, bool enabled);
+/**
+ * Enables (!= 0) or disables (0) click-through passthrough mode.
+ * Returns 0 on success, -1 on null/panic.
+ */
+int32_t capink_engine_set_click_through(CapInkHandle *handle, uint8_t enabled);
 
-/** Enables or disables fading ink mode. Returns 0 on success, -1 on null/panic. */
-int32_t capink_engine_set_fading_ink(CapInkHandle *handle, bool enabled);
+/**
+ * Enables (!= 0) or disables (0) fading ink mode.
+ * Returns 0 on success, -1 on null/panic.
+ */
+int32_t capink_engine_set_fading_ink(CapInkHandle *handle, uint8_t enabled);
 
 /** Advances fading ink animations. Returns true if visual output changed. */
 bool capink_engine_tick(CapInkHandle *handle, uint64_t now_us);
 
-/** Updates stylus proximity state for palm rejection. Returns 0 on success, -1 on null/panic. */
+/**
+ * Updates stylus proximity state (0=out, non-zero=in) for palm rejection.
+ * Returns 0 on success, -1 on null/panic.
+ */
 int32_t capink_engine_set_pen_proximity(
     CapInkHandle *handle,
-    bool in_proximity,
+    uint8_t in_proximity,
     uint64_t timestamp_us
 );
 

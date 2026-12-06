@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -84,13 +88,13 @@ jobs:
           if [ "${{ matrix.rosetta }}" = "true" ]; then
             export CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER="arch -x86_64"
           fi
-          cargo test --workspace --target ${{ matrix.target }}
+          cargo test --locked --workspace --target ${{ matrix.target }}
       - name: Build release capink & capink-ffi (${{ matrix.target }})
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --release --target ${{ matrix.target }} -p capink -p capink-ffi
-      - name: Verify release binary (P01–P08 smoke & benchmark)
+          cargo build --locked --release --target ${{ matrix.target }} -p capink -p capink-ffi
+      - name: Verify release binary (P01–P09 smoke & benchmark)
         shell: bash
         run: |
           set -euo pipefail
@@ -117,7 +121,7 @@ jobs:
             sha256sum "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
             sha256sum "${{ matrix.ffi_asset }}" > "${{ matrix.ffi_asset }}.sha256"
           )
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: release-${{ matrix.label }}
           path: dist/*
@@ -130,11 +134,11 @@ jobs:
     needs: build-release
     runs-on: macos-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: release-macos-arm64
           path: in-arm64
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: release-macos-x86_64
           path: in-x86_64
@@ -163,7 +167,7 @@ jobs:
             sha256sum capink-macos-universal > capink-macos-universal.sha256
             sha256sum libcapink_ffi-macos-universal.dylib > libcapink_ffi-macos-universal.dylib.sha256
           )
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: release-macos-universal
           path: dist/*
@@ -179,7 +183,7 @@ jobs:
       contents: write
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           path: all-assets
           merge-multiple: true

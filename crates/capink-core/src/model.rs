@@ -211,6 +211,7 @@ pub struct MonitorId(pub u32);
 
 /// Physical/DIP monitor rectangle with DPI scale (`1.0` = 96 DPI, `1.5` = 144 DPI).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "RawMonitorRect")]
 pub struct MonitorRect {
     pub id: MonitorId,
     /// Origin X in virtual-desktop DIPs.
@@ -235,6 +236,61 @@ pub struct MonitorRect {
     pub height: u32,
     /// Scale factor (`0.25..=8.0`), e.g. `1.0`, `1.25`, `1.5`, `2.0`.
     pub dpi_scale: f32,
+}
+
+#[derive(Deserialize)]
+struct RawMonitorRect {
+    id: MonitorId,
+    x: i32,
+    y: i32,
+    #[serde(default)]
+    phys_x: i32,
+    #[serde(default)]
+    phys_y: i32,
+    #[serde(default)]
+    phys_width: u32,
+    #[serde(default)]
+    phys_height: u32,
+    width: u32,
+    height: u32,
+    dpi_scale: f32,
+}
+
+impl TryFrom<RawMonitorRect> for MonitorRect {
+    type Error = String;
+
+    fn try_from(raw: RawMonitorRect) -> Result<Self, Self::Error> {
+        if raw.width == 0 || raw.width > 16_384 || raw.height == 0 || raw.height > 16_384 {
+            return Err(format!(
+                "invalid monitor logical dimensions {}x{} (must be in 1..=16384)",
+                raw.width, raw.height
+            ));
+        }
+        if !raw.dpi_scale.is_finite() || !(0.25..=8.0).contains(&raw.dpi_scale) {
+            return Err(format!(
+                "invalid monitor dpi_scale {} (must be finite in 0.25..=8.0)",
+                raw.dpi_scale
+            ));
+        }
+        if raw.phys_width > 131_072 || raw.phys_height > 131_072 {
+            return Err(format!(
+                "invalid monitor physical dimensions {}x{} (must be <= 131072)",
+                raw.phys_width, raw.phys_height
+            ));
+        }
+        Ok(Self {
+            id: raw.id,
+            x: raw.x,
+            y: raw.y,
+            phys_x: raw.phys_x,
+            phys_y: raw.phys_y,
+            phys_width: raw.phys_width,
+            phys_height: raw.phys_height,
+            width: raw.width,
+            height: raw.height,
+            dpi_scale: raw.dpi_scale,
+        })
+    }
 }
 
 impl MonitorRect {
@@ -369,8 +425,10 @@ impl MonitorRect {
 
     /// Converts normalized `[0.0..1.0]` coordinates directly into physical pixels.
     pub fn normalized_to_physical(self, nx: f32, ny: f32) -> (f32, f32) {
-        let (dx, dy) = self.normalized_to_dip(nx, ny);
-        (dx * self.dpi_scale, dy * self.dpi_scale)
+        (
+            nx * (self.physical_width() as f32),
+            ny * (self.physical_height() as f32),
+        )
     }
 
     /// Converts physical monitor pixel coordinates into normalized `[0.0..1.0]`.
@@ -1096,5 +1154,56 @@ mod tests {
         assert!(doc.strokes[0].bounds.is_valid());
         assert!(doc.shapes[0].bounds.is_valid());
         assert!(doc.texts[0].bounds.is_valid());
+    }
+
+    #[test]
+    fn monitor_rect_deserialize_validation_and_175_dpi_physical_exactness() {
+        // Exact 1.75x monitor (2880x1800 physical, 1646x1029 DIP) has zero drift at normalized 1.0
+        let zenbook = MonitorRect::with_physical_bounds(
+            MonitorId(1),
+            0,
+            0,
+            1646,
+            1029,
+            0,
+            0,
+            2880,
+            1800,
+            1.75,
+        )
+        .unwrap();
+        assert_eq!(zenbook.normalized_to_physical(1.0, 1.0), (2880.0, 1800.0));
+
+        // Roundtrip serialized BoardDocument JSON including legacy JSON omitting phys_* fields
+        let doc = BoardDocument::new(zenbook);
+        let json = serde_json::to_string(&doc).unwrap();
+        let parsed: BoardDocument = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.monitor, zenbook);
+
+        let legacy_json = r#"{
+            "id": 1,
+            "x": 0,
+            "y": 0,
+            "width": 1920,
+            "height": 1080,
+            "dpi_scale": 1.5
+        }"#;
+        let legacy: MonitorRect = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(legacy.phys_width, 0);
+        assert_eq!(legacy.physical_width(), 2880);
+        assert_eq!(legacy.physical_height(), 1620);
+
+        // Out-of-range dimensions / dpi_scale / phys_width are rejected cleanly
+        let zero_w = r#"{"id":1,"x":0,"y":0,"width":0,"height":1080,"dpi_scale":1.0}"#;
+        assert!(serde_json::from_str::<MonitorRect>(zero_w).is_err());
+
+        let huge_h = r#"{"id":1,"x":0,"y":0,"width":1920,"height":16385,"dpi_scale":1.0}"#;
+        assert!(serde_json::from_str::<MonitorRect>(huge_h).is_err());
+
+        let bad_dpi = r#"{"id":1,"x":0,"y":0,"width":1920,"height":1080,"dpi_scale":0.1}"#;
+        assert!(serde_json::from_str::<MonitorRect>(bad_dpi).is_err());
+
+        let huge_phys = r#"{"id":1,"x":0,"y":0,"phys_width":131073,"phys_height":1800,"width":1920,"height":1080,"dpi_scale":1.0}"#;
+        assert!(serde_json::from_str::<MonitorRect>(huge_phys).is_err());
     }
 }

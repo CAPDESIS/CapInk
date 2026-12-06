@@ -13,7 +13,9 @@ pub mod hotkeys;
 pub mod model;
 pub mod palm;
 pub mod quality;
+pub mod session;
 pub mod tiles;
+pub mod toolbar;
 
 pub use config::{
     AppConfig, CanvasConfig, ConfigError, FadingInkConfig, HotkeysConfig, InputConfig,
@@ -24,14 +26,15 @@ pub use config::{
 pub use engine::{
     BoardPageState, CapInkEngine, EngineConfig, PointerPhase, PointerResolution, PointerStats,
 };
-pub use export_pdf::{export_board_to_pdf, export_deck_to_pdf};
+pub use export_pdf::{export_board_to_pdf, export_deck_to_pdf, format_export_pdf_filename};
 pub use filter::{
     OneEuroFilter2D, RibbonVertex, StrokeRibbon, pressure_radius_dip, pressure_radius_dip_with,
     tessellate_stroke,
 };
 pub use history::{HistoryOp, HistoryStack};
 pub use hotkeys::{
-    Action, HotkeyBinding, HotkeyError, HotkeyProfile, KeyCode, KeyboardLayout, Modifiers,
+    Action, HotkeyBinding, HotkeyError, HotkeyProfile, HotkeyScope, KeyCode, KeyboardLayout,
+    Modifiers,
 };
 pub use model::{
     Aabb2D, ActiveTextSession, BoardDeck, BoardDocument, BoardMode, CHUNK_SIZE, ColorRgba,
@@ -41,4 +44,15 @@ pub use model::{
 };
 pub use palm::{PalmDecision, PalmRejectionConfig, PalmRejectionState, PenButton, PointerSource};
 pub use quality::{QualityController, QualityPolicy, QualityTier};
+pub use session::{HostEffect, apply_action, apply_toolbar_item, zoom_toward_cursor};
 pub use tiles::{DirtyRect, DirtyTile, TILE_SIZE, TileGrid};
+pub use toolbar::{
+    ANIM_SETTLE_EPS, BASE_BTN_H, BASE_BTN_W, BASE_GRIP_W, COL_ACTIVE_COBALT, COL_BLACKBOARD_BG,
+    COL_BORDER_SLATE, COL_CLICK_SKY, COL_CLOSE_ROSE, COL_DIVIDER, COL_FG_BRIGHT, COL_FG_ICON,
+    COL_FG_MUTED, COL_FREEZE_AMBER, COL_HOVER_GLASS, COL_OBSIDIAN_BG, COL_STEALTH_EMERALD,
+    COL_WHITE, COL_WHITEBOARD_BG, OBS_BG_RGBA, ToolbarAnimState, ToolbarSlot, build_slots,
+    button_tooltip_for_slot, compute_toolbar_origin_for_dims, compute_toolbar_origin_in_rect,
+    effective_scale, hit_test_slot_index, is_divider_before, is_tool_slot, item_matches_tool,
+    lerp_color, scale_px_with, slot_bounds_px, slot_left_px, tool_slot_index,
+    toolbar_dimensions_for, toolbar_dimensions_for_scale,
+};

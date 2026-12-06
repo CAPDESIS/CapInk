@@ -1,4 +1,6 @@
-use capink_core::filter::pressure_radius_dip;
+pub use crate::scene::RenderError;
+use crate::scene::{ARROW_HEAD_RATIO, SurfaceRenderer, contrast_text_color, spotlight_alpha};
+use capink_core::filter::pressure_radius_dip_with;
 use capink_core::model::{
     Aabb2D, ActiveTextSession, BoardMode, ColorRgba, FrozenFrame, GridStyle, MarkdownLine,
     ShapeItem, ShapeKind, StepBadgeItem, Stroke, StrokeStyleKind, TextItem, ToolKind,
@@ -6,13 +8,6 @@ use capink_core::model::{
 };
 use capink_core::{CapInkEngine, DirtyRect, DirtyTile, QualityTier};
 use std::io::{Cursor, Write};
-use thiserror::Error;
-
-#[derive(Debug, Error)]
-pub enum RenderError {
-    #[error("PNG encoding error: {0}")]
-    Png(String),
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RenderStats {
@@ -158,6 +153,9 @@ impl SoftwareTiledRenderer {
         }
 
         let tier = engine.quality_tier();
+        let pressure_params = engine.pressure_params();
+        let spotlight_radius_norm = engine.spotlight_radius_norm();
+        let spotlight_dim_alpha = spotlight_alpha(engine.spotlight_dim_opacity());
         let dpi = engine.doc.monitor.dpi_scale;
         let xform = ZoomXform::new(
             engine.zoom_scale,
@@ -181,10 +179,10 @@ impl SoftwareTiledRenderer {
             self.draw_grid_clipped(rect, engine.doc.grid, engine.doc.mode, dpi, xform);
 
             for stroke in &engine.doc.strokes {
-                self.draw_stroke_clipped(stroke, rect, doc_clip, dpi, tier, xform);
+                self.draw_stroke_clipped(stroke, rect, doc_clip, dpi, tier, pressure_params, xform);
             }
             if let Some(active) = engine.active_stroke() {
-                self.draw_stroke_clipped(active, rect, doc_clip, dpi, tier, xform);
+                self.draw_stroke_clipped(active, rect, doc_clip, dpi, tier, pressure_params, xform);
             }
             for shape in &engine.doc.shapes {
                 self.draw_shape_clipped(shape, rect, doc_clip, dpi, xform);
@@ -202,7 +200,7 @@ impl SoftwareTiledRenderer {
                 self.draw_step_badge_clipped(step, rect, doc_clip, dpi, xform);
             }
             if let Some((sx, sy)) = engine.spotlight_pos {
-                self.apply_spotlight(rect, sx, sy);
+                self.apply_spotlight(rect, sx, sy, spotlight_radius_norm, spotlight_dim_alpha);
             }
         }
 
@@ -430,6 +428,7 @@ impl SoftwareTiledRenderer {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_stroke_clipped(
         &mut self,
         stroke: &Stroke,
@@ -437,6 +436,7 @@ impl SoftwareTiledRenderer {
         doc_clip: Aabb2D,
         dpi: f32,
         tier: QualityTier,
+        pressure_params: (f32, f32, f32),
         xform: ZoomXform,
     ) {
         if stroke.points.is_empty() {
@@ -474,7 +474,15 @@ impl SoftwareTiledRenderer {
         if stroke.points.len() == 1 {
             let p = &stroke.points[0];
             let (px, py) = xform.map_norm_to_px(p.x, p.y);
-            let r = (pressure_radius_dip(stroke.base_width_dip, p) * dpi * xform.scale).max(1.0);
+            let r = (pressure_radius_dip_with(
+                stroke.base_width_dip,
+                p,
+                pressure_params.0,
+                pressure_params.1,
+                pressure_params.2,
+            ) * dpi
+                * xform.scale)
+                .max(1.0);
             if stroke.tool == ToolKind::Laser
                 && matches!(tier, QualityTier::Q3Ultra | QualityTier::Q2High)
             {
@@ -510,6 +518,7 @@ impl SoftwareTiledRenderer {
                         clip,
                         dpi,
                         false,
+                        pressure_params,
                         xform,
                     );
                 }
@@ -522,6 +531,7 @@ impl SoftwareTiledRenderer {
                     clip,
                     dpi,
                     aa,
+                    pressure_params,
                     xform,
                 );
             }
@@ -537,6 +547,7 @@ impl SoftwareTiledRenderer {
                     clip,
                     dpi,
                     false,
+                    pressure_params,
                     xform,
                 );
             }
@@ -549,6 +560,7 @@ impl SoftwareTiledRenderer {
                 clip,
                 dpi,
                 aa,
+                pressure_params,
                 xform,
             );
         }
@@ -565,6 +577,7 @@ impl SoftwareTiledRenderer {
         clip: DirtyRect,
         dpi: f32,
         aa: bool,
+        pressure_params: (f32, f32, f32),
         xform: ZoomXform,
     ) {
         let clip_x0 = clip.x as f32;
@@ -577,7 +590,15 @@ impl SoftwareTiledRenderer {
             let p1 = &pair[1];
             let (x0, y0) = xform.map_norm_to_px(p0.x, p0.y);
             let (x1, y1) = xform.map_norm_to_px(p1.x, p1.y);
-            let r = (pressure_radius_dip(base_width_dip, p1) * dpi * xform.scale).max(1.0)
+            let r = (pressure_radius_dip_with(
+                base_width_dip,
+                p1,
+                pressure_params.0,
+                pressure_params.1,
+                pressure_params.2,
+            ) * dpi
+                * xform.scale)
+                .max(1.0)
                 * radius_mult;
             let pad = r + 1.5;
             if x0.max(x1) + pad < clip_x0
@@ -722,7 +743,7 @@ impl SoftwareTiledRenderer {
             Aabb2D::from_points(shape.start.0, shape.start.1, shape.end.0, shape.end.1)
         };
         let arrow_pad = if shape.kind == ShapeKind::Arrow {
-            (shape.width_dip * 3.5 * dpi).max(12.0) * xform.scale
+            (shape.width_dip * ARROW_HEAD_RATIO * dpi).max(12.0) * xform.scale
         } else {
             0.0
         };
@@ -770,7 +791,7 @@ impl SoftwareTiledRenderer {
                 let len = (dx * dx + dy * dy).sqrt().max(1.0);
                 let ux = dx / len;
                 let uy = dy / len;
-                let head = (shape.width_dip * 3.5 * dpi).max(12.0) * xform.scale;
+                let head = (shape.width_dip * ARROW_HEAD_RATIO * dpi).max(12.0) * xform.scale;
                 let px = -uy;
                 let py = ux;
                 self.draw_capsule_clipped(
@@ -1141,7 +1162,8 @@ impl SoftwareTiledRenderer {
         let text_h = 7 * scale;
         let tx = (cx - (text_w as f32) * 0.5).round() as i32;
         let ty = (cy - (text_h as f32) * 0.5).round() as i32;
-        let fg = ColorRgba::new(255, 255, 255, step.color.a);
+        let mut fg = contrast_text_color(step.color);
+        fg.a = step.color.a;
         self.draw_string_5x7(label, tx, ty, scale, fg, clip);
     }
 
@@ -1197,12 +1219,22 @@ impl SoftwareTiledRenderer {
         }
     }
 
-    fn apply_spotlight(&mut self, clip: DirtyRect, norm_x: f32, norm_y: f32) {
+    fn apply_spotlight(
+        &mut self,
+        clip: DirtyRect,
+        norm_x: f32,
+        norm_y: f32,
+        radius_norm: f32,
+        dim_alpha: u8,
+    ) {
+        if dim_alpha == 0 {
+            return;
+        }
         let cx = norm_x * self.width as f32;
         let cy = norm_y * self.height as f32;
-        let radius = (self.height as f32 * 0.16).max(80.0);
+        let radius = (self.height as f32 * radius_norm).max(80.0);
         let r2 = radius * radius;
-        let vignette = ColorRgba::new(0, 0, 0, 150);
+        let vignette = ColorRgba::new(0, 0, 0, dim_alpha);
 
         for py in clip.y..clip.y + clip.height {
             let dy = (py as f32) - cy;
@@ -1338,6 +1370,17 @@ impl SoftwareTiledRenderer {
 
     pub fn export_png_bytes(&self) -> Result<Vec<u8>, RenderError> {
         encode_rgba_png(self.width, self.height, &self.rgba_buf)
+    }
+}
+
+impl SurfaceRenderer for SoftwareTiledRenderer {
+    fn resize(&mut self, width: u32, height: u32, _dpi_scale: f32) -> Result<(), RenderError> {
+        self.resize(width, height);
+        Ok(())
+    }
+
+    fn render_if_dirty(&mut self, engine: &mut CapInkEngine) -> Result<bool, RenderError> {
+        Ok(self.render_incremental(engine).repainted_tiles > 0)
     }
 }
 
@@ -2420,5 +2463,58 @@ mod tests {
             encode_rgba_png(2, 2, &[0u8; 8]),
             Err(RenderError::Png(_))
         ));
+    }
+
+    #[test]
+    fn surface_renderer_trait_bright_badge_contrast_and_configured_spotlight() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 256, 256, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        let mut app_cfg = capink_core::config::AppConfig::default();
+        app_cfg.canvas.spotlight.radius_norm = 0.25;
+        app_cfg.canvas.spotlight.dim_opacity = 0.8;
+        engine.apply_app_config(&app_cfg);
+
+        // Bright CHALK_WHITE step badge must render dark INK_BLACK digits inside its circle.
+        engine.active_color = ColorRgba::CHALK_WHITE;
+        engine.active_tool = ToolKind::StepBadge;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.5, 0.5, 0.5, 1_000),
+        );
+
+        let mut renderer = SoftwareTiledRenderer::new(256, 256);
+        let surface: &mut dyn SurfaceRenderer = &mut renderer;
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+        assert!(!surface.render_if_dirty(&mut engine).unwrap());
+        surface.resize(256, 256, 1.0).unwrap();
+        surface.trim_memory();
+
+        // Expect dark INK_BLACK pixels near center (128, 128) for digit "1" on CHALK_WHITE badge.
+        let mut dark_digit_pixels = 0usize;
+        for py in 118..=138 {
+            for px in 118..=138 {
+                let i = ((py * 256 + px) as usize) * 4;
+                if renderer.rgba_buf[i + 3] == 255 && renderer.rgba_buf[i] < 60 {
+                    dark_digit_pixels += 1;
+                }
+            }
+        }
+        assert!(
+            dark_digit_pixels > 5,
+            "expected dark INK_BLACK digit pixels on bright badge, got {dark_digit_pixels}"
+        );
+
+        // Configured spotlight dim_opacity = 0.8 -> alpha ~= 204 at corner (5, 5) on transparent canvas.
+        engine.spotlight_pos = Some((0.5, 0.5));
+        engine.mark_all_dirty();
+        assert!(SurfaceRenderer::render_if_dirty(&mut renderer, &mut engine).unwrap());
+        let corner = ((5 * 256 + 5) as usize) * 4;
+        assert!(
+            (i16::from(renderer.rgba_buf[corner + 3]) - 204).abs() <= 2,
+            "expected corner alpha ~204, got {}",
+            renderer.rgba_buf[corner + 3]
+        );
     }
 }

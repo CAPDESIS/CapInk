@@ -3,7 +3,9 @@ use std::ffi::c_void;
 use std::sync::OnceLock;
 use windows::Win32::Foundation::{FreeLibrary, HMODULE, HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::System::LibraryLoader::{
+    GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 pub use windows::Win32::UI::Input::Pointer::POINTER_PEN_INFO;
 use windows::Win32::UI::Input::Pointer::{
@@ -91,9 +93,9 @@ pub struct WintabLoader;
 
 impl WintabLoader {
     pub fn is_present() -> bool {
-        // SAFETY: Probing whether `Wintab32.dll` exists in the DLL search path and releasing it immediately.
+        // SAFETY: Probing whether `Wintab32.dll` exists in System32 and releasing it immediately.
         unsafe {
-            match LoadLibraryW(w!("Wintab32.dll")) {
+            match LoadLibraryExW(w!("Wintab32.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) {
                 Ok(hmod) => {
                     let _ = FreeLibrary(hmod);
                     true
@@ -243,7 +245,24 @@ fn apply_monitor_to_log_context(lc: &mut LogContextW, mon: MonitorRect) {
     lc.lc_sys_ext_y = ph;
 }
 
-/// Dynamic Wintab32 tablet context loaded at runtime via `LoadLibraryW` / `GetProcAddress` (zero static link).
+/// Queries `WTInfoW` safely by checking the driver-reported byte size before writing into `out`.
+///
+/// # Safety
+/// Caller must pass a valid `WTInfoW` function pointer from an active `Wintab32.dll` module.
+unsafe fn query_wt_info_checked<T>(wt_info: FnWtInfoW, cat: u32, idx: u32, out: &mut T) -> bool {
+    // SAFETY: Querying required struct size with null output pointer, then filling `out` only
+    // when the reported size fits within `1..=size_of::<T>()`.
+    unsafe {
+        let req = wt_info(cat, idx, std::ptr::null_mut()) as usize;
+        if !(1..=std::mem::size_of::<T>()).contains(&req) {
+            return false;
+        }
+        let copied = wt_info(cat, idx, (out as *mut T).cast()) as usize;
+        copied > 0 && copied <= std::mem::size_of::<T>()
+    }
+}
+
+/// Dynamic Wintab32 tablet context loaded at runtime via `LoadLibraryExW` / `GetProcAddress` (zero static link).
 pub struct WintabContext {
     module: HMODULE,
     hctx: Hctx,
@@ -275,9 +294,10 @@ impl WintabContext {
     }
 
     fn open_internal(hwnd: HWND, target_mon: Option<MonitorRect>) -> Option<Self> {
-        // SAFETY: Dynamically loading `Wintab32.dll` and resolving standard Wintab API symbols.
+        // SAFETY: Dynamically loading `Wintab32.dll` from System32 and resolving standard Wintab API symbols.
         unsafe {
-            let module = LoadLibraryW(w!("Wintab32.dll")).ok()?;
+            let module =
+                LoadLibraryExW(w!("Wintab32.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
 
             let wt_info = match GetProcAddress(module, s!("WTInfoW")) {
                 Some(f) => {
@@ -328,11 +348,9 @@ impl WintabContext {
                 .map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, FnWtSetW>(f));
 
             let mut lc = LogContextW::default();
-            let mut info_bytes = wt_info(WTI_DEFSYSCTX, 0, (&mut lc as *mut LogContextW).cast());
-            if info_bytes == 0 {
-                info_bytes = wt_info(WTI_DEFCONTEXT, 0, (&mut lc as *mut LogContextW).cast());
-            }
-            if info_bytes == 0 {
+            let got_lc = query_wt_info_checked(wt_info, WTI_DEFSYSCTX, 0, &mut lc)
+                || query_wt_info_checked(wt_info, WTI_DEFCONTEXT, 0, &mut lc);
+            if !got_lc {
                 let _ = FreeLibrary(module);
                 return None;
             }
@@ -359,14 +377,16 @@ impl WintabContext {
                 false
             };
 
+            let dev_cat = if lc.lc_device == u32::MAX {
+                WTI_DEVICES
+            } else {
+                WTI_DEVICES.saturating_add(lc.lc_device)
+            };
             let mut pressure_axis = WintabAxis::default();
-            let p_bytes = wt_info(
-                WTI_DEVICES,
-                DVC_NPRESSURE,
-                (&mut pressure_axis as *mut WintabAxis).cast(),
-            );
+            let got_pressure =
+                query_wt_info_checked(wt_info, dev_cat, DVC_NPRESSURE, &mut pressure_axis);
             let (pressure_min, pressure_max) =
-                if p_bytes > 0 && pressure_axis.ax_max > pressure_axis.ax_min {
+                if got_pressure && pressure_axis.ax_max > pressure_axis.ax_min {
                     (pressure_axis.ax_min, pressure_axis.ax_max)
                 } else {
                     (0, 1023)
@@ -374,6 +394,11 @@ impl WintabContext {
 
             let hctx = wt_open(hwnd, &mut lc, 1);
             if hctx.is_null() {
+                let _ = FreeLibrary(module);
+                return None;
+            }
+            if lc.lc_pkt_data != pkt_mask {
+                let _ = wt_close(hctx);
                 let _ = FreeLibrary(module);
                 return None;
             }
@@ -423,6 +448,11 @@ impl WintabContext {
                 let _ = wt_set(self.hctx, &mut self.lc);
             }
         }
+    }
+
+    /// Resets cached tip-down state when the stylus leaves proximity.
+    pub fn reset_tip_state(&mut self) {
+        self.prev_tip_down = false;
     }
 
     /// Brings or removes this Wintab context at the top of the tablet packet overlap order.
@@ -488,8 +518,8 @@ impl WintabContext {
             self.prev_tip_down,
             timestamp_us,
         );
-        self.prev_tip_down =
-            (pkt.pk_buttons & 0x01) != 0 || (pkt.pk_normal_pressure as i32) > self.pressure_min;
+        self.prev_tip_down = (pkt.pk_buttons & 0x01) != 0
+            || i64::from(pkt.pk_normal_pressure) > i64::from(self.pressure_min);
         Some(decoded)
     }
 }
@@ -547,11 +577,12 @@ fn decode_wintab_packet_fields(
     prev_tip_down: bool,
     timestamp_us: u64,
 ) -> DecodedPointer {
-    let span = (pressure_max - pressure_min).max(1) as f32;
-    let raw_p = ((pkt.pk_normal_pressure as i32) - pressure_min) as f32 / span;
+    let span = (i64::from(pressure_max) - i64::from(pressure_min)).max(1) as f32;
+    let raw_p = (i64::from(pkt.pk_normal_pressure) - i64::from(pressure_min)) as f32 / span;
     let pressure = raw_p.clamp(0.05, 1.0);
 
-    let tip_down = (pkt.pk_buttons & 0x01) != 0 || (pkt.pk_normal_pressure as i32) > pressure_min;
+    let tip_down =
+        (pkt.pk_buttons & 0x01) != 0 || i64::from(pkt.pk_normal_pressure) > i64::from(pressure_min);
     let (phase, is_hover) = match (prev_tip_down, tip_down) {
         (false, true) => (PointerPhase::Down, false),
         (true, true) => (PointerPhase::Move, false),
@@ -1004,6 +1035,18 @@ mod tests {
         assert!(d_eq.sample.pressure.is_finite() && (0.05..=1.0).contains(&d_eq.sample.pressure));
         let d_inv = decode_wintab_packet_fields(down_pkt, 0.5, 0.5, 500, 100, false, 60);
         assert!(d_inv.sample.pressure.is_finite() && (0.05..=1.0).contains(&d_inv.sample.pressure));
+
+        // Extreme i32/u32 pressure bounds never overflow i32 arithmetic
+        let extreme_pkt = WintabPacket {
+            pk_buttons: 0,
+            pk_normal_pressure: u32::MAX,
+            ..Default::default()
+        };
+        let d_ext =
+            decode_wintab_packet_fields(extreme_pkt, 0.5, 0.5, i32::MIN, i32::MAX, false, 70);
+        assert_eq!(d_ext.phase, PointerPhase::Down);
+        assert!(!d_ext.is_hover);
+        assert!((d_ext.sample.pressure - 1.0).abs() < 1e-5);
     }
 
     #[test]

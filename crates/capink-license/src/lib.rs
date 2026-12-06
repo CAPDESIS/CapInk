@@ -60,6 +60,8 @@ pub enum LicenseError {
     InvalidKey,
     #[error("license expired beyond offline grace window")]
     Expired,
+    #[error("license token is not valid yet (issued_at_unix is in the future)")]
+    NotYetValid,
 }
 
 /// Derives the 32-byte Ed25519 public key from a 32-byte private seed.
@@ -114,6 +116,18 @@ pub fn verify_token(
 
     if payload.product != "capink" {
         return Err(LicenseError::WrongProduct(payload.product));
+    }
+
+    if let Some(exp) = payload.expires_at_unix
+        && exp < payload.issued_at_unix
+    {
+        return Err(LicenseError::InvalidPayload(
+            "expires_at_unix precedes issued_at_unix".to_owned(),
+        ));
+    }
+
+    if now_unix.saturating_add(300) < payload.issued_at_unix {
+        return Err(LicenseError::NotYetValid);
     }
 
     let mut in_grace_period = false;
@@ -408,5 +422,60 @@ mod tests {
         let verified_max = verify_token(&max_tok, &pk, u64::MAX).unwrap();
         assert!(verified_max.in_grace_period);
         assert_eq!(verified_max.payload, max_grace);
+    }
+
+    #[test]
+    fn rejects_expires_before_issued_at() {
+        let seed = [37u8; 32];
+        let pk = public_key_from_seed(&seed).unwrap();
+
+        let mut payload = test_payload(Some(1_699_999_999));
+        payload.issued_at_unix = 1_700_000_000;
+        let tok = sign_token(&payload, &seed).unwrap();
+
+        for now in [1_699_999_000, 1_699_999_999, 1_700_000_000, 1_800_000_000] {
+            assert!(
+                matches!(
+                    verify_token(&tok, &pk, now),
+                    Err(LicenseError::InvalidPayload(_))
+                ),
+                "expected InvalidPayload at now={now}"
+            );
+        }
+
+        // Exact equality (expires_at_unix == issued_at_unix) is valid at issued_at_unix
+        let eq_payload = test_payload(Some(1_700_000_000));
+        let eq_tok = sign_token(&eq_payload, &seed).unwrap();
+        let verified = verify_token(&eq_tok, &pk, 1_700_000_000).unwrap();
+        assert!(!verified.in_grace_period);
+    }
+
+    #[test]
+    fn rejects_future_issued_at_beyond_clock_skew() {
+        let seed = [43u8; 32];
+        let pk = public_key_from_seed(&seed).unwrap();
+        let payload = test_payload(None);
+        let issued_at = payload.issued_at_unix;
+        let tok = sign_token(&payload, &seed).unwrap();
+
+        // Beyond 300s clock skew -> NotYetValid
+        assert_eq!(
+            verify_token(&tok, &pk, issued_at - 301),
+            Err(LicenseError::NotYetValid)
+        );
+        assert_eq!(verify_token(&tok, &pk, 0), Err(LicenseError::NotYetValid));
+
+        // Exact 300s clock-skew boundary (now_unix + 300 == issued_at_unix) -> allowed
+        let at_skew_limit = verify_token(&tok, &pk, issued_at - 300).unwrap();
+        assert!(!at_skew_limit.in_grace_period);
+        assert_eq!(at_skew_limit.payload, payload);
+
+        // Strictly within 300s clock skew (issued_at - 299, where now_unix + 300 > issued_at_unix) -> allowed
+        let within_skew = verify_token(&tok, &pk, issued_at - 299).unwrap();
+        assert!(!within_skew.in_grace_period);
+
+        // saturating_add(300) at u64::MAX must not overflow
+        let at_max = verify_token(&tok, &pk, u64::MAX).unwrap();
+        assert!(!at_max.in_grace_period);
     }
 }

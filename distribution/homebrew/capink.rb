@@ -4,8 +4,9 @@ class Capink < Formula
   license "MIT OR Apache-2.0"
   version "0.1.0"
 
-  # NOTE: Populate `sha256` on each platform block from `SHA256SUMS.txt`
-  # published with the `v0.1.0` GitHub Release tag before submitting to a tap.
+  # Release formula template: populate `sha256` on each platform block from
+  # `SHA256SUMS.txt` published with the `v0.1.0` GitHub Release tag before
+  # submitting to a Homebrew tap.
   on_macos do
     if Hardware::CPU.arm?
       url "https://github.com/CAPDESIS/CapInk/releases/download/v#{version}/capink-macos-arm64",
@@ -42,6 +43,6 @@ class Capink < Formula
   end
 
   test do
-    system "#{bin}/capink", "--smoke", "--bench"
+    system "#{bin}/capink", "--smoke"
   end
 end

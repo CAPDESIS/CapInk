@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::{Component, Path};
 use thiserror::Error;
 
@@ -29,7 +30,7 @@ const ALLOWED_ATTRS: &[&str] = &[
     "xmlns",
     "xmlns:xlink",
     "version",
-    "viewbox",
+    "viewBox",
     "width",
     "height",
     "x",
@@ -65,16 +66,23 @@ const ALLOWED_ATTRS: &[&str] = &[
     "stop-color",
     "stop-opacity",
     "offset",
-    "gradientunits",
-    "gradienttransform",
-    "spreadmethod",
+    "gradientUnits",
+    "gradientTransform",
+    "spreadMethod",
     "transform",
-    "preserveaspectratio",
+    "preserveAspectRatio",
     "href",
     "xlink:href",
     "id",
     "title",
 ];
+
+fn canonical_attr_name(raw_name: &str) -> Option<&'static str> {
+    ALLOWED_ATTRS
+        .iter()
+        .copied()
+        .find(|attr| attr.eq_ignore_ascii_case(raw_name))
+}
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum StickerPackError {
@@ -112,6 +120,50 @@ pub struct StickerManifest {
     pub items: Vec<StickerItem>,
 }
 
+fn is_windows_reserved_stem(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name);
+    matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+fn validate_safe_slug(slug: &str, err_msg: &'static str) -> Result<(), StickerPackError> {
+    if slug.is_empty()
+        || slug.len() > 128
+        || slug.starts_with('.')
+        || slug.contains("..")
+        || !slug
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        || is_windows_reserved_stem(slug)
+    {
+        return Err(StickerPackError::UnsafeSvg(err_msg));
+    }
+    Ok(())
+}
+
 pub fn validate_manifest(m: &StickerManifest) -> Result<(), StickerPackError> {
     if m.manifest_version != 1 {
         return Err(StickerPackError::UnsupportedVersion(m.manifest_version));
@@ -119,6 +171,7 @@ pub fn validate_manifest(m: &StickerManifest) -> Result<(), StickerPackError> {
     if m.id.trim().is_empty() {
         return Err(StickerPackError::MissingField("id"));
     }
+    validate_safe_slug(&m.id, "unsafe manifest id")?;
     if m.name.trim().is_empty() {
         return Err(StickerPackError::MissingField("name"));
     }
@@ -132,7 +185,12 @@ pub fn validate_manifest(m: &StickerManifest) -> Result<(), StickerPackError> {
     {
         return Err(StickerPackError::DisallowedLicense(m.license.clone()));
     }
+    let mut seen_item_ids = HashSet::with_capacity(m.items.len());
     for item in &m.items {
+        validate_safe_slug(&item.id, "unsafe sticker item.id")?;
+        if !seen_item_ids.insert(item.id.as_str()) {
+            return Err(StickerPackError::UnsafeSvg("duplicate sticker item.id"));
+        }
         validate_sticker_path(&item.path)?;
     }
     Ok(())
@@ -145,6 +203,13 @@ fn validate_sticker_path(raw_path: &str) -> Result<(), StickerPackError> {
         || raw_path.contains("..")
         || raw_path.starts_with('/')
         || raw_path.bytes().any(|b| b < 0x20 || b == 0x7F)
+        || raw_path.split('/').any(|seg| {
+            seg.is_empty()
+                || seg == "."
+                || seg.ends_with('.')
+                || seg.ends_with(' ')
+                || is_windows_reserved_stem(seg)
+        })
     {
         return Err(StickerPackError::UnsafeSvg("unsafe sticker item.path"));
     }
@@ -154,6 +219,15 @@ fn validate_sticker_path(raw_path: &str) -> Result<(), StickerPackError> {
     for comp in path.components() {
         match comp {
             Component::Normal(seg) if !seg.is_empty() => {
+                let Some(seg_str) = seg.to_str() else {
+                    return Err(StickerPackError::UnsafeSvg("non-UTF-8 sticker item.path"));
+                };
+                if seg_str.ends_with('.')
+                    || seg_str.ends_with(' ')
+                    || is_windows_reserved_stem(seg_str)
+                {
+                    return Err(StickerPackError::UnsafeSvg("unsafe sticker item.path"));
+                }
                 component_count += 1;
             }
             _ => return Err(StickerPackError::UnsafeSvg("path traversal in item.path")),
@@ -302,9 +376,12 @@ impl<'a> XmlParser<'a> {
         if depth == 0 && name != "svg" {
             return Err(StickerPackError::NotSvg);
         }
+        if depth > 0 && name == "svg" {
+            return Err(StickerPackError::UnsafeSvg("nested <svg> is disallowed"));
+        }
 
         let mut attrs: Vec<(String, String)> = Vec::new();
-        let mut seen_attr_names: Vec<String> = Vec::new();
+        let mut seen_attr_names: Vec<&'static str> = Vec::new();
         let mut self_closing = false;
 
         loop {
@@ -362,14 +439,16 @@ impl<'a> XmlParser<'a> {
             }
             self.pos = val_start + rel_end + 1;
 
-            let lower_name = attr_name.to_ascii_lowercase();
-            if seen_attr_names.contains(&lower_name) {
+            let Some(canonical_name) = canonical_attr_name(attr_name) else {
+                return Err(StickerPackError::UnsafeSvg("disallowed attribute"));
+            };
+            if seen_attr_names.contains(&canonical_name) {
                 return Err(StickerPackError::UnsafeSvg("duplicate attribute name"));
             }
-            seen_attr_names.push(lower_name.clone());
+            seen_attr_names.push(canonical_name);
 
-            let clean_val = validate_and_decode_attr(&lower_name, raw_val)?;
-            attrs.push((attr_name.to_owned(), clean_val));
+            let clean_val = validate_and_decode_attr(canonical_name, raw_val)?;
+            attrs.push((canonical_name.to_owned(), clean_val));
         }
 
         if self_closing {
@@ -410,6 +489,12 @@ impl<'a> XmlParser<'a> {
                     }
                     self.pos += 1;
                     break;
+                }
+
+                if allow_text {
+                    return Err(StickerPackError::UnsafeSvg(
+                        "child elements are disallowed inside <title> or <desc>",
+                    ));
                 }
 
                 let child = self.parse_element(depth + 1)?;
@@ -463,18 +548,21 @@ fn decode_safe_xml_entities(raw: &str) -> Result<String, StickerPackError> {
     Ok(out)
 }
 
-fn validate_and_decode_attr(lower_name: &str, raw_val: &str) -> Result<String, StickerPackError> {
-    if !ALLOWED_ATTRS.contains(&lower_name) {
+fn validate_and_decode_attr(
+    canonical_name: &str,
+    raw_val: &str,
+) -> Result<String, StickerPackError> {
+    if !ALLOWED_ATTRS.contains(&canonical_name) {
         return Err(StickerPackError::UnsafeSvg("disallowed attribute"));
     }
 
-    if lower_name == "xmlns" {
+    if canonical_name == "xmlns" {
         if raw_val != "http://www.w3.org/2000/svg" {
             return Err(StickerPackError::UnsafeSvg("disallowed xmlns namespace"));
         }
         return Ok(raw_val.to_owned());
     }
-    if lower_name == "xmlns:xlink" {
+    if canonical_name == "xmlns:xlink" {
         if raw_val != "http://www.w3.org/1999/xlink" {
             return Err(StickerPackError::UnsafeSvg(
                 "disallowed xmlns:xlink namespace",
@@ -483,7 +571,7 @@ fn validate_and_decode_attr(lower_name: &str, raw_val: &str) -> Result<String, S
         return Ok(raw_val.to_owned());
     }
 
-    if matches!(lower_name, "href" | "xlink:href") {
+    if matches!(canonical_name, "href" | "xlink:href") {
         if raw_val.contains('&') {
             return Err(StickerPackError::UnsafeSvg(
                 "XML entities are disallowed in href",
@@ -504,6 +592,12 @@ fn validate_and_decode_attr(lower_name: &str, raw_val: &str) -> Result<String, S
     }
 
     let decoded = decode_safe_xml_entities(raw_val)?;
+    if decoded.contains('\\') || decoded.contains("/*") {
+        return Err(StickerPackError::UnsafeSvg(
+            "CSS escapes and comments are disallowed in attribute",
+        ));
+    }
+
     let compact_lower: String = decoded
         .chars()
         .filter(|c| !c.is_ascii_whitespace() && !c.is_control())
@@ -517,6 +611,8 @@ fn validate_and_decode_attr(lower_name: &str, raw_val: &str) -> Result<String, S
         "http://",
         "https://",
         "file:",
+        "blob:",
+        "ftp:",
     ] {
         if compact_lower.contains(forbidden_scheme) {
             return Err(StickerPackError::UnsafeSvg(
@@ -971,9 +1067,10 @@ mod tests {
         // Digit-leading element name rejected
         assert_eq!(sanitize_svg("<1svg/>"), Err(StickerPackError::NotSvg));
 
-        // Case-insensitive allowlisted attributes and quoted url('#ok') succeed
+        // Case-insensitive allowlisted attributes are canonicalized and quoted url('#ok') succeeds
         let ok_svg = r##"<svg VIEWBOX="0 0 24 24" Version="1.1"><rect x="0" y="0" width="24" height="24" fill="url('#ok')" stroke-width="2" opacity="0.9"/></svg>"##;
-        assert_eq!(sanitize_svg(ok_svg).unwrap(), ok_svg);
+        let expected_svg = r##"<svg viewBox="0 0 24 24" version="1.1"><rect x="0" y="0" width="24" height="24" fill="url('#ok')" stroke-width="2" opacity="0.9"/></svg>"##;
+        assert_eq!(sanitize_svg(ok_svg).unwrap(), expected_svg);
 
         // Path validation rejects interior backslash and control characters
         let base = StickerManifest {
@@ -1004,5 +1101,147 @@ mod tests {
                 "expected UnsafeSvg for path {bad_path:?}"
             );
         }
+    }
+
+    #[test]
+    fn svg_sanitizer_rejects_css_escapes_comments_schemes_title_children_and_nested_svg() {
+        for payload in [
+            // CSS escape bypasses
+            r#"<svg><rect fill="u\72l(https://evil.test/x)"/></svg>"#,
+            r#"<svg><rect fill="url(\#ok)"/></svg>"#,
+            // CSS comment bypasses
+            r#"<svg><rect fill="url(/*comment*/#ok)"/></svg>"#,
+            r#"<svg><rect fill="u/*x*/rl(https://evil.test/x)"/></svg>"#,
+            // blob: and ftp: schemes
+            r#"<svg><rect fill="blob:https://evil.test/123"/></svg>"#,
+            r#"<svg><rect fill="ftp://evil.test/x"/></svg>"#,
+            // Nested tags inside <title> or <desc>
+            r#"<svg><title><script>alert(1)</script></title></svg>"#,
+            r#"<svg><title>hi<g/>there</title></svg>"#,
+            r#"<svg><desc><path d="M0 0"/></desc></svg>"#,
+            // Nested <svg>
+            r#"<svg><svg><path d="M0 0"/></svg></svg>"#,
+            r#"<svg><g><svg/></g></svg>"#,
+        ] {
+            assert!(
+                matches!(sanitize_svg(payload), Err(StickerPackError::UnsafeSvg(_))),
+                "expected UnsafeSvg for payload: {payload}"
+            );
+        }
+    }
+
+    #[test]
+    fn svg_sanitizer_canonicalizes_mixed_case_attributes() {
+        let input = concat!(
+            r#"<svg VIEWBOX="0 0 24 24" PRESERVEASPECTRATIO="xMidYMid meet" VERSION="1.1">"#,
+            r##"<defs><linearGradient ID="g" GRADIENTUNITS="userSpaceOnUse" GRADIENTTRANSFORM="scale(2)" SPREADMETHOD="pad">"##,
+            r##"<stop OFFSET="0%" STOP-COLOR="#000"/></linearGradient></defs>"##,
+            r##"<path HREF="#g" FILL="url('#g')"/></svg>"##
+        );
+        let expected = concat!(
+            r#"<svg viewBox="0 0 24 24" preserveAspectRatio="xMidYMid meet" version="1.1">"#,
+            r##"<defs><linearGradient id="g" gradientUnits="userSpaceOnUse" gradientTransform="scale(2)" spreadMethod="pad">"##,
+            r##"<stop offset="0%" stop-color="#000"/></linearGradient></defs>"##,
+            r##"<path href="#g" fill="url('#g')"/></svg>"##
+        );
+        assert_eq!(sanitize_svg(input).unwrap(), expected);
+    }
+
+    #[test]
+    fn manifest_rejects_reserved_device_names_trailing_dot_space_and_bad_slugs() {
+        let base = StickerManifest {
+            manifest_version: 1,
+            id: "sys-arch".to_owned(),
+            name: "System Architecture".to_owned(),
+            version: "1.0.0".to_owned(),
+            author: "CAPDESIS".to_owned(),
+            license: "CC0-1.0".to_owned(),
+            tags: vec![],
+            items: vec![StickerItem {
+                id: "db".to_owned(),
+                title: "Database".to_owned(),
+                path: "icons/db.svg".to_owned(),
+                tags: vec![],
+            }],
+        };
+
+        // Windows reserved device stems in path segments (with or without extension)
+        for bad_path in [
+            "CON.svg",
+            "icons/nul.svg",
+            "icons/com1.svg",
+            "icons/LPT9.svg",
+            "aux/db.svg",
+            "prn.foo.svg",
+            "icons/db./a.svg",
+            "icons/db /a.svg",
+            "icons/db.svg ",
+            "icons/db.svg.",
+            "icons//db.svg",
+        ] {
+            let mut m = base.clone();
+            m.items[0].path = bad_path.to_owned();
+            assert!(
+                matches!(validate_manifest(&m), Err(StickerPackError::UnsafeSvg(_))),
+                "expected UnsafeSvg for path {bad_path:?}"
+            );
+        }
+
+        // Unsafe item.id and manifest.id slugs
+        let long_slug = "a".repeat(129);
+        for bad_slug in [
+            "",
+            long_slug.as_str(),
+            ".hidden",
+            "a..b",
+            "icons/db",
+            r"icons\db",
+            "bad slug",
+            "CON",
+            "nul",
+            "com1",
+            "LPT9.ext",
+        ] {
+            let mut m_item = base.clone();
+            m_item.items[0].id = bad_slug.to_owned();
+            assert!(
+                matches!(
+                    validate_manifest(&m_item),
+                    Err(StickerPackError::UnsafeSvg(_))
+                ),
+                "expected UnsafeSvg for item.id {bad_slug:?}"
+            );
+
+            if !bad_slug.is_empty() {
+                let mut m_id = base.clone();
+                m_id.id = bad_slug.to_owned();
+                assert!(
+                    matches!(
+                        validate_manifest(&m_id),
+                        Err(StickerPackError::UnsafeSvg(_))
+                    ),
+                    "expected UnsafeSvg for manifest.id {bad_slug:?}"
+                );
+            }
+        }
+
+        // Duplicate item.id rejected
+        let mut dup = base.clone();
+        dup.items.push(StickerItem {
+            id: "db".to_owned(),
+            title: "Database 2".to_owned(),
+            path: "icons/db2.svg".to_owned(),
+            tags: vec![],
+        });
+        assert!(matches!(
+            validate_manifest(&dup),
+            Err(StickerPackError::UnsafeSvg(_))
+        ));
+
+        // 128-char valid slug succeeds
+        let mut ok_128 = base;
+        ok_128.id = "a".repeat(128);
+        ok_128.items[0].id = "item_1.v2-ok".to_owned();
+        assert_eq!(validate_manifest(&ok_128), Ok(()));
     }
 }

@@ -287,7 +287,8 @@ pub unsafe extern "C" fn capink_engine_set_pen_width(
     .unwrap_or(-1)
 }
 
-/// Sets stroke dash style (`0=Solid`, `1=Dashed`, `2=Dotted`) and whether closed shapes are filled.
+/// Sets stroke dash style (`0=Solid`, `1=Dashed`, `2=Dotted`) and whether closed shapes are filled
+/// (`0=unfilled`, non-zero=`filled`).
 /// Returns `0` on success, `-1` on null/panic, `-2` on invalid `style`.
 ///
 /// # Safety
@@ -296,7 +297,7 @@ pub unsafe extern "C" fn capink_engine_set_pen_width(
 pub unsafe extern "C" fn capink_engine_set_stroke_style(
     handle: *mut CapInkHandle,
     style: u8,
-    shape_filled: bool,
+    shape_filled: u8,
 ) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
         if handle.is_null() {
@@ -311,7 +312,7 @@ pub unsafe extern "C" fn capink_engine_set_stroke_style(
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
         let mut engine = unsafe { &(*handle).engine }.lock();
         engine.stroke_style = kind;
-        engine.shape_filled = shape_filled;
+        engine.shape_filled = shape_filled != 0;
         0
     }))
     .unwrap_or(-1)
@@ -530,13 +531,14 @@ pub unsafe extern "C" fn capink_engine_export_pdf(
     handle: *const CapInkHandle,
     out_len: *mut usize,
 ) -> *mut u8 {
+    if out_len.is_null() {
+        return std::ptr::null_mut();
+    }
+    // Zero `*out_len` before entering `catch_unwind` so a panic never leaves stale/uninitialized length.
+    // SAFETY: `out_len` is verified non-null and caller guarantees it is writable.
+    unsafe { *out_len = 0 };
     catch_unwind(AssertUnwindSafe(|| {
-        if out_len.is_null() {
-            return std::ptr::null_mut();
-        }
         if handle.is_null() {
-            // SAFETY: `out_len` is verified non-null and caller guarantees it is writable.
-            unsafe { *out_len = 0 };
             return std::ptr::null_mut();
         }
         let (pages, w, h) = {
@@ -586,41 +588,43 @@ pub unsafe extern "C" fn capink_string_free(ptr: *mut c_char) {
     }));
 }
 
-/// Enables or disables click-through passthrough mode. Returns `0` on success, `-1` on null/panic.
+/// Enables (`!= 0`) or disables (`0`) click-through passthrough mode.
+/// Returns `0` on success, `-1` on null/panic.
 ///
 /// # Safety
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_set_click_through(
     handle: *mut CapInkHandle,
-    enabled: bool,
+    enabled: u8,
 ) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
         if handle.is_null() {
             return -1;
         }
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
-        unsafe { &(*handle).engine }.lock().click_through = enabled;
+        unsafe { &(*handle).engine }.lock().click_through = enabled != 0;
         0
     }))
     .unwrap_or(-1)
 }
 
-/// Enables or disables fading ink mode. Returns `0` on success, `-1` on null/panic.
+/// Enables (`!= 0`) or disables (`0`) fading ink mode.
+/// Returns `0` on success, `-1` on null/panic.
 ///
 /// # Safety
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_set_fading_ink(
     handle: *mut CapInkHandle,
-    enabled: bool,
+    enabled: u8,
 ) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
         if handle.is_null() {
             return -1;
         }
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
-        unsafe { &(*handle).engine }.lock().fading_ink_enabled = enabled;
+        unsafe { &(*handle).engine }.lock().fading_ink_enabled = enabled != 0;
         0
     }))
     .unwrap_or(-1)
@@ -642,7 +646,7 @@ pub unsafe extern "C" fn capink_engine_tick(handle: *mut CapInkHandle, now_us: u
     .unwrap_or(false)
 }
 
-/// Updates stylus hover/proximity state for strict palm rejection.
+/// Updates stylus hover/proximity state (`0=out`, non-zero=`in`) for strict palm rejection.
 /// Returns `0` on success, `-1` on null/panic.
 ///
 /// # Safety
@@ -650,7 +654,7 @@ pub unsafe extern "C" fn capink_engine_tick(handle: *mut CapInkHandle, now_us: u
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_set_pen_proximity(
     handle: *mut CapInkHandle,
-    in_proximity: bool,
+    in_proximity: u8,
     timestamp_us: u64,
 ) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
@@ -660,7 +664,7 @@ pub unsafe extern "C" fn capink_engine_set_pen_proximity(
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
         unsafe { &(*handle).engine }
             .lock()
-            .set_pen_proximity(in_proximity, timestamp_us);
+            .set_pen_proximity(in_proximity != 0, timestamp_us);
         0
     }))
     .unwrap_or(-1)
@@ -1253,7 +1257,7 @@ mod tests {
                 -1
             );
             assert_eq!(
-                capink_engine_set_stroke_style(std::ptr::null_mut(), 0, false),
+                capink_engine_set_stroke_style(std::ptr::null_mut(), 0, 0),
                 -1
             );
             assert_eq!(capink_engine_set_board_mode(std::ptr::null_mut(), 0), -1);
@@ -1276,14 +1280,11 @@ mod tests {
             assert_eq!(out_len, 0);
             assert!(capink_engine_export_pdf(std::ptr::null(), std::ptr::null_mut()).is_null());
             capink_bytes_free(std::ptr::null_mut(), 0);
-            assert_eq!(
-                capink_engine_set_click_through(std::ptr::null_mut(), true),
-                -1
-            );
-            assert_eq!(capink_engine_set_fading_ink(std::ptr::null_mut(), true), -1);
+            assert_eq!(capink_engine_set_click_through(std::ptr::null_mut(), 1), -1);
+            assert_eq!(capink_engine_set_fading_ink(std::ptr::null_mut(), 1), -1);
             assert!(!capink_engine_tick(std::ptr::null_mut(), 0));
             assert_eq!(
-                capink_engine_set_pen_proximity(std::ptr::null_mut(), true, 0),
+                capink_engine_set_pen_proximity(std::ptr::null_mut(), 1, 0),
                 -1
             );
             assert_eq!(
@@ -1348,13 +1349,13 @@ mod tests {
                 (1u8, StrokeStyleKind::Dashed),
                 (2u8, StrokeStyleKind::Dotted),
             ] {
-                assert_eq!(capink_engine_set_stroke_style(h, style_id, true), 0);
+                assert_eq!(capink_engine_set_stroke_style(h, style_id, 1), 0);
                 let eng = (*h).engine.lock();
                 assert_eq!(eng.stroke_style, expected_style);
                 assert!(eng.shape_filled);
             }
-            assert_eq!(capink_engine_set_stroke_style(h, 3, false), -2);
-            assert_eq!(capink_engine_set_stroke_style(h, 0, false), 0);
+            assert_eq!(capink_engine_set_stroke_style(h, 3, 0), -2);
+            assert_eq!(capink_engine_set_stroke_style(h, 0, 0), 0);
 
             // Board mode & grid style
             for (m_id, expected_mode) in [
@@ -1427,26 +1428,26 @@ mod tests {
             assert!(pdf_len > 100);
             let pdf_slice = std::slice::from_raw_parts(pdf_ptr, pdf_len);
             assert!(pdf_slice.starts_with(b"%PDF-1.4"));
-            assert!(pdf_slice.windows(6).any(|w| w == b"/Count"));
+            assert!(pdf_slice.windows(8).any(|w| w == b"/Count 2"));
             capink_bytes_free(pdf_ptr, pdf_len);
 
             // Click-through + pen proximity
-            assert_eq!(capink_engine_set_click_through(h, true), 0);
+            assert_eq!(capink_engine_set_click_through(h, 1), 0);
             assert_eq!(
                 capink_engine_pointer_event(h, 2, 0, 0, 0.5, 0.5, 0.5, 0.0, 0.0, 10_000),
                 0
             );
-            assert_eq!(capink_engine_set_click_through(h, false), 0);
-            assert_eq!(capink_engine_set_pen_proximity(h, true, 15_000), 0);
+            assert_eq!(capink_engine_set_click_through(h, 0), 0);
+            assert_eq!(capink_engine_set_pen_proximity(h, 1, 15_000), 0);
             // Touch blocked while pen is in proximity
             assert_eq!(
                 capink_engine_pointer_event(h, 1, 0, 0, 0.5, 0.5, 0.5, 0.0, 0.0, 16_000),
                 0
             );
-            assert_eq!(capink_engine_set_pen_proximity(h, false, 17_000), 0);
+            assert_eq!(capink_engine_set_pen_proximity(h, 0, 17_000), 0);
 
             // Fading ink + tick
-            assert_eq!(capink_engine_set_fading_ink(h, true), 0);
+            assert_eq!(capink_engine_set_fading_ink(h, 1), 0);
             assert_eq!(
                 capink_engine_pointer_event(h, 0, 0, 0, 0.6, 0.6, 0.7, 0.0, 0.0, 20_000),
                 1
@@ -1458,7 +1459,7 @@ mod tests {
             assert!(capink_engine_tick(h, 1_000_000));
             assert!(capink_engine_tick(h, 3_000_000));
             assert!(!capink_engine_tick(h, 4_000_000));
-            assert_eq!(capink_engine_set_fading_ink(h, false), 0);
+            assert_eq!(capink_engine_set_fading_ink(h, 0), 0);
 
             // Resize & Zoom
             assert_eq!(capink_engine_resize(h, 2560, 1440, 2.0), 0);
@@ -1477,6 +1478,60 @@ mod tests {
             assert_eq!(capink_engine_set_zoom(h, f32::NAN, 0.5, 0.5), -2);
             assert_eq!(capink_engine_set_zoom(h, 2.0, f32::INFINITY, 0.5), -2);
             assert_eq!(capink_engine_set_zoom(h, 2.0, 0.5, f32::NEG_INFINITY), -2);
+
+            capink_engine_free(h);
+        }
+    }
+
+    #[test]
+    fn non_canonical_u8_bool_inputs_are_treated_as_nonzero_true() {
+        // SAFETY: Exercising valid C-ABI handle with non-0/1 byte values (0xFF).
+        unsafe {
+            let h = capink_engine_new(1920, 1080, 1.0);
+            assert!(!h.is_null());
+
+            assert_eq!(capink_engine_set_stroke_style(h, 0, 0xFF), 0);
+            assert!((*h).engine.lock().shape_filled);
+            assert_eq!(capink_engine_set_stroke_style(h, 0, 0), 0);
+            assert!(!(*h).engine.lock().shape_filled);
+
+            assert_eq!(capink_engine_set_click_through(h, 0xFF), 0);
+            assert!((*h).engine.lock().click_through);
+            assert_eq!(
+                capink_engine_pointer_event(h, 2, 0, 0, 0.5, 0.5, 0.5, 0.0, 0.0, 1_000),
+                0
+            );
+            assert_eq!(capink_engine_set_click_through(h, 0), 0);
+            assert!(!(*h).engine.lock().click_through);
+
+            assert_eq!(capink_engine_set_fading_ink(h, 0xFF), 0);
+            assert!((*h).engine.lock().fading_ink_enabled);
+            assert_eq!(capink_engine_set_fading_ink(h, 0), 0);
+            assert!(!(*h).engine.lock().fading_ink_enabled);
+
+            assert_eq!(capink_engine_set_pen_proximity(h, 0xFF, 2_000), 0);
+            assert_eq!(
+                capink_engine_pointer_event(h, 1, 0, 0, 0.5, 0.5, 0.5, 0.0, 0.0, 3_000),
+                0
+            );
+            assert_eq!(capink_engine_set_pen_proximity(h, 0, 4_000), 0);
+
+            capink_engine_free(h);
+        }
+    }
+
+    #[test]
+    fn load_json_rejects_oversized_physical_dimensions_without_oom() {
+        let malicious = c"{\"schema_version\":1,\"monitor\":{\"id\":1,\"x\":0,\"y\":0,\"phys_x\":0,\"phys_y\":0,\"phys_width\":4294967295,\"phys_height\":4294967295,\"width\":1920,\"height\":1080,\"dpi_scale\":1.0}}";
+        // SAFETY: Exercising valid C-ABI handle with malicious JSON payload.
+        unsafe {
+            let h = capink_engine_new(1920, 1080, 1.0);
+            assert!(!h.is_null());
+
+            let rc = capink_engine_load_json(h, malicious.as_ptr());
+            assert_eq!(rc, -2);
+            assert_eq!((*h).engine.lock().doc.monitor.width, 1920);
+            assert_eq!((*h).engine.lock().doc.monitor.height, 1080);
 
             capink_engine_free(h);
         }

@@ -59,6 +59,10 @@ impl HistoryStack {
             let excess = self.undo_stack.len() - self.max_depth;
             self.undo_stack.drain(0..excess);
         }
+        if self.redo_stack.len() > self.max_depth {
+            let excess = self.redo_stack.len() - self.max_depth;
+            self.redo_stack.drain(0..excess);
+        }
     }
 
     pub fn push(&mut self, op: HistoryOp) {
@@ -74,6 +78,10 @@ impl HistoryStack {
     }
 
     pub fn push_redo(&mut self, op: HistoryOp) {
+        if self.redo_stack.len() >= self.max_depth {
+            let excess = self.redo_stack.len() + 1 - self.max_depth;
+            self.redo_stack.drain(0..excess);
+        }
         self.redo_stack.push(op);
     }
 
@@ -82,7 +90,15 @@ impl HistoryStack {
     }
 
     pub fn push_undo_direct(&mut self, op: HistoryOp) {
+        while self.undo_stack.len() >= self.max_depth {
+            self.undo_stack.pop_front();
+        }
         self.undo_stack.push_back(op);
+    }
+
+    pub fn clear(&mut self) {
+        self.undo_stack.clear();
+        self.redo_stack.clear();
     }
 
     pub fn can_undo(&self) -> bool {
@@ -183,5 +199,44 @@ mod tests {
             ids_16.push(stroke_id(op));
         }
         assert_eq!(ids_16, (10..=25).rev().collect::<Vec<u64>>());
+    }
+
+    #[test]
+    fn history_stack_enforces_max_depth_on_redo_push_undo_direct_and_clear() {
+        let mut stack = HistoryStack::new(16);
+        for id in 1..=20 {
+            stack.push_undo_direct(dummy_stroke_op(id));
+            stack.push_redo(dummy_stroke_op(100 + id));
+        }
+
+        let mut undo_ids = Vec::new();
+        let mut s_clone = stack.clone();
+        while let Some(op) = s_clone.pop_undo() {
+            undo_ids.push(stroke_id(op));
+        }
+        assert_eq!(undo_ids, (5..=20).rev().collect::<Vec<u64>>());
+
+        let mut redo_ids = Vec::new();
+        let mut s_clone2 = stack.clone();
+        while let Some(op) = s_clone2.pop_redo() {
+            redo_ids.push(stroke_id(op));
+        }
+        assert_eq!(redo_ids, (105..=120).rev().collect::<Vec<u64>>());
+
+        // set_max_depth after growing to 20 -> shrink redo_stack too if max_depth was 24 -> 16
+        let mut stack24 = HistoryStack::new(24);
+        for id in 1..=22 {
+            stack24.push_redo(dummy_stroke_op(id));
+        }
+        stack24.set_max_depth(16);
+        let mut r2 = Vec::new();
+        while let Some(op) = stack24.pop_redo() {
+            r2.push(stroke_id(op));
+        }
+        assert_eq!(r2, (7..=22).rev().collect::<Vec<u64>>());
+
+        stack.clear();
+        assert!(!stack.can_undo());
+        assert!(!stack.can_redo());
     }
 }

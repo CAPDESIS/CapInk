@@ -4,9 +4,16 @@
   "CodePath": "bridge.js",
   "Description": "CapInk ultra-low-latency teaching & live-coding screen annotation overlay controls.",
   "Name": "CapInk",
+  "Category": "CapInk",
   "Icon": "icons/capink",
   "URL": "https://capink.pro",
   "Version": "0.1.0",
+  "Nodejs": {
+    "Version": "20"
+  },
+  "Software": {
+    "MinimumVersion": "6.5"
+  },
   "OS": [
     { "Platform": "mac", "MinimumVersion": "13" },
     { "Platform": "windows", "MinimumVersion": "10" }

@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -77,9 +77,16 @@ jobs:
             fi
           done
 
-          if [[ "$FTP_SERVER" =~ [[:space:]\;\"\'] ]]; then
-            echo "ERROR: FTP_SERVER contains illegal characters" >&2
+          if ! [[ "$FTP_SERVER" =~ ^[A-Za-z0-9.-]+$ ]] || [[ "$FTP_SERVER" == -* ]]; then
+            echo "ERROR: FTP_SERVER must match ^[A-Za-z0-9.-]+$ and must not start with '-'" >&2
             exit 1
+          fi
+
+          if [[ "$FTP_SERVER" =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then
+            SSL_VERIFY="no"
+            echo "::warning::FTP_SERVER is an IPv4 literal; switch secret to Hostinger cert hostname to enforce TLS certificate verification"
+          else
+            SSL_VERIFY="yes"
           fi
 
           TMP_HOME="$(mktemp -d)"
@@ -95,7 +102,7 @@ jobs:
           export HOME="$TMP_HOME"
 
           ROOT_LISTING="$(
-            lftp -e "set ftp:ssl-allow true; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ftp:passive-mode true; set ssl:verify-certificate no; set net:max-retries 3; set net:timeout 20; open -p ${PORT} ${FTP_SERVER}; cls -1; bye" 2>/dev/null || true
+            lftp -e "set ftp:ssl-allow true; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ftp:passive-mode true; set ssl:verify-certificate ${SSL_VERIFY}; set net:max-retries 3; set net:timeout 20; open -p ${PORT} ${FTP_SERVER}; cls -1; bye" 2>/dev/null || true
           )"
 
           if printf '%s\n' "$ROOT_LISTING" | grep -Eqx 'public_html/?'; then
@@ -105,7 +112,7 @@ jobs:
           fi
           echo "Resolved FTP target directory: ${TARGET_DIR}"
 
-          lftp -e "set cmd:fail-exit true; set ftp:ssl-allow true; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ftp:passive-mode true; set ssl:verify-certificate no; set net:max-retries 3; set net:timeout 20; open -p ${PORT} ${FTP_SERVER}; mirror --reverse --delete --verbose --parallel=4 --exclude-glob .htaccess --exclude-glob .well-known/ --exclude-glob .well-known/** --exclude-glob cgi-bin/ web/site/dist ${TARGET_DIR}; bye"
+          lftp -e "set cmd:fail-exit true; set ftp:ssl-allow true; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ftp:passive-mode true; set ssl:verify-certificate ${SSL_VERIFY}; set net:max-retries 3; set net:timeout 20; open -p ${PORT} ${FTP_SERVER}; mirror --reverse --delete --verbose --parallel=4 --exclude-glob .htaccess --exclude-glob .well-known/ --exclude-glob .well-known/** --exclude-glob cgi-bin/ web/site/dist ${TARGET_DIR}; bye"
       - name: Verify live site
         run: |
           set -euo pipefail

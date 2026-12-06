@@ -93,9 +93,13 @@ impl TelemetryRing {
         let mut sorted: Vec<u64> = self.samples_us.iter().copied().collect();
         sorted.sort_unstable();
         let n = sorted.len();
-        let p50 = sorted[((n - 1) * 50) / 100];
-        let p95 = sorted[((n - 1) * 95) / 100];
-        let p99 = sorted[((n - 1) * 99) / 100];
+        let percentile = |p: usize| -> u64 {
+            let idx = (n * p).div_ceil(100).saturating_sub(1).min(n - 1);
+            sorted[idx]
+        };
+        let p50 = percentile(50);
+        let p95 = percentile(95);
+        let p99 = percentile(99);
         let max_us = *sorted.last().unwrap_or(&0);
         let avg_us = (sorted.iter().sum::<u64>() as f32) / (n as f32);
         let fps = if avg_us > 0.0 {
@@ -122,52 +126,136 @@ const STRUCTURAL_DELIMITERS: &[char] = &[
     '"', '\'', ',', '}', ']', ')', ';', '\r', '\n', '\t', '<', '>',
 ];
 
-fn redact_profile_prefixes(s: &mut String, lower_prefixes: &[&str]) {
-    for &prefix in lower_prefixes {
-        let mut cursor = 0usize;
-        loop {
-            let lower = s.to_ascii_lowercase();
-            let Some(rel) = lower[cursor..].find(prefix) else {
-                break;
-            };
-            let pos = cursor + rel;
-            let after = pos + prefix.len();
-            let delim_end = s[after..]
-                .find(STRUCTURAL_DELIMITERS)
-                .map(|i| after + i)
-                .unwrap_or(s.len());
-            let end = if let Some(sep_rel) = s[after..delim_end].find(['\\', '/']) {
-                after + sep_rel
-            } else {
-                s[after..delim_end]
-                    .find(' ')
-                    .map(|i| after + i)
-                    .unwrap_or(delim_end)
-            };
-            if end == after {
-                cursor = after;
-                continue;
-            }
-            if &s[after..end] != "<USER>" {
-                s.replace_range(after..end, "<USER>");
-            }
-            cursor = after + "<USER>".len().min(s.len().saturating_sub(after));
+fn redact_home_paths(s: &mut String) {
+    let mut cursor = 0usize;
+    loop {
+        let lower = s.to_ascii_lowercase();
+        let next_users = lower[cursor..].find("users").map(|i| (cursor + i, 5usize));
+        let next_home = lower[cursor..].find("home").map(|i| (cursor + i, 4usize));
+        let Some((kw_pos, kw_len)) = (match (next_users, next_home) {
+            (Some(u), Some(h)) => Some(if u.0 <= h.0 { u } else { h }),
+            (Some(u), None) => Some(u),
+            (None, Some(h)) => Some(h),
+            (None, None) => None,
+        }) else {
+            break;
+        };
+
+        let bytes = s.as_bytes();
+        let mut after = kw_pos + kw_len;
+        if kw_pos == 0 || !matches!(bytes[kw_pos - 1], b'/' | b'\\') {
+            cursor = after;
+            continue;
         }
+        if after >= bytes.len() || !matches!(bytes[after], b'/' | b'\\') {
+            cursor = after;
+            continue;
+        }
+        while after < bytes.len() && matches!(bytes[after], b'/' | b'\\') {
+            after += 1;
+        }
+
+        let delim_end = s[after..]
+            .find(STRUCTURAL_DELIMITERS)
+            .map(|i| after + i)
+            .unwrap_or(s.len());
+        let end = if let Some(sep_rel) = s[after..delim_end].find(['\\', '/']) {
+            after + sep_rel
+        } else {
+            s[after..delim_end]
+                .find(' ')
+                .map(|i| after + i)
+                .unwrap_or(delim_end)
+        };
+        if end == after {
+            cursor = after;
+            continue;
+        }
+        if &s[after..end] != "<USER>" {
+            s.replace_range(after..end, "<USER>");
+        }
+        cursor = after + "<USER>".len().min(s.len().saturating_sub(after));
     }
 }
 
+fn find_rust_debug_some_end(bytes: &[u8]) -> Option<usize> {
+    let mut i = 0usize;
+    let mut in_quotes = false;
+    let mut escaped = false;
+    let mut depth = 1usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_quotes {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_quotes = false;
+            }
+        } else if b == b'"' {
+            in_quotes = true;
+        } else if b == b'(' {
+            depth += 1;
+        } else if b == b')' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
 fn redact_auth_tokens(s: &mut String) {
-    const KEY: &str = "\"auth_token\"";
-    const REPLACEMENT: &str = "\"auth_token\":\"<REDACTED>\"";
+    const KEY: &str = "auth_token";
     let mut cursor = 0usize;
-    while let Some(rel) = s[cursor..].find(KEY) {
-        let key_pos = cursor + rel;
+    while cursor < s.len() {
+        let lower = s.to_ascii_lowercase();
+        let Some(rel) = lower[cursor..].find(KEY) else {
+            break;
+        };
+        let tok_pos = cursor + rel;
+        let after_tok = tok_pos + KEY.len();
         let bytes = s.as_bytes();
-        let mut idx = key_pos + KEY.len();
+
+        let (key_start, mut idx, is_quoted_key, is_escaped_json) = if tok_pos >= 2
+            && &bytes[tok_pos - 2..tok_pos] == br#"\""#
+            && bytes[after_tok..].starts_with(br#"\""#)
+        {
+            (tok_pos - 2, after_tok + 2, true, true)
+        } else if tok_pos >= 1
+            && bytes[tok_pos - 1] == b'"'
+            && (tok_pos < 2 || bytes[tok_pos - 2] != b'\\')
+            && bytes[after_tok..].starts_with(b"\"")
+        {
+            (tok_pos - 1, after_tok + 1, true, false)
+        } else {
+            let prev_ident = tok_pos > 0
+                && (bytes[tok_pos - 1].is_ascii_alphanumeric() || bytes[tok_pos - 1] == b'_');
+            let next_ident = after_tok < bytes.len()
+                && (bytes[after_tok].is_ascii_alphanumeric() || bytes[after_tok] == b'_');
+            if prev_ident || next_ident {
+                cursor = after_tok;
+                continue;
+            }
+            (tok_pos, after_tok, false, false)
+        };
+
         while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
             idx += 1;
         }
-        if idx >= bytes.len() || bytes[idx] != b':' {
+        if idx >= bytes.len() {
+            cursor = idx;
+            continue;
+        }
+        let sep = bytes[idx];
+        if is_quoted_key && sep != b':' {
+            cursor = idx;
+            continue;
+        }
+        if !is_quoted_key && !matches!(sep, b':' | b'=') {
             cursor = idx;
             continue;
         }
@@ -175,44 +263,153 @@ fn redact_auth_tokens(s: &mut String) {
         while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
             idx += 1;
         }
-        if idx >= bytes.len() || bytes[idx] != b'"' {
+        if idx >= bytes.len() {
             cursor = idx;
             continue;
         }
-        let mut val_end = idx + 1;
-        let mut escaped = false;
-        while val_end < bytes.len() {
-            let b = bytes[val_end];
-            if escaped {
-                escaped = false;
-                val_end += 1;
+
+        if is_escaped_json {
+            if !bytes[idx..].starts_with(br#"\""#) {
+                cursor = idx;
                 continue;
             }
-            if b == b'\\' {
-                escaped = true;
+            let mut val_end = idx + 2;
+            let mut closed_end: Option<usize> = None;
+            while val_end < bytes.len() {
+                if bytes[val_end] == b'\\' {
+                    if val_end + 1 < bytes.len() && bytes[val_end + 1] == b'"' {
+                        closed_end = Some(val_end + 1);
+                        break;
+                    }
+                    if val_end + 3 < bytes.len()
+                        && bytes[val_end + 1] == b'\\'
+                        && bytes[val_end + 2] == b'\\'
+                        && bytes[val_end + 3] == b'"'
+                    {
+                        val_end += 4;
+                        continue;
+                    }
+                    if val_end + 1 < bytes.len() && bytes[val_end + 1] < 0x80 {
+                        val_end += 2;
+                    } else {
+                        val_end += 1;
+                    }
+                    continue;
+                }
+                if bytes[val_end] == b'"' {
+                    break;
+                }
                 val_end += 1;
+            }
+            let replace_end = closed_end.map(|e| e + 1).unwrap_or(val_end);
+            let replacement = r#"\"auth_token\":\"<REDACTED>\""#;
+            s.replace_range(key_start..replace_end, replacement);
+            cursor = key_start + replacement.len();
+        } else if bytes[idx] == b'"' {
+            let mut val_end = idx + 1;
+            let mut escaped = false;
+            while val_end < bytes.len() {
+                let b = bytes[val_end];
+                if escaped {
+                    escaped = false;
+                    val_end += 1;
+                    continue;
+                }
+                if b == b'\\' {
+                    escaped = true;
+                    val_end += 1;
+                    continue;
+                }
+                if b == b'"' {
+                    break;
+                }
+                val_end += 1;
+            }
+            let replace_end = if val_end < bytes.len() {
+                val_end + 1
+            } else {
+                bytes.len()
+            };
+            if is_quoted_key {
+                let replacement = "\"auth_token\":\"<REDACTED>\"";
+                s.replace_range(key_start..replace_end, replacement);
+                cursor = key_start + replacement.len();
+            } else {
+                let replacement = "\"<REDACTED>\"";
+                s.replace_range(idx..replace_end, replacement);
+                cursor = idx + replacement.len();
+            }
+        } else if is_quoted_key {
+            cursor = idx;
+            continue;
+        } else if bytes[idx] == b'\'' {
+            let mut val_end = idx + 1;
+            let mut escaped = false;
+            while val_end < bytes.len() {
+                let b = bytes[val_end];
+                if escaped {
+                    escaped = false;
+                    val_end += 1;
+                    continue;
+                }
+                if b == b'\\' {
+                    escaped = true;
+                    val_end += 1;
+                    continue;
+                }
+                if b == b'\'' {
+                    break;
+                }
+                val_end += 1;
+            }
+            let replace_end = if val_end < bytes.len() {
+                val_end + 1
+            } else {
+                bytes.len()
+            };
+            let replacement = "'<REDACTED>'";
+            s.replace_range(idx..replace_end, replacement);
+            cursor = idx + replacement.len();
+        } else if s[idx..].starts_with("Some(") {
+            let inner_start = idx + 5;
+            if let Some(close_rel) = find_rust_debug_some_end(&bytes[inner_start..]) {
+                let replace_end = inner_start + close_rel + 1;
+                let replacement = "Some(\"<REDACTED>\")";
+                s.replace_range(idx..replace_end, replacement);
+                cursor = idx + replacement.len();
+            } else {
+                cursor = inner_start;
+            }
+        } else {
+            let val_end = s[idx..]
+                .find(['"', '\'', ' ', '\t', ',', '}', ']', ')', ';', '\r', '\n'])
+                .map(|i| idx + i)
+                .unwrap_or(s.len());
+            let val = &s[idx..val_end];
+            if val.is_empty() || val.eq_ignore_ascii_case("null") || val == "None" {
+                cursor = if val_end > idx {
+                    val_end
+                } else {
+                    s[idx..]
+                        .chars()
+                        .next()
+                        .map_or(s.len(), |c| idx + c.len_utf8())
+                };
                 continue;
             }
-            if b == b'"' {
-                break;
-            }
-            val_end += 1;
+            let replacement = "<REDACTED>";
+            s.replace_range(idx..val_end, replacement);
+            cursor = idx + replacement.len();
         }
-        if val_end >= bytes.len() {
-            s.replace_range(key_pos..s.len(), REPLACEMENT);
-            break;
-        }
-        s.replace_range(key_pos..=val_end, REPLACEMENT);
-        cursor = key_pos + REPLACEMENT.len();
     }
 }
 
-fn is_email_local_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'%' | b'+' | b'-')
+fn is_email_local_char(ch: char) -> bool {
+    ch.is_alphanumeric() || matches!(ch, '.' | '_' | '%' | '+' | '-')
 }
 
-fn is_email_domain_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-')
+fn is_email_domain_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-')
 }
 
 fn is_valid_email_parts(local: &str, domain: &str) -> bool {
@@ -220,7 +417,7 @@ fn is_valid_email_parts(local: &str, domain: &str) -> bool {
         || local.starts_with('.')
         || local.ends_with('.')
         || local.contains("..")
-        || !local.bytes().any(|b| b.is_ascii_alphanumeric())
+        || !local.chars().any(char::is_alphanumeric)
     {
         return false;
     }
@@ -235,7 +432,14 @@ fn is_valid_email_parts(local: &str, domain: &str) -> bool {
         return false;
     }
     let tld = labels.last().copied().unwrap_or("");
-    tld.len() >= 2 && tld.bytes().all(|b| b.is_ascii_alphabetic())
+    if tld.len() > 4 && tld[..4].eq_ignore_ascii_case("xn--") {
+        tld[4..]
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && tld[4..].bytes().any(|b| b.is_ascii_alphanumeric())
+    } else {
+        tld.len() >= 2 && tld.bytes().all(|b| b.is_ascii_alphabetic())
+    }
 }
 
 fn redact_emails(s: &mut String) {
@@ -245,21 +449,28 @@ fn redact_emails(s: &mut String) {
             break;
         };
         let at = cursor + rel_at;
-        let bytes = s.as_bytes();
 
         let mut local_start = at;
-        while local_start > 0 && is_email_local_byte(bytes[local_start - 1]) {
-            local_start -= 1;
+        for (idx, ch) in s[..at].char_indices().rev() {
+            if is_email_local_char(ch) {
+                local_start = idx;
+            } else {
+                break;
+            }
         }
-        while local_start < at && bytes[local_start] == b'.' {
+        while local_start < at && s[local_start..].starts_with('.') {
             local_start += 1;
         }
 
         let mut domain_end = at + 1;
-        while domain_end < bytes.len() && is_email_domain_byte(bytes[domain_end]) {
-            domain_end += 1;
+        for (idx, ch) in s[at + 1..].char_indices() {
+            if is_email_domain_char(ch) {
+                domain_end = at + 1 + idx + ch.len_utf8();
+            } else {
+                break;
+            }
         }
-        while domain_end > at + 1 && bytes[domain_end - 1] == b'.' {
+        while domain_end > at + 1 && s[..domain_end].ends_with('.') {
             domain_end -= 1;
         }
 
@@ -274,47 +485,147 @@ fn redact_emails(s: &mut String) {
     }
 }
 
-/// Scrubs user paths, `"auth_token"` secrets, `CAPINK1.*` license tokens, and email addresses.
+fn redact_license_tokens(s: &mut String) {
+    let mut tok_cursor = 0usize;
+    while tok_cursor < s.len() {
+        let lower = s.to_ascii_lowercase();
+        let Some(rel) = lower[tok_cursor..].find("capink") else {
+            break;
+        };
+        let pos = tok_cursor + rel;
+        let bytes = s.as_bytes();
+        if pos > 0 && bytes[pos - 1].is_ascii_alphanumeric() {
+            tok_cursor = pos + 6;
+            continue;
+        }
+        let mut idx = pos + 6;
+        let digit_start = idx;
+        while idx < bytes.len() && bytes[idx].is_ascii_digit() {
+            idx += 1;
+        }
+        if idx == digit_start || idx >= bytes.len() || bytes[idx] != b'.' {
+            tok_cursor = idx;
+            continue;
+        }
+        let end = s[pos..]
+            .find(['"', '\'', ' ', '\t', ',', '}', ']', ')', ';', '\r'])
+            .map(|i| pos + i)
+            .unwrap_or(s.len());
+        let replacement = format!("{}.<REDACTED>", &s[pos..idx]);
+        s.replace_range(pos..end, &replacement);
+        tok_cursor = pos + replacement.len();
+    }
+}
+
+/// Scrubs user paths, `auth_token` secrets, `CAPINK*.*` license tokens, and email addresses.
 pub fn scrub_sensitive(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for line in input.lines() {
         let mut s = line.to_owned();
-        // Redact Windows user profile paths (case-insensitive across \, \\, and /)
-        redact_profile_prefixes(&mut s, &[":\\\\users\\\\", ":\\users\\", ":/users/"]);
-        // Redact Linux/macOS/UNC home & user paths (/home/, \home\, /Users/, \Users\)
-        redact_profile_prefixes(
-            &mut s,
-            &[
-                "/home/",
-                "/users/",
-                "\\\\home\\\\",
-                "\\home\\",
-                "\\\\users\\\\",
-                "\\users\\",
-            ],
-        );
-        // Redact JSON auth_token fields
+        // Redact Windows/Unix/UNC user home paths across arbitrary slash/backslash runs
+        redact_home_paths(&mut s);
+        // Redact JSON, JSON-escaped, Rust Debug, and env auth_token secrets
         redact_auth_tokens(&mut s);
         // Redact email addresses
         redact_emails(&mut s);
-        // Redact CAPINK1.* license tokens
-        let mut tok_cursor = 0usize;
-        while let Some(rel) = s[tok_cursor..].find("CAPINK1.") {
-            let pos = tok_cursor + rel;
-            let end = s[pos..]
-                .find(['"', '\'', ' ', '\t', ',', '}', ']', ')', ';', '\r'])
-                .map(|i| pos + i)
-                .unwrap_or(s.len());
-            s.replace_range(pos..end, "CAPINK1.<REDACTED>");
-            tok_cursor = pos + "CAPINK1.<REDACTED>".len();
-        }
+        // Redact CAPINK<digits>.* license tokens (case-insensitive)
+        redact_license_tokens(&mut s);
         out.push_str(&s);
         out.push('\n');
     }
     out
 }
 
+#[cfg(unix)]
+const UNIX_O_NOFOLLOW: i32 = {
+    #[cfg(all(
+        any(target_os = "linux", target_os = "android"),
+        any(target_arch = "x86", target_arch = "x86_64", target_arch = "riscv64")
+    ))]
+    {
+        0x0002_0000
+    }
+    #[cfg(all(
+        any(target_os = "linux", target_os = "android"),
+        any(target_arch = "aarch64", target_arch = "arm")
+    ))]
+    {
+        0x0004_0000
+    }
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    ))]
+    {
+        0x0100
+    }
+    #[cfg(not(any(
+        all(
+            any(target_os = "linux", target_os = "android"),
+            any(
+                target_arch = "x86",
+                target_arch = "x86_64",
+                target_arch = "riscv64",
+                target_arch = "aarch64",
+                target_arch = "arm"
+            )
+        ),
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    )))]
+    {
+        0
+    }
+};
+
+fn create_private_dir_all(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true).mode(0o700);
+        builder.create(dir)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(dir)
+    }
+}
+
 fn open_private_file(path: &Path, append: bool, truncate: bool) -> std::io::Result<fs::File> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        create_private_dir_all(parent)?;
+    }
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "refusing to open symlink as private file",
+            ));
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt as _;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+            if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "refusing to open reparse point as private file",
+                ));
+            }
+        }
+    }
+
     let mut opts = OpenOptions::new();
     opts.create(true).write(true);
     if append {
@@ -325,10 +636,16 @@ fn open_private_file(path: &Path, append: bool, truncate: bool) -> std::io::Resu
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        opts.mode(0o600);
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        opts.mode(0o600).custom_flags(UNIX_O_NOFOLLOW);
+        let file = opts.open(path)?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        Ok(file)
     }
-    opts.open(path)
+    #[cfg(not(unix))]
+    {
+        opts.open(path)
+    }
 }
 
 /// Parses the `VmRSS:` line (in kB) from Linux `/proc/<pid>/status` text.
@@ -360,7 +677,7 @@ pub struct RollingLogger {
 
 impl RollingLogger {
     pub fn new(dir: PathBuf) -> Result<Self, DiagError> {
-        fs::create_dir_all(&dir)?;
+        create_private_dir_all(&dir)?;
         Ok(Self {
             dir,
             max_files: 7,
@@ -425,7 +742,11 @@ impl RollingLogger {
             {
                 min_start + rel_nl + 1
             } else {
-                min_start
+                let mut start = min_start;
+                while start < bytes.len() && (bytes[start] & 0xC0) == 0x80 {
+                    start += 1;
+                }
+                start
             };
             &bytes[start..]
         };
@@ -525,7 +846,7 @@ pub fn export_diag_zip(
     if let Some(parent) = output_path.parent()
         && !parent.as_os_str().is_empty()
     {
-        fs::create_dir_all(parent)?;
+        create_private_dir_all(parent)?;
     }
     let mut f = open_private_file(output_path, false, true)?;
     f.write_all(&bytes)?;
@@ -913,8 +1234,8 @@ mod tests {
         assert_eq!(summary.sample_count, 16);
         assert_eq!(summary.dropped_frames, 1);
         assert_eq!(summary.p50_us, 800);
-        assert_eq!(summary.p95_us, 1500);
-        assert_eq!(summary.p99_us, 1500);
+        assert_eq!(summary.p95_us, 1600);
+        assert_eq!(summary.p99_us, 1600);
         assert_eq!(summary.max_us, 1600);
     }
 
@@ -1213,5 +1534,138 @@ mod tests {
         assert_eq!(parse_proc_status_rss_kb("VmRSS: bad kB\n"), None);
         assert_eq!(parse_proc_status_rss_kb("VmSize: 1024 kB\n"), None);
         assert_eq!(parse_proc_status_rss_kb(""), None);
+    }
+
+    #[test]
+    fn telemetry_nearest_rank_n60_percentiles() {
+        let mut ring = TelemetryRing::new(64, 20_000);
+        for us in 1..=60 {
+            ring.record_frame_us(us);
+        }
+        let summary = ring.summary();
+        assert_eq!(summary.sample_count, 60);
+        // Nearest-rank ceil: ((60 * p).div_ceil(100)).saturating_sub(1).min(59)
+        // p50 -> idx 29 (30), p95 -> idx 56 (57), p99 -> idx 59 (60)
+        assert_eq!(summary.p50_us, 30);
+        assert_eq!(summary.p95_us, 57);
+        assert_eq!(summary.p99_us, 60);
+    }
+
+    #[test]
+    fn scrub_sensitive_paths_tokens_emails_and_unicode() {
+        let standalone = r"C:\\\\Users\\\\alice, C:\Users/alice, C:/Users\alice";
+        let standalone_scrubbed = scrub_sensitive(standalone);
+        assert_eq!(
+            standalone_scrubbed,
+            "C:\\\\\\\\Users\\\\\\\\<USER>, C:\\Users/<USER>, C:/Users\\<USER>\n"
+        );
+
+        let raw = concat!(
+            r"deep=C:\\\\Users\\\\alice\\\\Docs ",
+            r"mix1=C:\Users/alice/file ",
+            r"mix2=C:/Users\alice\file ",
+            r"case_home=/HOME/Bob/notes ",
+            r#"dbg=Config { auth_token: "secret-abc", port: 1 } "#,
+            "env=AUTH_TOKEN=env-secret-999 ",
+            r#"esc="{\"auth_token\":\"escaped-secret\"}" "#,
+            r"opt=Config { auth_token: None } ",
+            "keep=my_auth_token=stay ",
+            "uemail=josé@example.com ",
+            "puny=ivan@example.xn--p1ai ",
+            "tok=capink2.abc.def ",
+            "tok10=CAPINK10.x.y ",
+            "not_tok=capink-2026-01-01.log",
+        );
+        let scrubbed = scrub_sensitive(raw);
+        assert_eq!(scrub_sensitive(&scrubbed), scrubbed);
+
+        assert!(!scrubbed.contains("alice"));
+        assert!(!scrubbed.contains("Bob"));
+        assert!(!scrubbed.contains("secret-abc"));
+        assert!(!scrubbed.contains("env-secret-999"));
+        assert!(!scrubbed.contains("escaped-secret"));
+        assert!(!scrubbed.contains("josé@example.com"));
+        assert!(!scrubbed.contains("ivan@example.xn--p1ai"));
+        assert!(!scrubbed.contains("abc.def"));
+        assert!(!scrubbed.contains(".x.y"));
+
+        assert!(scrubbed.contains(r"deep=C:\\\\Users\\\\<USER>\\\\Docs "));
+        assert!(scrubbed.contains(r"mix1=C:\Users/<USER>/file "));
+        assert!(scrubbed.contains(r"mix2=C:/Users\<USER>\file "));
+        assert!(scrubbed.contains("case_home=/HOME/<USER>/notes "));
+        assert!(scrubbed.contains(r#"dbg=Config { auth_token: "<REDACTED>", port: 1 } "#));
+        assert!(scrubbed.contains("env=AUTH_TOKEN=<REDACTED> "));
+        assert!(scrubbed.contains(r#"esc="{\"auth_token\":\"<REDACTED>\"}" "#));
+        assert!(scrubbed.contains("opt=Config { auth_token: None } "));
+        assert!(scrubbed.contains("keep=my_auth_token=stay "));
+        assert!(scrubbed.contains("uemail=<EMAIL> "));
+        assert!(scrubbed.contains("puny=<EMAIL> "));
+        assert!(scrubbed.contains("tok=capink2.<REDACTED> "));
+        assert!(scrubbed.contains("tok10=CAPINK10.<REDACTED> "));
+        assert!(scrubbed.contains("not_tok=capink-2026-01-01.log\n"));
+    }
+
+    #[test]
+    fn cap_active_file_aligns_mid_utf8_boundary() {
+        let dir_guard = make_temp_dir("capink_diag_utf8_cap");
+        let logger = RollingLogger {
+            dir: dir_guard.0.clone(),
+            max_files: 7,
+            max_total_bytes: 50,
+            lock: Mutex::new(()),
+        };
+        // Single long line with 4-byte UTF-8 emojis so min_start lands mid-codepoint.
+        let msg = "🦀".repeat(25);
+        logger.append_line("INFO", &msg).unwrap();
+
+        let files: Vec<PathBuf> = fs::read_dir(&dir_guard.0)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|x| x.path()))
+            .collect();
+        assert_eq!(files.len(), 1);
+        let meta = fs::metadata(&files[0]).unwrap();
+        assert!(
+            meta.len() <= 50,
+            "capped file exceeded 50 bytes: {}",
+            meta.len()
+        );
+        let text = fs::read_to_string(&files[0]).unwrap();
+        assert!(text.ends_with("🦀\n"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_private_file_rejects_symlinks_and_enforces_0600_mode() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir_guard = make_temp_dir("capink_diag_symlink");
+        let target = dir_guard.0.join("target.txt");
+        fs::write(&target, "keep").unwrap();
+        let link = dir_guard.0.join("link.txt");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let err = open_private_file(&link, false, true).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
+
+        // Pre-existing permissive file must be tightened to 0o600 on open
+        let priv_file = dir_guard.0.join("sub").join("private.log");
+        fs::create_dir_all(priv_file.parent().unwrap()).unwrap();
+        fs::write(&priv_file, "x").unwrap();
+        fs::set_permissions(&priv_file, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let _f = open_private_file(&priv_file, true, false).unwrap();
+        let mode = fs::metadata(&priv_file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        // Freshly created parent directory must get 0o700
+        let nested_file = dir_guard.0.join("new_private_dir").join("nested.log");
+        let _f2 = open_private_file(&nested_file, false, true).unwrap();
+        let dir_mode = fs::metadata(nested_file.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(dir_mode, 0o700);
     }
 }

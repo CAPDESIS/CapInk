@@ -4,7 +4,7 @@ use crate::palm::PalmRejectionConfig;
 use crate::quality::QualityPolicy;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -532,7 +532,7 @@ impl PerformanceConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NetworkControlConfig {
     pub osc_enabled: bool,
@@ -543,6 +543,21 @@ pub struct NetworkControlConfig {
     pub tcp_port: u16,
     pub require_auth: bool,
     pub auth_token: String,
+}
+
+impl std::fmt::Debug for NetworkControlConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NetworkControlConfig")
+            .field("osc_enabled", &self.osc_enabled)
+            .field("osc_bind_addr", &self.osc_bind_addr)
+            .field("osc_port", &self.osc_port)
+            .field("tcp_enabled", &self.tcp_enabled)
+            .field("tcp_bind_addr", &self.tcp_bind_addr)
+            .field("tcp_port", &self.tcp_port)
+            .field("require_auth", &self.require_auth)
+            .field("auth_token", &"[REDACTED]")
+            .finish()
+    }
 }
 
 impl Default for NetworkControlConfig {
@@ -714,6 +729,11 @@ impl AppConfig {
             && !parent.as_os_str().is_empty()
         {
             fs::create_dir_all(parent)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
+            }
         }
 
         let mut clean = self.clone();
@@ -725,7 +745,14 @@ impl AppConfig {
         let tmp_path = PathBuf::from(tmp_os);
 
         {
-            let mut file = File::create(&tmp_path)?;
+            let mut opts = fs::OpenOptions::new();
+            opts.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let mut file = opts.open(&tmp_path)?;
             file.write_all(json.as_bytes())?;
             file.sync_all()?;
         }
@@ -1045,5 +1072,16 @@ mod tests {
         assert_eq!(cfg.compact_items.len(), 10);
         assert!(cfg.compact_items.contains(&ToolbarItem::ClickThrough));
         assert!(cfg.compact_items.contains(&ToolbarItem::HideOrQuit));
+    }
+
+    #[test]
+    fn network_control_config_debug_redacts_auth_token() {
+        let net = NetworkControlConfig {
+            auth_token: "super-secret-token-123".to_owned(),
+            ..Default::default()
+        };
+        let debug_str = format!("{net:?}");
+        assert!(!debug_str.contains("super-secret-token-123"));
+        assert!(debug_str.contains("[REDACTED]"));
     }
 }

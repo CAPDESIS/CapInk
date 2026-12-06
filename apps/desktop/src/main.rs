@@ -4,30 +4,37 @@ use capink_core::{
     KeyboardLayout, MonitorId, MonitorRect, NetworkControlConfig, PenButton, PointSample,
     PointerPhase, PointerResolution, PointerSource, QualityTier, ToolKind, export_deck_to_pdf,
 };
-use capink_diag::{DiagSystemInfo, TelemetryRing, build_diag_zip_bytes, export_diag_zip};
+use capink_diag::{
+    DiagSystemInfo, RollingLogger, TelemetryRing, build_diag_zip_bytes, export_diag_zip,
+};
 use capink_license::{
     LicenseChannel, LicenseError, LicensePayload, LicenseTier, public_key_from_seed, sign_token,
     verify_token,
 };
 use capink_platform::{current_process_rss_kb, probe_platform_capabilities};
 use capink_protocol::{
-    ControlRequest, ControlResponse, OscArg, OscError, OscMessage, RemoteCommand, sanitize_svg,
+    ControlRequest, ControlResponse, MAX_OSC_PACKET_BYTES, OscArg, OscError, OscMessage,
+    RemoteCommand, sanitize_svg,
 };
 use capink_render::SoftwareTiledRenderer;
 use clap::Parser;
 use flate2::read::DeflateDecoder;
 use parking_lot::Mutex;
 use serde::Serialize;
+use sha2::Digest as _;
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Cursor, Read as _, Write as _};
+use std::io::{Cursor, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use subtle::ConstantTimeEq as _;
 
 const MAX_TCP_LINE_BYTES: u64 = 8_192;
 const MAX_CONCURRENT_TCP_CONNS: usize = 16;
+const MAX_ZIP_ENTRY_BYTES: usize = 16 * 1024 * 1024;
+const MAX_DIAG_LOG_TAIL_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -36,7 +43,7 @@ const MAX_CONCURRENT_TCP_CONNS: usize = 16;
     about = "CapInk — Ultra-low-latency native Rust screen annotation overlay"
 )]
 struct Cli {
-    /// Run deterministic anti-false-positive verification suite (P01–P08 + protocols + exports).
+    /// Run deterministic anti-false-positive verification suite (P01–P09 + protocols + exports).
     #[arg(long)]
     smoke: bool,
 
@@ -118,8 +125,7 @@ fn main() -> Result<()> {
 
     if let Some(zip_path) = cli.diag_zip {
         let caps = probe_platform_capabilities();
-        let mut ring = TelemetryRing::new(64, 16_000);
-        ring.record_frame_us(1_800);
+        let ring = TelemetryRing::new(64, 16_000);
         let sys = DiagSystemInfo {
             app_version: env!("CARGO_PKG_VERSION").to_owned(),
             os: caps.os,
@@ -132,13 +138,9 @@ fn main() -> Result<()> {
             diag_cfg.network.auth_token = "<REDACTED>".to_owned();
         }
         let settings_json = serde_json::to_string(&diag_cfg)?;
-        export_diag_zip(
-            &zip_path,
-            &sys,
-            &ring.summary(),
-            &settings_json,
-            "CapInk diagnostic snapshot exported cleanly.",
-        )?;
+        let log_dir = capink_log_dir(&config_path);
+        let logs_raw = read_latest_rolling_log(&log_dir);
+        export_diag_zip(&zip_path, &sys, &ring.summary(), &settings_json, &logs_raw)?;
         println!("Exported scrubbed diagnostics to {}", zip_path.display());
         return Ok(());
     }
@@ -176,35 +178,141 @@ fn main() -> Result<()> {
     run_interactive_app(&config_path, &app_config)
 }
 
+fn capink_log_dir(config_path: &Path) -> PathBuf {
+    if let Some(parent) = config_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        return parent.join("logs");
+    }
+    if let Some(parent) = AppConfig::default_path()
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+    {
+        return parent.join("logs");
+    }
+    PathBuf::from("logs")
+}
+
+fn read_latest_rolling_log(log_dir: &Path) -> String {
+    let Ok(rd) = std::fs::read_dir(log_dir) else {
+        return "No rolling log files present yet.\n".to_owned();
+    };
+    let mut files: Vec<PathBuf> = rd
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let name = path.file_name()?.to_str()?;
+            if name.starts_with("capink-") && name.ends_with(".log") && path.is_file() {
+                Some(path)
+            } else {
+                None
+            }
+        })
+        .collect();
+    files.sort();
+    let Some(latest) = files.last() else {
+        return "No rolling log files present yet.\n".to_owned();
+    };
+    let Ok(content) = std::fs::read_to_string(latest) else {
+        return "No readable rolling log files present.\n".to_owned();
+    };
+    if content.is_empty() {
+        return "Latest rolling log file is empty.\n".to_owned();
+    }
+    if content.len() <= MAX_DIAG_LOG_TAIL_BYTES {
+        content
+    } else {
+        let mut start = content.len() - MAX_DIAG_LOG_TAIL_BYTES;
+        while start < content.len() && !content.is_char_boundary(start) {
+            start += 1;
+        }
+        content[start..].to_owned()
+    }
+}
+
+fn validate_zip_entry_name(name: &str) -> Result<()> {
+    anyhow::ensure!(!name.is_empty(), "empty zip entry name");
+    anyhow::ensure!(
+        !name.starts_with('/') && !name.contains('\\') && !name.contains(':'),
+        "unsafe zip entry path: {name}"
+    );
+    anyhow::ensure!(
+        !name.chars().any(char::is_control),
+        "control character in zip entry name"
+    );
+    anyhow::ensure!(
+        !name
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == ".."),
+        "zip-slip traversal in entry name: {name}"
+    );
+    Ok(())
+}
+
 fn inflate_zip_entries(zip: &[u8]) -> Result<BTreeMap<String, String>> {
     let mut cursor = 0usize;
     let mut entries = BTreeMap::new();
     while cursor + 30 <= zip.len() && &zip[cursor..cursor + 4] == b"PK\x03\x04" {
         let method = u16::from_le_bytes(zip[cursor + 8..cursor + 10].try_into()?);
         anyhow::ensure!(method == 8, "expected deflate method 8, got {method}");
+        let expected_crc = u32::from_le_bytes(zip[cursor + 14..cursor + 18].try_into()?);
         let comp_size = u32::from_le_bytes(zip[cursor + 18..cursor + 22].try_into()?) as usize;
         let uncomp_size = u32::from_le_bytes(zip[cursor + 22..cursor + 26].try_into()?) as usize;
         let name_len = u16::from_le_bytes(zip[cursor + 26..cursor + 28].try_into()?) as usize;
         let extra_len = u16::from_le_bytes(zip[cursor + 28..cursor + 30].try_into()?) as usize;
 
-        let name_start = cursor + 30;
-        let name_end = name_start + name_len;
-        let data_start = name_end + extra_len;
-        let data_end = data_start + comp_size;
+        let name_start = cursor
+            .checked_add(30)
+            .ok_or_else(|| anyhow::anyhow!("zip offset overflow"))?;
+        let name_end = name_start
+            .checked_add(name_len)
+            .ok_or_else(|| anyhow::anyhow!("zip offset overflow"))?;
+        let data_start = name_end
+            .checked_add(extra_len)
+            .ok_or_else(|| anyhow::anyhow!("zip offset overflow"))?;
+        let data_end = data_start
+            .checked_add(comp_size)
+            .ok_or_else(|| anyhow::anyhow!("zip offset overflow"))?;
         anyhow::ensure!(data_end <= zip.len(), "truncated zip local entry");
 
         let name = std::str::from_utf8(&zip[name_start..name_end])?.to_owned();
-        let mut decoder = DeflateDecoder::new(&zip[data_start..data_end]);
-        let mut inflated = Vec::with_capacity(uncomp_size);
+        validate_zip_entry_name(&name)?;
+        anyhow::ensure!(
+            uncomp_size <= MAX_ZIP_ENTRY_BYTES,
+            "zip entry {name} exceeds max uncompressed size ({uncomp_size} bytes)"
+        );
+
+        let mut decoder =
+            DeflateDecoder::new(&zip[data_start..data_end]).take((MAX_ZIP_ENTRY_BYTES as u64) + 1);
+        let mut inflated = Vec::with_capacity(uncomp_size.min(64 * 1024));
         decoder.read_to_end(&mut inflated)?;
         anyhow::ensure!(
-            inflated.len() == uncomp_size,
+            inflated.len() <= MAX_ZIP_ENTRY_BYTES && inflated.len() == uncomp_size,
             "inflated size mismatch for {name}"
+        );
+        let actual_crc = crc32fast::hash(&inflated);
+        anyhow::ensure!(
+            actual_crc == expected_crc,
+            "zip CRC-32 mismatch for {name}: expected {expected_crc:#010x}, got {actual_crc:#010x}"
         );
         entries.insert(name, String::from_utf8(inflated)?);
         cursor = data_end;
     }
     Ok(entries)
+}
+
+fn decode_rendered_png_ink_pixels(renderer: &SoftwareTiledRenderer) -> Result<(u32, u32, usize)> {
+    let png_bytes = renderer.export_png_bytes()?;
+    let decoder = png::Decoder::new(Cursor::new(&png_bytes));
+    let mut reader = decoder.read_info()?;
+    let buf_len = reader.output_buffer_size().unwrap_or(0);
+    let mut decoded_buf = vec![0u8; buf_len];
+    let info = reader.next_frame(&mut decoded_buf)?;
+    let non_zero_pixels = decoded_buf[..info.buffer_size()]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|px| px[3] > 0)
+        .count();
+    Ok((info.width, info.height, non_zero_pixels))
 }
 
 #[cfg(test)]
@@ -238,8 +346,18 @@ fn run_smoke_and_bench_with_rss(
         };
         let delta_budget_kb: u64 = if cfg!(test) { 65_536 } else { 4_096 };
         let delta_rss_kb = post_engine_rss_kb.saturating_sub(startup_rss_kb);
-        let p09_startup_ok = startup_rss_kb == 0 || startup_rss_kb <= startup_budget_kb;
-        let p09_delta_ok = delta_rss_kb <= delta_budget_kb;
+        let rss_supported = cfg!(any(
+            target_os = "windows",
+            target_os = "linux",
+            target_os = "macos"
+        ));
+        let p09_startup_ok = if rss_supported {
+            startup_rss_kb > 0 && startup_rss_kb <= startup_budget_kb
+        } else {
+            startup_rss_kb == 0 || startup_rss_kb <= startup_budget_kb
+        };
+        let p09_delta_ok =
+            (!rss_supported || post_engine_rss_kb > 0) && delta_rss_kb <= delta_budget_kb;
         let p09 = p09_startup_ok && p09_delta_ok;
         all_ok &= p09;
         checks.push((
@@ -295,6 +413,8 @@ fn run_smoke_and_bench_with_rss(
             PointSample::new(0.6, 0.5, 0.5, 1_020_000),
         );
         let drew_60hz = engine.doc.strokes.len() == 1;
+        let _ = renderer.render_incremental(&mut engine);
+        let (w_before, h_before, pixels_before_erase) = decode_rendered_png_ink_pixels(&renderer)?;
 
         // Erase the stroke via PenButton::EraserTip at its starting coordinate
         engine.handle_pointer(
@@ -310,6 +430,8 @@ fn run_smoke_and_bench_with_rss(
             PointSample::new(0.2, 0.2, 0.0, 1_050_000),
         );
         let erased_by_tip = engine.doc.strokes.is_empty();
+        let _ = renderer.render_incremental(&mut engine);
+        let (w_erased, h_erased, pixels_after_erase) = decode_rendered_png_ink_pixels(&renderer)?;
 
         // Redraw a stroke, render, encode PNG, and decode PNG frame pixels
         engine.handle_pointer(
@@ -334,38 +456,34 @@ fn run_smoke_and_bench_with_rss(
             PointSample::new(0.56, 0.56, 0.6, 1_450_000),
         );
         let _ = renderer.render_incremental(&mut engine);
-        let png_bytes = renderer.export_png_bytes()?;
-        let decoder = png::Decoder::new(Cursor::new(&png_bytes));
-        let mut reader = decoder.read_info()?;
-        let buf_len = reader.output_buffer_size().unwrap_or(0);
-        let mut decoded_buf = vec![0u8; buf_len];
-        let info = reader.next_frame(&mut decoded_buf)?;
-        let non_zero_ink_pixels = decoded_buf[..info.buffer_size()]
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .filter(|px| px[3] > 0)
-            .count();
+        let (w_after, h_after, non_zero_ink_pixels) = decode_rendered_png_ink_pixels(&renderer)?;
 
         let p02 = palm_blocked
             && drew_60hz
+            && w_before == 1920
+            && h_before == 1080
+            && pixels_before_erase > 0
             && erased_by_tip
+            && w_erased == 1920
+            && h_erased == 1080
+            && pixels_after_erase == 0
             && engine.doc.strokes.len() == 1
-            && info.width == 1920
-            && info.height == 1080
+            && w_after == 1920
+            && h_after == 1080
             && non_zero_ink_pixels > 0;
         all_ok &= p02;
         checks.push((
             "P02_pen_60fps_palm_eraser_and_pixels",
             p02,
             format!(
-                "palm_blocked={palm_blocked}, drew={drew_60hz}, erased={erased_by_tip}, non_zero_ink_pixels={non_zero_ink_pixels}"
+                "palm_blocked={palm_blocked}, drew={drew_60hz}, before_px={pixels_before_erase}, erased={erased_by_tip}, erased_px={pixels_after_erase}, redraw_px={non_zero_ink_pixels}"
             ),
         ));
 
-        // P04 + P08: Multi-monitor non-zero origins ((0,0)@150% and (1920,0)@100%) + live DPI switch
+        // P04 + P08: Multi-monitor non-zero origins ((0,0)@150%, (1920,0)@100% phys (2880,0), and 2880x1800@175%) + live DPI switch
         let m150 = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1200, 1.5)?;
-        let m100 = MonitorRect::new(MonitorId(2), 1920, 0, 1920, 1080, 1.0)?;
+        let m100 =
+            MonitorRect::with_physical_origin(MonitorId(2), 1920, 0, 2880, 0, 1920, 1080, 1.0)?;
         engine.set_monitor(m150);
         let (nx1, ny1) = m150.virtual_dip_to_normalized(1234.25, 789.5);
         let m200 = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1200, 2.0)?;
@@ -387,12 +505,58 @@ fn run_smoke_and_bench_with_rss(
         let expected_local_x = virt_x - (m100.x as f32);
         let expected_local_y = virt_y - (m100.y as f32);
         let err2 = ((dx2 - expected_local_x).powi(2) + (dy2 - expected_local_y).powi(2)).sqrt();
-        let p04 = second_mon_hit && err1 < 0.5 && err2 < 0.5 && engine.doc.monitor == m100;
+
+        let m175 = MonitorRect::with_physical_bounds(
+            MonitorId(3),
+            0,
+            0,
+            1646,
+            1029,
+            0,
+            0,
+            2880,
+            1800,
+            1.75,
+        )?;
+        let mut eng_175 = CapInkEngine::new(m175, EngineConfig::default());
+        let mut rend_175 =
+            SoftwareTiledRenderer::new(m175.physical_width(), m175.physical_height());
+        eng_175.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.65, 1_000),
+        );
+        eng_175.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Move,
+            PointSample::new(0.5, 0.5, 0.75, 17_667),
+        );
+        eng_175.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.8, 0.8, 0.65, 34_334),
+        );
+        let _ = rend_175.render_incremental(&mut eng_175);
+        let (w_175, h_175, pixels_175) = decode_rendered_png_ink_pixels(&rend_175)?;
+
+        let p04 = second_mon_hit
+            && err1 < 0.5
+            && err2 < 0.5
+            && engine.doc.monitor == m100
+            && w_175 == 2880
+            && h_175 == 1800
+            && pixels_175 > 0;
         all_ok &= p04;
         checks.push((
             "P04_P08_multi_monitor_mixed_dpi",
             p04,
-            format!("err_m200={err1:.4}dip, err_m100_offset={err2:.4}dip, hit={second_mon_hit}"),
+            format!(
+                "err_m200={err1:.4}dip, err_m100_offset={err2:.4}dip, hit={second_mon_hit}, m175={}x{}_px={pixels_175}",
+                w_175, h_175
+            ),
         ));
 
         // P05: Cold init (engine + renderer) + AppConfig serialize/sanitize/roundtrip < 50 ms
@@ -875,16 +1039,9 @@ fn constant_time_auth_match(expected: &str, provided: Option<&str>) -> bool {
     let Some(tok) = provided else {
         return false;
     };
-    let a = expected.as_bytes();
-    let b = tok.as_bytes();
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
+    let expected_digest: [u8; 32] = sha2::Sha256::digest(expected.as_bytes()).into();
+    let provided_digest: [u8; 32] = sha2::Sha256::digest(tok.as_bytes()).into();
+    bool::from(expected_digest.ct_eq(&provided_digest))
 }
 
 fn write_control_response(stream: &mut TcpStream, resp: &ControlResponse) {
@@ -899,16 +1056,46 @@ fn handle_tcp_connection(
     engine: &Arc<Mutex<CapInkEngine>>,
     net_cfg: &NetworkControlConfig,
 ) {
-    let timeout = Some(Duration::from_secs(2));
-    let _ = stream.set_read_timeout(timeout);
-    let _ = stream.set_write_timeout(timeout);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
 
+    let max_line = MAX_TCP_LINE_BYTES as usize;
     let mut line_bytes = Vec::with_capacity(256);
-    {
-        let mut reader = BufReader::new((&stream).take(MAX_TCP_LINE_BYTES));
-        match reader.read_until(b'\n', &mut line_bytes) {
-            Ok(0) => return,
-            Ok(_) => {}
+    let mut buf = [0u8; 1024];
+    let mut eof = false;
+
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            write_control_response(
+                &mut stream,
+                &ControlResponse {
+                    id: 0,
+                    ok: false,
+                    message: "read timeout".to_owned(),
+                },
+            );
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+            return;
+        }
+        let _ = stream.set_read_timeout(Some(remaining));
+        let to_read = (max_line + 1 - line_bytes.len()).min(buf.len());
+        match stream.read(&mut buf[..to_read]) {
+            Ok(0) => {
+                eof = true;
+                break;
+            }
+            Ok(n) => {
+                if let Some(nl_pos) = buf[..n].iter().position(|&b| b == b'\n') {
+                    line_bytes.extend_from_slice(&buf[..=nl_pos]);
+                    break;
+                }
+                line_bytes.extend_from_slice(&buf[..n]);
+                if line_bytes.len() > max_line {
+                    break;
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(err) => {
                 write_control_response(
                     &mut stream,
@@ -918,12 +1105,19 @@ fn handle_tcp_connection(
                         message: format!("read error: {err}"),
                     },
                 );
+                let _ = stream.shutdown(std::net::Shutdown::Both);
                 return;
             }
         }
     }
 
-    if line_bytes.len() as u64 >= MAX_TCP_LINE_BYTES && !line_bytes.ends_with(b"\n") {
+    if line_bytes.is_empty() && eof {
+        let _ = stream.shutdown(std::net::Shutdown::Both);
+        return;
+    }
+
+    if line_bytes.len() > max_line || (line_bytes.len() == max_line && !line_bytes.ends_with(b"\n"))
+    {
         write_control_response(
             &mut stream,
             &ControlResponse {
@@ -932,16 +1126,7 @@ fn handle_tcp_connection(
                 message: format!("request exceeds {MAX_TCP_LINE_BYTES} byte limit"),
             },
         );
-        let _ = stream.shutdown(std::net::Shutdown::Write);
-        let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
-        let mut drain_buf = [0u8; 1024];
-        let mut drained = 0usize;
-        while drained < 65_536 {
-            match stream.read(&mut drain_buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => drained += n,
-            }
-        }
+        let _ = stream.shutdown(std::net::Shutdown::Both);
         return;
     }
 
@@ -954,6 +1139,7 @@ fn handle_tcp_connection(
                 message: "invalid UTF-8 control request".to_owned(),
             },
         );
+        let _ = stream.shutdown(std::net::Shutdown::Both);
         return;
     };
 
@@ -968,6 +1154,7 @@ fn handle_tcp_connection(
                     message: format!("malformed control request: {err}"),
                 },
             );
+            let _ = stream.shutdown(std::net::Shutdown::Both);
             return;
         }
     };
@@ -983,6 +1170,7 @@ fn handle_tcp_connection(
                 message: "unauthorized".to_owned(),
             },
         );
+        let _ = stream.shutdown(std::net::Shutdown::Both);
         return;
     }
 
@@ -1004,15 +1192,40 @@ fn handle_tcp_connection(
             },
         ),
     }
+    let _ = stream.shutdown(std::net::Shutdown::Both);
 }
 
-fn handle_osc_datagram(buf: &[u8], engine: &Arc<Mutex<CapInkEngine>>) -> bool {
+fn is_transient_udp_err(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        std::io::ErrorKind::WouldBlock
+            | std::io::ErrorKind::TimedOut
+            | std::io::ErrorKind::Interrupted
+            | std::io::ErrorKind::ConnectionReset
+    ) || matches!(err.raw_os_error(), Some(10040 | 10054))
+}
+
+fn handle_osc_datagram(
+    buf: &[u8],
+    engine: &Arc<Mutex<CapInkEngine>>,
+    net_cfg: &NetworkControlConfig,
+) -> bool {
     let Ok(msg) = OscMessage::parse(buf) else {
         return false;
     };
     let Some(cmd) = msg.to_remote_command() else {
         return false;
     };
+    if net_cfg.require_auth
+        && matches!(
+            cmd,
+            RemoteCommand::ExportPdf
+                | RemoteCommand::ScreenshotClipboard
+                | RemoteCommand::ToggleToolbarCapture
+        )
+    {
+        return false;
+    }
     match apply_remote_command(engine, cmd) {
         Ok(_) => true,
         Err(err) => {
@@ -1022,20 +1235,58 @@ fn handle_osc_datagram(buf: &[u8], engine: &Arc<Mutex<CapInkEngine>>) -> bool {
     }
 }
 
-fn spawn_control_listeners(engine: Arc<Mutex<CapInkEngine>>, net_cfg: &NetworkControlConfig) {
+fn log_line(logger: Option<&Arc<RollingLogger>>, level: &str, message: &str) {
+    if let Some(lg) = logger {
+        let _ = lg.append_line(level, message);
+    }
+}
+
+fn spawn_control_listeners(
+    engine: Arc<Mutex<CapInkEngine>>,
+    net_cfg: &NetworkControlConfig,
+    logger: Option<&Arc<RollingLogger>>,
+) {
     if net_cfg.osc_enabled {
         let eng_osc = Arc::clone(&engine);
+        let osc_cfg = net_cfg.clone();
+        let osc_logger = logger.cloned();
         let addr = format!("{}:{}", net_cfg.osc_bind_addr, net_cfg.osc_port);
         std::thread::spawn(move || match UdpSocket::bind(&addr) {
             Ok(sock) => {
                 eprintln!("[capink] OSC control listener bound on {addr}");
-                let mut buf = [0u8; 2048];
-                while let Ok((len, _)) = sock.recv_from(&mut buf) {
-                    let _ = handle_osc_datagram(&buf[..len], &eng_osc);
+                log_line(
+                    osc_logger.as_ref(),
+                    "INFO",
+                    &format!("OSC control listener bound on {addr}"),
+                );
+                let mut buf = [0u8; MAX_OSC_PACKET_BYTES + 1];
+                loop {
+                    match sock.recv_from(&mut buf) {
+                        Ok((len, _)) => {
+                            if len > MAX_OSC_PACKET_BYTES {
+                                continue;
+                            }
+                            let _ = handle_osc_datagram(&buf[..len], &eng_osc, &osc_cfg);
+                        }
+                        Err(ref e) if is_transient_udp_err(e) => continue,
+                        Err(err) => {
+                            log_line(
+                                osc_logger.as_ref(),
+                                "ERROR",
+                                &format!("OSC UDP recv_from stopped: {err}"),
+                            );
+                            break;
+                        }
+                    }
                 }
             }
             Err(err) => {
                 eprintln!("[capink] Failed to bind OSC UDP listener on {addr}: {err}");
+                log_line(
+                    osc_logger.as_ref(),
+                    "ERROR",
+                    &format!("Failed to bind OSC UDP listener on {addr}: {err}"),
+                );
             }
         });
     }
@@ -1043,14 +1294,20 @@ fn spawn_control_listeners(engine: Arc<Mutex<CapInkEngine>>, net_cfg: &NetworkCo
     if net_cfg.tcp_enabled {
         let eng_tcp = Arc::clone(&engine);
         let tcp_cfg = net_cfg.clone();
+        let tcp_logger = logger.cloned();
         let addr = format!("{}:{}", net_cfg.tcp_bind_addr, net_cfg.tcp_port);
         std::thread::spawn(move || match TcpListener::bind(&addr) {
             Ok(listener) => {
                 eprintln!("[capink] TCP control listener bound on {addr}");
+                log_line(
+                    tcp_logger.as_ref(),
+                    "INFO",
+                    &format!("TCP control listener bound on {addr}"),
+                );
                 let active_conns = Arc::new(AtomicUsize::new(0));
                 for mut stream in listener.incoming().flatten() {
                     if !try_acquire_conn(&active_conns) {
-                        let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+                        let _ = stream.set_write_timeout(Some(Duration::from_millis(50)));
                         write_control_response(
                             &mut stream,
                             &ControlResponse {
@@ -1059,6 +1316,7 @@ fn spawn_control_listeners(engine: Arc<Mutex<CapInkEngine>>, net_cfg: &NetworkCo
                                 message: "server busy: too many concurrent connections".to_owned(),
                             },
                         );
+                        let _ = stream.shutdown(std::net::Shutdown::Both);
                         continue;
                     }
                     let guard = Arc::clone(&active_conns);
@@ -1072,6 +1330,11 @@ fn spawn_control_listeners(engine: Arc<Mutex<CapInkEngine>>, net_cfg: &NetworkCo
             }
             Err(err) => {
                 eprintln!("[capink] Failed to bind TCP control listener on {addr}: {err}");
+                log_line(
+                    tcp_logger.as_ref(),
+                    "ERROR",
+                    &format!("Failed to bind TCP control listener on {addr}: {err}"),
+                );
             }
         });
     }
@@ -1088,18 +1351,27 @@ fn unique_temp_path(prefix: &str, ext: &str) -> PathBuf {
     std::env::temp_dir().join(format!("{prefix}-{ts}-{pid}-{seq}.{ext}"))
 }
 
+fn write_private_new_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path)?;
+    file.write_all(bytes)?;
+    file.flush()
+}
+
 fn apply_remote_command(
     engine: &Arc<Mutex<CapInkEngine>>,
     cmd: RemoteCommand,
 ) -> Result<String, String> {
     let result = if matches!(cmd, RemoteCommand::ScreenshotClipboard) {
-        let (mon, doc_snapshot) = {
-            let eng = engine.lock();
-            (eng.doc.monitor, eng.doc.clone())
-        };
         #[cfg(target_os = "windows")]
         {
-            let _ = doc_snapshot;
+            let mon = engine.lock().doc.monitor;
             capink_platform::windows::capture::capture_screen_region(
                 mon.phys_x,
                 mon.phys_y,
@@ -1123,6 +1395,10 @@ fn apply_remote_command(
         }
         #[cfg(not(target_os = "windows"))]
         {
+            let (mon, doc_snapshot) = {
+                let eng = engine.lock();
+                (eng.doc.monitor, eng.doc.clone())
+            };
             let mut snap_engine = CapInkEngine::new(mon, EngineConfig::default());
             snap_engine.doc = doc_snapshot;
             snap_engine.mark_all_dirty();
@@ -1134,7 +1410,7 @@ fn apply_remote_command(
                 .export_png_bytes()
                 .map_err(|e| format!("screenshot encode failed: {e}"))?;
             let out_path = unique_temp_path("capink-screenshot", "png");
-            std::fs::write(&out_path, &png)
+            write_private_new_file(&out_path, &png)
                 .map(|()| {
                     format!(
                         "rendered {w}x{h} screenshot ({} PNG bytes) to {}",
@@ -1144,6 +1420,26 @@ fn apply_remote_command(
                 })
                 .map_err(|e| format!("screenshot export failed: {e}"))
         }
+    } else if matches!(cmd, RemoteCommand::ExportPdf) {
+        let (pages, w, h) = {
+            let eng = engine.lock();
+            (
+                eng.export_deck_pages(),
+                eng.doc.monitor.width as f32,
+                eng.doc.monitor.height as f32,
+            )
+        };
+        let pdf_bytes = export_deck_to_pdf(&pages, w, h);
+        let out_path = unique_temp_path("capink-export", "pdf");
+        write_private_new_file(&out_path, &pdf_bytes)
+            .map(|()| {
+                format!(
+                    "exported {} bytes to {}",
+                    pdf_bytes.len(),
+                    out_path.display()
+                )
+            })
+            .map_err(|e| format!("PDF export failed: {e}"))
     } else {
         let mut eng = engine.lock();
         match cmd {
@@ -1210,6 +1506,12 @@ fn apply_remote_command(
                 Ok(format!("board_mode={next:?}"))
             }
             RemoteCommand::ToggleFreezeZoom => {
+                #[cfg(target_os = "windows")]
+                if capink_platform::windows::notify_overlay_exec_action(
+                    capink_platform::windows::EXEC_ACTION_TOGGLE_FREEZE_ZOOM,
+                ) {
+                    return Ok("freeze+zoom toggled".to_owned());
+                }
                 let next = if eng.zoom_scale > 1.05 { 1.0 } else { 2.0 };
                 eng.set_zoom(next, (0.5, 0.5));
                 Ok(format!("zoom_scale={:.2}", eng.zoom_scale))
@@ -1218,25 +1520,7 @@ fn apply_remote_command(
                 eng.fading_ink_enabled = !eng.fading_ink_enabled;
                 Ok(format!("fading_ink_enabled={}", eng.fading_ink_enabled))
             }
-            RemoteCommand::ScreenshotClipboard => unreachable!(),
-            RemoteCommand::ExportPdf => {
-                let pages = eng.export_deck_pages();
-                let pdf_bytes = export_deck_to_pdf(
-                    &pages,
-                    eng.doc.monitor.width as f32,
-                    eng.doc.monitor.height as f32,
-                );
-                let out_path = unique_temp_path("capink-export", "pdf");
-                std::fs::write(&out_path, &pdf_bytes)
-                    .map(|()| {
-                        format!(
-                            "exported {} bytes to {}",
-                            pdf_bytes.len(),
-                            out_path.display()
-                        )
-                    })
-                    .map_err(|e| format!("PDF export failed: {e}"))
-            }
+            RemoteCommand::ScreenshotClipboard | RemoteCommand::ExportPdf => unreachable!(),
             RemoteCommand::SetTool(t) => {
                 eng.active_tool = t;
                 Ok(format!("tool={t:?}"))
@@ -1258,12 +1542,32 @@ fn apply_remote_command(
 }
 
 fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()> {
+    let log_dir = capink_log_dir(config_path);
+    let logger = match RollingLogger::new(log_dir.clone()) {
+        Ok(lg) => Some(Arc::new(lg)),
+        Err(err) => {
+            eprintln!(
+                "[capink] Could not initialize rolling logger in {}: {err}",
+                log_dir.display()
+            );
+            None
+        }
+    };
+
     if !config_path.exists()
         && let Err(err) = app_config.save_atomic(config_path)
     {
         eprintln!(
             "[capink] Could not persist initial config to {}: {err}",
             config_path.display()
+        );
+        log_line(
+            logger.as_ref(),
+            "WARN",
+            &format!(
+                "Could not persist initial config to {}: {err}",
+                config_path.display()
+            ),
         );
     }
 
@@ -1289,6 +1593,19 @@ fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()>
         (caps, mon)
     };
 
+    log_line(
+        logger.as_ref(),
+        "INFO",
+        &format!(
+            "CapInk {} starting (monitor={}x{}@{:.2}x, config={})",
+            env!("CARGO_PKG_VERSION"),
+            mon.width,
+            mon.height,
+            mon.dpi_scale,
+            config_path.display()
+        ),
+    );
+
     let mut engine_val = CapInkEngine::new(mon, EngineConfig::default());
     engine_val.apply_app_config(app_config);
     engine_val.set_board_mode(app_config.canvas.default_board_mode);
@@ -1296,19 +1613,33 @@ fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()>
 
     if let Err(err) = app_config.hotkeys.resolve_profile() {
         eprintln!("[capink] Invalid hotkey override in config; using layout defaults: {err}");
+        log_line(
+            logger.as_ref(),
+            "WARN",
+            &format!("Invalid hotkey override in config; using layout defaults: {err}"),
+        );
         let fallback = HotkeyProfile::default_for(app_config.hotkeys.layout);
         let _ = fallback.bindings.get(&Action::ToggleOverlay);
     }
 
-    spawn_control_listeners(Arc::clone(&engine), &app_config.network);
+    spawn_control_listeners(Arc::clone(&engine), &app_config.network, logger.as_ref());
 
     #[cfg(target_os = "windows")]
     {
-        capink_platform::windows::overlay::run_overlay_event_loop_with_config_path(
+        let res = capink_platform::windows::overlay::run_overlay_event_loop_with_config_path(
             engine,
             app_config,
             Some(config_path.to_path_buf()),
-        )?;
+        );
+        match &res {
+            Ok(()) => log_line(logger.as_ref(), "INFO", "CapInk exited cleanly"),
+            Err(err) => log_line(
+                logger.as_ref(),
+                "ERROR",
+                &format!("CapInk overlay event loop exited with error: {err}"),
+            ),
+        }
+        res?;
         Ok(())
     }
     #[cfg(not(target_os = "windows"))]
@@ -1329,6 +1660,11 @@ fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()>
         } else {
             "disabled".to_owned()
         };
+        log_line(
+            logger.as_ref(),
+            "INFO",
+            &format!("Headless/control bridge ready (OSC={osc_status}, TCP={tcp_status})"),
+        );
         println!(
             "CapInk headless/control bridge running on {} ({}).\n  Config: {}\n  Listeners: OSC={osc_status}, TCP={tcp_status}\n  Hint: run `capink --smoke --bench` or `capink --check-env` for diagnostics. Press Ctrl+C to exit.",
             caps.os,
@@ -1344,7 +1680,7 @@ fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::BufReader as StdBufReader;
+    use std::io::{BufRead as _, BufReader as StdBufReader};
 
     fn test_engine() -> Arc<Mutex<CapInkEngine>> {
         let mon = MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap();
@@ -1808,30 +2144,35 @@ mod tests {
     #[test]
     fn osc_udp_listener_processes_valid_and_survives_malformed_packets() {
         let eng = test_engine();
+        let auth_cfg = NetworkControlConfig::default();
 
         // Direct unit coverage for handle_osc_datagram
-        assert!(!handle_osc_datagram(b"not-valid-osc", &eng));
+        assert!(!handle_osc_datagram(b"not-valid-osc", &eng, &auth_cfg));
         let nan_pkt = OscMessage {
             address: "/capink/zoom".into(),
             args: vec![OscArg::Float(f32::NAN)],
         }
         .encode();
-        assert!(!handle_osc_datagram(&nan_pkt, &eng));
+        assert!(!handle_osc_datagram(&nan_pkt, &eng, &auth_cfg));
 
         // Live UDP loopback listener survival across malformed + valid packets
         let srv = UdpSocket::bind("127.0.0.1:0").unwrap();
         srv.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         let addr = srv.local_addr().unwrap();
         let eng_srv = Arc::clone(&eng);
+        let cfg_srv = auth_cfg.clone();
         let handle = std::thread::spawn(move || {
-            let mut buf = [0u8; 2048];
+            let mut buf = [0u8; MAX_OSC_PACKET_BYTES + 1];
             let mut handled = 0usize;
             while handled < 4 {
                 match srv.recv_from(&mut buf) {
                     Ok((len, _)) => {
-                        let _ = handle_osc_datagram(&buf[..len], &eng_srv);
+                        if len <= MAX_OSC_PACKET_BYTES {
+                            let _ = handle_osc_datagram(&buf[..len], &eng_srv, &cfg_srv);
+                        }
                         handled += 1;
                     }
+                    Err(ref e) if is_transient_udp_err(e) => continue,
                     Err(_) => break,
                 }
             }
@@ -1857,6 +2198,249 @@ mod tests {
         let g = eng.lock();
         assert_eq!(g.doc.mode, BoardMode::Whiteboard);
         assert_eq!(g.active_tool, ToolKind::Laser);
+    }
+
+    #[test]
+    fn constant_time_sha256_auth_handles_different_lengths_and_one_bit_mismatches() {
+        assert!(!constant_time_auth_match("", Some("")));
+        assert!(!constant_time_auth_match("", Some("a")));
+        assert!(!constant_time_auth_match("alpha", None));
+        assert!(!constant_time_auth_match("alpha", Some("")));
+        assert!(!constant_time_auth_match("alpha", Some("a")));
+        assert!(!constant_time_auth_match(
+            "alpha",
+            Some("alpha-extra-long-token")
+        ));
+        assert!(!constant_time_auth_match(
+            "super-secret-token-1234",
+            Some("super-secret-token-1235")
+        ));
+        assert!(constant_time_auth_match(
+            "super-secret-token-1234",
+            Some("super-secret-token-1234")
+        ));
+        assert!(constant_time_auth_match("x", Some("x")));
+    }
+
+    #[test]
+    fn osc_require_auth_blocks_side_effect_commands_and_resists_oversized_packet() {
+        let eng = test_engine();
+        let auth_cfg = NetworkControlConfig {
+            require_auth: true,
+            ..Default::default()
+        };
+        let no_auth_cfg = NetworkControlConfig {
+            require_auth: false,
+            ..Default::default()
+        };
+
+        let export_pkt = OscMessage {
+            address: "/capink/export/pdf".into(),
+            args: vec![],
+        }
+        .encode();
+        let screenshot_pkt = OscMessage {
+            address: "/capink/screenshot".into(),
+            args: vec![],
+        }
+        .encode();
+        let stealth_pkt = OscMessage {
+            address: "/capink/toolbar/capture_visibility".into(),
+            args: vec![],
+        }
+        .encode();
+        let white_pkt = OscMessage {
+            address: "/capink/board/white".into(),
+            args: vec![],
+        }
+        .encode();
+
+        let initial_stealth = eng.lock().toolbar_excluded_from_capture;
+        assert!(!handle_osc_datagram(&export_pkt, &eng, &auth_cfg));
+        assert!(!handle_osc_datagram(&screenshot_pkt, &eng, &auth_cfg));
+        assert!(!handle_osc_datagram(&stealth_pkt, &eng, &auth_cfg));
+        assert_eq!(eng.lock().toolbar_excluded_from_capture, initial_stealth);
+
+        // Non-side-effect command still works when require_auth = true
+        assert!(handle_osc_datagram(&white_pkt, &eng, &auth_cfg));
+        assert_eq!(eng.lock().doc.mode, BoardMode::Whiteboard);
+
+        // Side-effect commands allowed only when require_auth = false
+        assert!(handle_osc_datagram(&stealth_pkt, &eng, &no_auth_cfg));
+        assert_eq!(eng.lock().toolbar_excluded_from_capture, !initial_stealth);
+
+        // Oversized (> MAX_OSC_PACKET_BYTES) UDP packet does not break subsequent valid packets
+        let srv = UdpSocket::bind("127.0.0.1:0").unwrap();
+        srv.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let addr = srv.local_addr().unwrap();
+        let eng_srv = Arc::clone(&eng);
+        let cfg_srv = auth_cfg.clone();
+        let handle = std::thread::spawn(move || {
+            let mut buf = [0u8; MAX_OSC_PACKET_BYTES + 1];
+            let mut seen_valid = false;
+            for _ in 0..4 {
+                match srv.recv_from(&mut buf) {
+                    Ok((len, _)) => {
+                        if len > MAX_OSC_PACKET_BYTES {
+                            continue;
+                        }
+                        if handle_osc_datagram(&buf[..len], &eng_srv, &cfg_srv) {
+                            seen_valid = true;
+                            break;
+                        }
+                    }
+                    Err(ref e) if is_transient_udp_err(e) => continue,
+                    Err(_) => break,
+                }
+            }
+            seen_valid
+        });
+
+        let cli = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let oversized = vec![b'A'; MAX_OSC_PACKET_BYTES + 1];
+        cli.send_to(&oversized, addr).unwrap();
+        let black_pkt = OscMessage {
+            address: "/capink/board/black".into(),
+            args: vec![],
+        }
+        .encode();
+        cli.send_to(&black_pkt, addr).unwrap();
+
+        assert!(handle.join().unwrap());
+        assert_eq!(eng.lock().doc.mode, BoardMode::Blackboard);
+    }
+
+    fn build_single_entry_test_zip(
+        name: &str,
+        payload: &[u8],
+        override_crc: Option<u32>,
+    ) -> Vec<u8> {
+        use flate2::Compression;
+        use flate2::write::DeflateEncoder;
+
+        let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(payload).unwrap();
+        let comp = enc.finish().unwrap();
+        let crc = override_crc.unwrap_or_else(|| crc32fast::hash(payload));
+        let name_bytes = name.as_bytes();
+
+        let mut out = Vec::new();
+        out.extend_from_slice(b"PK\x03\x04");
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0x0800u16.to_le_bytes());
+        out.extend_from_slice(&8u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&(comp.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name_bytes);
+        out.extend_from_slice(&comp);
+        out
+    }
+
+    #[test]
+    fn inflate_zip_entries_rejects_crc_mismatch_and_zip_slip_vectors() {
+        let valid = build_single_entry_test_zip("logs.txt", b"hello capink", None);
+        let parsed = inflate_zip_entries(&valid).unwrap();
+        assert_eq!(
+            parsed.get("logs.txt").map(String::as_str),
+            Some("hello capink")
+        );
+
+        let bad_crc = build_single_entry_test_zip("logs.txt", b"hello capink", Some(0xDEAD_BEEF));
+        let crc_err = inflate_zip_entries(&bad_crc).unwrap_err();
+        assert!(crc_err.to_string().contains("CRC-32 mismatch"));
+
+        for unsafe_name in [
+            "../evil.txt",
+            "dir/../../evil.txt",
+            r"dir\evil.txt",
+            "/etc/passwd",
+            "C:drive.txt",
+            "bad\0name.txt",
+        ] {
+            let z = build_single_entry_test_zip(unsafe_name, b"x", None);
+            assert!(
+                inflate_zip_entries(&z).is_err(),
+                "expected Zip-Slip / unsafe name rejection for {unsafe_name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rolling_logger_and_latest_log_reader_share_directory_and_scrub() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let cfg_path = std::env::temp_dir()
+            .join(format!("capink_log_dir_{unique}"))
+            .join("config.json");
+        let log_dir = capink_log_dir(&cfg_path);
+        assert_eq!(log_dir, cfg_path.parent().unwrap().join("logs"));
+
+        let empty_msg = read_latest_rolling_log(&log_dir);
+        assert!(empty_msg.contains("No rolling log files"));
+
+        let logger = RollingLogger::new(log_dir.clone()).unwrap();
+        logger
+            .append_line(
+                "INFO",
+                r"loaded C:\Users\alice\config.json for alice@example.com",
+            )
+            .unwrap();
+        let latest = read_latest_rolling_log(&log_dir);
+        assert!(latest.contains("[INFO]"));
+        assert!(!latest.contains("alice"));
+        assert!(latest.contains("<USER>"));
+        assert!(latest.contains("<EMAIL>"));
+
+        let _ = std::fs::remove_dir_all(cfg_path.parent().unwrap());
+    }
+
+    #[test]
+    fn tcp_slowloris_partial_writes_hit_single_two_second_deadline() {
+        let eng = test_engine();
+        let net_cfg = NetworkControlConfig {
+            tcp_enabled: true,
+            require_auth: false,
+            ..Default::default()
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let client_handle = std::thread::spawn(move || {
+            let mut cli = TcpStream::connect(addr).unwrap();
+            let _ = cli.set_read_timeout(Some(Duration::from_secs(4)));
+            // Drip 3 bytes slowly without ever sending '\n'
+            for b in [b"{", b"\"", b"i"] {
+                if cli.write_all(b).is_err() {
+                    break;
+                }
+                let _ = cli.flush();
+                std::thread::sleep(Duration::from_millis(350));
+            }
+            let mut reader = StdBufReader::new(cli);
+            let mut resp_line = String::new();
+            let _ = reader.read_line(&mut resp_line);
+            resp_line
+        });
+
+        let (srv, _) = listener.accept().unwrap();
+        let started = Instant::now();
+        handle_tcp_connection(srv, &eng, &net_cfg);
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "slowloris connection exceeded 2s deadline: {elapsed:?}"
+        );
+
+        let resp_line = client_handle.join().unwrap();
+        let resp: ControlResponse = serde_json::from_str(&resp_line).unwrap();
+        assert!(!resp.ok);
     }
 
     #[test]

@@ -6,8 +6,9 @@ pub mod toolbar;
 pub mod tray;
 
 pub use overlay::{
-    notify_overlay_wakeup, run_overlay_event_loop, run_overlay_event_loop_with_config,
-    run_overlay_event_loop_with_config_path,
+    EXEC_ACTION_QUIT, EXEC_ACTION_TOGGLE_FREEZE_ZOOM, EXEC_ACTION_TOGGLE_OVERLAY,
+    notify_overlay_exec_action, notify_overlay_wakeup, run_overlay_event_loop,
+    run_overlay_event_loop_with_config, run_overlay_event_loop_with_config_path,
 };
 
 use crate::PlatformCapabilities;

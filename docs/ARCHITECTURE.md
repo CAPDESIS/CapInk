@@ -19,16 +19,16 @@
 
 - `#![forbid(unsafe_code)]` is strictly enforced on `capink-core`, `capink-license`, `capink-protocol`, and `capink-diag`.
 - `unsafe` blocks are strictly isolated to Win32/COM/FFI boundaries in `capink-platform`, `capink-render`, and `capink-ffi`, each documented with explicit `// SAFETY:` invariants and clippy-checked (`-D warnings`) in CI across `ubuntu-latest`, `windows-latest`, and `macos-latest`.
-- `cargo tree -p capink --depth 2` is verified in CI to remain free of banned heavy runtime/UI crates (`tracing-subscriber`, `tokio`, `winit`, `egui`).
+- `cargo tree --locked -p capink --edges normal --prefix none` (full transitive normal dependency graph) is verified in CI to remain free of banned heavy runtime/UI crates (`tracing-subscriber`, `tokio`, `winit`, `egui`).
 
 ---
 
 ## 2. Live Ink, Authoring & Rendering Pipeline
 
 1. **Input Ingestion (`capink-platform`):**
-   - **Windows:** `WM_POINTERDOWN/UPDATE/UP/LEAVE` using `GetPointerPenInfoHistory` for high-frequency MPP/Windows Ink (`ELAN9008`, Surface Pen, Wacom in Windows Ink mode), paired with a dynamic `Wintab32.dll` loader (`WintabLoader`) when Windows Ink is disabled.
+   - **Windows:** `WM_POINTERDOWN/UPDATE/UP/LEAVE` using `GetPointerPenInfoHistory` for high-frequency (`240Hz+`) MPP/Windows Ink stylus input, paired with a dynamic `Wintab32.dll` loader (`WintabLoader`) when Windows Ink is disabled.
    - `WM_POINTERLEAVE` clears active pen proximity state immediately so palm rejection recovers cleanly when the stylus leaves digitizer hover range.
-   - **macOS / Linux:** Platform probe adapters ready (`NSEvent` / `zwp_tablet_manager_v2` / `XInput2` native overlay shells in progress).
+   - **macOS / Linux:** Platform probe adapters and headless control bridge ready (`NSEvent` / `zwp_tablet_manager_v2` / `XInput2` native overlay shells in progress).
 2. **Palm Rejection, Filtering & Vector Authoring (`capink-core`):**
    - `PalmRejectionState` drops `PointerSource::Touch` while pen proximity is active or within a `350 ms` post-lift guard window; `PenButton::EraserTip` routes directly to stroke removal.
    - `OneEuroFilter2D` attenuates low-speed jitter without introducing lag on fast strokes.
@@ -38,36 +38,44 @@
      - **Numbered Step Callouts (`1, 2, 3`):** Sequential auto-incrementing callout markers for step-by-step live explanations.
      - **Interactive DirectWrite Text & Markdown/Code Blocks:** On-screen interactive text editing and Markdown/code-styled blocks rendered crisply via DirectWrite on GPU and bitmap/layout fallback on CPU.
      - **Multi-Board `BoardDeck`:** Multiple switchable boards with independent backgrounds (`Transparent`, `Whiteboard`, `Blackboard`, `FrozenScreen`) and **Grid styles** (`Blank`, `Dots`, `Ruled`, `Grid`).
-3. **Incremental Dirty-Tile Invalidation (`256×256`):**
-   - `TileGrid` records only the `256×256` tiles touched by active strokes, shapes, text blocks, step callouts, or laser decay.
-   - When idle (`take_dirty_tiles().is_empty()`), **0 repaints** occur (`0%` idle CPU).
+3. **Incremental Composition & Dirty-Tile Invalidation (`256×256`):**
+   - `TileGrid` records only the `256×256` tiles touched by active strokes, shapes, text blocks, step callouts, or laser decay. When idle (`take_dirty_tiles().is_empty()`), **0 repaints** occur (`0%` idle CPU).
+   - **Windows GPU (`WindowsD2dSurface`):** Uses **full-cache incremental composition**—committed non-fading strokes (`!stroke.fading`), shapes, text, step badges, grid lines, and any frozen bitmap are rendered into an offscreen `committed_cache` `ID2D1Bitmap1` (invalidated by state/zoom/quality cache key), while dynamic active strokes, fading ink, laser trails, and spotlight vignette composite cleanly on top per frame.
+   - **CPU / Headless (`SoftwareTiledRenderer`):** Performs **`256×256` per-tile clipping**, only rasterizing and blending primitives whose padded bounding boxes intersect dirty tiles.
 
 ---
 
-## 3. GPU Composition, Freeze+Zoom & Desktop Shell
+## 3. GPU Composition, Freeze+Zoom, Desktop Shell & `AppConfig`
 
 1. **Overlay HWND & DirectComposition (`capink-render` + `capink-platform`):**
    - `WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` (+ toggleable `WS_EX_TRANSPARENT` click-through) backed by `Direct2D 1.1 + DirectWrite + DirectComposition` (`DXGI_ALPHA_MODE_PREMULTIPLIED`) and `DWMWA_CLOAK` instant show/hide without GDI layered-window flicker.
+   - Animation timers run at 60Hz only while fading/laser ink is active, paired with `240Hz+` stylus input ingestion and **0 idle repaints** when stationary.
 2. **Real Freeze + Live Zoom (`BitBlt` + `ID2D1Bitmap1` + `Matrix3x2`):**
    - Entering Freeze+Zoom captures the live desktop region via GDI `BitBlt` into an RGBA buffer, uploads it to a GPU `ID2D1Bitmap1`, and transforms both the frozen desktop backdrop and vector annotations together via `Matrix3x2` pan/zoom transforms.
 3. **Draggable DPI-Aware Stealth Toolbar with Compact Mode (`WDA_EXCLUDEFROMCAPTURE`):**
-   - Separate `WS_EX_NOACTIVATE` floating HWND scaled per-monitor via Per-Monitor DPI v2, draggable across monitors, never stealing focus from IDEs/slides, with `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE | WDA_NONE)` to stay invisible in OBS/Zoom/Teams while annotations remain visible.
+   - Separate `WS_EX_NOACTIVATE` floating HWND scaled per-monitor via Per-Monitor DPI v2 and **draggable within the active monitor** (switch monitors via the System Tray `Switch Monitor` submenu), never stealing focus from IDEs/slides, with `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE | WDA_NONE)` to stay invisible in OBS/Zoom/Teams while annotations remain visible.
    - **`ToolbarConfig` Compact Mode:** Defaults to `compact: true` to keep the on-screen footprint minimal during live coding, with user-customizable `compact_items` and `full_items` persisted in `AppConfig`.
-4. **Global Hotkeys, System Tray & `AppConfig` Persistence (`apps/desktop` + `capink-platform`):**
+4. **Global Hotkeys, System Tray & `AppConfig` Wiring (`apps/desktop` + `capink-platform`):**
    - Win32 Global Hotkeys via `RegisterHotKey` driven by validated **US ANSI** and **LATAM `AltGr`-safe** profiles (`HotkeyProfile`).
-   - Native System Tray via `Shell_NotifyIconW` for quick board switching, Freeze+Zoom, capture visibility, diagnostics export, and quit.
-   - Persistent `AppConfig` JSON storage for layout, palette, toolbar compact/full items, board preferences, palm guard timings, and control-plane settings.
+   - Native System Tray via `Shell_NotifyIconW` providing Overlay toggle, Click-Through toggle, Toolbar Capture Visibility, Freeze+Zoom, **`Board Mode`** switching (`Transparent Overlay`, `Whiteboard`, `Blackboard`), **`Switch Monitor`** submenu (on multi-monitor setups), Screenshot to Clipboard, Export PDF, Clear Board, **`Export Diagnostics (diag.zip)...`**, and Quit.
+   - **Persistent `AppConfig` Field Status:**
+     - **Wired at runtime:** `input.pressure_gamma`, `input.pressure_min_width_ratio`, `input.tilt_shading_strength`, `input.eraser_tip_enabled`, `input.smoothing_enabled`, `input.min_cutoff_hz`, `input.beta`, `input.d_cutoff_hz`, `input.palm_rejection`, `input.tablet_backend`, `tools.*` (base/highlighter/laser/shape widths, opacities, `per_tool_widths`, `per_tool_opacities`, `shape_filled_default`, `default_stroke_style`, `snap_angle_deg`, `text_font_size_dip`, `step_badge_radius_dip`, `eraser_radius_norm`), `canvas.default_board_mode`, `canvas.grid_style`, `canvas.spotlight.radius_norm` / `dim_opacity`, `canvas.fading_ink`, `toolbar.visible`, `toolbar.position`, `toolbar.opacity`, `toolbar.scale`, `toolbar.excluded_from_capture`, `toolbar.compact` / `compact_items` / `full_items`, `performance.quality_policy`, `performance.max_undo_depth`, `performance.renderer` (Hardware `Direct2D` vs `WARP`/Software fallback), `hotkeys.*`, `network.*`, and `palette.*`.
+     - **Reserved / planned config fields** *(persisted and sanitized in `AppConfig`, pending runtime UI/OS wiring in future releases)*: `toolbar.orientation`, `toolbar.theme`, `toolbar.auto_hide_while_drawing`, `canvas.cursor_ring`, `system.autostart`, and `system.language`.
 
 ---
 
 ## 4. Adaptive Quality Tiers (`Q3 → Q0`)
 
-| Tier | Trigger | Behavior |
+`QualityController` (`capink-core::quality`) uses hysteresis around `QualityPolicy` defaults (`target_frame_budget_us = 16_000` [16 ms], `force_q0_on_battery = true`):
+
+| Condition / Tier | Hysteresis & Power Trigger | Renderer Behavior |
 |---|---|---|
-| `Q3Ultra` | `p95 < 8 ms`, AC power | Full anti-aliased variable-width ribbons, DirectWrite text, soft laser halo, spotlight vignette |
-| `Q2High` | `p95 >= 8 ms` | Standard AA strokes, reduced laser glow passes |
-| `Q1Balanced` | `p95 >= 14 ms` | Fast polyline tessellation, simpler highlighter blend |
-| `Q0LowLatency` | `p95 >= 20 ms` or `on_battery` | Minimum GPU/CPU work prioritizing sub-16ms pen-to-pixel response |
+| **Step Down (`Q3 → Q2 → Q1 → Q0`)** | **3 consecutive frames `> 16 ms`** (`> target_frame_budget_us`) step down one tier | Deadband `[8 ms, 16 ms]` resets both counters without oscillating |
+| **Step Up (`Q0 → Q1 → Q2 → Q3`)** | **12 consecutive frames `< 8 ms`** (`< target_frame_budget_us / 2`) step up one tier | Prevents rapid tier ping-pong under bursty stylus loads |
+| **Battery Override (`Q0LowLatency`)** | Win32 `GetSystemPowerStatus` + `WM_POWERBROADCAST` (`PBT_APMPOWERSTATUSCHANGE`) immediately forces `Q0LowLatency` when `force_q0_on_battery: true` | Restores adaptive tier immediately on AC reconnect |
+| **`Q3Ultra` / `Q2High`** | Default AC tier (`Q3Ultra`) or single-step degraded (`Q2High`) | `WindowsD2dSurface`: `PER_PRIMITIVE` AA + laser halo; `SoftwareTiledRenderer`: edge AA + laser halo |
+| **`Q1Balanced`** | After 2 step-downs (`3 + 3` over-budget frames) | `WindowsD2dSurface` & `SoftwareTiledRenderer` skip laser halo; standard AA preserved |
+| **`Q0LowLatency`** | After 3 step-downs or while on battery | `WindowsD2dSurface` switches to `D2D1_ANTIALIAS_MODE_ALIASED` and skips laser halo; `SoftwareTiledRenderer` disables edge AA (reduced supersampling) and skips laser halo |
 
 ---
 
@@ -77,7 +85,7 @@
 - **XML-AST Allowlist SVG Sanitizer (`capink-protocol`):** Parses sticker SVGs through a strict XML-AST allowlist (permitted geometry elements and safe attributes only), rejecting `<script>`, `on*` event handlers, `<foreignObject>`, external entity/URI references, and malformed XML.
 - **Hardened TCP / OSC Control Plane (`capink-protocol` + `apps/desktop`):**
   - Bound-checked OSC 1.0 UDP parser (`127.0.0.1:9001`, disabled by default) and localhost-default TCP JSON-RPC bridge (`127.0.0.1:9002`, disabled by default) for Stream Deck (`plugins/streamdeck`) / Bitfocus Companion / Mobile Companion.
-  - Enforced payload size caps, `require_auth: true` default with constant-time `auth_token` comparison, PIN pairing validation (`PairingChallenge`), and defensive error handling against malformed/oversized frames.
+  - Enforced payload size caps (`8192` bytes TCP line / `1536` bytes OSC packet), `require_auth: true` default enforcing constant-time SHA-256 `auth_token` comparison on TCP JSON-RPC and rejecting unauthenticated side-effect OSC commands (`ExportPdf`, `ScreenshotClipboard`, and `ToggleToolbarCaptureVisibility`), PIN pairing validation (`PairingChallenge`), and defensive error handling against malformed/oversized frames.
 - **Privacy-Scrubbed Diagnostics (`capink-diag`):**
   - `TelemetryRing` (`p50/p95/p99`, `idle_repaints`), rolling daily `RollingLogger`, and `diag.zip` archive builder running `scrub_sensitive` with **user home path, email address, `CAPINK1.*` token, and `network.auth_token` redaction** before writing logs or system snapshots.
 
@@ -93,11 +101,11 @@
 ## 7. CI/CD, Coverage, Binary Size Ceiling & Repository Layout
 
 - **CI & Release Matrix (`.github/workflows/ci.yml`, `release.yml`):**
-  - **6 OS × arch targets** (`windows-x86_64` on `windows-latest`, `windows-arm64` on `windows-11-arm`, `linux-x86_64` on `ubuntu-latest`, `linux-arm64` on `ubuntu-24.04-arm`, `macos-arm64` on `macos-latest`, `macos-x86_64` on `macos-latest` via Rosetta) + **`macos-universal`** Mach-O (`lipo` verified under both `arm64` and `arch -x86_64` smoke/bench runs).
-  - **Coverage Job (`cargo-llvm-cov`):** Runs on `ubuntu-latest` (`--fail-under-lines 85`) and `windows-latest` (`--fail-under-lines 70`), observing **`~94.3%` core/Unix line coverage** across **`145+` Windows tests / `112+` cross-platform Linux & macOS tests**.
+  - **6 OS × arch targets** (`windows-x86_64` on `windows-latest`, `windows-arm64` on `windows-11-arm`, `linux-x86_64` on `ubuntu-latest`, `linux-arm64` on `ubuntu-24.04-arm`, `macos-arm64` on `macos-latest`, `macos-x86_64` on `macos-latest` via Rosetta) + **`macos-universal`** Mach-O (`lipo` verified under both `arm64` and `arch -x86_64` `P01–P09` smoke/bench runs).
+  - **Coverage Job (`cargo-llvm-cov`):** Runs on `ubuntu-latest` (`--fail-under-lines 85`) and `windows-latest` (`--fail-under-lines 70`), observing **`~94.3%` core/Unix line coverage** across **`180+` Windows tests / `140+` cross-platform Linux & macOS tests**.
   - **Hard Binary-Size Ceiling:** `< 2.5 MiB` (`2,621,440` bytes) enforced on every single-arch `capink` release binary (`~1.5–2.0 MB` single-arch observed; `~3.4 MB` `macos-universal`).
-  - **Performance Distinction:** `< 1 ms p95` reflects the synthetic 10,000-segment incremental `--smoke --bench` workload, while live Windows D2D overlay responsiveness targets `< 10 ms`.
-  - **Supporting Infrastructure:** `CHANGELOG.md`, `.gitleaks.toml` (CI secret scan), `.github/workflows/deploy-site.yml` (`https://capink.pro/`), `assets/icons/` + `scripts/generate-icons.mjs`, `distribution/homebrew/capink.rb`, and `crates/capink-ffi/include/capink.h`.
+  - **Memory & Performance Distinction:** P09 enforces `<= 24 MiB` startup RSS on Windows (`<= 16 MiB` on Unix), with `~20–45 MB` active GPU working set during live D2D sessions. `< 1 ms p95` (`848 µs` Win x64; `< 16 ms` CI gate) reflects the synthetic 10,000-segment incremental CPU `--smoke --bench` workload, whereas `< 10 ms` is the live interactive GPU overlay target (`240Hz+ stylus input · 0 idle repaints`).
+  - **Supporting Infrastructure:** `CHANGELOG.md`, `.gitleaks.toml` (CI secret scan), `.github/workflows/deploy-site.yml` (`https://capink.pro/`), `assets/icons/` + `scripts/generate-icons.mjs`, `distribution/homebrew/capink.rb` (release formula template), and `crates/capink-ffi/include/capink.h` (31 C-ABI exports).
 
 ---
 
@@ -105,7 +113,7 @@
 
 | Target | Core / CLI / Renderer / Tests | Native Overlay & Input Shell |
 |---|---|---|
-| **Windows 10/11 (`x86_64` & `arm64`)** | Ready & verified (`--smoke --bench --json`, `145+` tests) | **Live:** Direct2D + DirectWrite + DirectComposition, Freeze+Zoom, `GetPointerPenInfoHistory` + `Wintab32` + `WM_POINTERLEAVE`, `RegisterHotKey`, `Shell_NotifyIconW`, draggable compact `WDA_EXCLUDEFROMCAPTURE` toolbar |
-| **macOS (`arm64`, `x86_64`, `universal`)** | Ready & verified (`--smoke --bench --json`, `112+` tests) | **In Progress:** `NSWindow` / `NSEvent` / `RegisterEventHotKey` overlay shell planned on top of `capink-platform::macos` |
-| **Linux (`x86_64` & `arm64`)** | Ready & verified (`--smoke --bench --json`, `112+` tests) | **In Progress:** `XShape` + `XInput2` and Wayland `zwlr_layer_shell_v1` + `zwp_tablet_manager_v2` planned on top of `capink-platform::linux` |
-| **Android & iOS/iPadOS** | Ready via `capink-ffi` C-ABI (`include/capink.h`) | **FFI Ready:** Downstream Android (`SYSTEM_ALERT_WINDOW` / `.so`) and iOS (`PencilKit` companion / `.xcframework`) shells live outside this workspace |
+| **Windows 10/11 (`x86_64` & `arm64`)** | Ready & verified (`P01–P09` `--smoke --bench --json`, `180+` tests) | **Live:** Direct2D + DirectWrite + DirectComposition (`committed_cache`), Freeze+Zoom, `GetPointerPenInfoHistory` + `Wintab32` + `WM_POINTERLEAVE`, `GetSystemPowerStatus` / `WM_POWERBROADCAST`, `RegisterHotKey`, `Shell_NotifyIconW` (`Board Mode`, `Switch Monitor`, `diag.zip`), active-monitor draggable compact `WDA_EXCLUDEFROMCAPTURE` toolbar |
+| **macOS (`arm64`, `x86_64`, `universal`)** | **Core / CLI / Headless Control Bridge Ready** (`P01–P09` `--smoke --bench --json`, `140+` tests) | **In Progress:** `NSWindow` / `NSEvent` / `RegisterEventHotKey` overlay shell planned on top of `capink-platform::macos` |
+| **Linux (`x86_64` & `arm64`)** | **Core / CLI / Headless Control Bridge Ready** (`P01–P09` `--smoke --bench --json`, `140+` tests) | **In Progress:** `XShape` + `XInput2` and Wayland `zwlr_layer_shell_v1` + `zwp_tablet_manager_v2` planned on top of `capink-platform::linux` |
+| **Android & iOS/iPadOS** | Ready via `capink-ffi` C-ABI (31 exports in `include/capink.h`) | **FFI Ready:** Downstream Android (`SYSTEM_ALERT_WINDOW` / `.so`) and iOS (`PencilKit` companion / `.xcframework`) shells live outside this workspace |

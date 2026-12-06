@@ -25,8 +25,13 @@ pub fn capture_screen_region(
     width: u32,
     height: u32,
 ) -> Result<ScreenSnapshot, PlatformError> {
-    let w = width.max(1);
-    let h = height.max(1);
+    if width == 0 || height == 0 || width > i32::MAX as u32 || height > i32::MAX as u32 {
+        return Err(PlatformError::Os(
+            "capture dimensions must be in 1..=i32::MAX".into(),
+        ));
+    }
+    let w = width;
+    let h = height;
     let byte_len = (w as usize)
         .checked_mul(h as usize)
         .and_then(|n| n.checked_mul(4))
@@ -638,5 +643,13 @@ mod tests {
             rgba: Vec::new(),
         };
         assert!(save_snapshot_png(&zero_snap, &bad_path).is_err());
+    }
+
+    #[test]
+    fn capture_screen_region_rejects_zero_and_oversized_dimensions() {
+        assert!(capture_screen_region(0, 0, 0, 100).is_err());
+        assert!(capture_screen_region(0, 0, 100, 0).is_err());
+        assert!(capture_screen_region(0, 0, (i32::MAX as u32) + 1, 10).is_err());
+        assert!(capture_screen_region(0, 0, 10, u32::MAX).is_err());
     }
 }

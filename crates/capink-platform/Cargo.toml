@@ -15,6 +15,7 @@ serde.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
+capink-diag = { path = "../capink-diag" }
 capink-render = { path = "../capink-render" }
 parking_lot.workspace = true
 windows.workspace = true

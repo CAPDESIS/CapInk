@@ -34,5 +34,5 @@ Diagnostic archives generated via `capink --diag-zip` (or the system tray) pass 
 
 - **Ed25519 Offline Licensing (`capink-license`, `#![forbid(unsafe_code)]`):** Constant-time pure-Rust RFC 8032 Ed25519 verification (`subtle` / `zeroize`) with canonical scalar checks and explicit small-order torsion point rejection.
 - **SVG Sticker Sanitizer (`capink-protocol`, `#![forbid(unsafe_code)]`):** Strict XML-AST allowlist rejecting `<script>`, `on*` event handlers, `<foreignObject>`, external URIs, and malformed XML.
-- **Local Control Plane (`capink-protocol` + `apps/desktop`):** TCP JSON-RPC (`127.0.0.1:9002`) and OSC 1.0 UDP (`127.0.0.1:9001`) listeners are disabled by default, bind to loopback by default, enforce frame size limits, and default to `require_auth: true`.
+- **Local Control Plane (`capink-protocol` + `apps/desktop`):** TCP JSON-RPC (`127.0.0.1:9002`) and OSC 1.0 UDP (`127.0.0.1:9001`) listeners are disabled by default, bind to loopback by default, and enforce frame size limits. When `require_auth: true` (default), TCP JSON-RPC enforces constant-time SHA-256 `auth_token` checks, and unauthenticated side-effect OSC commands (`ExportPdf`, `ScreenshotClipboard`, and `ToggleToolbarCaptureVisibility`) are rejected.
 - **CI Secret Scanning:** Pull requests and pushes to `main` are scanned with `gitleaks` using `.gitleaks.toml`.

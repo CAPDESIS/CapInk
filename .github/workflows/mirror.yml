@@ -22,8 +22,10 @@ jobs:
           BB_MIRROR_URL: ${{ secrets.BB_MIRROR_URL }}
         run: |
           set -euo pipefail
+          set +x
           if [ -n "$BB_MIRROR_URL" ]; then
-            git push --mirror "$BB_MIRROR_URL"
+            git fetch --prune --tags origin
+            git push --force "$BB_MIRROR_URL" refs/remotes/origin/main:refs/heads/main refs/tags/*:refs/tags/*
           else
             echo "BB_MIRROR_URL secret not configured; skipping mirror."
           fi

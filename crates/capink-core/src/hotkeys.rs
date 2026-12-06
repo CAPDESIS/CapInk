@@ -3,6 +3,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use thiserror::Error;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotkeyScope {
+    AlwaysGlobal,
+    WhenOverlayVisible,
+    WhenCanvasInteractive,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Action {
     ToggleOverlay,
@@ -24,6 +31,32 @@ pub enum Action {
     NewPage,
     IncreaseWidth,
     DecreaseWidth,
+}
+
+impl Action {
+    pub const fn hotkey_scope(self) -> HotkeyScope {
+        match self {
+            Self::ToggleOverlay => HotkeyScope::AlwaysGlobal,
+            Self::ToggleClickThrough
+            | Self::ToggleToolbarCaptureVisibility
+            | Self::ToggleFreezeZoom => HotkeyScope::WhenOverlayVisible,
+            Self::ClearBoard
+            | Self::Undo
+            | Self::Redo
+            | Self::SelectTool(_)
+            | Self::CycleColor
+            | Self::ToggleWhiteboard
+            | Self::ToggleBlackboard
+            | Self::ToggleFadingInk
+            | Self::ScreenshotClipboard
+            | Self::ExportPdf
+            | Self::NextPage
+            | Self::PrevPage
+            | Self::NewPage
+            | Self::IncreaseWidth
+            | Self::DecreaseWidth => HotkeyScope::WhenCanvasInteractive,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -120,6 +153,71 @@ pub struct HotkeyBinding {
 impl HotkeyBinding {
     pub const fn new(modifiers: Modifiers, key: KeyCode) -> Self {
         Self { modifiers, key }
+    }
+
+    pub fn format_display(&self) -> String {
+        let mut parts: Vec<&'static str> = Vec::with_capacity(6);
+        if self.modifiers.ctrl {
+            parts.push("Ctrl");
+        }
+        if self.modifiers.shift {
+            parts.push("Shift");
+        }
+        if self.modifiers.alt {
+            parts.push("Alt");
+        }
+        if self.modifiers.meta {
+            parts.push("Win");
+        }
+        if self.modifiers.right_alt_gr {
+            parts.push("AltGr");
+        }
+        let key_str = match self.key {
+            KeyCode::A => "A",
+            KeyCode::B => "B",
+            KeyCode::C => "C",
+            KeyCode::D => "D",
+            KeyCode::E => "E",
+            KeyCode::F => "F",
+            KeyCode::G => "G",
+            KeyCode::H => "H",
+            KeyCode::I => "I",
+            KeyCode::K => "K",
+            KeyCode::L => "L",
+            KeyCode::M => "M",
+            KeyCode::N => "N",
+            KeyCode::O => "O",
+            KeyCode::P => "P",
+            KeyCode::R => "R",
+            KeyCode::S => "S",
+            KeyCode::T => "T",
+            KeyCode::U => "U",
+            KeyCode::W => "W",
+            KeyCode::X => "X",
+            KeyCode::Y => "Y",
+            KeyCode::Z => "Z",
+            KeyCode::Digit1 => "1",
+            KeyCode::Digit2 => "2",
+            KeyCode::Digit3 => "3",
+            KeyCode::Digit4 => "4",
+            KeyCode::Digit5 => "5",
+            KeyCode::Digit6 => "6",
+            KeyCode::Digit7 => "7",
+            KeyCode::Digit8 => "8",
+            KeyCode::BracketLeft => "[",
+            KeyCode::BracketRight => "]",
+            KeyCode::PageUp => "PgUp",
+            KeyCode::PageDown => "PgDn",
+            KeyCode::F8 => "F8",
+            KeyCode::F9 => "F9",
+            KeyCode::F10 => "F10",
+            KeyCode::F11 => "F11",
+            KeyCode::F12 => "F12",
+            KeyCode::Space => "Space",
+            KeyCode::Escape => "Esc",
+        };
+        parts.push(key_str);
+        parts.join("+")
     }
 }
 
@@ -323,6 +421,12 @@ impl HotkeyProfile {
         Ok(())
     }
 
+    pub fn binding_label(&self, action: Action) -> Option<String> {
+        self.bindings
+            .get(&action)
+            .map(HotkeyBinding::format_display)
+    }
+
     pub fn to_json(&self) -> Result<String, HotkeyError> {
         serde_json::to_string_pretty(self).map_err(|e| HotkeyError::InvalidJson(e.to_string()))
     }
@@ -486,5 +590,67 @@ mod tests {
             HotkeyProfile::from_json(&dup_json),
             Err(HotkeyError::DuplicateBinding { .. })
         ));
+    }
+
+    #[test]
+    fn hotkey_scope_and_binding_display_formatting() {
+        assert_eq!(
+            Action::ToggleOverlay.hotkey_scope(),
+            HotkeyScope::AlwaysGlobal
+        );
+        assert_eq!(
+            Action::ToggleClickThrough.hotkey_scope(),
+            HotkeyScope::WhenOverlayVisible
+        );
+        assert_eq!(
+            Action::ToggleToolbarCaptureVisibility.hotkey_scope(),
+            HotkeyScope::WhenOverlayVisible
+        );
+        assert_eq!(
+            Action::ToggleFreezeZoom.hotkey_scope(),
+            HotkeyScope::WhenOverlayVisible
+        );
+        assert_eq!(
+            Action::SelectTool(ToolKind::Pen).hotkey_scope(),
+            HotkeyScope::WhenCanvasInteractive
+        );
+        assert_eq!(
+            Action::Undo.hotkey_scope(),
+            HotkeyScope::WhenCanvasInteractive
+        );
+
+        let profile = HotkeyProfile::default_for(KeyboardLayout::UsAnsi);
+        assert_eq!(
+            profile
+                .binding_label(Action::SelectTool(ToolKind::TextBlock))
+                .as_deref(),
+            Some("Ctrl+Shift+T")
+        );
+        assert_eq!(
+            profile.binding_label(Action::ToggleClickThrough).as_deref(),
+            Some("Ctrl+Shift+Space")
+        );
+        assert_eq!(
+            profile.binding_label(Action::DecreaseWidth).as_deref(),
+            Some("Ctrl+Shift+[")
+        );
+        assert_eq!(
+            profile.binding_label(Action::IncreaseWidth).as_deref(),
+            Some("Ctrl+Shift+]")
+        );
+        assert_eq!(
+            profile.binding_label(Action::SelectTool(ToolKind::Line)),
+            None
+        );
+
+        let ctrl_alt_s = HotkeyBinding::new(
+            Modifiers {
+                ctrl: true,
+                alt: true,
+                ..Modifiers::default()
+            },
+            KeyCode::S,
+        );
+        assert_eq!(ctrl_alt_s.format_display(), "Ctrl+Alt+S");
     }
 }

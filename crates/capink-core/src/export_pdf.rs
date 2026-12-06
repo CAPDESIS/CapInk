@@ -1,6 +1,32 @@
 use crate::filter::pressure_radius_dip;
-use crate::model::{BoardDocument, BoardMode, ColorRgba, GridStyle, ShapeKind, StrokeStyleKind};
+use crate::model::{
+    BoardDocument, BoardMode, ColorRgba, GridStyle, MarkdownLine, ShapeKind, StrokeStyleKind,
+    parse_markdown_lines,
+};
 use std::fmt::Write as _;
+
+/// Formats a deterministic UTC filename `capink-YYYYMMDD-HHMMSS.pdf` from Unix epoch seconds.
+pub fn format_export_pdf_filename(unix_secs: u64) -> String {
+    let days = (unix_secs / 86_400) as i64;
+    let rem = unix_secs % 86_400;
+    let hour = rem / 3_600;
+    let min = (rem % 3_600) / 60;
+    let sec = rem % 60;
+
+    // Howard Hinnant's civil-from-days algorithm (UTC calendar date)
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(month <= 2);
+
+    format!("capink-{year:04}{month:02}{day:02}-{hour:02}{min:02}{sec:02}.pdf")
+}
 
 fn unicode_to_winansi(ch: char) -> Option<u8> {
     let cp = ch as u32;
@@ -308,19 +334,73 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> String {
         );
     }
 
-    // Text blocks
+    // Text blocks (Markdown headings, bullets, fenced code blocks, and paragraphs)
     for text in &doc.texts {
-        push_rgb_fill(&mut stream, text.color);
         let base_x = text.pos.0 * w;
         let mut base_y = h - (text.pos.1 * h);
         let size = text.font_size_dip.max(8.0);
-        for line in text.markdown.lines() {
-            let escaped = escape_pdf_text(line);
-            let _ = writeln!(
-                stream,
-                "BT /F1 {size:.1} Tf {base_x:.2} {base_y:.2} Td ({escaped}) Tj ET"
-            );
-            base_y -= size * 1.35;
+        let parsed = parse_markdown_lines(&text.markdown);
+        for md_line in parsed.lines {
+            match md_line {
+                MarkdownLine::Heading {
+                    level,
+                    text: line_text,
+                } => {
+                    let scale = match level {
+                        1 => 1.45,
+                        2 => 1.25,
+                        _ => 1.12,
+                    };
+                    let h_size = (size * scale).max(10.0);
+                    push_rgb_fill(&mut stream, text.color);
+                    let escaped = escape_pdf_text(&line_text);
+                    let _ = writeln!(
+                        stream,
+                        "BT /F1 {h_size:.1} Tf {base_x:.2} {base_y:.2} Td ({escaped}) Tj ET"
+                    );
+                    base_y -= h_size * 1.35;
+                }
+                MarkdownLine::Bullet { text: line_text } => {
+                    push_rgb_fill(&mut stream, text.color);
+                    let bullet_line = format!("\u{2022} {line_text}");
+                    let escaped = escape_pdf_text(&bullet_line);
+                    let _ = writeln!(
+                        stream,
+                        "BT /F1 {size:.1} Tf {base_x:.2} {base_y:.2} Td ({escaped}) Tj ET"
+                    );
+                    base_y -= size * 1.35;
+                }
+                MarkdownLine::CodeLine { text: line_text } => {
+                    let code_size = (size * 0.90).max(8.0);
+                    let line_h = code_size * 1.35;
+                    let box_w = ((line_text.chars().count().max(1) as f32) * code_size * 0.62
+                        + code_size * 0.8)
+                        .max(code_size * 4.0);
+                    let rect_x = base_x - code_size * 0.25;
+                    let rect_y = base_y - code_size * 0.30;
+                    stream.push_str("0.118 0.161 0.231 rg\n");
+                    let _ = writeln!(
+                        stream,
+                        "{rect_x:.2} {rect_y:.2} {box_w:.2} {line_h:.2} re f"
+                    );
+                    stream.push_str("0.886 0.910 0.941 rg\n");
+                    let escaped = escape_pdf_text(&line_text);
+                    let _ = writeln!(
+                        stream,
+                        "BT /F2 {code_size:.1} Tf {base_x:.2} {base_y:.2} Td ({escaped}) Tj ET"
+                    );
+                    base_y -= line_h;
+                }
+                MarkdownLine::Paragraph { text: line_text } => {
+                    push_rgb_fill(&mut stream, text.color);
+                    let escaped = escape_pdf_text(&line_text);
+                    let _ = writeln!(
+                        stream,
+                        "BT /F1 {size:.1} Tf {base_x:.2} {base_y:.2} Td ({escaped}) Tj ET"
+                    );
+                    base_y -= size * 1.35;
+                }
+            }
         }
     }
 
@@ -390,7 +470,7 @@ pub fn export_deck_to_pdf(
 
         offsets.push(pdf.len());
         let page_obj = format!(
-            "{page_obj_id} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << /Font << /F1 3 0 R >> >> /Contents {content_obj_id} 0 R >>\nendobj\n"
+            "{page_obj_id} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << /Font << /F1 3 0 R /F2 << /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >> >> >> /Contents {content_obj_id} 0 R >>\nendobj\n"
         );
         pdf.extend_from_slice(page_obj.as_bytes());
 
@@ -764,5 +844,40 @@ mod tests {
             )
         );
         assert!(text.contains("BT /F1 20.0 Tf 96.00 405.00 Td (Second) Tj ET"));
+    }
+
+    #[test]
+    fn pdf_renders_markdown_headings_bullets_code_and_formats_filename() {
+        assert_eq!(
+            format_export_pdf_filename(1_700_000_000),
+            "capink-20231114-221320.pdf"
+        );
+        assert_eq!(format_export_pdf_filename(0), "capink-19700101-000000.pdf");
+
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap();
+        let mut doc = BoardDocument::new(mon);
+        doc.texts.push(TextItem {
+            id: 1,
+            color: ColorRgba::INK_BLACK,
+            pos: (0.1, 0.2),
+            font_size_dip: 16.0,
+            markdown: "# Title\n- Bullet item\n```\nlet x = 1;\n```\nPlain".to_owned(),
+            bounds: Aabb2D::EMPTY,
+        });
+
+        let pdf = export_board_to_pdf(&doc, 960.0, 540.0);
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/BaseFont /Courier"));
+        // Heading larger (16 * 1.45 = 23.2)
+        assert!(text.contains("/F1 23.2 Tf"));
+        assert!(text.contains("(Title) Tj"));
+        // Bullet with WinAnsi bullet (\225)
+        assert!(text.contains("(\\225 Bullet item) Tj"));
+        // Code line on dark rect with /F2 Courier
+        assert!(text.contains("0.118 0.161 0.231 rg"));
+        assert!(text.contains("/F2 14.4 Tf"));
+        assert!(text.contains("(let x = 1;) Tj"));
+        // Subsequent paragraph restores text color & /F1 16.0
+        assert!(text.contains("0.067 0.094 0.153 rg\nBT /F1 16.0 Tf"));
     }
 }

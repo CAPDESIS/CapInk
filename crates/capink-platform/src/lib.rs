@@ -2,8 +2,11 @@
 
 pub mod linux;
 pub mod macos;
+pub mod traits;
 #[cfg(target_os = "windows")]
 pub mod windows;
+
+pub use traits::{DisplayProbe, PlatformMonitorProbe};
 
 use capink_core::MonitorRect;
 use serde::{Deserialize, Serialize};
@@ -111,8 +114,26 @@ pub fn current_process_rss_kb() -> Option<u64> {
         let status = std::fs::read_to_string("/proc/self/status").ok()?;
         parse_proc_status_rss_kb(&status)
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", target_pointer_width = "64"))]
     {
+        #[repr(C)]
+        struct MachTimeValue {
+            seconds: i32,
+            microseconds: i32,
+        }
+        #[repr(C)]
+        struct MachTaskBasicInfo {
+            virtual_size: u64,
+            resident_size: u64,
+            resident_size_max: u64,
+            user_time: MachTimeValue,
+            system_time: MachTimeValue,
+            policy: i32,
+            suspend_count: i32,
+        }
+        const MACH_TASK_BASIC_INFO: u32 = 20;
+        const MACH_TASK_BASIC_INFO_COUNT: u32 = 12;
+
         // Darwin LP64 `struct timeval` (16B) + 14 `c_long` fields (112B) = 144 bytes total.
         // `ru_maxrss` is at byte offset 32 and is reported in bytes on macOS.
         #[repr(C)]
@@ -129,9 +150,38 @@ pub fn current_process_rss_kb() -> Option<u64> {
             _rest: [i64; 13],
         }
         const RUSAGE_SELF: i32 = 0;
+
         unsafe extern "C" {
+            static mach_task_self_: u32;
+            fn task_info(
+                target_task: u32,
+                flavor: u32,
+                task_info_out: *mut MachTaskBasicInfo,
+                task_info_out_cnt: *mut u32,
+            ) -> i32;
             fn getrusage(who: i32, rusage: *mut Rusage) -> i32;
         }
+
+        let mut info = std::mem::MaybeUninit::<MachTaskBasicInfo>::zeroed();
+        let mut count = MACH_TASK_BASIC_INFO_COUNT;
+        // SAFETY: Querying current Mach task basic info into a 48-byte `MachTaskBasicInfo` buffer
+        // matching the 64-bit Darwin ABI (`MACH_TASK_BASIC_INFO_COUNT = 12` `natural_t` words).
+        let kr = unsafe {
+            task_info(
+                mach_task_self_,
+                MACH_TASK_BASIC_INFO,
+                info.as_mut_ptr(),
+                &mut count,
+            )
+        };
+        if kr == 0 {
+            // SAFETY: `task_info` returned KERN_SUCCESS (0) and initialized `info`.
+            let info = unsafe { info.assume_init() };
+            if info.resident_size > 0 {
+                return Some(info.resident_size / 1024);
+            }
+        }
+
         let mut ru = std::mem::MaybeUninit::<Rusage>::zeroed();
         // SAFETY: Calling Darwin `getrusage(RUSAGE_SELF, &mut ru)` with a valid 144-byte
         // `Rusage` buffer matching the macOS LP64 ABI layout; checking return == 0 before reading.
@@ -146,6 +196,10 @@ pub fn current_process_rss_kb() -> Option<u64> {
         } else {
             None
         }
+    }
+    #[cfg(all(target_os = "macos", not(target_pointer_width = "64")))]
+    {
+        None
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
@@ -838,5 +892,22 @@ mod tests {
             let rss = current_process_rss_kb().expect("RSS should be available on host OS");
             assert!(rss > 0, "expected positive RSS in KiB, got {rss}");
         }
+    }
+
+    #[test]
+    fn display_probe_returns_valid_non_empty_monitors() {
+        let probe = PlatformMonitorProbe;
+        let mons = probe.enumerate_monitors();
+        assert!(!mons.is_empty());
+        for mon in &mons {
+            assert!(mon.width > 0);
+            assert!(mon.height > 0);
+            assert!(mon.dpi_scale.is_finite() && (0.25..=8.0).contains(&mon.dpi_scale));
+        }
+
+        let mac_mons = macos::MacosDisplayProbe.enumerate_monitors();
+        assert!(!mac_mons.is_empty());
+        let lin_mons = linux::LinuxDisplayProbe.enumerate_monitors();
+        assert!(!lin_mons.is_empty());
     }
 }

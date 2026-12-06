@@ -75,6 +75,8 @@ impl PalmRejectionState {
         self.pen_in_proximity = in_proximity;
         if in_proximity {
             self.last_pen_event_us = Some(timestamp_us);
+        } else {
+            self.pen_down = false;
         }
     }
 
@@ -210,6 +212,27 @@ mod tests {
         palm.set_pen_proximity(false, 200_000);
         assert_eq!(
             palm.evaluate(PointerSource::Mouse, PenButton::Primary, true, 210_000),
+            PalmDecision::AllowDraw
+        );
+    }
+
+    #[test]
+    fn mouse_unblocked_on_pen_proximity_leave_without_explicit_up() {
+        let mut palm = PalmRejectionState::default();
+        // Pen Down sets pen_down = true; Mouse is blocked
+        assert_eq!(
+            palm.evaluate(PointerSource::Pen, PenButton::Primary, true, 10_000),
+            PalmDecision::AllowDraw
+        );
+        assert_eq!(
+            palm.evaluate(PointerSource::Mouse, PenButton::Primary, true, 15_000),
+            PalmDecision::RejectPalm
+        );
+
+        // Pen leaves proximity directly without an explicit Up event -> clears pen_down
+        palm.set_pen_proximity(false, 20_000);
+        assert_eq!(
+            palm.evaluate(PointerSource::Mouse, PenButton::Primary, true, 21_000),
             PalmDecision::AllowDraw
         );
     }

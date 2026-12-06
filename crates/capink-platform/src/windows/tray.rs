@@ -1,4 +1,5 @@
 use crate::PlatformError;
+use capink_core::BoardMode;
 use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::UI::Shell::{
@@ -43,6 +44,10 @@ const IDM_SCREENSHOT: usize = 4005;
 const IDM_EXPORT_PDF: usize = 4006;
 const IDM_CLEAR_BOARD: usize = 4007;
 const IDM_QUIT: usize = 4008;
+const IDM_BOARD_TRANSPARENT: usize = 4009;
+const IDM_BOARD_WHITEBOARD: usize = 4010;
+const IDM_BOARD_BLACKBOARD: usize = 4011;
+const IDM_EXPORT_DIAG: usize = 4012;
 const IDM_SWITCH_MONITOR_BASE: usize = 4100;
 const MAX_TRAY_MONITORS: usize = 16;
 
@@ -52,8 +57,10 @@ pub enum TrayAction {
     ToggleClickThrough,
     ToggleToolbarCaptureVisibility,
     ToggleFreezeZoom,
+    SetBoardMode(BoardMode),
     ScreenshotClipboard,
     ExportPdf,
+    ExportDiagnostics,
     ClearBoard,
     SwitchMonitor(usize),
     Quit,
@@ -65,6 +72,7 @@ pub struct TrayMenuState {
     pub click_through: bool,
     pub toolbar_excluded_from_capture: bool,
     pub frozen: bool,
+    pub board_mode: BoardMode,
     pub monitor_count: usize,
     pub active_monitor_idx: usize,
 }
@@ -157,6 +165,29 @@ impl TrayIcon {
                 IDM_FREEZE_ZOOM,
                 w!("Freeze + Zoom"),
             );
+            if let Ok(hboard_menu) = CreatePopupMenu() {
+                let _ = AppendMenuW(
+                    hboard_menu,
+                    check_flag(state.board_mode == BoardMode::Transparent),
+                    IDM_BOARD_TRANSPARENT,
+                    w!("Transparent Overlay"),
+                );
+                let _ = AppendMenuW(
+                    hboard_menu,
+                    check_flag(state.board_mode == BoardMode::Whiteboard),
+                    IDM_BOARD_WHITEBOARD,
+                    w!("Whiteboard"),
+                );
+                let _ = AppendMenuW(
+                    hboard_menu,
+                    check_flag(state.board_mode == BoardMode::Blackboard),
+                    IDM_BOARD_BLACKBOARD,
+                    w!("Blackboard"),
+                );
+                if AppendMenuW(hmenu, MF_POPUP, hboard_menu.0 as usize, w!("Board Mode")).is_err() {
+                    let _ = DestroyMenu(hboard_menu);
+                }
+            }
             if state.monitor_count > 1
                 && let Ok(hmon_menu) = CreatePopupMenu()
             {
@@ -175,7 +206,10 @@ impl TrayIcon {
                         PCWSTR(wide.as_ptr()),
                     );
                 }
-                let _ = AppendMenuW(hmenu, MF_POPUP, hmon_menu.0 as usize, w!("Switch Monitor"));
+                if AppendMenuW(hmenu, MF_POPUP, hmon_menu.0 as usize, w!("Switch Monitor")).is_err()
+                {
+                    let _ = DestroyMenu(hmon_menu);
+                }
             }
             let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(
@@ -186,6 +220,12 @@ impl TrayIcon {
             );
             let _ = AppendMenuW(hmenu, MF_STRING, IDM_EXPORT_PDF, w!("Export PDF"));
             let _ = AppendMenuW(hmenu, MF_STRING, IDM_CLEAR_BOARD, w!("Clear Board"));
+            let _ = AppendMenuW(
+                hmenu,
+                MF_STRING,
+                IDM_EXPORT_DIAG,
+                w!("Export Diagnostics (diag.zip)..."),
+            );
             let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(hmenu, MF_STRING, IDM_QUIT, w!("Quit CapInk"));
 
@@ -215,8 +255,12 @@ pub(crate) fn map_menu_id_to_action(cmd_id: usize) -> Option<TrayAction> {
         IDM_TOGGLE_CLICK_THROUGH => Some(TrayAction::ToggleClickThrough),
         IDM_TOGGLE_TOOLBAR_CAPTURE => Some(TrayAction::ToggleToolbarCaptureVisibility),
         IDM_FREEZE_ZOOM => Some(TrayAction::ToggleFreezeZoom),
+        IDM_BOARD_TRANSPARENT => Some(TrayAction::SetBoardMode(BoardMode::Transparent)),
+        IDM_BOARD_WHITEBOARD => Some(TrayAction::SetBoardMode(BoardMode::Whiteboard)),
+        IDM_BOARD_BLACKBOARD => Some(TrayAction::SetBoardMode(BoardMode::Blackboard)),
         IDM_SCREENSHOT => Some(TrayAction::ScreenshotClipboard),
         IDM_EXPORT_PDF => Some(TrayAction::ExportPdf),
+        IDM_EXPORT_DIAG => Some(TrayAction::ExportDiagnostics),
         IDM_CLEAR_BOARD => Some(TrayAction::ClearBoard),
         IDM_QUIT => Some(TrayAction::Quit),
         id if (IDM_SWITCH_MONITOR_BASE..IDM_SWITCH_MONITOR_BASE + MAX_TRAY_MONITORS)
@@ -269,12 +313,28 @@ mod tests {
             Some(TrayAction::ToggleFreezeZoom)
         );
         assert_eq!(
+            map_menu_id_to_action(IDM_BOARD_TRANSPARENT),
+            Some(TrayAction::SetBoardMode(BoardMode::Transparent))
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_BOARD_WHITEBOARD),
+            Some(TrayAction::SetBoardMode(BoardMode::Whiteboard))
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_BOARD_BLACKBOARD),
+            Some(TrayAction::SetBoardMode(BoardMode::Blackboard))
+        );
+        assert_eq!(
             map_menu_id_to_action(IDM_SCREENSHOT),
             Some(TrayAction::ScreenshotClipboard)
         );
         assert_eq!(
             map_menu_id_to_action(IDM_EXPORT_PDF),
             Some(TrayAction::ExportPdf)
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_EXPORT_DIAG),
+            Some(TrayAction::ExportDiagnostics)
         );
         assert_eq!(
             map_menu_id_to_action(IDM_CLEAR_BOARD),

@@ -6,23 +6,23 @@ import "../styles/global.css";
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>CapInk — Sub-1ms p95 Native Rust Screen Annotation Overlay</title>
+    <title>CapInk — Native Rust Screen Annotation Overlay (&lt;10 ms Live / &lt;1 ms Bench)</title>
     <meta
       name="description"
-      content="Open-source, sub-millisecond native Rust screen annotation overlay for live coding, teaching, and technical presentations on Windows, macOS, Linux, Android, and iOS."
+      content="Open-source native Rust screen annotation workspace: Windows desktop overlay, cross-platform Rust core, and C-ABI FFI for macOS/Linux/Android/iOS."
     />
     <link rel="canonical" href="https://capink.pro/" />
-    <meta property="og:title" content="CapInk — Sub-1ms p95 Native Rust Screen Annotation Overlay" />
+    <meta property="og:title" content="CapInk — Native Rust Screen Annotation Overlay (&lt;10 ms Live / &lt;1 ms Bench)" />
     <meta
       property="og:description"
-      content="Draw over VS Code, terminals, slides, and OBS/Zoom at 120Hz with zero WebView overhead, strict palm rejection, and stealth toolbar capture hiding."
+      content="Draw over VS Code, terminals, slides, and OBS/Zoom with 240Hz+ stylus input, 0 idle repaints, zero WebView overhead, strict palm rejection, and stealth toolbar capture hiding."
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://capink.pro/" />
     <meta property="og:image" content="https://capink.pro/og-preview.svg" />
-    <meta property="og:image:alt" content="CapInk — Sub-1ms p95 Native Rust Screen Annotation Overlay" />
+    <meta property="og:image:alt" content="CapInk — Native Rust Screen Annotation Overlay" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="CapInk — Sub-1ms p95 Native Rust Screen Annotation Overlay" />
+    <meta name="twitter:title" content="CapInk — Native Rust Screen Annotation Overlay (&lt;10 ms Live / &lt;1 ms Bench)" />
     <meta
       name="twitter:description"
       content="Pure Rust + Direct2D/DirectComposition screen annotation overlay with strict palm rejection, 256px dirty-tile rendering, and OBS-invisible toolbar."
@@ -200,7 +200,7 @@ import "../styles/global.css";
               data-i18n="hero_title"
               class="text-4xl font-bold tracking-tight text-white sm:text-5xl"
             >
-              Annotate your screen at 120Hz. Zero WebView lag.
+              Annotate your screen with 240Hz+ stylus input. Zero WebView lag.
             </h1>
             <p
               data-i18n="hero_subtitle"
@@ -242,11 +242,11 @@ import "../styles/global.css";
             <div class="mt-8 grid grid-cols-2 gap-3 border-t border-white/10 pt-6 sm:grid-cols-4">
               <div class="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 text-center">
                 <div data-i18n="kpi_ink_val" class="text-lg font-bold tracking-tight text-white">&lt; 1 ms p95</div>
-                <div data-i18n="kpi_ink_label" class="mt-0.5 text-[11px] text-slate-300">848 µs Win x64</div>
+                <div data-i18n="kpi_ink_label" class="mt-0.5 text-[11px] text-slate-300">10k Bench · &lt;10 ms Live</div>
               </div>
               <div class="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 text-center">
                 <div data-i18n="kpi_idle_val" class="text-lg font-bold tracking-tight text-emerald-300">0 Repaints</div>
-                <div data-i18n="kpi_idle_label" class="mt-0.5 text-[11px] text-slate-300">0% Idle CPU</div>
+                <div data-i18n="kpi_idle_label" class="mt-0.5 text-[11px] text-slate-300">240Hz+ Stylus · 0% Idle</div>
               </div>
               <div class="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 text-center">
                 <div data-i18n="kpi_bin_val" class="text-lg font-bold tracking-tight text-cyan-300">~1.5–2.0 MB</div>
@@ -254,7 +254,7 @@ import "../styles/global.css";
               </div>
               <div class="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 text-center">
                 <div data-i18n="kpi_cov_val" class="text-lg font-bold tracking-tight text-[#93B4FF]">~94.3% Core</div>
-                <div data-i18n="kpi_cov_label" class="mt-0.5 text-[11px] text-slate-300">145+ CI Tests</div>
+                <div data-i18n="kpi_cov_label" class="mt-0.5 text-[11px] text-slate-300">180+ Win / 140+ Unix</div>
               </div>
             </div>
           </div>
@@ -664,11 +664,11 @@ import "../styles/global.css";
           <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div class="capink-glass-card capink-card-hover rounded-xl p-5">
               <div data-i18n="bench1_eyebrow" class="font-mono text-[11px] font-semibold uppercase tracking-wider text-cyan-300">
-                10k-Segment Ink Bench
+                10k-Segment CPU Bench
               </div>
               <div data-i18n="bench1_val" class="mt-1.5 text-2xl font-bold text-white">&lt; 1 ms p95</div>
               <p data-i18n="bench1_desc" class="mt-1.5 text-xs leading-relaxed text-slate-300">
-                Measured 848 µs on Windows x64, 621–749 µs on macOS ARM64, and 878–947 µs on Linux.
+                Synthetic 10k-segment CPU bench: 848 µs Win x64, 621–749 µs macOS ARM64, 878–947 µs Linux (&lt; 16 ms CI gate); &lt; 10 ms live GPU overlay target.
               </p>
             </div>
 
@@ -698,7 +698,7 @@ import "../styles/global.css";
               </div>
               <div data-i18n="bench4_val" class="mt-1.5 text-2xl font-bold text-white">~94.3% Core Coverage</div>
               <p data-i18n="bench4_desc" class="mt-1.5 text-xs leading-relaxed text-slate-300">
-                Core line coverage via cargo-llvm-cov backed by 145+ CI tests (145 Win / 112 Unix).
+                Core/Unix line coverage via cargo-llvm-cov (CI gates &gt;= 85% Linux / &gt;= 70% Win) backed by 180+ Win / 140+ Unix tests.
               </p>
             </div>
           </div>
@@ -733,10 +733,10 @@ import "../styles/global.css";
               data-i18n="plat_mac_badge"
               class="mt-2 inline-block self-start rounded-full border border-amber-400/30 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-300"
             >
-              Core &amp; CLI Verified in CI / Native Overlay In Progress
+              Core / CLI / Headless Control Bridge Ready · Native Overlay In Progress
             </span>
             <p class="mt-3 text-xs leading-relaxed text-slate-300">
-              <span data-i18n="plat_mac_p1">Shared Rust core &amp; </span><code class="text-[#93B4FF]">--smoke --bench</code><span data-i18n="plat_mac_p2"> green on macOS (621–749 µs p95, Universal binary); Cocoa/Metal overlay in active development.</span>
+              <span data-i18n="plat_mac_p1">Shared Rust core, headless control bridge &amp; </span><code class="text-[#93B4FF]">--smoke --bench</code><span data-i18n="plat_mac_p2"> green on macOS (621–749 µs p95, Universal binary); Cocoa/Metal overlay in active development.</span>
             </p>
           </div>
 
@@ -746,10 +746,10 @@ import "../styles/global.css";
               data-i18n="plat_lin_badge"
               class="mt-2 inline-block self-start rounded-full border border-amber-400/30 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-300"
             >
-              Core &amp; CLI Verified in CI / Native Overlay In Progress
+              Core / CLI / Headless Control Bridge Ready · Native Overlay In Progress
             </span>
             <p class="mt-3 text-xs leading-relaxed text-slate-300">
-              <span data-i18n="plat_lin_p1">Shared Rust core &amp; </span><code class="text-[#93B4FF]">--smoke --bench</code><span data-i18n="plat_lin_p2"> green on Linux (878–947 µs p95, x86_64 &amp; ARM64); Wayland/X11 overlays in active development.</span>
+              <span data-i18n="plat_lin_p1">Shared Rust core, headless control bridge &amp; </span><code class="text-[#93B4FF]">--smoke --bench</code><span data-i18n="plat_lin_p2"> green on Linux (878–947 µs p95, x86_64 &amp; ARM64); Wayland/X11 overlays in active development.</span>
             </p>
           </div>
 
@@ -762,7 +762,7 @@ import "../styles/global.css";
               FFI Bridge Ready / Mobile Apps Roadmap
             </span>
             <p class="mt-3 text-xs leading-relaxed text-slate-300">
-              <span data-i18n="plat_and_p1">C-ABI </span><code class="text-[#93B4FF]">capink-ffi</code><span data-i18n="plat_and_p2"> + 120Hz protocol packets ready; Kotlin (</span><code class="text-[#93B4FF]">SYSTEM_ALERT_WINDOW</code><span data-i18n="plat_and_p3">) app coming next.</span>
+              <span data-i18n="plat_and_p1">31-export C-ABI </span><code class="text-[#93B4FF]">capink-ffi</code><span data-i18n="plat_and_p2"> + high-frequency protocol packets ready; Kotlin (</span><code class="text-[#93B4FF]">SYSTEM_ALERT_WINDOW</code><span data-i18n="plat_and_p3">) app coming next.</span>
             </p>
           </div>
 
@@ -775,7 +775,7 @@ import "../styles/global.css";
               FFI Bridge Ready / Mobile Apps Roadmap
             </span>
             <p class="mt-3 text-xs leading-relaxed text-slate-300">
-              <span data-i18n="plat_ios_p1">C-ABI </span><code class="text-[#93B4FF]">capink-ffi</code><span data-i18n="plat_ios_p2"> + 120Hz protocol packets ready; Swift (</span><code class="text-[#93B4FF]">PencilKit</code><span data-i18n="plat_ios_p3">) companion coming next.</span>
+              <span data-i18n="plat_ios_p1">31-export C-ABI </span><code class="text-[#93B4FF]">capink-ffi</code><span data-i18n="plat_ios_p2"> + high-frequency protocol packets ready; Swift (</span><code class="text-[#93B4FF]">PencilKit</code><span data-i18n="plat_ios_p3">) companion coming next.</span>
             </p>
           </div>
         </div>
@@ -801,7 +801,7 @@ import "../styles/global.css";
               <div data-i18n="tier1_name" class="text-sm font-semibold text-slate-200">Open-Source &amp; CI Binaries</div>
               <div data-i18n="tier1_price" class="mt-2 text-3xl font-bold text-white">$0</div>
               <p data-i18n="tier1_desc" class="mt-2 flex-1 text-xs leading-relaxed text-slate-300">
-                Dual MIT / Apache-2.0. ~94.3% core coverage via cargo-llvm-cov (145+ CI tests: 145 Win / 112 Unix) and ~1.5–2.0 MB single-arch binaries (~3.4 MB macOS Universal).
+                Dual MIT / Apache-2.0. ~94.3% core/Unix coverage via cargo-llvm-cov (CI gates &gt;= 85% Linux / &gt;= 70% Win; 180+ Win / 140+ Unix tests) and ~1.5–2.0 MB single-arch binaries (~3.4 MB macOS Universal).
               </p>
               <a
                 href="https://github.com/CAPDESIS/CapInk/releases"
@@ -887,7 +887,7 @@ import "../styles/global.css";
 
       const translations: Record<Lang, Record<string, string>> = {
         en: {
-          page_title: "CapInk — Sub-1ms p95 Native Rust Screen Annotation Overlay",
+          page_title: "CapInk — Native Rust Screen Annotation Overlay (<10 ms Live / <1 ms Bench)",
           skip_to_content: "Skip to content",
           brand_badge: "Rust Native",
           nav_demo: "Live Demo",
@@ -898,20 +898,20 @@ import "../styles/global.css";
           nav_menu_open: "Open navigation menu",
           nav_menu_close: "Close navigation menu",
           hero_badge: "MIT OR Apache-2.0 • Early Access • By CAPDESIS",
-          hero_title: "Annotate your screen at 120Hz. Zero WebView lag.",
+          hero_title: "Annotate your screen with 240Hz+ stylus input. Zero WebView lag.",
           hero_subtitle:
             "Pure Rust + Direct2D/DirectComposition overlay built for live coding, systems architecture classes, and technical talks. Strict stylus palm rejection, AltGr-safe LATAM/US hotkeys, and an OBS-invisible mini-toolbar.",
           hero_cta_download: "Download Preview (GitHub Releases)",
           hero_cta_source: "Build Free from Source",
           hero_cta_sponsor: "Sponsor CAPDESIS (@chochy2001)",
           kpi_ink_val: "< 1 ms p95",
-          kpi_ink_label: "848 µs Win x64",
+          kpi_ink_label: "10k Bench · <10 ms Live",
           kpi_idle_val: "0 Repaints",
-          kpi_idle_label: "0% Idle CPU",
+          kpi_idle_label: "240Hz+ Stylus · 0% Idle",
           kpi_bin_val: "~1.5–2.0 MB",
           kpi_bin_label: "~3.4 MB macOS Univ.",
           kpi_cov_val: "~94.3% Core",
-          kpi_cov_label: "145+ CI Tests",
+          kpi_cov_label: "180+ Win / 140+ Unix",
           tool_pen: "Pen",
           tool_highlighter: "Highlight",
           tool_eraser: "Eraser",
@@ -954,9 +954,10 @@ import "../styles/global.css";
           pillar3_p2: " toolbar from OBS/Zoom with one toggle while annotations stay visible. With ",
           pillar3_p3: ", LATAM braces ",
           pillar3_p4: " never break.",
-          bench1_eyebrow: "10k-Segment Ink Bench",
+          bench1_eyebrow: "10k-Segment CPU Bench",
           bench1_val: "< 1 ms p95",
-          bench1_desc: "Measured 848 µs on Windows x64, 621–749 µs on macOS ARM64, and 878–947 µs on Linux.",
+          bench1_desc:
+            "Synthetic 10k-segment CPU bench: 848 µs Win x64, 621–749 µs macOS ARM64, 878–947 µs Linux (< 16 ms CI gate); < 10 ms live GPU overlay target.",
           bench2_eyebrow: "256px Dirty-Tile Engine",
           bench2_val: "0 Idle Repaints",
           bench2_desc: "Demand-driven 256×256 dirty-tile invalidation keeps idle CPU and GPU usage at 0%.",
@@ -965,7 +966,8 @@ import "../styles/global.css";
           bench3_desc: "Single-arch native release binary (~3.4 MB macOS Universal) across Windows, macOS, and Linux (x86_64 & ARM64).",
           bench4_eyebrow: "Deterministic Quality",
           bench4_val: "~94.3% Core Coverage",
-          bench4_desc: "Core line coverage via cargo-llvm-cov backed by 145+ CI tests (145 Win / 112 Unix).",
+          bench4_desc:
+            "Core/Unix line coverage via cargo-llvm-cov (CI gates >= 85% Linux / >= 70% Win) backed by 180+ Win / 140+ Unix tests.",
           platforms_title: "One Rust Core. Five Platforms.",
           platforms_subtitle: "Transparent maturity status across desktop and mobile targets.",
           plat_win_name: "Windows 10/11",
@@ -974,22 +976,22 @@ import "../styles/global.css";
           plat_win_p2:
             " MPP + Wintab32, strict palm rejection, stealth OBS-hidden toolbar, system tray & global hotkeys.",
           plat_mac_name: "macOS",
-          plat_mac_badge: "Core & CLI Verified in CI / Native Overlay In Progress",
-          plat_mac_p1: "Shared Rust core & ",
+          plat_mac_badge: "Core / CLI / Headless Control Bridge Ready · Native Overlay In Progress",
+          plat_mac_p1: "Shared Rust core, headless control bridge & ",
           plat_mac_p2: " green on macOS (621–749 µs p95, Universal binary); Cocoa/Metal overlay in active development.",
           plat_lin_name: "Linux",
-          plat_lin_badge: "Core & CLI Verified in CI / Native Overlay In Progress",
-          plat_lin_p1: "Shared Rust core & ",
+          plat_lin_badge: "Core / CLI / Headless Control Bridge Ready · Native Overlay In Progress",
+          plat_lin_p1: "Shared Rust core, headless control bridge & ",
           plat_lin_p2: " green on Linux (878–947 µs p95, x86_64 & ARM64); Wayland/X11 overlays in active development.",
           plat_and_name: "Android",
           plat_and_badge: "FFI Bridge Ready / Mobile Apps Roadmap",
-          plat_and_p1: "C-ABI ",
-          plat_and_p2: " + 120Hz protocol packets ready; Kotlin (",
+          plat_and_p1: "31-export C-ABI ",
+          plat_and_p2: " + high-frequency protocol packets ready; Kotlin (",
           plat_and_p3: ") app coming next.",
           plat_ios_name: "iOS / iPadOS",
           plat_ios_badge: "FFI Bridge Ready / Mobile Apps Roadmap",
-          plat_ios_p1: "C-ABI ",
-          plat_ios_p2: " + 120Hz protocol packets ready; Swift (",
+          plat_ios_p1: "31-export C-ABI ",
+          plat_ios_p2: " + high-frequency protocol packets ready; Swift (",
           plat_ios_p3: ") companion coming next.",
           pricing_badge: "Early Access / Planned Pricing",
           pricing_title: "Open Source. Pay Once for Signed Releases.",
@@ -998,7 +1000,7 @@ import "../styles/global.css";
           tier1_name: "Open-Source & CI Binaries",
           tier1_price: "$0",
           tier1_desc:
-            "Dual MIT / Apache-2.0. ~94.3% core coverage via cargo-llvm-cov (145+ CI tests: 145 Win / 112 Unix) and ~1.5–2.0 MB single-arch binaries (~3.4 MB macOS Universal).",
+            "Dual MIT / Apache-2.0. ~94.3% core/Unix coverage via cargo-llvm-cov (CI gates >= 85% Linux / >= 70% Win; 180+ Win / 140+ Unix tests) and ~1.5–2.0 MB single-arch binaries (~3.4 MB macOS Universal).",
           tier1_cta: "Download on GitHub Releases",
           tier2_name: "All-Platforms Pro (Planned)",
           tier2_badge: "Early Access / Planned",
@@ -1014,7 +1016,7 @@ import "../styles/global.css";
           footer_copy: "© 2026 CAPDESIS S.A. de C.V. • CapInk is dual-licensed under MIT OR Apache-2.0 •",
         },
         es: {
-          page_title: "CapInk — Overlay Nativo en Rust para Pantalla (<1 ms p95)",
+          page_title: "CapInk — Overlay Nativo en Rust (<10 ms en Vivo / <1 ms Bench)",
           skip_to_content: "Saltar al contenido",
           brand_badge: "Nativo en Rust",
           nav_demo: "Demo en Vivo",
@@ -1025,20 +1027,20 @@ import "../styles/global.css";
           nav_menu_open: "Abrir menú de navegación",
           nav_menu_close: "Cerrar menú de navegación",
           hero_badge: "MIT O Apache-2.0 • Acceso Anticipado • Por CAPDESIS",
-          hero_title: "Anota tu pantalla a 120Hz. Cero lag de WebView.",
+          hero_title: "Anota tu pantalla con lápiz a 240Hz+. Cero lag de WebView.",
           hero_subtitle:
             "Overlay nativo en Rust + Direct2D/DirectComposition diseñado para live coding, clases de arquitectura y charlas técnicas. Palm rejection estricto, atajos seguros para teclado LATAM/US y mini-toolbar invisible en OBS.",
           hero_cta_download: "Descargar Preview (GitHub Releases)",
           hero_cta_source: "Compilar Gratis desde Código",
           hero_cta_sponsor: "Patrocinar a CAPDESIS (@chochy2001)",
           kpi_ink_val: "< 1 ms p95",
-          kpi_ink_label: "848 µs Win x64",
+          kpi_ink_label: "Bench 10k · <10 ms Vivo",
           kpi_idle_val: "0 Repintados",
-          kpi_idle_label: "0% CPU Reposo",
+          kpi_idle_label: "Lápiz 240Hz+ · 0% Reposo",
           kpi_bin_val: "~1.5–2.0 MB",
           kpi_bin_label: "~3.4 MB macOS Univ.",
           kpi_cov_val: "~94.3% Core",
-          kpi_cov_label: "145+ Tests CI",
+          kpi_cov_label: "180+ Win / 140+ Unix",
           tool_pen: "Lápiz",
           tool_highlighter: "Resaltador",
           tool_eraser: "Borrador",
@@ -1081,9 +1083,10 @@ import "../styles/global.css";
           pillar3_p2: " de OBS/Zoom con un toque mientras tus anotaciones siguen visibles. Con ",
           pillar3_p3: " las llaves ",
           pillar3_p4: " nunca se bloquean.",
-          bench1_eyebrow: "Bench Tinta 10k Segmentos",
+          bench1_eyebrow: "Bench CPU 10k Segmentos",
           bench1_val: "< 1 ms p95",
-          bench1_desc: "Medido en 848 µs en Windows x64, 621–749 µs en macOS ARM64 y 878–947 µs en Linux.",
+          bench1_desc:
+            "Bench sintético CPU 10k segmentos: 848 µs Win x64, 621–749 µs macOS ARM64, 878–947 µs Linux (gate CI < 16 ms); objetivo < 10 ms en overlay GPU en vivo.",
           bench2_eyebrow: "Motor Dirty-Tile 256px",
           bench2_val: "0 Repintados en Reposo",
           bench2_desc: "La invalidación bajo demanda por tiles de 256×256 mantiene el uso de CPU y GPU en 0%.",
@@ -1092,7 +1095,8 @@ import "../styles/global.css";
           bench3_desc: "Binario nativo single-arch (~3.4 MB macOS Universal) en Windows, macOS y Linux (x86_64 y ARM64).",
           bench4_eyebrow: "Calidad Determinista",
           bench4_val: "~94.3% Cobertura Core",
-          bench4_desc: "Cobertura de líneas en core vía cargo-llvm-cov respaldada por 145+ tests CI (145 Win / 112 Unix).",
+          bench4_desc:
+            "Cobertura de líneas core/Unix vía cargo-llvm-cov (gates CI >= 85% Linux / >= 70% Win) respaldada por 180+ tests Win / 140+ Unix.",
           platforms_title: "Un Núcleo Rust. Cinco Plataformas.",
           platforms_subtitle: "Estado transparente de madurez en escritorio y dispositivos móviles.",
           plat_win_name: "Windows 10/11",
@@ -1101,22 +1105,22 @@ import "../styles/global.css";
           plat_win_p2:
             " MPP + Wintab32, palm rejection estricto, barra oculta en OBS, bandeja del sistema y atajos globales.",
           plat_mac_name: "macOS",
-          plat_mac_badge: "Core y CLI Verificados en CI / Overlay Nativo en Progreso",
-          plat_mac_p1: "Núcleo Rust compartido y ",
+          plat_mac_badge: "Core, CLI y Control Bridge Listos · Overlay Nativo en Progreso",
+          plat_mac_p1: "Núcleo Rust compartido, control bridge headless y ",
           plat_mac_p2: " en verde en macOS (621–749 µs p95, binario Universal); overlay Cocoa/Metal en desarrollo activo.",
           plat_lin_name: "Linux",
-          plat_lin_badge: "Core y CLI Verificados en CI / Overlay Nativo en Progreso",
-          plat_lin_p1: "Núcleo Rust compartido y ",
+          plat_lin_badge: "Core, CLI y Control Bridge Listos · Overlay Nativo en Progreso",
+          plat_lin_p1: "Núcleo Rust compartido, control bridge headless y ",
           plat_lin_p2: " en verde en Linux (878–947 µs p95, x86_64 y ARM64); overlays Wayland/X11 en desarrollo activo.",
           plat_and_name: "Android",
           plat_and_badge: "Puente FFI Listo / Apps Móviles en Roadmap",
-          plat_and_p1: "Paquetes C-ABI ",
-          plat_and_p2: " + protocolo 120Hz listos; app Kotlin (",
+          plat_and_p1: "Paquetes C-ABI (31 exports) ",
+          plat_and_p2: " + protocolo de alta frecuencia listos; app Kotlin (",
           plat_and_p3: ") en camino.",
           plat_ios_name: "iOS / iPadOS",
           plat_ios_badge: "Puente FFI Listo / Apps Móviles en Roadmap",
-          plat_ios_p1: "Paquetes C-ABI ",
-          plat_ios_p2: " + protocolo 120Hz listos; app Swift (",
+          plat_ios_p1: "Paquetes C-ABI (31 exports) ",
+          plat_ios_p2: " + protocolo de alta frecuencia listos; app Swift (",
           plat_ios_p3: ") companion en camino.",
           pricing_badge: "Acceso Anticipado / Precios Planificados",
           pricing_title: "Código Abierto. Pago Único por Binarios Firmados.",
@@ -1125,7 +1129,7 @@ import "../styles/global.css";
           tier1_name: "Open Source y Binarios CI",
           tier1_price: "$0",
           tier1_desc:
-            "Licencia dual MIT / Apache-2.0. ~94.3% cobertura en core vía cargo-llvm-cov (145+ tests CI: 145 Win / 112 Unix) y binarios single-arch de ~1.5–2.0 MB (~3.4 MB macOS Universal).",
+            "Licencia dual MIT / Apache-2.0. ~94.3% cobertura core/Unix vía cargo-llvm-cov (gates CI >= 85% Linux / >= 70% Win; 180+ Win / 140+ Unix tests) y binarios single-arch de ~1.5–2.0 MB (~3.4 MB macOS Universal).",
           tier1_cta: "Descargar en GitHub Releases",
           tier2_name: "All-Platforms Pro (Planificado)",
           tier2_badge: "Acceso Anticipado / Planificado",

@@ -17,6 +17,12 @@ pub enum OscError {
     InvalidUtf8,
     #[error("non-finite float (NaN or Inf) in OSC packet")]
     InvalidFloat,
+    #[error("non-zero padding byte in OSC string")]
+    InvalidPadding,
+    #[error("trailing bytes after OSC arguments")]
+    TrailingBytes,
+    #[error("interior NUL byte in OSC string")]
+    InteriorNul,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -52,12 +58,21 @@ fn read_osc_str(buf: &[u8], cursor: &mut usize) -> Result<String, OscError> {
     if *cursor + step > buf.len() {
         return Err(OscError::Truncated);
     }
+    let pad_start = *cursor + rel_nul + 1;
+    let pad_end = *cursor + step;
+    if buf[pad_start..pad_end].iter().any(|&b| b != 0) {
+        return Err(OscError::InvalidPadding);
+    }
     *cursor += step;
     Ok(s)
 }
 
 fn push_osc_str(out: &mut Vec<u8>, s: &str) {
-    out.extend_from_slice(s.as_bytes());
+    for &b in s.as_bytes() {
+        if b != 0 {
+            out.push(b);
+        }
+    }
     out.push(0);
     while !out.len().is_multiple_of(4) {
         out.push(0);
@@ -120,6 +135,9 @@ impl OscMessage {
                 _ => return Err(OscError::InvalidTypeTag),
             }
         }
+        if cursor != buf.len() {
+            return Err(OscError::TrailingBytes);
+        }
         Ok(Self { address, args })
     }
 
@@ -146,6 +164,32 @@ impl OscMessage {
             }
         }
         out
+    }
+
+    pub fn encode_checked(&self) -> Result<Vec<u8>, OscError> {
+        if self.address.is_empty() || !self.address.starts_with('/') {
+            return Err(OscError::InvalidAddress);
+        }
+        if self.address.as_bytes().contains(&0) {
+            return Err(OscError::InteriorNul);
+        }
+        if self.args.len() > MAX_OSC_ARGS {
+            return Err(OscError::InvalidTypeTag);
+        }
+        for arg in &self.args {
+            match arg {
+                OscArg::Float(v) if !v.is_finite() => return Err(OscError::InvalidFloat),
+                OscArg::String(s) if s.as_bytes().contains(&0) => {
+                    return Err(OscError::InteriorNul);
+                }
+                _ => {}
+            }
+        }
+        let encoded = self.encode();
+        if encoded.len() > MAX_OSC_PACKET_BYTES {
+            return Err(OscError::InvalidAddress);
+        }
+        Ok(encoded)
     }
 
     pub fn to_remote_command(&self) -> Option<RemoteCommand> {
@@ -537,5 +581,76 @@ mod tests {
 
         let just_over = vec![b'/'; MAX_OSC_PACKET_BYTES + 1];
         assert_eq!(OscMessage::parse(&just_over), Err(OscError::InvalidAddress));
+    }
+
+    #[test]
+    fn osc_rejects_nonzero_padding_trailing_bytes_and_interior_nul() {
+        // Non-zero padding byte in address, type tag, and string argument
+        assert_eq!(
+            OscMessage::parse(b"/a\0\x01,\0\0\0"),
+            Err(OscError::InvalidPadding)
+        );
+        assert_eq!(
+            OscMessage::parse(b"/a\0\0,\0\0\xff"),
+            Err(OscError::InvalidPadding)
+        );
+        assert_eq!(
+            OscMessage::parse(b"/a\0\0,s\0\0hi\0\x02"),
+            Err(OscError::InvalidPadding)
+        );
+
+        // Trailing garbage bytes after declared args
+        assert_eq!(
+            OscMessage::parse(b"/a\0\0,\0\0\0\x00\x00\x00\x01"),
+            Err(OscError::TrailingBytes)
+        );
+        assert_eq!(
+            OscMessage::parse(b"/a\0\0,i\0\0\x00\x00\x00\x01junk"),
+            Err(OscError::TrailingBytes)
+        );
+
+        // encode() strips interior NUL so framing remains valid
+        let nul_arg = OscMessage {
+            address: "/capink/pen/color".to_owned(),
+            args: vec![OscArg::String("#4F\x007CFF".to_owned())],
+        };
+        let encoded = nul_arg.encode();
+        let reparsed = OscMessage::parse(&encoded).unwrap();
+        assert_eq!(reparsed.args, vec![OscArg::String("#4F7CFF".to_owned())]);
+
+        // encode_checked() rejects interior NUL, empty/non-slash address, and non-finite float
+        assert_eq!(nul_arg.encode_checked(), Err(OscError::InteriorNul));
+
+        let nul_addr = OscMessage {
+            address: "/capink\0/undo".to_owned(),
+            args: vec![],
+        };
+        assert_eq!(nul_addr.encode_checked(), Err(OscError::InteriorNul));
+
+        let empty_addr = OscMessage {
+            address: String::new(),
+            args: vec![],
+        };
+        assert_eq!(empty_addr.encode_checked(), Err(OscError::InvalidAddress));
+
+        let bad_addr = OscMessage {
+            address: "capink/undo".to_owned(),
+            args: vec![],
+        };
+        assert_eq!(bad_addr.encode_checked(), Err(OscError::InvalidAddress));
+
+        let bad_float = OscMessage {
+            address: "/capink/zoom".to_owned(),
+            args: vec![OscArg::Float(f32::NAN)],
+        };
+        assert_eq!(bad_float.encode_checked(), Err(OscError::InvalidFloat));
+
+        // Valid encode_checked() roundtrips cleanly
+        let ok = OscMessage {
+            address: "/capink/undo".to_owned(),
+            args: vec![OscArg::Int(1), OscArg::Bool(true)],
+        };
+        let ok_bytes = ok.encode_checked().unwrap();
+        assert_eq!(OscMessage::parse(&ok_bytes).unwrap(), ok);
     }
 }

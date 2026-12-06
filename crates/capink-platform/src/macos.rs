@@ -1,7 +1,7 @@
 use crate::PlatformCapabilities;
 use capink_core::{MonitorId, MonitorRect};
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", target_pointer_width = "64"))]
 mod cg {
     use std::ffi::c_void;
 
@@ -73,7 +73,7 @@ pub(crate) fn build_macos_monitor(
     let phys_x = (x_dip * f64::from(dpi_scale)).round() as i32;
     let phys_y = (y_dip * f64::from(dpi_scale)).round() as i32;
     let phys_w = if pixel_w > 0 {
-        (pixel_w as u32).max(1)
+        u32::try_from(pixel_w).unwrap_or(u32::MAX).max(1)
     } else {
         (logical_w * f64::from(dpi_scale)).round().max(1.0) as u32
     };
@@ -102,7 +102,7 @@ pub(crate) fn sort_macos_displays_main_first(
         .collect()
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", target_pointer_width = "64"))]
 fn enumerate_macos_monitors() -> Vec<MonitorRect> {
     const MAX_DISPLAYS: usize = 16;
     let mut ids = [0u32; MAX_DISPLAYS];
@@ -153,13 +153,22 @@ fn enumerate_macos_monitors() -> Vec<MonitorRect> {
     sort_macos_displays_main_first(&mut entries, main_id)
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+pub struct MacosDisplayProbe;
+
+impl crate::traits::DisplayProbe for MacosDisplayProbe {
+    fn enumerate_monitors(&self) -> Vec<MonitorRect> {
+        probe_capabilities().monitors
+    }
+}
+
 /// Reports macOS overlay/sandbox strategy (`NSApplicationActivationPolicyAccessory`,
 /// `[.canJoinAllSpaces, .fullScreenAuxiliary]`, `NSWindow.sharingType = .none`).
 /// Uses real `CoreGraphics` display enumeration on macOS (falling back to 1920x1080 @ 2.0x in headless CI)
 /// and reports truthful `gpu_available: false` and `capture_exclusion_supported: false`
 /// until the native Metal/Cocoa backend is compiled on macOS.
 pub fn probe_capabilities() -> PlatformCapabilities {
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", target_pointer_width = "64"))]
     let (monitors, session_type) = {
         let enumerated = enumerate_macos_monitors();
         if enumerated.is_empty() {
@@ -186,7 +195,7 @@ pub fn probe_capabilities() -> PlatformCapabilities {
         }
     };
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(all(target_os = "macos", target_pointer_width = "64")))]
     let (monitors, session_type) = {
         let fallback_mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 2.0)
             .into_iter()

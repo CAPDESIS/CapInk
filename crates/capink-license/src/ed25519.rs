@@ -197,15 +197,20 @@ fn pt_add(p: &mut Point, q: &Point) {
 fn pt_scalarmult(q: &Point, s: &[u8; 32]) -> Point {
     let mut p = [FE_ZERO, FE_ONE, FE_ONE, FE_ZERO];
     let mut q_work = *q;
+    let mut p_copy = [FE_ZERO; 4];
     for i in (0..256).rev() {
         let b = (s[i / 8] >> (i & 7)) & 1;
         pt_cswap(&mut p, &mut q_work, b);
         pt_add(&mut q_work, &p);
-        let p_copy = p;
+        p_copy = p;
         pt_add(&mut p, &p_copy);
         pt_cswap(&mut p, &mut q_work, b);
     }
-    p
+    let result = p;
+    p.zeroize();
+    q_work.zeroize();
+    p_copy.zeroize();
+    result
 }
 
 fn pt_scalarbase(s: &[u8; 32]) -> Point {
@@ -359,17 +364,22 @@ pub fn sign(seed: &[u8; 32], message: &[u8]) -> [u8; 64] {
     sig
 }
 
-fn unpack_valid_pubkey(pubkey: &[u8; 32]) -> Option<Point> {
-    let p = pt_unpack_neg(pubkey)?;
+fn is_small_order(pt: &Point) -> bool {
     // Reject all 8 small-order torsion points: 8 * A == identity iff A is in E[8].
-    let mut doubled = p;
+    // In extended coordinates [X, Y, Z, T], the neutral point (0, 1) satisfies X == 0 && Y == Z.
+    let mut doubled = *pt;
     for _ in 0..3 {
         let copy = doubled;
         pt_add(&mut doubled, &copy);
     }
-    let mut identity = [0u8; 32];
-    identity[0] = 1;
-    if bool::from(pt_pack(&doubled).ct_eq(&identity)) {
+    let is_x_zero = fe_pack(&doubled[0]).ct_eq(&[0u8; 32]);
+    let is_y_eq_z = fe_pack(&doubled[1]).ct_eq(&fe_pack(&doubled[2]));
+    bool::from(is_x_zero & is_y_eq_z)
+}
+
+fn unpack_valid_pubkey(pubkey: &[u8; 32]) -> Option<Point> {
+    let p = pt_unpack_neg(pubkey)?;
+    if is_small_order(&p) {
         return None;
     }
     Some(p)
@@ -402,7 +412,8 @@ pub(crate) fn verify_checked(
 
     let mut r_bytes = [0u8; 32];
     r_bytes.copy_from_slice(&sig[0..32]);
-    if pt_unpack_neg(&r_bytes).is_none() {
+    let r_pt = pt_unpack_neg(&r_bytes).ok_or(VerifyError::InvalidSignature)?;
+    if is_small_order(&r_pt) {
         return Err(VerifyError::InvalidSignature);
     }
 
@@ -754,5 +765,80 @@ mod tests {
             verify_checked(&[0xffu8; 32], msg, &sig),
             Err(VerifyError::InvalidKey)
         );
+    }
+
+    #[test]
+    fn rejects_small_order_r_in_verify_checked() {
+        let seed = [47u8; 32];
+        let pk = public_key_from_seed(&seed);
+        let msg = b"small-order-r-check";
+        let valid_sig = sign(&seed, msg);
+
+        assert!(!is_small_order(&pt_unpack_neg(&pk).unwrap()));
+
+        // Identity point R = (0, 1) with forged s = k * a mod L so s * B - k * A == R holds
+        // algebraically; strict verification must still reject R because R is small-order.
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        assert!(is_small_order(&pt_unpack_neg(&identity).unwrap()));
+
+        let mut d: [u8; 64] = Sha512::digest(seed).into();
+        let mut a = [0u8; 32];
+        a.copy_from_slice(&d[0..32]);
+        clamp_scalar(&mut a);
+        d.zeroize();
+
+        let mut h = Sha512::new();
+        h.update(identity);
+        h.update(pk);
+        h.update(msg);
+        let h_digest: [u8; 64] = h.finalize().into();
+        let k = reduce(&h_digest);
+
+        let mut x = [0i64; 64];
+        for i in 0..32 {
+            for j in 0..32 {
+                x[i + j] += i64::from(k[i]) * i64::from(a[j]);
+            }
+        }
+        let s = mod_l(&mut x);
+        a.zeroize();
+        assert!(is_canonical_scalar(&s));
+
+        let neg_pk = unpack_valid_pubkey(&pk).unwrap();
+        let mut check_pt = pt_scalarmult(&neg_pk, &k);
+        let sb = pt_scalarbase(&s);
+        pt_add(&mut check_pt, &sb);
+        assert_eq!(pt_pack(&check_pt), identity);
+
+        let mut forged_sig = [0u8; 64];
+        forged_sig[0..32].copy_from_slice(&identity);
+        forged_sig[32..64].copy_from_slice(&s);
+        assert_eq!(
+            verify_checked(&pk, msg, &forged_sig),
+            Err(VerifyError::InvalidSignature)
+        );
+
+        // Other small-order R points (order 2, order 4, order 8) must also be rejected
+        let mut order2 = [0xffu8; 32];
+        order2[0] = 0xec;
+        order2[31] = 0x7f;
+        let order4 = [0u8; 32];
+        let mut order4_neg = [0u8; 32];
+        order4_neg[31] = 0x80;
+        let order8: [u8; 32] =
+            decode_hex("c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a")
+                .try_into()
+                .unwrap();
+
+        for small_r in [order2, order4, order4_neg, order8] {
+            assert!(is_small_order(&pt_unpack_neg(&small_r).unwrap()));
+            let mut sig_bad_r = valid_sig;
+            sig_bad_r[0..32].copy_from_slice(&small_r);
+            assert_eq!(
+                verify_checked(&pk, msg, &sig_bad_r),
+                Err(VerifyError::InvalidSignature)
+            );
+        }
     }
 }

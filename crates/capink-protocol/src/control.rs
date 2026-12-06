@@ -61,6 +61,22 @@ impl PairingChallenge {
     pub fn is_valid_pin(&self) -> bool {
         self.pin_6.len() == 6 && self.pin_6.bytes().all(|b| b.is_ascii_digit())
     }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.device_name.trim().is_empty() {
+            return Err("device_name must not be empty");
+        }
+        if self.device_name.len() > 128 {
+            return Err("device_name must be <= 128 bytes");
+        }
+        if self.device_name.chars().any(|c| c.is_control()) {
+            return Err("device_name must not contain control characters");
+        }
+        if !self.is_valid_pin() {
+            return Err("pin_6 must be 6 ASCII digits");
+        }
+        Ok(())
+    }
 }
 
 /// Low-latency LAN packet sent by iPadOS (`PencilKit`) or Android Companion at 120Hz+.
@@ -102,6 +118,17 @@ impl MobileStrokePacket {
             || !self.sample.tilt_y.is_finite()
         {
             return Err("non-finite pointer sample values");
+        }
+        if !(-4.0..=5.0).contains(&self.sample.x) || !(-4.0..=5.0).contains(&self.sample.y) {
+            return Err("pointer sample x/y out of range (-4.0..=5.0)");
+        }
+        if !(0.0..=1.0).contains(&self.sample.pressure) {
+            return Err("pointer sample pressure out of range (0.0..=1.0)");
+        }
+        if !(-90.0..=90.0).contains(&self.sample.tilt_x)
+            || !(-90.0..=90.0).contains(&self.sample.tilt_y)
+        {
+            return Err("pointer sample tilt out of range (-90.0..=90.0)");
         }
         Ok(())
     }
@@ -330,5 +357,100 @@ mod tests {
             pkt.sample = bad_sample;
             assert!(pkt.validate().is_err());
         }
+    }
+
+    #[test]
+    fn mobile_packet_range_bounds_and_pairing_challenge_validation() {
+        let base_pkt = MobileStrokePacket {
+            session_id: "ipad-classroom-1".to_owned(),
+            seq: 1,
+            phase: "move".to_owned(),
+            source: PointerSource::Pen,
+            button: PenButton::Primary,
+            sample: PointSample::new(0.5, 0.5, 0.5, 1_000),
+        };
+
+        // Exact inclusive bounds succeed
+        for good_sample in [
+            PointSample::new(-4.0, -4.0, 0.0, 1).with_tilt(-90.0, -90.0),
+            PointSample::new(5.0, 5.0, 1.0, 2).with_tilt(90.0, 90.0),
+        ] {
+            let mut pkt = base_pkt.clone();
+            pkt.sample = good_sample;
+            assert!(pkt.validate().is_ok());
+        }
+
+        // Out-of-range finite values rejected
+        for bad_sample in [
+            PointSample {
+                x: -4.01,
+                ..base_pkt.sample
+            },
+            PointSample {
+                x: 5.01,
+                ..base_pkt.sample
+            },
+            PointSample {
+                y: -4.01,
+                ..base_pkt.sample
+            },
+            PointSample {
+                y: 5.01,
+                ..base_pkt.sample
+            },
+            PointSample {
+                pressure: -0.01,
+                ..base_pkt.sample
+            },
+            PointSample {
+                pressure: 1.01,
+                ..base_pkt.sample
+            },
+            PointSample {
+                tilt_x: -90.1,
+                ..base_pkt.sample
+            },
+            PointSample {
+                tilt_x: 90.1,
+                ..base_pkt.sample
+            },
+            PointSample {
+                tilt_y: -90.1,
+                ..base_pkt.sample
+            },
+            PointSample {
+                tilt_y: 90.1,
+                ..base_pkt.sample
+            },
+        ] {
+            let mut pkt = base_pkt.clone();
+            pkt.sample = bad_sample;
+            assert!(pkt.validate().is_err());
+        }
+
+        // PairingChallenge validation
+        let valid_challenge = PairingChallenge {
+            device_name: "a".repeat(128),
+            pin_6: "012345".to_owned(),
+            protocol_version: 1,
+        };
+        assert!(valid_challenge.validate().is_ok());
+
+        for bad_name in [
+            "".to_owned(),
+            "   \t ".to_owned(),
+            "a".repeat(129),
+            "iPad\nPro".to_owned(),
+            "iPad\x00Pro".to_owned(),
+            "iPad\x7FPro".to_owned(),
+        ] {
+            let mut c = valid_challenge.clone();
+            c.device_name = bad_name;
+            assert!(c.validate().is_err());
+        }
+
+        let mut bad_pin = valid_challenge;
+        bad_pin.pin_6 = "12ab56".to_owned();
+        assert!(bad_pin.validate().is_err());
     }
 }

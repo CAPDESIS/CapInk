@@ -7,7 +7,7 @@ license.workspace = true
 authors.workspace = true
 homepage.workspace = true
 repository.workspace = true
-description = "CapInk desktop overlay application, OSC/Stream Deck bridge, and deterministic P01-P08 verification suite."
+description = "CapInk desktop overlay application, OSC/Stream Deck bridge, and deterministic P01-P09 verification suite."
 
 [dependencies]
 anyhow.workspace = true
@@ -18,8 +18,11 @@ capink-platform = { path = "../../crates/capink-platform" }
 capink-protocol = { path = "../../crates/capink-protocol" }
 capink-render = { path = "../../crates/capink-render" }
 clap.workspace = true
+crc32fast.workspace = true
 flate2.workspace = true
 parking_lot.workspace = true
 png.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true

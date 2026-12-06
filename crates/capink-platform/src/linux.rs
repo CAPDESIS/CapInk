@@ -1,6 +1,15 @@
 use crate::PlatformCapabilities;
 use capink_core::{MonitorId, MonitorRect};
 
+#[derive(Debug, Default, Clone, Copy)]
+pub struct LinuxDisplayProbe;
+
+impl crate::traits::DisplayProbe for LinuxDisplayProbe {
+    fn enumerate_monitors(&self) -> Vec<MonitorRect> {
+        probe_capabilities().monitors
+    }
+}
+
 /// Detects Linux X11 vs Wayland compositor capabilities (`KDE KWin` / `wlroots` / `GNOME Mutter`).
 /// Reports truthful `gpu_available: false` and `capture_exclusion_supported: false`
 /// until native Wayland/X11 backends are built.

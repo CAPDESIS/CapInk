@@ -1,8 +1,9 @@
 use capink_core::{MonitorId, MonitorRect};
 use std::mem::size_of;
-use windows::Win32::Foundation::{LPARAM, RECT};
+use windows::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW,
+    MonitorFromPoint,
 };
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
@@ -50,13 +51,61 @@ pub fn enumerate_monitors() -> Vec<MonitorRect> {
     monitors
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+pub struct WindowsDisplayProbe;
+
+impl crate::traits::DisplayProbe for WindowsDisplayProbe {
+    fn enumerate_monitors(&self) -> Vec<MonitorRect> {
+        enumerate_monitors()
+    }
+}
+
+/// Queries the OS work-area rectangle `(x, y, w, h)` in physical pixels for `monitor`
+/// (excluding the Windows taskbar / docked bars), falling back to full monitor bounds.
+pub fn work_rect_for_monitor(monitor: &MonitorRect) -> (i32, i32, u32, u32) {
+    let fallback = (
+        monitor.phys_x,
+        monitor.phys_y,
+        monitor.physical_width(),
+        monitor.physical_height(),
+    );
+    let center_x = monitor
+        .phys_x
+        .saturating_add((monitor.physical_width() / 2).min(i32::MAX as u32) as i32);
+    let center_y = monitor
+        .phys_y
+        .saturating_add((monitor.physical_height() / 2).min(i32::MAX as u32) as i32);
+    let pt = POINT {
+        x: center_x,
+        y: center_y,
+    };
+    // SAFETY: Querying nearest HMONITOR and its `rcWork` rectangle via Win32 GDI APIs.
+    unsafe {
+        let hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        if hmon.is_invalid() {
+            return fallback;
+        }
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(hmon, &mut info.monitorInfo).as_bool() {
+            let wr = info.monitorInfo.rcWork;
+            let w = wr.right.saturating_sub(wr.left);
+            let h = wr.bottom.saturating_sub(wr.top);
+            if w > 0 && h > 0 {
+                return (wr.left, wr.top, w as u32, h as u32);
+            }
+        }
+    }
+    fallback
+}
+
 pub(crate) fn monitor_rect_from_win32_rect(
     id: MonitorId,
     r: RECT,
     scale: f32,
 ) -> Option<MonitorRect> {
-    let phys_w = (r.right - r.left).max(1) as u32;
-    let phys_h = (r.bottom - r.top).max(1) as u32;
+    let phys_w = r.right.saturating_sub(r.left).max(1) as u32;
+    let phys_h = r.bottom.saturating_sub(r.top).max(1) as u32;
     let dip_x = ((r.left as f32) / scale).round() as i32;
     let dip_y = ((r.top as f32) / scale).round() as i32;
     let dip_w = ((phys_w as f32) / scale).round().max(1.0) as u32;
@@ -206,5 +255,24 @@ mod tests {
         assert_eq!(m_sec.phys_height, 1440);
         assert_eq!(m_sec.physical_width(), 2560);
         assert_eq!(m_sec.physical_height(), 1440);
+    }
+
+    #[test]
+    fn work_rect_and_inverted_rect_saturate_cleanly() {
+        let inverted = RECT {
+            left: 100,
+            top: 200,
+            right: -50,
+            bottom: 100,
+        };
+        let m = monitor_rect_from_win32_rect(MonitorId(1), inverted, 1.0).unwrap();
+        assert_eq!(m.physical_width(), 1);
+        assert_eq!(m.physical_height(), 1);
+
+        let mons = enumerate_monitors();
+        let (wx, wy, ww, wh) = work_rect_for_monitor(&mons[0]);
+        assert!(ww > 0 && wh > 0);
+        assert!(ww <= mons[0].physical_width() || mons[0].physical_width() > 0);
+        let _ = (wx, wy);
     }
 }

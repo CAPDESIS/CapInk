@@ -35,7 +35,10 @@ jobs:
           prefix-key: "v2-lint-${{ matrix.os }}"
       - if: matrix.os == 'ubuntu-latest'
         run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - if: matrix.os == 'ubuntu-latest'
+        name: Verify C11 FFI header syntax
+        run: cc -std=c11 -Wall -Wextra -Werror -fsyntax-only crates/capink-ffi/include/capink.h
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
   security:
     name: Security Scan & Dependency Hygiene
@@ -68,7 +71,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          TREE="$(cargo tree -p capink --depth 2)"
+          TREE="$(cargo tree --locked -p capink --edges normal --prefix none)"
           echo "$TREE"
           if echo "$TREE" | grep -Eq '\b(tracing-subscriber|tokio|winit|egui)\b'; then
             echo "ERROR: banned heavy crate detected in capink dependency tree" >&2
@@ -109,12 +112,12 @@ jobs:
           else
             COV_ARGS="--fail-under-lines 70"
           fi
-          cargo llvm-cov --workspace --all-targets $COV_ARGS --lcov --output-path lcov.info
+          cargo llvm-cov --locked --workspace --all-targets $COV_ARGS --lcov --output-path lcov.info
           echo "## Code Coverage (${{ matrix.os }})" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           cargo llvm-cov report --summary-only | tee -a "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: lcov-${{ matrix.os }}
           path: lcov.info
@@ -180,16 +183,16 @@ jobs:
           if [ "${{ matrix.rosetta }}" = "true" ]; then
             export CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER="arch -x86_64"
           fi
-          cargo test --workspace --target ${{ matrix.target }}
-      - name: Build release capink & capink-ffi (${{ matrix.target }})
+          cargo test --locked --workspace --target ${{ matrix.target }}
+      - name: Build release capink (${{ matrix.target }})
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --release --target ${{ matrix.target }} -p capink -p capink-ffi
+          cargo build --locked --release --target ${{ matrix.target }} -p capink
           if [ "${{ matrix.os }}" = "macos-latest" ]; then
             lipo -info "target/${{ matrix.target }}/release/capink"
           fi
-      - name: Run P01–P08 smoke & benchmark suite, enforce <2.5 MiB ceiling, and stage binary
+      - name: Run P01–P09 smoke & benchmark suite, enforce <2.5 MiB ceiling, and stage binary
         shell: bash
         run: |
           set -euo pipefail
@@ -216,7 +219,7 @@ jobs:
           echo '```json' >> "$GITHUB_STEP_SUMMARY"
           cat out/bench.json >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: build-${{ matrix.label }}
           path: |
@@ -232,11 +235,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: web/site/package-lock.json
+      - name: Validate Stream Deck plugin manifest and bridge syntax
+        run: |
+          node -c plugins/streamdeck/com.capdesis.capink.sdPlugin/bridge.js
+          node -e 'JSON.parse(require("fs").readFileSync("plugins/streamdeck/com.capdesis.capink.sdPlugin/manifest.json", "utf8"))'
       - working-directory: web/site
         run: |
           npm ci

@@ -1,5 +1,5 @@
 /**
- * CapInk Stream Deck TCP JSON-RPC Bridge
+ * CapInk Stream Deck TCP JSON-RPC Bridge & SDK v2 Plugin Entrypoint
  *
  * Setup in CapInk `config.json`:
  *   - Windows: `%APPDATA%\CapInk\config.json`
@@ -27,6 +27,7 @@ const net = require("net");
 const DEFAULT_HOST = "127.0.0.1";
 const DEFAULT_PORT = 9002;
 const DEFAULT_TIMEOUT_MS = 2000;
+const MAX_RESPONSE_BYTES = 8192;
 
 const ACTION_COMMANDS = Object.freeze({
   pen: { SetTool: "Pen" },
@@ -38,6 +39,22 @@ const ACTION_COMMANDS = Object.freeze({
   blackboard: "ToggleBlackboard",
   "com.capdesis.capink.blackboard": "ToggleBlackboard",
 });
+
+function isValidPort(port) {
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
+function parsePortString(value) {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return null;
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  return isValidPort(parsed) ? parsed : null;
+}
 
 function resolveActionCommand(actionOrCommand) {
   if (typeof actionOrCommand === "string") {
@@ -54,23 +71,15 @@ function resolveActionCommand(actionOrCommand) {
 }
 
 function sendCommand(command, options = {}) {
-  const host = options.host || process.env.CAPINK_TCP_HOST || DEFAULT_HOST;
-  const envPort = process.env.CAPINK_TCP_PORT
-    ? Number.parseInt(process.env.CAPINK_TCP_PORT, 10)
-    : undefined;
-  const port =
-    Number.isInteger(options.port) && options.port > 0
-      ? options.port
-      : Number.isInteger(envPort) && envPort > 0
-        ? envPort
-        : DEFAULT_PORT;
+  const opts = options && typeof options === "object" ? options : {};
+  const host = opts.host || process.env.CAPINK_TCP_HOST || DEFAULT_HOST;
   const authToken =
-    typeof options.authToken === "string"
-      ? options.authToken
+    typeof opts.authToken === "string"
+      ? opts.authToken
       : process.env.CAPINK_AUTH_TOKEN;
   const timeoutMs =
-    Number.isInteger(options.timeoutMs) && options.timeoutMs > 0
-      ? options.timeoutMs
+    Number.isInteger(opts.timeoutMs) && opts.timeoutMs > 0
+      ? opts.timeoutMs
       : DEFAULT_TIMEOUT_MS;
 
   const resolvedCommand = resolveActionCommand(command);
@@ -82,9 +91,46 @@ function sendCommand(command, options = {}) {
     request.auth_token = authToken;
   }
 
+  let port = DEFAULT_PORT;
+  if (opts.port !== undefined) {
+    if (!isValidPort(opts.port)) {
+      return Promise.resolve({
+        id: request.id,
+        ok: false,
+        message: `invalid TCP port: ${String(opts.port)}`,
+      });
+    }
+    port = opts.port;
+  } else if (
+    typeof process.env.CAPINK_TCP_PORT === "string" &&
+    process.env.CAPINK_TCP_PORT.trim().length > 0
+  ) {
+    const parsedEnvPort = parsePortString(process.env.CAPINK_TCP_PORT);
+    if (parsedEnvPort === null) {
+      return Promise.resolve({
+        id: request.id,
+        ok: false,
+        message: `invalid CAPINK_TCP_PORT: ${process.env.CAPINK_TCP_PORT}`,
+      });
+    }
+    port = parsedEnvPort;
+  }
+
+  let payload;
+  try {
+    payload = `${JSON.stringify(request)}\n`;
+  } catch (err) {
+    return Promise.resolve({
+      id: request.id,
+      ok: false,
+      message: err && err.message ? err.message : "failed to serialize request",
+    });
+  }
+
   return new Promise((resolve) => {
     let settled = false;
-    let buffer = "";
+    const chunks = [];
+    let totalBytes = 0;
 
     const finish = (result) => {
       if (!settled) {
@@ -93,28 +139,83 @@ function sendCommand(command, options = {}) {
       }
     };
 
-    const client = net.createConnection({ host, port }, () => {
-      client.write(`${JSON.stringify(request)}\n`);
-      client.end();
-    });
+    const parseAndFinish = (rawText) => {
+      const trimmed = rawText.trim();
+      if (!trimmed) {
+        finish({
+          id: request.id,
+          ok: false,
+          message: "empty response from CapInk server",
+        });
+        return;
+      }
+      const firstLine = trimmed.split(/\r?\n/)[0];
+      try {
+        finish(JSON.parse(firstLine));
+      } catch (_err) {
+        finish({
+          id: request.id,
+          ok: false,
+          message: "invalid JSON response from CapInk server",
+        });
+      }
+    };
+
+    let client;
+    try {
+      client = net.createConnection({ host, port }, () => {
+        try {
+          client.write(payload);
+          client.end();
+        } catch (err) {
+          client.destroy();
+          finish({
+            id: request.id,
+            ok: false,
+            message: err && err.message ? err.message : "failed to write request",
+          });
+        }
+      });
+    } catch (err) {
+      finish({
+        id: request.id,
+        ok: false,
+        message: err && err.message ? err.message : "failed to create TCP connection",
+      });
+      return;
+    }
 
     client.setTimeout(timeoutMs);
 
     client.on("data", (chunk) => {
-      buffer += chunk.toString("utf8");
+      if (settled) {
+        return;
+      }
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
+      totalBytes += buf.length;
+      if (totalBytes > MAX_RESPONSE_BYTES) {
+        client.destroy();
+        finish({
+          id: request.id,
+          ok: false,
+          message: `response exceeded ${MAX_RESPONSE_BYTES} byte limit`,
+        });
+        return;
+      }
+      chunks.push(buf);
+      if (buf.includes(0x0a)) {
+        const text = Buffer.concat(chunks).toString("utf8");
+        client.destroy();
+        parseAndFinish(text);
+      }
     });
 
     client.on("end", () => {
-      const trimmed = buffer.trim();
-      if (trimmed.length > 0) {
-        try {
-          finish(JSON.parse(trimmed.split(/\r?\n/)[0]));
-          return;
-        } catch (_err) {
-          // Fall through to raw acknowledgement if response is non-JSON.
-        }
+      if (settled) {
+        return;
       }
-      finish({ id: request.id, ok: true, message: "sent" });
+      const text = Buffer.concat(chunks).toString("utf8");
+      parseAndFinish(text);
     });
 
     client.on("timeout", () => {
@@ -123,7 +224,11 @@ function sendCommand(command, options = {}) {
     });
 
     client.on("error", (err) => {
-      finish({ id: request.id, ok: false, message: err.message });
+      finish({
+        id: request.id,
+        ok: false,
+        message: err && err.message ? err.message : "socket error",
+      });
     });
   });
 }
@@ -132,11 +237,126 @@ function sendAction(action, options = {}) {
   return sendCommand(resolveActionCommand(action), options);
 }
 
+function parseStreamDeckArgs(argv) {
+  const args = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const flag = argv[i];
+    const next = argv[i + 1];
+    if (
+      (flag === "-port" ||
+        flag === "-pluginUUID" ||
+        flag === "-registerEvent" ||
+        flag === "-info") &&
+      typeof next === "string"
+    ) {
+      args[flag.slice(1)] = next;
+      i += 1;
+    }
+  }
+  return args;
+}
+
+function startStreamDeckPlugin(argv = process.argv.slice(2)) {
+  const args = parseStreamDeckArgs(argv);
+  const wsPort = parsePortString(args.port);
+  if (wsPort === null) {
+    console.error("Missing or invalid Stream Deck -port argument (expected 1..65535).");
+    process.exitCode = 1;
+    return null;
+  }
+  if (!args.pluginUUID || !args.registerEvent) {
+    console.error("Missing required Stream Deck -pluginUUID or -registerEvent argument.");
+    process.exitCode = 1;
+    return null;
+  }
+
+  let WebSocketImpl = globalThis.WebSocket;
+  if (typeof WebSocketImpl !== "function") {
+    try {
+      WebSocketImpl = require("ws");
+    } catch (_err) {
+      console.error(
+        "Stream Deck WebSocket bridge requires Node 20+ built-in globalThis.WebSocket or the 'ws' package."
+      );
+      process.exitCode = 1;
+      return null;
+    }
+  }
+
+  let ws;
+  try {
+    ws = new WebSocketImpl(`ws://127.0.0.1:${wsPort}`);
+  } catch (err) {
+    console.error(
+      `Failed to open Stream Deck WebSocket: ${err && err.message ? err.message : String(err)}`
+    );
+    process.exitCode = 1;
+    return null;
+  }
+
+  ws.onopen = () => {
+    try {
+      ws.send(JSON.stringify({ event: args.registerEvent, uuid: args.pluginUUID }));
+    } catch (err) {
+      console.error(
+        `Failed to register Stream Deck plugin: ${err && err.message ? err.message : String(err)}`
+      );
+    }
+  };
+
+  ws.onmessage = async (event) => {
+    let msg;
+    try {
+      const raw =
+        typeof event.data === "string"
+          ? event.data
+          : Buffer.isBuffer(event.data)
+            ? event.data.toString("utf8")
+            : String(event.data);
+      msg = JSON.parse(raw);
+    } catch (err) {
+      console.error(
+        `Invalid Stream Deck WebSocket payload: ${err && err.message ? err.message : String(err)}`
+      );
+      return;
+    }
+
+    if (msg && msg.event === "keyDown" && typeof msg.action === "string") {
+      if (!Object.prototype.hasOwnProperty.call(ACTION_COMMANDS, msg.action)) {
+        console.error(`Ignoring unknown Stream Deck action UUID: ${msg.action}`);
+        return;
+      }
+      const result = await sendAction(msg.action);
+      if (!result.ok) {
+        console.error(
+          `CapInk action '${msg.action}' failed: ${result.message || "unknown error"}`
+        );
+      }
+    }
+  };
+
+  ws.onerror = (err) => {
+    const detail = err && err.message ? err.message : String(err || "WebSocket error");
+    console.error(`Stream Deck WebSocket error: ${detail}`);
+  };
+
+  return ws;
+}
+
+if (require.main === module) {
+  startStreamDeckPlugin();
+}
+
 module.exports = {
   DEFAULT_HOST,
   DEFAULT_PORT,
+  MAX_RESPONSE_BYTES,
   ACTION_COMMANDS,
+  isValidPort,
+  parsePortString,
+  parseStreamDeckArgs,
   resolveActionCommand,
   sendAction,
   sendCommand,
+  startStreamDeckPlugin,
 };
