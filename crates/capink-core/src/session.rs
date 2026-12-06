@@ -218,6 +218,26 @@ pub fn adjust_active_tool_width(eng: &mut CapInkEngine, delta_steps: f32) {
     }
 }
 
+fn toggle_or_select_toolbar_tool(eng: &mut CapInkEngine, tool: ToolKind) -> HostEffect {
+    let matches_current = if tool == ToolKind::EraserStroke {
+        matches!(
+            eng.active_tool,
+            ToolKind::EraserStroke | ToolKind::EraserArea
+        )
+    } else {
+        eng.active_tool == tool
+    };
+    if !eng.click_through && matches_current {
+        // Clicking the currently active drawing tool toggles back to normal mouse (click-through).
+        eng.click_through = true;
+    } else {
+        eng.active_tool = tool;
+        eng.click_through = false;
+        eng.overlay_visible = true;
+    }
+    HostEffect::SyncOverlay
+}
+
 /// Applies a clicked `ToolbarItem` to `CapInkEngine` and returns any host/OS side-effect required.
 pub fn apply_toolbar_item(
     eng: &mut CapInkEngine,
@@ -226,26 +246,18 @@ pub fn apply_toolbar_item(
     shift_held: bool,
 ) -> HostEffect {
     match item {
-        ToolbarItem::Pen => apply_action(eng, palette, Action::SelectTool(ToolKind::Pen)),
-        ToolbarItem::Highlighter => {
-            apply_action(eng, palette, Action::SelectTool(ToolKind::Highlighter))
-        }
-        ToolbarItem::Eraser => {
-            apply_action(eng, palette, Action::SelectTool(ToolKind::EraserStroke))
-        }
-        ToolbarItem::Arrow => apply_action(eng, palette, Action::SelectTool(ToolKind::Arrow)),
-        ToolbarItem::Rect => apply_action(eng, palette, Action::SelectTool(ToolKind::Rect)),
-        ToolbarItem::Ellipse => apply_action(eng, palette, Action::SelectTool(ToolKind::Ellipse)),
-        ToolbarItem::Line => apply_action(eng, palette, Action::SelectTool(ToolKind::Line)),
-        ToolbarItem::Text => apply_action(eng, palette, Action::SelectTool(ToolKind::TextBlock)),
-        ToolbarItem::StepBadge => {
-            apply_action(eng, palette, Action::SelectTool(ToolKind::StepBadge))
-        }
-        ToolbarItem::Laser => apply_action(eng, palette, Action::SelectTool(ToolKind::Laser)),
-        ToolbarItem::Spotlight => {
-            apply_action(eng, palette, Action::SelectTool(ToolKind::Spotlight))
-        }
-        ToolbarItem::Redact => apply_action(eng, palette, Action::SelectTool(ToolKind::Redact)),
+        ToolbarItem::Pen => toggle_or_select_toolbar_tool(eng, ToolKind::Pen),
+        ToolbarItem::Highlighter => toggle_or_select_toolbar_tool(eng, ToolKind::Highlighter),
+        ToolbarItem::Eraser => toggle_or_select_toolbar_tool(eng, ToolKind::EraserStroke),
+        ToolbarItem::Arrow => toggle_or_select_toolbar_tool(eng, ToolKind::Arrow),
+        ToolbarItem::Rect => toggle_or_select_toolbar_tool(eng, ToolKind::Rect),
+        ToolbarItem::Ellipse => toggle_or_select_toolbar_tool(eng, ToolKind::Ellipse),
+        ToolbarItem::Line => toggle_or_select_toolbar_tool(eng, ToolKind::Line),
+        ToolbarItem::Text => toggle_or_select_toolbar_tool(eng, ToolKind::TextBlock),
+        ToolbarItem::StepBadge => toggle_or_select_toolbar_tool(eng, ToolKind::StepBadge),
+        ToolbarItem::Laser => toggle_or_select_toolbar_tool(eng, ToolKind::Laser),
+        ToolbarItem::Spotlight => toggle_or_select_toolbar_tool(eng, ToolKind::Spotlight),
+        ToolbarItem::Redact => toggle_or_select_toolbar_tool(eng, ToolKind::Redact),
         ToolbarItem::Loupe => apply_action(eng, palette, Action::ToggleLoupe),
         ToolbarItem::Timer => apply_action(eng, palette, Action::ToggleTimer),
         ToolbarItem::BoardMode => {
@@ -844,5 +856,34 @@ mod tests {
             apply_toolbar_item(&mut eng, &palette, ToolbarItem::HideOrQuit, true),
             HostEffect::Quit
         );
+
+        // Clicking an active drawing tool toggles back to mouse (click-through) mode,
+        // and clicking it again resumes drawing with that tool.
+        eng.overlay_visible = true;
+        eng.click_through = true;
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::Pen, false),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.active_tool, ToolKind::Pen);
+        assert!(!eng.click_through);
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::Pen, false),
+            HostEffect::SyncOverlay
+        );
+        assert!(eng.click_through);
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::Pen, false),
+            HostEffect::SyncOverlay
+        );
+        assert!(!eng.click_through);
+
+        // Clicking Eraser while EraserArea is active also toggles click_through cleanly.
+        eng.active_tool = ToolKind::EraserArea;
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::Eraser, false),
+            HostEffect::SyncOverlay
+        );
+        assert!(eng.click_through);
     }
 }

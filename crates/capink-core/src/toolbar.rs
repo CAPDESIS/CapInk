@@ -1163,9 +1163,13 @@ mod tests {
         assert!(is_divider_before(&slots, slots.len() - 1));
         assert!(!is_divider_before(&slots, 0));
 
+        assert_eq!(
+            slots.get(1),
+            Some(&ToolbarSlot::Item(ToolbarItem::ClickThrough))
+        );
         assert!(is_tool_slot(ToolbarSlot::Item(ToolbarItem::Pen)));
         assert!(!is_tool_slot(ToolbarSlot::Item(ToolbarItem::Undo)));
-        assert_eq!(tool_slot_index(&slots, ToolKind::Pen), Some(1));
+        assert_eq!(tool_slot_index(&slots, ToolKind::Pen), Some(2));
 
         let (grip_w, btn_w, btn_h, total_w) = toolbar_dimensions_for_scale(slots.len(), 96, 1.0);
         assert_eq!(grip_w, BASE_GRIP_W);

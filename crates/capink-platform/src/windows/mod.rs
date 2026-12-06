@@ -200,7 +200,7 @@ pub fn probe_capabilities() -> PlatformCapabilities {
     };
 
     let mut notes = vec![
-        "Overlay uses WS_EX_NOREDIRECTIONBITMAP + DirectComposition + DWMWA_CLOAK (no WS_EX_LAYERED)."
+        "Overlay uses WS_EX_NOREDIRECTIONBITMAP + DirectComposition + DWMWA_CLOAK (toggles WS_EX_LAYERED | WS_EX_TRANSPARENT only for kernel click-through without LWA)."
             .to_owned(),
         "Toolbar uses owned WS_EX_NOACTIVATE HWND with SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)."
             .to_owned(),

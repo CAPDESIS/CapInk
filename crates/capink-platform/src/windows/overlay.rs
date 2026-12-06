@@ -60,18 +60,19 @@ use windows::Win32::UI::Input::Pointer::GetPointerType;
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyIcon,
     DestroyWindow, DispatchMessageW, GWL_EXSTYLE, GWLP_USERDATA, GetMessageExtraInfo, GetMessageW,
-    GetWindowLongPtrW, HICON, HTCLIENT, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDC_CROSS, IDC_IBEAM,
-    KillTimer, LoadCursorW, MSG, PM_NOREMOVE, PT_PEN, PeekMessageW, PostMessageW, PostQuitMessage,
-    RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, TranslateMessage,
-    WM_CAPTURECHANGED, WM_CHAR, WM_CONTEXTMENU, WM_CREATE, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
-    WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERLEAVE, WM_POINTERUP,
-    WM_POINTERUPDATE, WM_RBUTTONUP, WM_SETCURSOR, WM_SETICON, WM_SETTINGCHANGE, WM_SIZE,
-    WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    GetWindowLongPtrW, HICON, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, ICON_BIG, ICON_SMALL,
+    IDC_CROSS, IDC_IBEAM, KillTimer, LoadCursorW, MSG, PM_NOREMOVE, PT_PEN, PeekMessageW,
+    PostMessageW, PostQuitMessage, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor,
+    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CONTEXTMENU, WM_CREATE, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN,
+    WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_RBUTTONUP, WM_SETCURSOR, WM_SETICON,
+    WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -120,6 +121,7 @@ pub fn notify_overlay_exec_action(exec_code: usize) -> bool {
 const ALWAYS_HOTKEY_ID_BASE: i32 = 1;
 const VISIBLE_HOTKEY_ID_BASE: i32 = 50;
 const CANVAS_HOTKEY_ID_BASE: i32 = 100;
+const ESCAPE_EXIT_DRAW_HOTKEY_ID: i32 = 9000;
 
 struct OverlayState {
     engine: Arc<Mutex<CapInkEngine>>,
@@ -156,10 +158,12 @@ struct OverlayState {
     hotkey_actions: BTreeMap<i32, Action>,
     visible_hotkeys_registered: bool,
     canvas_hotkeys_registered: bool,
+    escape_hotkey_registered: bool,
     timer_active: bool,
     timer_interval_ms: u32,
     last_present_qpc_us: u64,
     pacing_flush_pending: bool,
+    coalesced_moves: u8,
     last_cursor_ring_norm: Option<(f32, f32, f32)>,
     text_focus_active: bool,
     last_effective_click_through: bool,
@@ -244,13 +248,16 @@ impl OverlayHandle {
 }
 
 fn apply_click_through(hwnd: HWND, click_through: bool) {
-    // SAFETY: Toggles WS_EX_TRANSPARENT on live overlay HWND and commits style via SWP_FRAMECHANGED.
+    // SAFETY: Toggles `WS_EX_LAYERED | WS_EX_TRANSPARENT` on the `WS_EX_NOREDIRECTIONBITMAP` overlay HWND
+    // (without calling SetLayeredWindowAttributes / UpdateLayeredWindow) so cross-process clicks pass through
+    // cleanly while DirectComposition keeps all ink 100% visible.
     unsafe {
+        let ct_mask = (WS_EX_LAYERED.0 as isize) | (WS_EX_TRANSPARENT.0 as isize);
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         let next = if click_through {
-            ex | (WS_EX_TRANSPARENT.0 as isize)
+            ex | ct_mask
         } else {
-            ex & !(WS_EX_TRANSPARENT.0 as isize)
+            ex & !ct_mask
         };
         if next != ex {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
@@ -289,6 +296,11 @@ fn enter_text_focus_mode_rc(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
     };
     if already {
         return;
+    }
+    if is_overlay_alive(hwnd)
+        && let Ok(mut st) = rc.try_borrow_mut()
+    {
+        sync_escape_hotkey(hwnd, &mut st, false);
     }
     // SAFETY: Temporarily removes WS_EX_NOACTIVATE with zero `RefCell` borrows held so keyboard typing routes to the active text session.
     unsafe {
@@ -347,16 +359,28 @@ fn exit_text_focus_mode_rc(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
         && let Ok(mut st) = rc.try_borrow_mut()
     {
         st.text_focus_active = false;
+        let canvas_active = {
+            let eng = st.engine.lock();
+            eng.overlay_visible && !eng.click_through
+        };
+        sync_escape_hotkey(hwnd, &mut st, canvas_active);
     }
 }
 
-/// Returns `true` when an intermediate pointer move should wait for the user's explicit FPS cap.
-/// `Auto` (`0`) and `Uncapped` (`1000`) never artificially throttle live pointer-driven presents.
+/// Returns `true` when an intermediate pointer move should wait for the display refresh or explicit FPS cap.
+/// `Uncapped` (`1000`) never paces; `Auto` (`0`) paces to 85% of the resolved display budget so high-Hz
+/// mice/styluses don't flood the 2-buffer swapchain, while explicit caps enforce their exact cadence.
 #[inline]
 fn should_pace_intermediate_present(target_fps: u16, effective_fps: u16, elapsed_us: u64) -> bool {
-    target_fps > 0
-        && target_fps < TARGET_FPS_UNCAPPED
-        && elapsed_us < frame_budget_us_for_fps(effective_fps)
+    if target_fps >= TARGET_FPS_UNCAPPED {
+        return false;
+    }
+    let budget_us = if target_fps == 0 {
+        (frame_budget_us_for_fps(effective_fps) * 85) / 100
+    } else {
+        frame_budget_us_for_fps(effective_fps)
+    };
+    elapsed_us < budget_us
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -367,6 +391,7 @@ fn render_surface_paced(
     telemetry: &mut TelemetryRing,
     last_present_qpc_us: &mut u64,
     pacing_flush_pending: &mut bool,
+    coalesced_moves: &mut u8,
     target_fps: u16,
     monitor_hz: u16,
     effective_profile: PerformanceProfile,
@@ -377,8 +402,12 @@ fn render_surface_paced(
         let effective_fps = resolve_effective_target_fps(monitor_hz, target_fps, effective_profile);
         let elapsed = now_us.saturating_sub(*last_present_qpc_us);
         if should_pace_intermediate_present(target_fps, effective_fps, elapsed) {
-            let budget_us = frame_budget_us_for_fps(effective_fps);
-            let rem_ms = budget_us
+            let pacing_budget_us = if target_fps == 0 {
+                (frame_budget_us_for_fps(effective_fps) * 85) / 100
+            } else {
+                frame_budget_us_for_fps(effective_fps)
+            };
+            let rem_ms = pacing_budget_us
                 .saturating_sub(elapsed)
                 .div_ceil(1_000)
                 .clamp(1, 100) as u32;
@@ -394,6 +423,7 @@ fn render_surface_paced(
             return;
         }
     }
+    *coalesced_moves = 0;
     if *pacing_flush_pending {
         *pacing_flush_pending = false;
         if is_overlay_alive(hwnd) {
@@ -586,6 +616,26 @@ fn sync_overlay_and_toolbar(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
 
     let effective_click_through = click_through || !overlay_visible;
     if effective_click_through != last_ct {
+        if effective_click_through {
+            let restore_tb = if let Ok(mut st) = rc.try_borrow_mut() {
+                st.mouse_down = false;
+                st.panning = false;
+                st.active_pen_contact = None;
+                st.pacing_flush_pending = false;
+                st.coalesced_moves = 0;
+                st.toolbar_hidden_for_draw
+            } else {
+                false
+            };
+            // SAFETY: Releasing any lingering pointer/mouse capture and pending pacing timer before entering click-through.
+            unsafe {
+                let _ = ReleaseCapture();
+                let _ = KillTimer(Some(hwnd), PACING_FLUSH_TIMER_ID);
+            }
+            if restore_tb && is_overlay_alive(hwnd) {
+                set_toolbar_hidden_for_draw(hwnd, rc, false);
+            }
+        }
         apply_click_through(hwnd, effective_click_through);
         if !is_overlay_alive(hwnd) {
             return;
@@ -668,10 +718,14 @@ fn sync_overlay_and_toolbar(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
     }
 
     let canvas_active = overlay_visible && !click_through;
-    if (overlay_visible != vis_hotkeys_reg || canvas_active != canvas_hotkeys_reg)
+    if is_overlay_alive(hwnd)
         && let Ok(mut st) = rc.try_borrow_mut()
     {
-        sync_scoped_hotkeys(hwnd, &mut st, overlay_visible, canvas_active);
+        let want_escape = canvas_active && !st.text_focus_active;
+        sync_escape_hotkey(hwnd, &mut st, want_escape);
+        if overlay_visible != vis_hotkeys_reg || canvas_active != canvas_hotkeys_reg {
+            sync_scoped_hotkeys(hwnd, &mut st, overlay_visible, canvas_active);
+        }
     }
 
     sync_animation_timer(hwnd, rc, has_animations);
@@ -801,12 +855,40 @@ fn unregister_hotkeys_for_scope(hwnd: HWND, scope: HotkeyScope, map: &mut BTreeM
     }
 }
 
+fn sync_escape_hotkey(hwnd: HWND, st: &mut OverlayState, want: bool) {
+    if want == st.escape_hotkey_registered {
+        return;
+    }
+    if want {
+        // SAFETY: Registers VK_ESCAPE only while interactive drawing is active and text editing is inactive.
+        if unsafe {
+            RegisterHotKey(
+                Some(hwnd),
+                ESCAPE_EXIT_DRAW_HOTKEY_ID,
+                MOD_NOREPEAT,
+                u32::from(VK_ESCAPE.0),
+            )
+        }
+        .is_ok()
+        {
+            st.escape_hotkey_registered = true;
+        }
+    } else {
+        // SAFETY: Unregisters temporary Escape quick-exit hotkey whenever returning to mouse or text focus mode.
+        unsafe {
+            let _ = UnregisterHotKey(Some(hwnd), ESCAPE_EXIT_DRAW_HOTKEY_ID);
+        }
+        st.escape_hotkey_registered = false;
+    }
+}
+
 fn sync_scoped_hotkeys(
     hwnd: HWND,
     st: &mut OverlayState,
     overlay_visible: bool,
     canvas_active: bool,
 ) {
+    sync_escape_hotkey(hwnd, st, canvas_active && !st.text_focus_active);
     let Some(profile) = st.hotkey_profile.as_ref() else {
         st.visible_hotkeys_registered = false;
         st.canvas_hotkeys_registered = false;
@@ -851,6 +933,10 @@ fn sync_scoped_hotkeys(
 }
 
 fn unregister_all_hotkeys(hwnd: HWND, map: &mut BTreeMap<i32, Action>) {
+    // SAFETY: Unregistering Escape quick-exit hotkey alongside all profile hotkeys on `hwnd`.
+    unsafe {
+        let _ = UnregisterHotKey(Some(hwnd), ESCAPE_EXIT_DRAW_HOTKEY_ID);
+    }
     for &id in map.keys() {
         // SAFETY: Unregistering previously registered global hotkey on `hwnd`.
         unsafe {
@@ -2130,10 +2216,12 @@ pub fn run_overlay_event_loop_with_config_path(
             hotkey_actions: BTreeMap::new(),
             visible_hotkeys_registered: false,
             canvas_hotkeys_registered: false,
+            escape_hotkey_registered: false,
             timer_active: false,
             timer_interval_ms: 0,
             last_present_qpc_us: 0,
             pacing_flush_pending: false,
+            coalesced_moves: 0,
             last_cursor_ring_norm: None,
             text_focus_active: false,
             last_effective_click_through: init_effective_ct,
@@ -2163,7 +2251,7 @@ pub fn run_overlay_event_loop_with_config_path(
         let mut ex_style =
             WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
         if init_effective_ct {
-            ex_style |= WS_EX_TRANSPARENT;
+            ex_style |= WS_EX_LAYERED | WS_EX_TRANSPARENT;
         }
         let overlay_title = to_wide_z(tr(resolved_locale, UiKey::WindowOverlayTitle));
 
@@ -2253,6 +2341,9 @@ pub fn run_overlay_event_loop_with_config_path(
                     );
                     st.canvas_hotkeys_registered = true;
                 }
+            }
+            if init_canvas_hotkeys {
+                sync_escape_hotkey(hwnd, &mut st, true);
             }
         }
 
@@ -2722,6 +2813,7 @@ fn process_decoded_pointers(
             active_pen_contact,
             last_present_qpc_us,
             pacing_flush_pending,
+            coalesced_moves,
             ..
         } = &mut *st;
         let mut eng = engine.lock();
@@ -2765,7 +2857,25 @@ fn process_decoded_pointers(
                 }
             }
         }
-        if let Some(surf) = surface.as_mut() {
+        let coalesce_pointer = if can_throttle && *coalesced_moves < 8 {
+            let mut next_msg = MSG::default();
+            // SAFETY: Coalescing queued WM_POINTERUPDATE repaints without dropping decoded pen samples.
+            unsafe {
+                PeekMessageW(
+                    &mut next_msg,
+                    Some(hwnd),
+                    WM_POINTERUPDATE,
+                    WM_POINTERUPDATE,
+                    PM_NOREMOVE,
+                )
+                .as_bool()
+            }
+        } else {
+            false
+        };
+        if coalesce_pointer {
+            *coalesced_moves = coalesced_moves.saturating_add(1);
+        } else if let Some(surf) = surface.as_mut() {
             render_surface_paced(
                 hwnd,
                 surf,
@@ -2773,6 +2883,7 @@ fn process_decoded_pointers(
                 telemetry,
                 last_present_qpc_us,
                 pacing_flush_pending,
+                coalesced_moves,
                 tgt_fps,
                 mon_hz,
                 eff_profile,
@@ -2979,6 +3090,16 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             }
             LRESULT(0)
         }
+        WM_NCHITTEST => {
+            if rc
+                .try_borrow()
+                .is_ok_and(|st| st.last_effective_click_through)
+            {
+                return LRESULT(HTTRANSPARENT as isize);
+            }
+            // SAFETY: Forwarding interactive hit-test query to default Win32 proc.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
         WM_SETCURSOR => {
             let hit = (lparam.0 & 0xFFFF) as u32;
             if hit == HTCLIENT {
@@ -3061,6 +3182,27 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             LRESULT(0)
         }
         WM_HOTKEY => {
+            if wparam.0 as i32 == ESCAPE_EXIT_DRAW_HOTKEY_ID {
+                let is_frozen = rc.try_borrow().is_ok_and(|st| {
+                    let eng = st.engine.lock();
+                    eng.frozen_frame.is_some()
+                        || eng.zoom_scale > 1.05
+                        || eng.doc.mode == BoardMode::FrozenScreen
+                });
+                if is_frozen {
+                    dispatch_action(hwnd, &rc, Action::ToggleFreezeZoom);
+                } else {
+                    if let Ok(st) = rc.try_borrow() {
+                        let mut eng = st.engine.lock();
+                        eng.click_through = true;
+                        eng.push_action_hud(tr(st.locale, UiKey::ToolClickThrough), qpc_now_us());
+                    }
+                    if is_overlay_alive(hwnd) {
+                        sync_overlay_and_toolbar(hwnd, &rc);
+                    }
+                }
+                return LRESULT(0);
+            }
             let action_opt = rc
                 .try_borrow()
                 .ok()
@@ -3173,6 +3315,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 }
                 if let Ok(mut st) = rc.try_borrow_mut() {
                     st.pacing_flush_pending = false;
+                    st.coalesced_moves = 0;
                     let OverlayState {
                         engine,
                         surface,
@@ -3237,6 +3380,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         active_pen_contact,
                         last_present_qpc_us,
                         pacing_flush_pending,
+                        coalesced_moves,
                         ..
                     } = &mut *st;
                     let mut enter_text = false;
@@ -3260,7 +3404,25 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         );
                         enter_text = eng.active_text_session().is_some();
                     }
-                    if let Some(surf) = surface.as_mut() {
+                    let coalesce_wt = if can_throttle && *coalesced_moves < 8 {
+                        let mut next_msg = MSG::default();
+                        // SAFETY: Coalescing queued WT_PACKET repaints without dropping stylus samples.
+                        unsafe {
+                            PeekMessageW(
+                                &mut next_msg,
+                                Some(hwnd),
+                                WT_PACKET,
+                                WT_PACKET,
+                                PM_NOREMOVE,
+                            )
+                            .as_bool()
+                        }
+                    } else {
+                        false
+                    };
+                    if coalesce_wt {
+                        *coalesced_moves = coalesced_moves.saturating_add(1);
+                    } else if let Some(surf) = surface.as_mut() {
                         render_surface_paced(
                             hwnd,
                             surf,
@@ -3268,6 +3430,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                             telemetry,
                             last_present_qpc_us,
                             pacing_flush_pending,
+                            coalesced_moves,
                             tgt_fps,
                             mon_hz,
                             eff_profile,
@@ -3681,6 +3844,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     telemetry,
                     last_present_qpc_us,
                     pacing_flush_pending,
+                    coalesced_moves,
                     last_cursor_ring_norm,
                     ..
                 } = &mut *st;
@@ -3711,6 +3875,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                             telemetry,
                             last_present_qpc_us,
                             pacing_flush_pending,
+                            coalesced_moves,
                             tgt_fps,
                             mon_hz,
                             eff_profile,
@@ -4109,6 +4274,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 unregister_all_hotkeys(hwnd, &mut st.hotkey_actions);
                 st.visible_hotkeys_registered = false;
                 st.canvas_hotkeys_registered = false;
+                st.escape_hotkey_registered = false;
                 let timer = st.timer_active;
                 st.timer_active = false;
                 let pending = st.config_persist_pending;
@@ -4260,10 +4426,12 @@ mod tests {
             hotkey_actions: BTreeMap::new(),
             visible_hotkeys_registered: false,
             canvas_hotkeys_registered: false,
+            escape_hotkey_registered: false,
             timer_active: false,
             timer_interval_ms: 0,
             last_present_qpc_us: 0,
             pacing_flush_pending: false,
+            coalesced_moves: 0,
             last_cursor_ring_norm: None,
             text_focus_active: false,
             last_effective_click_through: false,
@@ -5730,7 +5898,9 @@ mod tests {
         assert!(engine.lock().zoom_center.0 < 0.5);
 
         // 7. Adaptive frame pacing & SetTargetFps tray action
-        assert!(!should_pace_intermediate_present(0, 240, 100));
+        // `Auto` (0) paces at 85% of the resolved display budget; explicit caps at 100%; Uncapped (1000) never paces.
+        assert!(should_pace_intermediate_present(0, 120, 2_000));
+        assert!(!should_pace_intermediate_present(0, 120, 7_500));
         assert!(!should_pace_intermediate_present(
             TARGET_FPS_UNCAPPED,
             1000,
@@ -5788,5 +5958,158 @@ mod tests {
         assert!(!rc.borrow().pacing_flush_pending);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn real_win32_click_through_kernel_hit_test_and_escape_hotkey() {
+        use windows::Win32::UI::WindowsAndMessaging::WindowFromPoint;
+
+        struct CleanupPair(HWND, HWND);
+        impl Drop for CleanupPair {
+            fn drop(&mut self) {
+                // SAFETY: Cleaning up test HWNDs on the owning UI thread.
+                unsafe {
+                    if !self.1.is_invalid() {
+                        let _ = DestroyWindow(self.1);
+                    }
+                    if !self.0.is_invalid() {
+                        let _ = DestroyWindow(self.0);
+                    }
+                }
+            }
+        }
+
+        let _lock = OVERLAY_TEST_LOCK.lock();
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(None);
+
+        // Create a real backing target HWND behind our visible 120x120 test overlay at (40, 40)
+        // SAFETY: Creating backing window and positioning/showing the test overlay at (40, 40) 120x120.
+        let backing_hwnd = unsafe {
+            let hinstance = GetModuleHandleW(None).unwrap();
+            let b_hwnd = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                w!("STATIC"),
+                w!("CapInk HitTest Backing"),
+                WS_POPUP,
+                40,
+                40,
+                120,
+                120,
+                None,
+                None,
+                Some(hinstance.into()),
+                None,
+            )
+            .unwrap();
+            let _ = ShowWindow(b_hwnd, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 40, 40, 120, 120, SWP_NOACTIVATE);
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            b_hwnd
+        };
+        let _pair_guard = CleanupPair(backing_hwnd, HWND::default());
+
+        // Reuse the live Direct2D + DirectComposition surface created on `hwnd` and resize to 120x120
+        {
+            let mut st = rc.borrow_mut();
+            let surface = st
+                .surface
+                .as_mut()
+                .expect("create_hidden_test_overlay must attach a live WindowsD2dSurface");
+            surface
+                .resize(120, 120, 1.0)
+                .expect("WindowsD2dSurface resize to 120x120 must succeed");
+            st.surface_dims = (120, 120);
+        }
+
+        let hit_pt = POINT { x: 100, y: 100 };
+
+        // 1. Drawing mode (click_through = false): no WS_EX_LAYERED / WS_EX_TRANSPARENT, receives hit-test & renders ink
+        apply_click_through(hwnd, false);
+        // SAFETY: Querying extended styles and hit-test state on live test HWND.
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            assert_eq!(ex & (WS_EX_LAYERED.0 as isize), 0);
+            assert_eq!(ex & (WS_EX_TRANSPARENT.0 as isize), 0);
+            let under = WindowFromPoint(hit_pt);
+            if !under.0.is_null() {
+                assert_eq!(under, hwnd, "interactive overlay must intercept cursor");
+            }
+        }
+        {
+            let mut st = rc.borrow_mut();
+            let OverlayState {
+                engine: eng_arc,
+                surface,
+                ..
+            } = &mut *st;
+            let mut eng = eng_arc.lock();
+            eng.mark_all_dirty();
+            assert!(surface.as_mut().unwrap().render_if_dirty(&mut eng).unwrap());
+        }
+
+        // 2. Click-through mode (click_through = true): WS_EX_LAYERED | WS_EX_TRANSPARENT, kernel routes clicks past overlay while DComp still renders
+        dispatch_action(hwnd, &rc, Action::ToggleClickThrough);
+        assert!(engine.lock().click_through);
+        assert!(rc.borrow().last_effective_click_through);
+        assert!(!rc.borrow().escape_hotkey_registered);
+        // SAFETY: Checking WS_EX_LAYERED | WS_EX_TRANSPARENT, WM_NCHITTEST -> HTTRANSPARENT, and kernel WindowFromPoint bypass.
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            assert_ne!(ex & (WS_EX_NOREDIRECTIONBITMAP.0 as isize), 0);
+            assert_ne!(ex & (WS_EX_LAYERED.0 as isize), 0);
+            assert_ne!(ex & (WS_EX_TRANSPARENT.0 as isize), 0);
+            let nchit = SendMessageW(hwnd, WM_NCHITTEST, Some(WPARAM(0)), Some(LPARAM(0)));
+            assert_eq!(nchit, LRESULT(HTTRANSPARENT as isize));
+            let under = WindowFromPoint(hit_pt);
+            if !under.0.is_null() {
+                assert_ne!(
+                    under, hwnd,
+                    "click-through overlay must pass hits straight through to underlying windows"
+                );
+            }
+        }
+        {
+            let mut st = rc.borrow_mut();
+            let OverlayState {
+                engine: eng_arc,
+                surface,
+                ..
+            } = &mut *st;
+            let mut eng = eng_arc.lock();
+            eng.mark_all_dirty();
+            assert!(
+                surface.as_mut().unwrap().render_if_dirty(&mut eng).unwrap(),
+                "DirectComposition must still render visible ink while WS_EX_LAYERED | WS_EX_TRANSPARENT is set"
+            );
+        }
+
+        // 3. Returning to drawing mode clears WS_EX_LAYERED | WS_EX_TRANSPARENT and re-captures cursor cleanly
+        dispatch_action(hwnd, &rc, Action::SelectTool(ToolKind::Pen));
+        assert!(!engine.lock().click_through);
+        assert!(!rc.borrow().last_effective_click_through);
+        // SAFETY: Verifying click-through style bits cleared and overlay intercepts cursor again.
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            assert_eq!(ex & (WS_EX_LAYERED.0 as isize), 0);
+            assert_eq!(ex & (WS_EX_TRANSPARENT.0 as isize), 0);
+            let under = WindowFromPoint(hit_pt);
+            if !under.0.is_null() {
+                assert_eq!(under, hwnd, "resumed Pen overlay must intercept cursor");
+            }
+        }
+
+        // 4. Esc quick-exit hotkey returns to Mouse (click_through) mode and unregisters VK_ESCAPE
+        // SAFETY: Posting Esc quick-exit WM_HOTKEY on owning UI thread.
+        unsafe {
+            let _ = SendMessageW(
+                hwnd,
+                WM_HOTKEY,
+                Some(WPARAM(ESCAPE_EXIT_DRAW_HOTKEY_ID as usize)),
+                Some(LPARAM(0)),
+            );
+        }
+        assert!(engine.lock().click_through);
+        assert!(rc.borrow().last_effective_click_through);
+        assert!(!rc.borrow().escape_hotkey_registered);
     }
 }

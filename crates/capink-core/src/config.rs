@@ -155,8 +155,8 @@ impl Default for InputConfig {
             pressure_min_width_ratio: 0.25,
             tilt_shading_strength: 0.25,
             smoothing_enabled: true,
-            min_cutoff_hz: 1.5,
-            beta: 0.05,
+            min_cutoff_hz: 3.0,
+            beta: 0.08,
             d_cutoff_hz: 1.0,
             palm_rejection: PalmRejectionConfig::default(),
             eraser_tip_enabled: true,
@@ -171,8 +171,8 @@ impl InputConfig {
         self.pressure_min_width_ratio =
             clamp_finite(self.pressure_min_width_ratio, 0.25, 0.05, 1.0);
         self.tilt_shading_strength = clamp_finite(self.tilt_shading_strength, 0.25, 0.0, 2.0);
-        self.min_cutoff_hz = clamp_finite(self.min_cutoff_hz, 1.5, 0.1, 30.0);
-        self.beta = clamp_finite(self.beta, 0.05, 0.0, 5.0);
+        self.min_cutoff_hz = clamp_finite(self.min_cutoff_hz, 3.0, 0.1, 30.0);
+        self.beta = clamp_finite(self.beta, 0.08, 0.0, 5.0);
         self.d_cutoff_hz = clamp_finite(self.d_cutoff_hz, 1.0, 0.1, 30.0);
         self.palm_rejection.post_lift_guard_ms = self.palm_rejection.post_lift_guard_ms.min(5_000);
     }
@@ -426,19 +426,20 @@ fn dedup_toolbar_items(items: &mut Vec<ToolbarItem>) {
 impl ToolbarConfig {
     pub fn default_compact_items() -> Vec<ToolbarItem> {
         vec![
+            ToolbarItem::ClickThrough,
             ToolbarItem::Pen,
             ToolbarItem::Highlighter,
             ToolbarItem::Eraser,
             ToolbarItem::ColorCycle,
             ToolbarItem::WidthCycle,
             ToolbarItem::Undo,
-            ToolbarItem::ClickThrough,
             ToolbarItem::HideOrQuit,
         ]
     }
 
     pub fn default_full_items() -> Vec<ToolbarItem> {
         vec![
+            ToolbarItem::ClickThrough,
             ToolbarItem::Pen,
             ToolbarItem::Highlighter,
             ToolbarItem::Eraser,
@@ -465,7 +466,6 @@ impl ToolbarConfig {
             ToolbarItem::NextPage,
             ToolbarItem::ClearBoard,
             ToolbarItem::StealthCapture,
-            ToolbarItem::ClickThrough,
             ToolbarItem::HideOrQuit,
         ]
     }

@@ -53,7 +53,7 @@ pub struct OneEuroFilter2D {
 
 impl Default for OneEuroFilter2D {
     fn default() -> Self {
-        Self::new(1.5, 0.05, 1.0)
+        Self::new(3.0, 0.08, 1.0)
     }
 }
 

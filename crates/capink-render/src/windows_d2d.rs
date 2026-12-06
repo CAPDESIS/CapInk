@@ -1,6 +1,6 @@
 //! Windows GPU Renderer: Direct3D 11 + Direct2D 1.1 + DirectWrite + DirectComposition
-//! (`DXGI_ALPHA_MODE_PREMULTIPLIED`).
-//! Never mixes `WS_EX_LAYERED` or `DwmEnableBlurBehindWindow` with flip-model DirectComposition.
+//! (`DXGI_ALPHA_MODE_PREMULTIPLIED`, `DXGI_SWAP_EFFECT_FLIP_DISCARD`, `SetMaximumFrameLatency(1)`).
+//! Never mixes `DwmEnableBlurBehindWindow` or `SetLayeredWindowAttributes` with flip-model DirectComposition.
 
 use crate::scene::{
     ARROW_HEAD_RATIO, RenderError, SurfaceRenderer, active_text_pill_colors, contrast_text_color,
@@ -55,9 +55,9 @@ use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_DEVICE_REMOVED,
     DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_NOT_FOUND, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
     DXGI_GPU_PREFERENCE_MINIMUM_POWER, DXGI_PRESENT, DXGI_SWAP_CHAIN_DESC1,
-    DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter, IDXGIAdapter1,
-    IDXGIDevice, IDXGIDevice3, IDXGIFactory1, IDXGIFactory2, IDXGIFactory6, IDXGISurface,
-    IDXGISwapChain1,
+    DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter, IDXGIAdapter1,
+    IDXGIDevice, IDXGIDevice1, IDXGIDevice3, IDXGIFactory1, IDXGIFactory2, IDXGIFactory6,
+    IDXGISurface, IDXGISwapChain1,
 };
 use windows::core::{HRESULT, HSTRING, Interface, Result as WinResult};
 use windows_numerics::{Matrix3x2, Vector2};
@@ -252,6 +252,10 @@ impl DeviceResources {
         let d3d_device =
             create_d3d_device_with_preference(preferred_backend, prefer_high_perf_gpu)?;
         let dxgi_device: IDXGIDevice = d3d_device.cast()?;
+        if let Ok(dev1) = dxgi_device.cast::<IDXGIDevice1>() {
+            // SAFETY: Valid IDXGIDevice1 limiting queued frames to 1 for lowest ink latency.
+            let _ = unsafe { dev1.SetMaximumFrameLatency(1) };
+        }
 
         // SAFETY: Valid D2D1 factory creation with single-threaded options.
         let d2d_factory: ID2D1Factory1 = unsafe {
@@ -283,7 +287,7 @@ impl DeviceResources {
             BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
             BufferCount: 2,
             Scaling: windows::Win32::Graphics::Dxgi::DXGI_SCALING_STRETCH,
-            SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+            SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
             AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
             Flags: 0,
         };
@@ -1799,33 +1803,88 @@ unsafe fn draw_d2d_stroke(
         }
 
         res.set_brush_color(color);
-        for pair in stroke.points.windows(2) {
-            let p0 = &pair[0];
-            let p1 = &pair[1];
-            let w = (pressure_radius_dip_with(
-                stroke.base_width_dip,
-                p1,
-                pressure_params.0,
-                pressure_params.1,
-                pressure_params.2,
-            ) * 2.0)
-                .max(1.0);
-            res.d2d_ctx.DrawLine(
-                Vector2 {
-                    X: p0.x * mon_w,
-                    Y: p0.y * mon_h,
-                },
-                Vector2 {
-                    X: p1.x * mon_w,
-                    Y: p1.y * mon_h,
-                },
-                &res.solid_brush,
-                w,
-                Some(style),
-            );
+        let widths: Vec<f32> = stroke
+            .points
+            .iter()
+            .map(|p| {
+                (pressure_radius_dip_with(
+                    stroke.base_width_dip,
+                    p,
+                    pressure_params.0,
+                    pressure_params.1,
+                    pressure_params.2,
+                ) * 2.0)
+                    .max(1.0)
+            })
+            .collect();
+        for (start, end, width) in partition_stroke_width_runs(&widths, 0.35) {
+            if end - start == 2 {
+                let p0 = &stroke.points[start];
+                let p1 = &stroke.points[start + 1];
+                res.d2d_ctx.DrawLine(
+                    Vector2 {
+                        X: p0.x * mon_w,
+                        Y: p0.y * mon_h,
+                    },
+                    Vector2 {
+                        X: p1.x * mon_w,
+                        Y: p1.y * mon_h,
+                    },
+                    &res.solid_brush,
+                    width,
+                    Some(style),
+                );
+            } else {
+                let geom = create_polyline_geometry(
+                    &res.d2d_factory,
+                    &stroke.points[start..end],
+                    mon_w,
+                    mon_h,
+                    poly_scratch,
+                )?;
+                res.d2d_ctx
+                    .DrawGeometry(&geom, &res.solid_brush, width, Some(style));
+            }
         }
     }
     Ok(())
+}
+
+/// Groups consecutive stroke vertices with nearly uniform width into `(start, end, width)` polyline runs
+/// (with 1-vertex overlap so segments remain continuous while eliminating per-segment DrawLine spikes).
+fn partition_stroke_width_runs(widths: &[f32], max_delta_dip: f32) -> Vec<(usize, usize, f32)> {
+    if widths.len() < 2 {
+        return Vec::new();
+    }
+    let tol = max_delta_dip.max(0.05);
+    let mut min_w = f32::INFINITY;
+    let mut max_w = 0.0_f32;
+    let mut sum_all = 0.0_f32;
+    for &w in &widths[1..] {
+        min_w = min_w.min(w);
+        max_w = max_w.max(w);
+        sum_all += w;
+    }
+    if max_w - min_w <= 0.25 {
+        let avg = (sum_all / (widths.len() - 1) as f32).max(1.0);
+        return vec![(0, widths.len(), avg)];
+    }
+
+    let mut runs = Vec::new();
+    let mut seg_start = 0usize;
+    while seg_start + 1 < widths.len() {
+        let anchor_w = widths[seg_start + 1];
+        let mut seg_end = seg_start + 1;
+        let mut sum_w = anchor_w;
+        while seg_end + 1 < widths.len() && (widths[seg_end + 1] - anchor_w).abs() <= tol {
+            seg_end += 1;
+            sum_w += widths[seg_end];
+        }
+        let seg_count = (seg_end - seg_start) as f32;
+        runs.push((seg_start, seg_end + 1, (sum_w / seg_count).max(1.0)));
+        seg_start = seg_end;
+    }
+    runs
 }
 
 unsafe fn draw_d2d_shape_with_frozen(
@@ -4169,5 +4228,35 @@ mod tests {
         let bgra = read_committed_cache_bgra(&surface).unwrap();
         let ridx = ((72 * 640 + 128) as usize) * 4;
         assert_ne!(&bgra[ridx..ridx + 4], &[29, 22, 18, 255]);
+    }
+
+    #[test]
+    fn partition_stroke_width_runs_batches_uniform_and_variable_pressure_continuously() {
+        // Uniform mouse stroke -> single polyline run
+        let uniform = vec![4.0; 120];
+        let u_runs = partition_stroke_width_runs(&uniform, 0.35);
+        assert_eq!(u_runs.len(), 1);
+        assert_eq!(u_runs[0].0, 0);
+        assert_eq!(u_runs[0].1, 120);
+        assert!((u_runs[0].2 - 4.0).abs() < 1e-4);
+
+        // Minimal 2-point stroke -> single segment run
+        let two = vec![2.0, 6.0];
+        let two_runs = partition_stroke_width_runs(&two, 0.35);
+        assert_eq!(two_runs, vec![(0, 2, 6.0)]);
+
+        // Variable-pressure stylus ramp -> multiple overlapping continuous runs covering all segments
+        let ramp: Vec<f32> = (0..12).map(|i| 2.0 + (i as f32) * 0.5).collect();
+        let r_runs = partition_stroke_width_runs(&ramp, 0.35);
+        assert!(r_runs.len() > 1);
+        assert_eq!(r_runs.first().unwrap().0, 0);
+        assert_eq!(r_runs.last().unwrap().1, ramp.len());
+        for pair in r_runs.windows(2) {
+            assert_eq!(
+                pair[0].1 - 1,
+                pair[1].0,
+                "runs must share boundary vertex for gap-free geometry"
+            );
+        }
     }
 }

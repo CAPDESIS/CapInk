@@ -3053,17 +3053,17 @@ fn paint_toolbar_d2d(st: &mut ToolbarState, snap: ToolbarPaintSnapshot) -> (bool
                     rt.DrawRoundedRectangle(&cell, &brush, 1.2 * s, None);
                 }
                 ToolbarSlot::Item(ToolbarItem::ClickThrough) if snap.click_through => {
-                    brush.SetColor(&d2d_color(pal.click_sky, 0.22));
+                    brush.SetColor(&d2d_color(pal.click_sky, 1.0));
                     rt.FillRoundedRectangle(&cell, &brush);
-                    brush.SetColor(&d2d_color(pal.click_sky, 0.85));
-                    rt.DrawRoundedRectangle(&cell, &brush, 1.2 * s, None);
+                    brush.SetColor(&d2d_color(pal.border, 0.45));
+                    rt.DrawRoundedRectangle(&cell, &brush, 1.0 * s, None);
                 }
                 _ => {}
             }
         }
 
-        // Sliding cobalt active tool pill
-        if st.anim.active_pill_alpha > 0.002 {
+        // Sliding cobalt active tool pill (suppressed while in Click-Through mouse mode so Cursor pill stands out)
+        if !snap.click_through && st.anim.active_pill_alpha > 0.002 {
             let p_axis = st.anim.active_pill_x;
             let active_rect = match orientation {
                 ToolbarOrientation::Horizontal => D2D_RECT_F {
@@ -3107,11 +3107,15 @@ fn paint_toolbar_d2d(st: &mut ToolbarState, snap: ToolbarPaintSnapshot) -> (bool
                 M32: cy,
             });
 
-            let is_active_tool = matches!(slot, ToolbarSlot::Item(item) if item_matches_tool(item, snap.active_tool))
+            let is_active_tool = !snap.click_through
+                && matches!(slot, ToolbarSlot::Item(item) if item_matches_tool(item, snap.active_tool))
                 && is_tool_slot(slot);
             let base_fg = if matches!(slot, ToolbarSlot::Grip) {
                 lerp_color(pal.fg_muted, pal.fg_icon, ht)
-            } else if is_active_tool {
+            } else if is_active_tool
+                || (snap.click_through
+                    && matches!(slot, ToolbarSlot::Item(ToolbarItem::ClickThrough)))
+            {
                 pal.fg_on_active
             } else if matches!(slot, ToolbarSlot::Item(ToolbarItem::HideOrQuit)) {
                 lerp_color(pal.close_rose, pal.fg_on_active, ht)
@@ -3601,7 +3605,7 @@ unsafe fn draw_slot_icon_d2d(
                 }
                 ToolbarItem::ClickThrough => {
                     let cur_col = if snap.click_through {
-                        pal.click_sky
+                        pal.fg_on_active
                     } else {
                         fg
                     };
@@ -3822,7 +3826,8 @@ fn paint_toolbar_gdi_double_buffered(
                 bottom: bottom - 2,
             };
 
-            let is_active_tool = matches!(slot, ToolbarSlot::Item(item) if item_matches_tool(item, snap.active_tool))
+            let is_active_tool = !snap.click_through
+                && matches!(slot, ToolbarSlot::Item(item) if item_matches_tool(item, snap.active_tool))
                 && is_tool_slot(slot);
             let mut text_color = color_to_colorref(pal.fg_bright);
             let ht = st.anim.hover_t.get(i).copied().unwrap_or(0.0);
@@ -4825,6 +4830,25 @@ mod tests {
             scale,
         );
         assert_eq!(engine.lock().active_tool, ToolKind::Pen);
+        assert!(!engine.lock().click_through);
+
+        // Clicking active Pen toggles back to Click-Through, and clicking again resumes Pen
+        click_slot(
+            tb.hwnd,
+            &slots,
+            ToolbarSlot::Item(ToolbarItem::Pen),
+            dpi,
+            scale,
+        );
+        assert!(engine.lock().click_through);
+        click_slot(
+            tb.hwnd,
+            &slots,
+            ToolbarSlot::Item(ToolbarItem::Pen),
+            dpi,
+            scale,
+        );
+        assert!(!engine.lock().click_through);
 
         let _ = drain_posted_messages(owner.0);
         click_slot(

@@ -1212,7 +1212,11 @@ impl CapInkEngine {
 
     fn filter_or_raw(&mut self, x: f32, y: f32, timestamp_us: u64) -> (f32, f32) {
         if self.smoothing_enabled {
-            self.filter.filter_point(x, y, timestamp_us)
+            // Run OneEuroFilter2D in monitor DIP space so velocity beta scales properly across display sizes.
+            let mon_w = (self.doc.monitor.width as f32).max(1.0);
+            let mon_h = (self.doc.monitor.height as f32).max(1.0);
+            let (fx, fy) = self.filter.filter_point(x * mon_w, y * mon_h, timestamp_us);
+            (fx / mon_w, fy / mon_h)
         } else {
             (x, y)
         }
@@ -1335,7 +1339,9 @@ impl CapInkEngine {
                 }
             }
             PointerPhase::Up => {
-                let (fx, fy) = self.filter_or_raw(sample.x, sample.y, sample.timestamp_us);
+                // Terminate freehand strokes on the exact release coordinate so strokes never trail behind lift.
+                self.filter.reset();
+                let (fx, fy) = (sample.x, sample.y);
                 if let Some(mut stroke) = self.active_stroke.take() {
                     let radius_px =
                         (stroke.base_width_dip * 0.5 * self.doc.monitor.dpi_scale).max(2.0);
@@ -4401,5 +4407,61 @@ mod tests {
         engine.timer_reset();
         assert!(!engine.tick(900_000_000));
         assert_eq!(engine.timer.remaining_ms, full_ms);
+    }
+
+    #[test]
+    fn one_euro_dip_space_tracks_fast_sweep_with_minimal_lag_and_exact_endpoint() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        for (min_cutoff, beta) in [(3.0_f32, 0.08_f32), (1.5_f32, 0.05_f32)] {
+            let mut cfg = AppConfig::default();
+            cfg.input.smoothing_enabled = true;
+            cfg.input.min_cutoff_hz = min_cutoff;
+            cfg.input.beta = beta;
+            cfg.input.d_cutoff_hz = 1.0;
+
+            let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+            engine.apply_app_config(&cfg);
+            engine.active_tool = ToolKind::Pen;
+
+            let mut ts = 10_000u64;
+            engine.handle_pointer(
+                PointerSource::Pen,
+                PenButton::Primary,
+                PointerPhase::Down,
+                PointSample::new(0.1, 0.5, 0.6, ts),
+            );
+
+            // Simulate 120 Hz fast sweep over 250 ms (`0.1 -> 0.9`, ~6144 DIP/s)
+            const STEPS: usize = 30;
+            for step in 1..STEPS {
+                ts += 8_333;
+                let x = 0.1 + 0.8 * (step as f32 / STEPS as f32);
+                engine.handle_pointer(
+                    PointerSource::Pen,
+                    PenButton::Primary,
+                    PointerPhase::Move,
+                    PointSample::new(x, 0.5, 0.6, ts),
+                );
+                if step >= 5 {
+                    let tip = engine.active_stroke().unwrap().points.last().unwrap().x;
+                    let lag_dip = (x - tip).abs() * 1920.0;
+                    assert!(
+                        lag_dip < 15.0,
+                        "expected <15 DIP lag for ({min_cutoff}, {beta}) at step {step}, got {lag_dip:.2} DIP"
+                    );
+                }
+            }
+
+            ts += 8_333;
+            engine.handle_pointer(
+                PointerSource::Pen,
+                PenButton::Primary,
+                PointerPhase::Up,
+                PointSample::new(0.9, 0.5, 0.6, ts),
+            );
+            let last_pt = engine.doc.strokes.last().unwrap().points.last().unwrap();
+            assert!((last_pt.x - 0.9).abs() < 1e-6);
+            assert!((last_pt.y - 0.5).abs() < 1e-6);
+        }
     }
 }
