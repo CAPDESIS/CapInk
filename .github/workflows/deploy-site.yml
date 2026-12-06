@@ -155,7 +155,8 @@ jobs:
         run: |
           set -euo pipefail
           TMP_HTML="$(mktemp)"
-          trap 'rm -f "$TMP_HTML"' EXIT
+          TMP_PDF="$(mktemp)"
+          trap 'rm -f "$TMP_HTML" "$TMP_PDF"' EXIT
 
           for attempt in 1 2 3 4 5; do
             if curl -fsSL --max-time 20 "https://capink.pro/" -o "$TMP_HTML" \
@@ -191,7 +192,9 @@ jobs:
           test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro/apple-touch-icon.png")" = "200"
           test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro/og-preview.png")" = "200"
           test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro/CapInk-User-Manual.pdf")" = "200"
-          curl -fsSL --max-time 20 "https://capink.pro/CapInk-User-Manual.pdf" | head -c 8 | grep -Fq "%PDF-1.4"
+          curl -fsSL --max-time 20 "https://capink.pro/CapInk-User-Manual.pdf" -o "$TMP_PDF"
+          head -c 8 "$TMP_PDF" | grep -Fq "%PDF-1.4"
+          tail -c 32 "$TMP_PDF" | grep -Fq "%%EOF"
 
           CSS_PATH="$(grep -oE '/_astro/[^"'"'"' >]+\.css' "$TMP_HTML" | head -n 1)"
           test -n "$CSS_PATH"
