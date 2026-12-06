@@ -1,0 +1,377 @@
+---
+import "../styles/global.css";
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CapInk — Sub-10ms Native Rust Screen Annotation Overlay</title>
+    <meta
+      name="description"
+      content="Open-source, ultra-low-latency native Rust screen annotation overlay for live coding, teaching, and technical presentations on Windows, macOS, Linux, Android, and iOS."
+    />
+    <meta property="og:title" content="CapInk — Native Rust Screen Annotation Overlay" />
+    <meta
+      property="og:description"
+      content="Draw over VS Code, terminals, slides, and OBS/Zoom at 120Hz with zero WebView overhead, strict palm rejection, and stealth toolbar capture hiding."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://capink.com" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  </head>
+  <body class="antialiased selection:bg-[#4F7CFF]/30 selection:text-white">
+    <header class="sticky top-0 z-40 border-b border-white/10 bg-[#090d16]/85 backdrop-blur">
+      <div class="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
+        <a href="#" class="flex items-center gap-3 font-semibold tracking-tight text-white">
+          <img src="/favicon.svg" alt="CapInk Logo" class="h-8 w-8" />
+          <span class="text-lg">CapInk</span>
+          <span class="rounded-full border border-[#4F7CFF]/40 bg-[#4F7CFF]/15 px-2 py-0.5 text-xs text-[#93B4FF]">
+            Rust Native
+          </span>
+        </a>
+        <nav class="hidden items-center gap-6 text-sm text-slate-300 md:flex">
+          <a href="#demo" class="hover:text-white">Live Demo</a>
+          <a href="#architecture" class="hover:text-white">Performance</a>
+          <a href="#platforms" class="hover:text-white">5 Platforms</a>
+          <a href="#pricing" class="hover:text-white">Pricing</a>
+          <a
+            href="https://github.com/CAPDESIS/CapInk"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="rounded-lg border border-white/15 px-3 py-1.5 text-white hover:border-[#4F7CFF]"
+          >
+            GitHub
+          </a>
+        </nav>
+        <button
+          id="lang-toggle"
+          type="button"
+          class="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-[#4F7CFF]"
+        >
+          ES / EN
+        </button>
+      </div>
+    </header>
+
+    <main>
+      <!-- Hero -->
+      <section class="mx-auto max-w-6xl px-6 pb-16 pt-14">
+        <div class="grid items-center gap-10 lg:grid-cols-2">
+          <div>
+            <p class="mb-3 inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
+              MIT OR Apache-2.0 • Zero Subscriptions • By CAPDESIS
+            </p>
+            <h1
+              data-en="Annotate your screen at 120Hz. Zero WebView lag."
+              data-es="Anota tu pantalla a 120Hz. Cero lag de WebView."
+              class="text-4xl font-bold tracking-tight text-white sm:text-5xl"
+            >
+              Annotate your screen at 120Hz. Zero WebView lag.
+            </h1>
+            <p
+              data-en="Pure Rust + Direct2D/DirectComposition overlay built for live coding, systems architecture classes, and technical talks. Strict stylus palm rejection, AltGr-safe LATAM/US hotkeys, and an OBS-invisible mini-toolbar."
+              data-es="Overlay nativo en Rust + Direct2D/DirectComposition diseñado para live coding, clases de sistemas y charlas técnicas. Palm rejection estricto, atajos seguros para teclado LATAM/US y mini-toolbar invisible en OBS/Zoom."
+              class="mt-5 text-base leading-relaxed text-slate-300"
+            >
+              Pure Rust + Direct2D/DirectComposition overlay built for live coding, systems architecture classes, and technical talks. Strict stylus palm rejection, AltGr-safe LATAM/US hotkeys, and an OBS-invisible mini-toolbar.
+            </p>
+
+            <div class="mt-8 flex flex-wrap gap-3">
+              <a
+                href="#pricing"
+                class="rounded-xl bg-[#4F7CFF] px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-[#4F7CFF]/25 hover:bg-[#3e6bff]"
+              >
+                Get CapInk (One-Time)
+              </a>
+              <a
+                href="https://github.com/CAPDESIS/CapInk"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="rounded-xl border border-white/15 bg-white/5 px-5 py-3 text-sm font-semibold text-white hover:border-white/30"
+              >
+                Build Free from Source
+              </a>
+            </div>
+
+            <div class="mt-8 grid grid-cols-3 gap-4 border-t border-white/10 pt-6 text-center">
+              <div>
+                <div class="text-xl font-bold text-white">&lt;10 ms</div>
+                <div class="text-xs text-slate-400">120Hz GPU Ink</div>
+              </div>
+              <div>
+                <div class="text-xl font-bold text-white">0 Repaints</div>
+                <div class="text-xs text-slate-400">Idle CPU &lt; 1%</div>
+              </div>
+              <div>
+                <div class="text-xl font-bold text-white">&lt;15 MB</div>
+                <div class="text-xs text-slate-400">Native Binary</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Interactive Canvas Demo -->
+          <div id="demo" class="rounded-2xl border border-white/15 bg-[#0f1624] p-4 shadow-2xl">
+            <div class="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+              <div class="flex flex-wrap gap-1.5 text-xs">
+                <button data-tool="pen" class="demo-tool rounded-md bg-[#4F7CFF] px-2.5 py-1 font-medium text-white">Pen</button>
+                <button data-tool="highlighter" class="demo-tool rounded-md bg-white/10 px-2.5 py-1 text-slate-200">Highlight</button>
+                <button data-tool="arrow" class="demo-tool rounded-md bg-white/10 px-2.5 py-1 text-slate-200">Arrow</button>
+                <button data-tool="laser" class="demo-tool rounded-md bg-white/10 px-2.5 py-1 text-slate-200">Laser</button>
+                <button id="demo-board" class="rounded-md bg-white/10 px-2.5 py-1 text-slate-200">Code / Board</button>
+                <button id="demo-clear" class="rounded-md bg-rose-500/20 px-2.5 py-1 text-rose-300">Clear</button>
+              </div>
+              <span id="demo-latency" class="font-mono text-xs text-emerald-300">idle (0 repaints)</span>
+            </div>
+
+            <div class="relative overflow-hidden rounded-xl border border-white/10 bg-[#0b101b]">
+              <pre id="code-backdrop" class="pointer-events-none select-none p-5 font-mono text-xs leading-6 text-slate-400"><code>fn render_dirty_tiles(grid: &amp;mut TileGrid) -&gt; usize &#123;
+    let dirty = grid.take_dirty_tiles();
+    if dirty.is_empty() &#123;
+        return 0; // 0% idle CPU &amp; GPU cost
+    &#125;
+    dirty.len() // draw with Pen, Highlight, Arrow, or Laser!
+&#125;</code></pre>
+              <canvas
+                id="ink-canvas"
+                class="absolute inset-0 h-full w-full cursor-crosshair touch-none"
+              ></canvas>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Engineering Pillars -->
+      <section id="architecture" class="border-t border-white/10 bg-[#0c1220] py-16">
+        <div class="mx-auto max-w-6xl px-6">
+          <h2 class="text-2xl font-bold text-white sm:text-3xl">
+            Engineered without shortcuts
+          </h2>
+          <p class="mt-2 max-w-2xl text-sm text-slate-300">
+            Every OS integration bug that plagues screen annotation tools is solved at the architecture level.
+          </p>
+          <div class="mt-8 grid gap-6 md:grid-cols-3">
+            <div class="rounded-2xl border border-white/10 bg-[#090d16] p-6">
+              <h3 class="font-semibold text-white">Direct2D + DirectComposition</h3>
+              <p class="mt-2 text-sm text-slate-300">
+                Uses <code class="text-[#93B4FF]">WS_EX_NOREDIRECTIONBITMAP</code>, <code class="text-[#93B4FF]">DXGI_ALPHA_MODE_PREMULTIPLIED</code>, and <code class="text-[#93B4FF]">DWMWA_CLOAK</code>—zero white flashes, zero Chromium multi-process bloat.
+              </p>
+            </div>
+            <div class="rounded-2xl border border-white/10 bg-[#090d16] p-6">
+              <h3 class="font-semibold text-white">ELAN MPP + Wacom + Palm Rejection</h3>
+              <p class="mt-2 text-sm text-slate-300">
+                Dual <code class="text-[#93B4FF]">WM_POINTER</code> and dynamic <code class="text-[#93B4FF]">Wintab32</code> capture with strict <code class="text-[#93B4FF]">PT_PEN</code> isolation, 350ms post-lift guard, and automatic eraser-tip routing.
+              </p>
+            </div>
+            <div class="rounded-2xl border border-white/10 bg-[#090d16] p-6">
+              <h3 class="font-semibold text-white">OBS-Invisible Toolbar &amp; AltGr Safe</h3>
+              <p class="mt-2 text-sm text-slate-300">
+                Hide the floating <code class="text-[#93B4FF]">WS_EX_NOACTIVATE</code> toolbar from OBS/Zoom with one toggle while annotations stay visible. LATAM <code class="text-[#93B4FF]">AltGr</code> braces <code class="text-[#93B4FF]">&#123; &#125; [ ]</code> never break.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5 Platforms -->
+      <section id="platforms" class="mx-auto max-w-6xl px-6 py-16">
+        <h2 class="text-2xl font-bold text-white sm:text-3xl">One Rust Core. Five Platforms.</h2>
+        <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          <div class="rounded-xl border border-white/10 bg-[#0f1624] p-5">
+            <div class="text-sm font-semibold text-white">Windows 10/11</div>
+            <p class="mt-2 text-xs text-slate-300">Direct2D + DirectComposition, MPP &amp; Wacom, MSIX &amp; signed installer.</p>
+          </div>
+          <div class="rounded-xl border border-white/10 bg-[#0f1624] p-5">
+            <div class="text-sm font-semibold text-white">macOS</div>
+            <p class="mt-2 text-xs text-slate-300">Fullscreen Spaces overlay, <code class="text-[#93B4FF]">sharingType = .none</code>, NSEvent tablet.</p>
+          </div>
+          <div class="rounded-xl border border-white/10 bg-[#0f1624] p-5">
+            <div class="text-sm font-semibold text-white">Linux</div>
+            <p class="mt-2 text-xs text-slate-300">X11 XShape/XInput2 + KDE Plasma &amp; wlroots <code class="text-[#93B4FF]">wlr-layer-shell</code>.</p>
+          </div>
+          <div class="rounded-xl border border-white/10 bg-[#0f1624] p-5">
+            <div class="text-sm font-semibold text-white">Android</div>
+            <p class="mt-2 text-xs text-slate-300">System overlay (<code class="text-[#93B4FF]">SYSTEM_ALERT_WINDOW</code>) + stylus palm rejection + Companion.</p>
+          </div>
+          <div class="rounded-xl border border-white/10 bg-[#0f1624] p-5">
+            <div class="text-sm font-semibold text-white">iOS / iPadOS</div>
+            <p class="mt-2 text-xs text-slate-300">120Hz Apple Pencil Companion → Desktop + AirPlay Whiteboard/PDF.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Pricing -->
+      <section id="pricing" class="border-t border-white/10 bg-[#0c1220] py-16">
+        <div class="mx-auto max-w-6xl px-6">
+          <h2 class="text-2xl font-bold text-white sm:text-3xl">Open Source. Pay Once for Signed Releases.</h2>
+          <p class="mt-2 text-sm text-slate-300">
+            No subscriptions. Offline-first Ed25519 license keys never lock you out mid-lecture.
+          </p>
+          <div class="mt-8 grid gap-6 md:grid-cols-3">
+            <div class="rounded-2xl border border-white/10 bg-[#090d16] p-6">
+              <div class="text-sm font-semibold text-slate-300">Source / Community</div>
+              <div class="mt-2 text-3xl font-bold text-white">$0</div>
+              <p class="mt-2 text-xs text-slate-400">Dual MIT / Apache-2.0. Build yourself with Cargo on any platform.</p>
+              <a
+                href="https://github.com/CAPDESIS/CapInk"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="mt-6 block rounded-lg border border-white/15 py-2.5 text-center text-sm font-semibold text-white hover:border-[#4F7CFF]"
+              >
+                Clone on GitHub
+              </a>
+            </div>
+            <div class="rounded-2xl border border-[#4F7CFF] bg-[#0f172a] p-6 shadow-xl shadow-[#4F7CFF]/10">
+              <div class="text-sm font-semibold text-[#93B4FF]">All-Platforms Pro (Stripe)</div>
+              <div class="mt-2 text-3xl font-bold text-white">$19 <span class="text-xs font-normal text-slate-400">one-time</span></div>
+              <p class="mt-2 text-xs text-slate-300">Signed Win/Mac/Linux installers + Stream Deck plugin + offline Ed25519 key.</p>
+              <a
+                href="https://capdesis.com"
+                class="mt-6 block rounded-lg bg-[#4F7CFF] py-2.5 text-center text-sm font-semibold text-white hover:bg-[#3e6bff]"
+              >
+                Checkout via Stripe
+              </a>
+            </div>
+            <div class="rounded-2xl border border-white/10 bg-[#090d16] p-6">
+              <div class="text-sm font-semibold text-slate-300">App Stores &amp; Teams</div>
+              <div class="mt-2 text-3xl font-bold text-white">$9–$29</div>
+              <p class="mt-2 text-xs text-slate-400">Microsoft Store (MSIX), Apple App Store, Google Play &amp; 5-seat Team bundles.</p>
+              <a
+                href="https://github.com/sponsors/chochy2001"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="mt-6 block rounded-lg border border-white/15 py-2.5 text-center text-sm font-semibold text-white hover:border-[#4F7CFF]"
+              >
+                Sponsor CAPDESIS
+              </a>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="border-t border-white/10 py-8 text-center text-xs text-slate-400">
+      © 2026 CAPDESIS S.A. de C.V. • CapInk is dual-licensed under MIT OR Apache-2.0 •
+      <a href="https://github.com/CAPDESIS/CapInk" class="text-[#93B4FF] hover:underline">github.com/CAPDESIS/CapInk</a>
+    </footer>
+
+    <script>
+      const langBtn = document.getElementById("lang-toggle");
+      let lang = "en";
+      langBtn?.addEventListener("click", () => {
+        lang = lang === "en" ? "es" : "en";
+        document.querySelectorAll<HTMLElement>("[data-en]").forEach((el) => {
+          const val = el.getAttribute(lang === "es" ? "data-es" : "data-en");
+          if (val) el.textContent = val;
+        });
+      });
+
+      const canvas = document.getElementById("ink-canvas") as HTMLCanvasElement | null;
+      const latencyEl = document.getElementById("demo-latency");
+      const backdrop = document.getElementById("code-backdrop");
+      const ctx = canvas?.getContext("2d");
+      let activeTool = "pen";
+      let drawing = false;
+      let startPos = { x: 0, y: 0 };
+      let lastPos = { x: 0, y: 0 };
+      let boardMode = 0;
+
+      function fitCanvas() {
+        if (!canvas || !ctx) return;
+        const rect = canvas.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+        canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      window.addEventListener("resize", fitCanvas);
+      fitCanvas();
+
+      document.querySelectorAll<HTMLButtonElement>(".demo-tool").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activeTool = btn.dataset.tool || "pen";
+          document.querySelectorAll(".demo-tool").forEach((b) => {
+            b.classList.remove("bg-[#4F7CFF]", "text-white");
+            b.classList.add("bg-white/10", "text-slate-200");
+          });
+          btn.classList.remove("bg-white/10", "text-slate-200");
+          btn.classList.add("bg-[#4F7CFF]", "text-white");
+        });
+      });
+
+      document.getElementById("demo-clear")?.addEventListener("click", () => {
+        if (!canvas || !ctx) return;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        if (latencyEl) latencyEl.textContent = "idle (0 repaints)";
+      });
+
+      document.getElementById("demo-board")?.addEventListener("click", () => {
+        boardMode = (boardMode + 1) % 3;
+        if (!backdrop) return;
+        backdrop.className =
+          boardMode === 0
+            ? "pointer-events-none select-none p-5 font-mono text-xs leading-6 text-slate-400"
+            : boardMode === 1
+              ? "pointer-events-none select-none bg-[#f8fafc] p-5 font-mono text-xs leading-6 text-slate-400"
+              : "pointer-events-none select-none bg-[#0b0f17] p-5 font-mono text-xs leading-6 text-slate-700";
+      });
+
+      function relPos(e: PointerEvent) {
+        const rect = canvas!.getBoundingClientRect();
+        return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      }
+
+      canvas?.addEventListener("pointerdown", (e) => {
+        drawing = true;
+        canvas.setPointerCapture(e.pointerId);
+        startPos = relPos(e);
+        lastPos = startPos;
+      });
+
+      canvas?.addEventListener("pointermove", (e) => {
+        if (!drawing || !ctx || activeTool === "arrow") return;
+        const t0 = performance.now();
+        const pos = relPos(e);
+        const pressure = e.pressure > 0 ? e.pressure : 0.6;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        if (activeTool === "highlighter") {
+          ctx.strokeStyle = "rgba(250, 204, 21, 0.35)";
+          ctx.lineWidth = 16;
+        } else if (activeTool === "laser") {
+          ctx.strokeStyle = "rgba(255, 45, 85, 0.9)";
+          ctx.lineWidth = 5;
+        } else {
+          ctx.strokeStyle = "#4F7CFF";
+          ctx.lineWidth = 2 + pressure * 6;
+        }
+        ctx.beginPath();
+        ctx.moveTo(lastPos.x, lastPos.y);
+        ctx.lineTo(pos.x, pos.y);
+        ctx.stroke();
+        lastPos = pos;
+        const dt = Math.max(0.2, performance.now() - t0).toFixed(2);
+        if (latencyEl) latencyEl.textContent = `${dt} ms (${e.pointerType})`;
+      });
+
+      canvas?.addEventListener("pointerup", (e) => {
+        if (!drawing || !ctx) return;
+        drawing = false;
+        if (activeTool === "arrow") {
+          const end = relPos(e);
+          ctx.strokeStyle = "#FF4B5C";
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(startPos.x, startPos.y);
+          ctx.lineTo(end.x, end.y);
+          const angle = Math.atan2(end.y - startPos.y, end.x - startPos.x);
+          const head = 12;
+          ctx.lineTo(end.x - head * Math.cos(angle - Math.PI / 6), end.y - head * Math.sin(angle - Math.PI / 6));
+          ctx.moveTo(end.x, end.y);
+          ctx.lineTo(end.x - head * Math.cos(angle + Math.PI / 6), end.y - head * Math.sin(angle + Math.PI / 6));
+          ctx.stroke();
+        }
+      });
+    </script>
+  </body>
+</html>

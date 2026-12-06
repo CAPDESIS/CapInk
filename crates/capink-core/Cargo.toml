@@ -1,0 +1,13 @@
+[package]
+name = "capink-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Core pure-Rust vector ink, One-Euro filtering, palm rejection, dirty tiles, hotkeys, and PDF export for CapInk."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,23 @@
+name: Bug Report
+description: Report a performance regression, input bug, or OS integration issue in CapInk.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and expected behavior.
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment (`capink --check-env`)
+      description: OS, display DPI, GPU, pen/tablet hardware, and CapInk version.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce & scrubbed diag.zip summary
+      description: Attach `diag.zip` generated via `capink --diag-zip` if applicable.

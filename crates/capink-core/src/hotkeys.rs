@@ -1,0 +1,361 @@
+use crate::model::ToolKind;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
+use thiserror::Error;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Action {
+    ToggleOverlay,
+    ToggleClickThrough,
+    ToggleToolbarCaptureVisibility,
+    ClearBoard,
+    Undo,
+    Redo,
+    SelectTool(ToolKind),
+    CycleColor,
+    ToggleWhiteboard,
+    ToggleBlackboard,
+    ToggleFreezeZoom,
+    ToggleFadingInk,
+    ScreenshotClipboard,
+    ExportPdf,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum KeyboardLayout {
+    UsAnsi,
+    LatamEs,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub struct Modifiers {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+    pub meta: bool,
+    pub right_alt_gr: bool,
+}
+
+impl Modifiers {
+    pub const CTRL_SHIFT: Self = Self {
+        ctrl: true,
+        shift: true,
+        alt: false,
+        meta: false,
+        right_alt_gr: false,
+    };
+
+    pub const CTRL_ALT_SAFE: Self = Self {
+        ctrl: true,
+        shift: true,
+        alt: true,
+        meta: false,
+        right_alt_gr: false,
+    };
+
+    /// On Windows Spanish/LATAM keyboards, `AltGr` generates `Ctrl + RightAlt` (or `Alt` + `Ctrl` without `Shift`)
+    /// colliding with `{ } [ ] @ \ | ~`.
+    pub const fn collides_with_alt_gr(self) -> bool {
+        self.right_alt_gr || (self.ctrl && self.alt && !self.shift && !self.meta)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum KeyCode {
+    A,
+    B,
+    C,
+    D,
+    E,
+    F,
+    G,
+    H,
+    I,
+    K,
+    L,
+    M,
+    O,
+    P,
+    R,
+    S,
+    T,
+    U,
+    W,
+    X,
+    Y,
+    Z,
+    Digit1,
+    Digit2,
+    Digit3,
+    Digit4,
+    Digit5,
+    Digit6,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
+    Space,
+    Escape,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct HotkeyBinding {
+    pub modifiers: Modifiers,
+    pub key: KeyCode,
+}
+
+impl HotkeyBinding {
+    pub const fn new(modifiers: Modifiers, key: KeyCode) -> Self {
+        Self { modifiers, key }
+    }
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum HotkeyError {
+    #[error("binding for {action:?} collides with LATAM AltGr (Ctrl+RightAlt)")]
+    AltGrCollision { action: Action },
+    #[error("duplicate binding shared between {first:?} and {second:?}")]
+    DuplicateBinding { first: Action, second: Action },
+    #[error("failed to parse hotkey profile JSON: {0}")]
+    InvalidJson(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HotkeyProfile {
+    pub name: String,
+    pub layout: KeyboardLayout,
+    #[serde(with = "bindings_as_vec")]
+    pub bindings: BTreeMap<Action, HotkeyBinding>,
+}
+
+mod bindings_as_vec {
+    use super::{Action, HotkeyBinding};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::collections::BTreeMap;
+
+    #[derive(Serialize, Deserialize)]
+    struct HotkeyEntry {
+        action: Action,
+        binding: HotkeyBinding,
+    }
+
+    pub fn serialize<S>(
+        map: &BTreeMap<Action, HotkeyBinding>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let entries: Vec<HotkeyEntry> = map
+            .iter()
+            .map(|(&action, &binding)| HotkeyEntry { action, binding })
+            .collect();
+        entries.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<BTreeMap<Action, HotkeyBinding>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let entries = Vec::<HotkeyEntry>::deserialize(deserializer)?;
+        let mut map = BTreeMap::new();
+        for entry in entries {
+            map.insert(entry.action, entry.binding);
+        }
+        Ok(map)
+    }
+}
+
+impl HotkeyProfile {
+    /// Generates a conflict-free, VS Code-friendly, AltGr-safe default hotkey profile.
+    pub fn default_for(layout: KeyboardLayout) -> Self {
+        let mut bindings = BTreeMap::new();
+        // Global hotkeys use Ctrl+Shift (or F-keys) so they never block AltGr `{ } [ ] @ \ | ~`
+        // and never steal single-key typing inside code editors.
+        bindings.insert(
+            Action::ToggleOverlay,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::D),
+        );
+        bindings.insert(
+            Action::ToggleClickThrough,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Space),
+        );
+        bindings.insert(
+            Action::ToggleToolbarCaptureVisibility,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::H),
+        );
+        bindings.insert(
+            Action::ClearBoard,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::X),
+        );
+        bindings.insert(
+            Action::Undo,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Z),
+        );
+        bindings.insert(
+            Action::Redo,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Y),
+        );
+        bindings.insert(
+            Action::SelectTool(ToolKind::Pen),
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Digit1),
+        );
+        bindings.insert(
+            Action::SelectTool(ToolKind::Highlighter),
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Digit2),
+        );
+        bindings.insert(
+            Action::SelectTool(ToolKind::EraserStroke),
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Digit3),
+        );
+        bindings.insert(
+            Action::SelectTool(ToolKind::Arrow),
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Digit4),
+        );
+        bindings.insert(
+            Action::SelectTool(ToolKind::Rect),
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Digit5),
+        );
+        bindings.insert(
+            Action::SelectTool(ToolKind::Laser),
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Digit6),
+        );
+        bindings.insert(
+            Action::CycleColor,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::C),
+        );
+        bindings.insert(
+            Action::ToggleWhiteboard,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::W),
+        );
+        bindings.insert(
+            Action::ToggleBlackboard,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::K),
+        );
+        bindings.insert(
+            Action::ToggleFreezeZoom,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::M),
+        );
+        bindings.insert(
+            Action::ToggleFadingInk,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::F),
+        );
+        bindings.insert(
+            Action::ScreenshotClipboard,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::S),
+        );
+        bindings.insert(
+            Action::ExportPdf,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::E),
+        );
+
+        let name = match layout {
+            KeyboardLayout::UsAnsi => "US ANSI Default".to_owned(),
+            KeyboardLayout::LatamEs => "LATAM AltGr-Safe Default".to_owned(),
+        };
+
+        Self {
+            name,
+            layout,
+            bindings,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), HotkeyError> {
+        let mut seen: HashSet<HotkeyBinding> = HashSet::new();
+        let mut owner: BTreeMap<HotkeyBinding, Action> = BTreeMap::new();
+
+        // Compare by binding uniqueness
+        for (&action, &binding) in &self.bindings {
+            if self.layout == KeyboardLayout::LatamEs && binding.modifiers.collides_with_alt_gr() {
+                return Err(HotkeyError::AltGrCollision { action });
+            }
+            if !seen.insert(binding) {
+                let first = owner[&binding];
+                return Err(HotkeyError::DuplicateBinding {
+                    first,
+                    second: action,
+                });
+            }
+            owner.insert(binding, action);
+        }
+        Ok(())
+    }
+
+    pub fn to_json(&self) -> Result<String, HotkeyError> {
+        serde_json::to_string_pretty(self).map_err(|e| HotkeyError::InvalidJson(e.to_string()))
+    }
+
+    pub fn from_json(raw: &str) -> Result<Self, HotkeyError> {
+        let profile: Self =
+            serde_json::from_str(raw).map_err(|e| HotkeyError::InvalidJson(e.to_string()))?;
+        profile.validate()?;
+        Ok(profile)
+    }
+}
+
+impl Ord for HotkeyBinding {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (
+            self.modifiers.ctrl,
+            self.modifiers.shift,
+            self.modifiers.alt,
+            self.modifiers.meta,
+            self.modifiers.right_alt_gr,
+            self.key as u8,
+        )
+            .cmp(&(
+                other.modifiers.ctrl,
+                other.modifiers.shift,
+                other.modifiers.alt,
+                other.modifiers.meta,
+                other.modifiers.right_alt_gr,
+                other.key as u8,
+            ))
+    }
+}
+
+impl PartialOrd for HotkeyBinding {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_us_and_latam_profiles_have_zero_conflicts() {
+        for layout in [KeyboardLayout::UsAnsi, KeyboardLayout::LatamEs] {
+            let profile = HotkeyProfile::default_for(layout);
+            assert!(profile.validate().is_ok());
+            let json = profile.to_json().unwrap();
+            let roundtrip = HotkeyProfile::from_json(&json).unwrap();
+            assert_eq!(profile, roundtrip);
+        }
+    }
+
+    #[test]
+    fn latam_profile_rejects_alt_gr_collision() {
+        let mut profile = HotkeyProfile::default_for(KeyboardLayout::LatamEs);
+        profile.bindings.insert(
+            Action::ToggleClickThrough,
+            HotkeyBinding::new(
+                Modifiers {
+                    ctrl: true,
+                    alt: true,
+                    ..Modifiers::default()
+                },
+                KeyCode::C,
+            ),
+        );
+        assert_eq!(
+            profile.validate(),
+            Err(HotkeyError::AltGrCollision {
+                action: Action::ToggleClickThrough
+            })
+        );
+    }
+}

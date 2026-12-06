@@ -1,0 +1,141 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum QualityTier {
+    /// Minimum latency mode: disables shadows/halo AA, forces battery power-save.
+    Q0LowLatency = 0,
+    /// Balanced mode: fast polyline strokes, simplified highlighter.
+    Q1Balanced = 1,
+    /// High quality: standard AA strokes, single-pass glow.
+    Q2High = 2,
+    /// Ultra quality: full AA variable-width ribbons, multi-pass laser halo, spotlight vignette.
+    Q3Ultra = 3,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QualityPolicy {
+    /// Target frame budget in microseconds (default `8_333` for 120Hz or `16_000` for 60Hz).
+    pub target_frame_budget_us: u64,
+    /// Force `Q0LowLatency` whenever system runs on battery.
+    pub force_q0_on_battery: bool,
+}
+
+impl Default for QualityPolicy {
+    fn default() -> Self {
+        Self {
+            target_frame_budget_us: 16_000,
+            force_q0_on_battery: true,
+        }
+    }
+}
+
+/// Adaptive quality tier controller with hysteresis so rendering degrades smoothly `Q3 -> Q0` before latency spikes.
+#[derive(Debug, Clone)]
+pub struct QualityController {
+    policy: QualityPolicy,
+    tier: QualityTier,
+    on_battery: bool,
+    consecutive_over_budget: u8,
+    consecutive_under_budget: u8,
+}
+
+impl Default for QualityController {
+    fn default() -> Self {
+        Self::new(QualityPolicy::default())
+    }
+}
+
+impl QualityController {
+    pub const fn new(policy: QualityPolicy) -> Self {
+        Self {
+            policy,
+            tier: QualityTier::Q3Ultra,
+            on_battery: false,
+            consecutive_over_budget: 0,
+            consecutive_under_budget: 0,
+        }
+    }
+
+    pub const fn current_tier(&self) -> QualityTier {
+        if self.on_battery && self.policy.force_q0_on_battery {
+            QualityTier::Q0LowLatency
+        } else {
+            self.tier
+        }
+    }
+
+    pub fn set_on_battery(&mut self, on_battery: bool) {
+        self.on_battery = on_battery;
+    }
+
+    pub fn record_frame_time_us(&mut self, frame_time_us: u64) -> QualityTier {
+        if self.on_battery && self.policy.force_q0_on_battery {
+            return QualityTier::Q0LowLatency;
+        }
+
+        let degrade_threshold = self.policy.target_frame_budget_us;
+        let upgrade_threshold = self.policy.target_frame_budget_us / 2;
+
+        if frame_time_us > degrade_threshold {
+            self.consecutive_over_budget = self.consecutive_over_budget.saturating_add(1);
+            self.consecutive_under_budget = 0;
+            if self.consecutive_over_budget >= 3 {
+                self.consecutive_over_budget = 0;
+                self.tier = match self.tier {
+                    QualityTier::Q3Ultra => QualityTier::Q2High,
+                    QualityTier::Q2High => QualityTier::Q1Balanced,
+                    QualityTier::Q1Balanced | QualityTier::Q0LowLatency => {
+                        QualityTier::Q0LowLatency
+                    }
+                };
+            }
+        } else if frame_time_us < upgrade_threshold {
+            self.consecutive_under_budget = self.consecutive_under_budget.saturating_add(1);
+            self.consecutive_over_budget = 0;
+            if self.consecutive_under_budget >= 12 {
+                self.consecutive_under_budget = 0;
+                self.tier = match self.tier {
+                    QualityTier::Q0LowLatency => QualityTier::Q1Balanced,
+                    QualityTier::Q1Balanced => QualityTier::Q2High,
+                    QualityTier::Q2High | QualityTier::Q3Ultra => QualityTier::Q3Ultra,
+                };
+            }
+        } else {
+            self.consecutive_over_budget = 0;
+            self.consecutive_under_budget = 0;
+        }
+
+        self.current_tier()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn degrades_q3_to_q0_under_load_and_forces_q0_on_battery() {
+        let mut ctrl = QualityController::default();
+        assert_eq!(ctrl.current_tier(), QualityTier::Q3Ultra);
+
+        for _ in 0..3 {
+            ctrl.record_frame_time_us(22_000);
+        }
+        assert_eq!(ctrl.current_tier(), QualityTier::Q2High);
+
+        for _ in 0..6 {
+            ctrl.record_frame_time_us(24_000);
+        }
+        assert_eq!(ctrl.current_tier(), QualityTier::Q0LowLatency);
+
+        // Plugged back & fast frames recover
+        for _ in 0..36 {
+            ctrl.record_frame_time_us(3_000);
+        }
+        assert_eq!(ctrl.current_tier(), QualityTier::Q3Ultra);
+
+        // Battery immediately forces Q0
+        ctrl.set_on_battery(true);
+        assert_eq!(ctrl.current_tier(), QualityTier::Q0LowLatency);
+    }
+}

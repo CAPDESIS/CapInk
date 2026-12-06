@@ -1,0 +1,16 @@
+[package]
+name = "capink-diag"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Local-first rolling logger, frame-time percentile telemetry ring, and privacy-scrubbed diag.zip exporter."
+
+[dependencies]
+capink-core = { path = "../capink-core" }
+crc32fast.workspace = true
+flate2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,16 @@
+[package]
+name = "capink-license"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Offline-first pure-Rust RFC 8032 Ed25519 license verification for CapInk across Stripe, Microsoft Store, Apple IAP, and Google Play."
+
+[dependencies]
+base64.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+thiserror.workspace = true

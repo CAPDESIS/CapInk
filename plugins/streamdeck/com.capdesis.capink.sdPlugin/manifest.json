@@ -1,0 +1,36 @@
+{
+  "SDKVersion": 2,
+  "Author": "CAPDESIS S.A. de C.V.",
+  "CodePath": "bridge.js",
+  "Description": "CapInk ultra-low-latency teaching & live-coding screen annotation overlay controls.",
+  "Name": "CapInk",
+  "Icon": "icons/capink",
+  "URL": "https://capink.com",
+  "Version": "0.1.0",
+  "OS": [
+    { "Platform": "mac", "MinimumVersion": "13" },
+    { "Platform": "windows", "MinimumVersion": "10" }
+  ],
+  "Actions": [
+    {
+      "Icon": "icons/pen",
+      "Name": "Select Pen",
+      "UUID": "com.capdesis.capink.pen"
+    },
+    {
+      "Icon": "icons/clear",
+      "Name": "Clear Board",
+      "UUID": "com.capdesis.capink.clear"
+    },
+    {
+      "Icon": "icons/stealth",
+      "Name": "Toggle Toolbar Capture Visibility",
+      "UUID": "com.capdesis.capink.stealth"
+    },
+    {
+      "Icon": "icons/blackboard",
+      "Name": "Toggle Blackboard",
+      "UUID": "com.capdesis.capink.blackboard"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+[package]
+name = "capink-protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "OSC 1.0, Stream Deck/Companion JSON-RPC, Mobile Companion sync, and strict SVG sticker pack sanitizer."
+
+[dependencies]
+capink-core = { path = "../capink-core" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

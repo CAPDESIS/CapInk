@@ -1,0 +1,24 @@
+name: Bitbucket Mirror
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    if: ${{ vars.ENABLE_BITBUCKET_MIRROR == 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Mirror repository to Bitbucket
+        env:
+          BB_MIRROR_URL: ${{ secrets.BB_MIRROR_URL }}
+        run: |
+          if [ -n "$BB_MIRROR_URL" ]; then
+            git push --mirror "$BB_MIRROR_URL"
+          else
+            echo "BB_MIRROR_URL secret not configured; skipping mirror."
+          fi

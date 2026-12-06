@@ -1,0 +1,17 @@
+name: Feature Request
+description: Propose an improvement for teaching, live coding, or platform support.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Teaching / Presentation Use Case
+      description: What workflow problem does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+    validations:
+      required: false

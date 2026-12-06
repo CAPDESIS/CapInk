@@ -1,0 +1,18 @@
+[package]
+name = "capink-platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Cross-platform OS overlay, stylus input (WM_POINTER + Wintab32, macOS NSEvent, Linux Wayland/X11), capture, and stealth toolbar."
+
+[dependencies]
+capink-core = { path = "../capink-core" }
+serde.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+capink-render = { path = "../capink-render" }
+parking_lot.workspace = true
+windows.workspace = true

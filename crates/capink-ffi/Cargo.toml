@@ -1,0 +1,15 @@
+[package]
+name = "capink-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Stable C-ABI bridge for Android (SYSTEM_ALERT_WINDOW / JNI) and iOS/iPadOS (PencilKit / XCFramework)."
+
+[lib]
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+capink-core = { path = "../capink-core" }
+capink-license = { path = "../capink-license" }

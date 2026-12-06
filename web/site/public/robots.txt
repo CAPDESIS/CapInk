@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://capink.com/sitemap-index.xml

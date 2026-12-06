@@ -1,0 +1,17 @@
+[package]
+name = "capink-render"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Hardware Direct2D/DirectComposition overlay renderer and 256px incremental software tiled renderer."
+
+[dependencies]
+capink-core = { path = "../capink-core" }
+png.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows.workspace = true
+windows-numerics.workspace = true

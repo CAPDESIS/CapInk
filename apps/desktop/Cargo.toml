@@ -1,0 +1,22 @@
+[package]
+name = "capink"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "CapInk desktop overlay application, OSC/Stream Deck bridge, and deterministic P01-P08 verification suite."
+
+[dependencies]
+anyhow.workspace = true
+capink-core = { path = "../../crates/capink-core" }
+capink-diag = { path = "../../crates/capink-diag" }
+capink-license = { path = "../../crates/capink-license" }
+capink-platform = { path = "../../crates/capink-platform" }
+capink-protocol = { path = "../../crates/capink-protocol" }
+capink-render = { path = "../../crates/capink-render" }
+clap.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing-subscriber.workspace = true
