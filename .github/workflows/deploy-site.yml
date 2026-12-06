@@ -154,7 +154,9 @@ jobs:
               && grep -Fq 'data-tool="redact"' "$TMP_HTML" \
               && grep -Fq "Cursor Pro" "$TMP_HTML" \
               && grep -Fq "Flameshot" "$TMP_HTML" \
-              && grep -Fq "2,456,064 B" "$TMP_HTML"; then
+              && grep -Fq 'id="demo-fullscreen"' "$TMP_HTML" \
+              && grep -Fq 'id="demo-width-range"' "$TMP_HTML" \
+              && grep -Fq "2,586,624 B" "$TMP_HTML"; then
               break
             fi
             if [ "$attempt" -eq 5 ]; then
