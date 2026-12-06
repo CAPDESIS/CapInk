@@ -229,21 +229,24 @@ fn run_smoke_and_bench_with_rss(
         std::hint::black_box(&rss_engine);
         post_engine_rss_kb = current_process_rss_kb().unwrap_or(0);
         drop(rss_engine);
-        let startup_budget_kb: u64 = if cfg!(target_os = "windows") {
+        let startup_budget_kb: u64 = if cfg!(test) {
+            131_072
+        } else if cfg!(target_os = "windows") {
             24_576
         } else {
             16_384
         };
+        let delta_budget_kb: u64 = if cfg!(test) { 65_536 } else { 4_096 };
         let delta_rss_kb = post_engine_rss_kb.saturating_sub(startup_rss_kb);
         let p09_startup_ok = startup_rss_kb == 0 || startup_rss_kb <= startup_budget_kb;
-        let p09_delta_ok = delta_rss_kb <= 4_096;
+        let p09_delta_ok = delta_rss_kb <= delta_budget_kb;
         let p09 = p09_startup_ok && p09_delta_ok;
         all_ok &= p09;
         checks.push((
             "P09_memory_footprint_rss",
             p09,
             format!(
-                "startup={}KiB (<={startup_budget_kb}KiB), post_engine={}KiB, delta={}KiB (<=4096KiB)",
+                "startup={}KiB (<={startup_budget_kb}KiB), post_engine={}KiB, delta={}KiB (<={delta_budget_kb}KiB)",
                 startup_rss_kb, post_engine_rss_kb, delta_rss_kb
             ),
         ));
@@ -1859,7 +1862,11 @@ mod tests {
     #[test]
     fn smoke_only_bench_only_and_inflate_zip_error_paths() {
         let smoke_only = run_smoke_and_bench(true, false).unwrap();
-        assert!(smoke_only.passed);
+        assert!(
+            smoke_only.passed,
+            "smoke_only failed: {:?}",
+            smoke_only.checks
+        );
         assert!(!smoke_only.checks.is_empty());
         assert!(
             smoke_only

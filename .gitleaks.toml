@@ -6,6 +6,7 @@ useDefault = true
 [[allowlists]]
 description = "Public RFC 8032 Ed25519 hex test vectors and curve constants strictly in ed25519.rs"
 condition = "AND"
+regexTarget = "line"
 paths = [
   '''^crates/capink-license/src/ed25519\.rs$''',
 ]
@@ -16,6 +17,7 @@ regexes = [
 [[allowlists]]
 description = "Deterministic privacy-scrubber and license unit-test fixtures"
 condition = "AND"
+regexTarget = "line"
 paths = [
   '''^crates/capink-diag/src/lib\.rs$''',
   '''^apps/desktop/src/main\.rs$''',
@@ -23,7 +25,20 @@ paths = [
 ]
 regexes = [
   '''CAPINK1\.secret\.sig''',
+  '''secret-xyz-123''',
+  '''spaced-''',
   '''jorge\.perez@capdesis\.com''',
   '''teacher@capdesis\.com''',
   '''teacher@school\.edu\.mx''',
+]
+
+[[allowlists]]
+description = "Homebrew binary asset identifiers (no secret value)"
+condition = "AND"
+regexTarget = "line"
+paths = [
+  '''^distribution/homebrew/capink\.rb$''',
+]
+regexes = [
+  '''capink-macos-(arm64|x86_64)''',
 ]
