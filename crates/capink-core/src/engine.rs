@@ -4,7 +4,7 @@ use crate::history::{HistoryOp, HistoryStack};
 use crate::model::{
     Aabb2D, ActiveTextSession, BoardDeck, BoardDocument, BoardMode, CHUNK_SIZE, ColorRgba,
     FrozenFrame, GridStyle, MonitorRect, PointSample, SegmentChunk, ShapeItem, ShapeKind,
-    StepBadgeItem, Stroke, StrokeStyleKind, TextItem, ToolKind,
+    StepBadgeItem, Stroke, StrokeStyleKind, TextItem, ToolKind, hsv_to_rgba,
 };
 use crate::palm::{
     PalmDecision, PalmRejectionConfig, PalmRejectionState, PenButton, PointerSource,
@@ -16,6 +16,49 @@ use std::collections::BTreeMap;
 
 /// Maximum number of pages allowed in a single `CapInkEngine` deck.
 pub const MAX_PAGES: usize = 256;
+pub const RIPPLE_DURATION_US: u64 = 380_000;
+pub const ACTION_HUD_DURATION_US: u64 = 1_400_000;
+
+/// Built-in presentation/break countdown timer overlay state (ZoomIt parity + progress HUD).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PresenterTimer {
+    pub visible: bool,
+    pub running: bool,
+    pub duration_secs: u32,
+    pub remaining_ms: u64,
+    pub last_tick_us: u64,
+    pub position: (f32, f32),
+}
+
+impl Default for PresenterTimer {
+    fn default() -> Self {
+        Self {
+            visible: false,
+            running: false,
+            duration_secs: 300,
+            remaining_ms: 300_000,
+            last_tick_us: 0,
+            position: (0.86, 0.08),
+        }
+    }
+}
+
+/// Visual click ripple animation slot (Presentify / Cursor Pro parity, fixed-size zero-alloc).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClickRipple {
+    pub x: f32,
+    pub y: f32,
+    pub color: ColorRgba,
+    pub started_us: u64,
+    pub duration_us: u64,
+}
+
+/// Ephemeral on-screen badge showing CapInk tool/command feedback (zero keylogging).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ActionHudState {
+    pub label: Option<&'static str>,
+    pub expires_at_us: u64,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PointerPhase {
@@ -79,6 +122,19 @@ pub struct CapInkEngine {
     pub fading_ink_enabled: bool,
     pub shape_filled: bool,
     pub stroke_style: StrokeStyleKind,
+    pub rainbow_ink: bool,
+    pub rainbow_hue_deg: f32,
+    pub loupe_enabled: bool,
+    pub loupe_scale: f32,
+    pub loupe_radius_dip: f32,
+    pub loupe_pos: (f32, f32),
+    pub click_ripples_enabled: bool,
+    pub presenter_hud_enabled: bool,
+    pub timer: PresenterTimer,
+    pub action_hud: ActionHudState,
+    ripples: [Option<ClickRipple>; 8],
+    ripple_cursor: usize,
+    last_seen_us: u64,
     pub next_step_number: u32,
     pub zoom_scale: f32,
     pub zoom_center: (f32, f32),
@@ -143,6 +199,19 @@ impl CapInkEngine {
             fading_ink_enabled: false,
             shape_filled: false,
             stroke_style: StrokeStyleKind::Solid,
+            rainbow_ink: false,
+            rainbow_hue_deg: 210.0,
+            loupe_enabled: false,
+            loupe_scale: 2.5,
+            loupe_radius_dip: 110.0,
+            loupe_pos: (0.5, 0.5),
+            click_ripples_enabled: false,
+            presenter_hud_enabled: true,
+            timer: PresenterTimer::default(),
+            action_hud: ActionHudState::default(),
+            ripples: [None; 8],
+            ripple_cursor: 0,
+            last_seen_us: 0,
             next_step_number: 1,
             zoom_scale: 1.0,
             zoom_center: (0.5, 0.5),
@@ -274,6 +343,189 @@ impl CapInkEngine {
 
     pub fn has_active_animations(&self) -> bool {
         self.fading_stroke_count > 0
+            || (self.timer.visible && self.timer.running && self.timer.remaining_ms > 0)
+            || self.ripples.iter().any(Option::is_some)
+            || self.action_hud.label.is_some()
+    }
+
+    #[inline]
+    pub fn loupe_enabled(&self) -> bool {
+        self.loupe_enabled
+    }
+
+    #[inline]
+    pub const fn last_seen_us(&self) -> u64 {
+        self.last_seen_us
+    }
+
+    pub fn toggle_loupe(&mut self) {
+        self.loupe_enabled = !self.loupe_enabled;
+        self.tiles.mark_all_dirty();
+    }
+
+    pub fn set_loupe_pos(&mut self, nx: f32, ny: f32) {
+        if !nx.is_finite() || !ny.is_finite() {
+            return;
+        }
+        let next = (nx.clamp(0.0, 1.0), ny.clamp(0.0, 1.0));
+        if (next.0 - self.loupe_pos.0).abs() > 1e-4 || (next.1 - self.loupe_pos.1).abs() > 1e-4 {
+            let old = self.loupe_pos;
+            self.loupe_pos = next;
+            if self.loupe_enabled {
+                self.mark_loupe_dirty(old);
+                self.mark_loupe_dirty(next);
+            }
+        }
+    }
+
+    fn mark_loupe_dirty(&mut self, center_norm: (f32, f32)) {
+        let (cx, cy) = self
+            .doc
+            .monitor
+            .normalized_to_physical(center_norm.0, center_norm.1);
+        let r_px = (self.loupe_radius_dip * self.doc.monitor.dpi_scale).max(16.0) + 16.0;
+        self.tiles.mark_rect_f32(cx, cy, cx, cy, r_px);
+    }
+
+    pub fn toggle_rainbow_ink(&mut self) {
+        self.rainbow_ink = !self.rainbow_ink;
+    }
+
+    fn next_ink_color(&mut self, base: ColorRgba) -> ColorRgba {
+        if self.rainbow_ink {
+            let out = hsv_to_rgba(self.rainbow_hue_deg, base.a);
+            self.rainbow_hue_deg = (self.rainbow_hue_deg + 36.0) % 360.0;
+            out
+        } else {
+            base
+        }
+    }
+
+    pub fn timer_hud_aabb(&self) -> Aabb2D {
+        let cx = self.timer.position.0.clamp(0.08, 0.92);
+        let cy = self.timer.position.1.clamp(0.06, 0.94);
+        Aabb2D::from_points(cx - 0.09, cy - 0.055, cx + 0.09, cy + 0.055)
+    }
+
+    pub fn toggle_timer_now(&mut self) {
+        self.toggle_timer(self.last_seen_us);
+    }
+
+    pub fn toggle_timer(&mut self, now_us: u64) {
+        if !self.timer.visible {
+            self.timer.visible = true;
+            if self.timer.remaining_ms == 0 {
+                self.timer.remaining_ms = u64::from(self.timer.duration_secs) * 1_000;
+            }
+            self.timer.running = true;
+            self.timer.last_tick_us = now_us;
+        } else {
+            self.timer.visible = false;
+            self.timer.running = false;
+        }
+        self.mark_norm_aabb_dirty(self.timer_hud_aabb(), 12.0);
+    }
+
+    pub fn timer_pause_resume(&mut self, now_us: u64) {
+        if !self.timer.visible {
+            self.timer.visible = true;
+        }
+        self.timer.running = !self.timer.running;
+        self.timer.last_tick_us = now_us;
+        self.mark_norm_aabb_dirty(self.timer_hud_aabb(), 12.0);
+    }
+
+    pub fn timer_adjust_secs(&mut self, delta_secs: i32) {
+        let cur_secs = (self.timer.remaining_ms.div_ceil(1_000)) as i64;
+        let next_secs = (cur_secs + i64::from(delta_secs)).clamp(10, 5_999) as u32;
+        self.timer.duration_secs = next_secs;
+        self.timer.remaining_ms = u64::from(next_secs) * 1_000;
+        self.timer.visible = true;
+        self.mark_norm_aabb_dirty(self.timer_hud_aabb(), 12.0);
+    }
+
+    pub fn timer_reset(&mut self) {
+        self.timer.remaining_ms = u64::from(self.timer.duration_secs.clamp(10, 5_999)) * 1_000;
+        self.timer.running = true;
+        self.timer.visible = true;
+        self.timer.last_tick_us = self.last_seen_us;
+        self.mark_norm_aabb_dirty(self.timer_hud_aabb(), 12.0);
+    }
+
+    pub fn emit_click_ripple(&mut self, nx: f32, ny: f32, button: PenButton, now_us: u64) {
+        if !self.click_ripples_enabled || !nx.is_finite() || !ny.is_finite() {
+            return;
+        }
+        self.last_seen_us = self.last_seen_us.max(now_us);
+        let color = match button {
+            PenButton::Primary => self.active_color,
+            PenButton::Barrel => ColorRgba::AMBER,
+            PenButton::EraserTip => ColorRgba::CORAL_RED,
+        };
+        let ripple = ClickRipple {
+            x: nx.clamp(0.0, 1.0),
+            y: ny.clamp(0.0, 1.0),
+            color,
+            started_us: now_us,
+            duration_us: RIPPLE_DURATION_US,
+        };
+        self.ripples[self.ripple_cursor % 8] = Some(ripple);
+        self.ripple_cursor = (self.ripple_cursor + 1) % 8;
+        self.mark_ripple_dirty(&ripple);
+    }
+
+    pub fn click_ripples(&self) -> &[Option<ClickRipple>; 8] {
+        &self.ripples
+    }
+
+    pub fn active_click_ripples(&self, now_us: u64) -> impl Iterator<Item = &ClickRipple> {
+        self.ripples
+            .iter()
+            .flatten()
+            .filter(move |r| now_us.saturating_sub(r.started_us) < r.duration_us)
+    }
+
+    fn mark_ripple_dirty(&mut self, r: &ClickRipple) {
+        let (cx, cy) = self.doc.monitor.normalized_to_physical(r.x, r.y);
+        let pad_px = (42.0 * self.doc.monitor.dpi_scale).max(24.0);
+        self.tiles.mark_rect_f32(cx, cy, cx, cy, pad_px);
+    }
+
+    pub fn action_hud_aabb(&self) -> Aabb2D {
+        Aabb2D::from_points(0.32, 0.84, 0.68, 0.96)
+    }
+
+    pub fn push_action_hud(&mut self, label: &'static str, now_us: u64) {
+        if !self.presenter_hud_enabled {
+            return;
+        }
+        self.last_seen_us = self.last_seen_us.max(now_us);
+        self.action_hud = ActionHudState {
+            label: Some(label),
+            expires_at_us: now_us.saturating_add(ACTION_HUD_DURATION_US),
+        };
+        self.mark_norm_aabb_dirty(self.action_hud_aabb(), 12.0);
+    }
+
+    pub fn active_action_hud(&self, now_us: u64) -> Option<&'static str> {
+        if now_us < self.action_hud.expires_at_us {
+            self.action_hud.label
+        } else {
+            None
+        }
+    }
+
+    fn mark_norm_aabb_dirty(&mut self, box_norm: Aabb2D, pad_dip: f32) {
+        let (x0, y0) = self
+            .doc
+            .monitor
+            .normalized_to_physical(box_norm.min_x, box_norm.min_y);
+        let (x1, y1) = self
+            .doc
+            .monitor
+            .normalized_to_physical(box_norm.max_x, box_norm.max_y);
+        let pad_px = pad_dip * self.doc.monitor.dpi_scale.max(1.0);
+        self.tiles.mark_rect_f32(x0, y0, x1, y1, pad_px);
     }
 
     pub fn quality_tier(&self) -> QualityTier {
@@ -480,6 +732,13 @@ impl CapInkEngine {
             None
         };
         self.eraser_radius_norm = clean.tools.eraser_radius_norm;
+        self.click_ripples_enabled = clean.canvas.click_ripples;
+        self.presenter_hud_enabled = clean.canvas.presenter_hud;
+        self.loupe_scale = clean.canvas.loupe_scale;
+        self.timer.duration_secs = clean.canvas.timer_default_secs;
+        if !self.timer.running {
+            self.timer.remaining_ms = u64::from(clean.canvas.timer_default_secs) * 1_000;
+        }
         if self.doc.mode != BoardMode::FrozenScreen {
             self.doc.mode = clean.canvas.default_board_mode;
         }
@@ -650,6 +909,20 @@ impl CapInkEngine {
             PalmDecision::AllowDraw => self.active_tool,
         };
 
+        self.last_seen_us = self.last_seen_us.max(sample.timestamp_us);
+        let screen_pos = (sample.x, sample.y);
+        if self.loupe_enabled && !matches!(phase, PointerPhase::Up) {
+            self.set_loupe_pos(screen_pos.0, screen_pos.1);
+        }
+        if matches!(phase, PointerPhase::Down) && self.click_ripples_enabled {
+            self.emit_click_ripple(
+                screen_pos.0,
+                screen_pos.1,
+                effective_button,
+                sample.timestamp_us,
+            );
+        }
+
         if !(self.active_tool == ToolKind::Spotlight && effective_button != PenButton::EraserTip) {
             let (dx, dy) = self.screen_norm_to_doc_norm(sample.x, sample.y);
             sample.x = dx;
@@ -665,7 +938,11 @@ impl CapInkEngine {
             ToolKind::EraserStroke | ToolKind::EraserArea => {
                 self.handle_eraser(effective_tool, phase, sample);
             }
-            ToolKind::Line | ToolKind::Arrow | ToolKind::Rect | ToolKind::Ellipse => {
+            ToolKind::Line
+            | ToolKind::Arrow
+            | ToolKind::Rect
+            | ToolKind::Ellipse
+            | ToolKind::Redact => {
                 self.handle_shape(effective_tool, phase, sample, shift_held);
             }
             ToolKind::Spotlight => {
@@ -716,7 +993,7 @@ impl CapInkEngine {
                 ToolKind::Laser => self.laser_width_dip,
                 _ => self.config.base_pen_width_dip,
             });
-        let color = if let Some(&op) = self.per_tool_opacities.get(&tool) {
+        let base_color = if let Some(&op) = self.per_tool_opacities.get(&tool) {
             let base = match tool {
                 ToolKind::Laser => ColorRgba::LASER_CRIMSON,
                 _ => self.active_color,
@@ -738,6 +1015,11 @@ impl CapInkEngine {
                 ToolKind::Laser => ColorRgba::LASER_CRIMSON,
                 _ => self.active_color,
             }
+        };
+        let color = if tool == ToolKind::Laser || !matches!(phase, PointerPhase::Down) {
+            base_color
+        } else {
+            self.next_ink_color(base_color)
         };
         let radius_px = (base_width_dip * 0.5 * self.doc.monitor.dpi_scale).max(2.0);
         let pad_px = radius_px * 1.25 * if tool == ToolKind::Laser { 2.0 } else { 1.0 };
@@ -988,7 +1270,7 @@ impl CapInkEngine {
                     start.1 + (len * snapped.sin()) / h,
                 )
             }
-            ShapeKind::Rect | ShapeKind::Ellipse => {
+            ShapeKind::Rect | ShapeKind::Ellipse | ShapeKind::Redact => {
                 let side = dx_dip.abs().max(dy_dip.abs());
                 let sx = if dx_dip >= 0.0 { 1.0 } else { -1.0 };
                 let sy = if dy_dip >= 0.0 { 1.0 } else { -1.0 };
@@ -1016,6 +1298,7 @@ impl CapInkEngine {
             ToolKind::Arrow => ShapeKind::Arrow,
             ToolKind::Rect => ShapeKind::Rect,
             ToolKind::Ellipse => ShapeKind::Ellipse,
+            ToolKind::Redact => ShapeKind::Redact,
             _ => return,
         };
 
@@ -1024,7 +1307,9 @@ impl CapInkEngine {
             .get(&tool)
             .copied()
             .unwrap_or(self.shape_width_dip);
-        let color = if let Some(&op) = self.per_tool_opacities.get(&tool) {
+        let base_color = if tool == ToolKind::Redact {
+            ColorRgba::new(0x1E, 0x29, 0x3B, 0xFF)
+        } else if let Some(&op) = self.per_tool_opacities.get(&tool) {
             ColorRgba {
                 a: (f32::from(self.active_color.a) * op.clamp(0.05, 1.0))
                     .round()
@@ -1033,6 +1318,11 @@ impl CapInkEngine {
             }
         } else {
             self.active_color
+        };
+        let color = if tool == ToolKind::Redact || !matches!(phase, PointerPhase::Down) {
+            base_color
+        } else {
+            self.next_ink_color(base_color)
         };
 
         match phase {
@@ -1046,7 +1336,7 @@ impl CapInkEngine {
                     width_dip,
                     start: (sample.x, sample.y),
                     end: (sample.x, sample.y),
-                    filled: self.shape_filled,
+                    filled: self.shape_filled || matches!(kind, ShapeKind::Redact),
                     style: self.stroke_style,
                     bounds: Aabb2D::EMPTY,
                 };
@@ -1148,11 +1438,12 @@ impl CapInkEngine {
         let id = self.alloc_id();
         let number = self.next_step_number;
         self.next_step_number = self.next_step_number.saturating_add(1);
+        let color = self.next_ink_color(self.active_color);
         let item = StepBadgeItem {
             id,
             number,
             pos: (pos_norm.0.clamp(0.0, 1.0), pos_norm.1.clamp(0.0, 1.0)),
-            color: self.active_color,
+            color,
             radius_dip: self.step_badge_radius_dip,
         };
         mark_step_dirty_zoomed(
@@ -1391,37 +1682,81 @@ impl CapInkEngine {
         self.append_only_revision += 1;
     }
 
-    /// Advances fading ink / laser fade. Returns `true` only if visual pixels changed (`0` repaints on idle).
+    /// Advances fading ink, presenter timer, click ripples, and action HUD.
+    /// Returns `true` only if visual pixels changed (`0` repaints on idle).
     pub fn tick(&mut self, now_us: u64) -> bool {
-        if self.fading_stroke_count == 0 {
-            return false;
-        }
-        let lifetime_us = self.config.fading_lifetime_ms.saturating_mul(1_000).max(1);
+        self.last_seen_us = self.last_seen_us.max(now_us);
         let mut changed = false;
-        let mut i = 0;
-        while i < self.doc.strokes.len() {
-            if self.doc.strokes[i].fading {
-                let age = now_us.saturating_sub(self.doc.strokes[i].created_at_us);
-                if age >= lifetime_us {
-                    let removed = self.doc.strokes.remove(i);
-                    self.fading_stroke_count = self.fading_stroke_count.saturating_sub(1);
-                    mark_stroke_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
-                    changed = true;
-                    continue;
-                } else {
-                    let next_opacity = 1.0 - (age as f32 / lifetime_us as f32);
-                    if (self.doc.strokes[i].opacity - next_opacity).abs() > 0.02 {
-                        self.doc.strokes[i].opacity = next_opacity;
-                        mark_stroke_dirty_in(
-                            &self.doc.monitor,
-                            &mut self.tiles,
-                            &self.doc.strokes[i],
-                        );
+
+        // 1. Presenter break timer (only marks dirty when whole displayed second changes)
+        if self.timer.visible && self.timer.running && self.timer.remaining_ms > 0 {
+            if self.timer.last_tick_us == 0 || now_us < self.timer.last_tick_us {
+                self.timer.last_tick_us = now_us;
+            } else {
+                let dt_ms = now_us.saturating_sub(self.timer.last_tick_us) / 1_000;
+                if dt_ms > 0 {
+                    self.timer.last_tick_us += dt_ms * 1_000;
+                    let prev_sec = self.timer.remaining_ms.div_ceil(1_000);
+                    self.timer.remaining_ms = self.timer.remaining_ms.saturating_sub(dt_ms);
+                    let next_sec = self.timer.remaining_ms.div_ceil(1_000);
+                    if self.timer.remaining_ms == 0 {
+                        self.timer.running = false;
+                        self.mark_norm_aabb_dirty(self.timer_hud_aabb(), 12.0);
+                        changed = true;
+                    } else if next_sec != prev_sec {
+                        self.mark_norm_aabb_dirty(self.timer_hud_aabb(), 12.0);
                         changed = true;
                     }
                 }
             }
-            i += 1;
+        }
+
+        // 2. Active click ripples
+        for idx in 0..self.ripples.len() {
+            if let Some(ripple) = self.ripples[idx] {
+                if now_us.saturating_sub(ripple.started_us) >= ripple.duration_us {
+                    self.ripples[idx] = None;
+                }
+                self.mark_ripple_dirty(&ripple);
+                changed = true;
+            }
+        }
+
+        // 3. Action HUD expiry
+        if self.action_hud.label.is_some() && now_us >= self.action_hud.expires_at_us {
+            self.action_hud.label = None;
+            self.mark_norm_aabb_dirty(self.action_hud_aabb(), 12.0);
+            changed = true;
+        }
+
+        // 4. Fading ink / laser strokes
+        if self.fading_stroke_count > 0 {
+            let lifetime_us = self.config.fading_lifetime_ms.saturating_mul(1_000).max(1);
+            let mut i = 0;
+            while i < self.doc.strokes.len() {
+                if self.doc.strokes[i].fading {
+                    let age = now_us.saturating_sub(self.doc.strokes[i].created_at_us);
+                    if age >= lifetime_us {
+                        let removed = self.doc.strokes.remove(i);
+                        self.fading_stroke_count = self.fading_stroke_count.saturating_sub(1);
+                        mark_stroke_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
+                        changed = true;
+                        continue;
+                    } else {
+                        let next_opacity = 1.0 - (age as f32 / lifetime_us as f32);
+                        if (self.doc.strokes[i].opacity - next_opacity).abs() > 0.02 {
+                            self.doc.strokes[i].opacity = next_opacity;
+                            mark_stroke_dirty_in(
+                                &self.doc.monitor,
+                                &mut self.tiles,
+                                &self.doc.strokes[i],
+                            );
+                            changed = true;
+                        }
+                    }
+                }
+                i += 1;
+            }
         }
         if changed && self.zoom_scale > 1.001 {
             self.tiles.mark_all_dirty();
@@ -2002,8 +2337,8 @@ fn shape_hits_point(
         ShapeKind::Line | ShapeKind::Arrow => {
             point_to_segment_dist_sq(qx, qy, sx0, sy0, sx1, sy1) <= thr_sq_dip
         }
-        ShapeKind::Rect => {
-            if shape.filled {
+        ShapeKind::Rect | ShapeKind::Redact => {
+            if shape.filled || shape.kind == ShapeKind::Redact {
                 return true;
             }
             let min_x = sx0.min(sx1);
@@ -3705,5 +4040,96 @@ mod tests {
         engine.apply_hardware_recommendation(&eco_rec);
         assert_eq!(engine.quality_tier(), QualityTier::Q1Balanced);
         assert_eq!(engine.doc.strokes.len(), 1);
+    }
+
+    #[test]
+    fn competitor_superset_redact_timer_ripples_loupe_rainbow_and_hud_zero_idle() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        engine.click_ripples_enabled = true;
+
+        // 1. Redact shape commits filled, supports Shift-constrain & PDF export
+        engine.active_tool = ToolKind::Redact;
+        engine.shape_filled = false;
+        engine.handle_pointer_with_mods(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.1, 0.2, 0.5, 10_000),
+            true,
+            false,
+        );
+        engine.handle_pointer_with_mods(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.35, 0.28, 0.5, 20_000),
+            true,
+            false,
+        );
+        assert_eq!(engine.doc.shapes.len(), 1);
+        assert_eq!(engine.doc.shapes[0].kind, ShapeKind::Redact);
+        assert!(engine.doc.shapes[0].filled);
+        let pdf = crate::export_pdf::export_board_to_pdf(&engine.doc, 960.0, 540.0);
+        let pdf_s = String::from_utf8_lossy(&pdf);
+        assert!(pdf_s.contains("0.12 0.16 0.23 rg"));
+
+        // 2. Click ripples & Action HUD expire cleanly with 0 idle repaints
+        assert!(engine.has_active_animations());
+        engine.push_action_hud("Privacy Redact", 20_000);
+        assert_eq!(engine.active_action_hud(500_000), Some("Privacy Redact"));
+        assert!(engine.tick(450_000)); // ripple expired
+        assert!(engine.tick(1_500_000)); // action HUD expired
+        assert_eq!(engine.active_action_hud(1_500_000), None);
+        assert!(!engine.has_active_animations());
+        assert!(!engine.tick(1_600_000));
+
+        // 3. Presenter Timer repaints only on whole-second changes and stops cleanly at 0
+        engine.timer_adjust_secs(-290); // 10s visible
+        engine.toggle_timer(2_000_000); // hide first
+        engine.toggle_timer(2_000_000); // show + run
+        assert!(engine.timer.visible && engine.timer.running);
+        assert!(!engine.tick(2_200_000)); // sub-second: same whole second -> 0 repaints
+        assert!(engine.tick(3_050_000)); // crossed 1s boundary
+        assert!(engine.tick(13_000_000)); // reached 00:00 and stopped
+        assert!(!engine.timer.running);
+        assert_eq!(engine.timer.remaining_ms, 0);
+        assert!(!engine.has_active_animations());
+
+        // 4. Rainbow Ink & Loupe
+        engine.toggle_rainbow_ink();
+        assert!(engine.rainbow_ink);
+        engine.active_tool = ToolKind::Pen;
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.6, 14_000_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.4, 0.4, 0.6, 14_010_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.5, 0.5, 0.6, 14_020_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.6, 0.6, 0.6, 14_030_000),
+        );
+        assert_eq!(engine.doc.strokes.len(), 2);
+        assert_ne!(engine.doc.strokes[0].color, engine.doc.strokes[1].color);
+
+        engine.toggle_loupe();
+        assert!(engine.loupe_enabled());
+        engine.set_loupe_pos(0.75, 0.25);
+        assert_eq!(engine.loupe_pos, (0.75, 0.25));
     }
 }

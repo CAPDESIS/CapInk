@@ -1096,7 +1096,9 @@ impl WindowsD2dSurface {
 
         let needs_committed_dwrite =
             !cache_hit && (!engine.doc.texts.is_empty() || !engine.doc.steps.is_empty());
-        let needs_active_dwrite = engine.active_text_session().is_some();
+        let needs_active_dwrite = engine.active_text_session().is_some()
+            || engine.timer.visible
+            || engine.active_action_hud(engine.last_seen_us()).is_some();
 
         {
             let res = self
@@ -1154,7 +1156,13 @@ impl WindowsD2dSurface {
                             )?;
                         }
                         for shape in &engine.doc.shapes[prev.shapes..] {
-                            draw_d2d_shape(res, shape, surf_w, surf_h);
+                            draw_d2d_shape_with_frozen(
+                                res,
+                                shape,
+                                engine.frozen_frame.as_ref(),
+                                surf_w,
+                                surf_h,
+                            );
                         }
                         if prev.texts < engine.doc.texts.len()
                             && let Some(dw) = res.dwrite.as_ref()
@@ -1217,7 +1225,13 @@ impl WindowsD2dSurface {
                             }
                         }
                         for shape in &engine.doc.shapes {
-                            draw_d2d_shape(res, shape, surf_w, surf_h);
+                            draw_d2d_shape_with_frozen(
+                                res,
+                                shape,
+                                engine.frozen_frame.as_ref(),
+                                surf_w,
+                                surf_h,
+                            );
                         }
                         if !engine.doc.texts.is_empty()
                             && let Some(dw) = res.dwrite.as_ref()
@@ -1307,7 +1321,13 @@ impl WindowsD2dSurface {
                     )?;
                 }
                 if let Some(preview) = engine.active_shape_preview() {
-                    draw_d2d_shape(res, preview, surf_w, surf_h);
+                    draw_d2d_shape_with_frozen(
+                        res,
+                        preview,
+                        engine.frozen_frame.as_ref(),
+                        surf_w,
+                        surf_h,
+                    );
                 }
                 if let Some(session) = engine.active_text_session()
                     && let Some(dw) = res.dwrite.as_ref()
@@ -1315,8 +1335,12 @@ impl WindowsD2dSurface {
                     draw_d2d_active_text_session(res, dw, session, surf_w, surf_h, utf16_scratch)?;
                 }
 
-                // Viewport-space spotlight vignette
+                // Viewport-space Loupe, Click Ripples, Spotlight vignette, Timer HUD, Action HUD & Cursor Ring
                 res.d2d_ctx.SetTransform(&Matrix3x2::identity());
+                if engine.loupe_enabled {
+                    draw_d2d_loupe(res, engine, surf_w, surf_h)?;
+                }
+                draw_d2d_click_ripples(res, engine, surf_w, surf_h);
                 if let Some((sx, sy)) = engine.spotlight_pos {
                     let dim_alpha = spotlight_alpha(engine.spotlight_dim_opacity());
                     draw_d2d_spotlight(
@@ -1328,6 +1352,16 @@ impl WindowsD2dSurface {
                         engine.spotlight_radius_norm(),
                         dim_alpha,
                     )?;
+                }
+                if engine.timer.visible
+                    && let Some(dw) = res.dwrite.as_ref()
+                {
+                    draw_d2d_timer_hud(res, dw, engine, surf_w, surf_h, utf16_scratch)?;
+                }
+                if let Some(hud_label) = engine.active_action_hud(engine.last_seen_us())
+                    && let Some(dw) = res.dwrite.as_ref()
+                {
+                    draw_d2d_action_hud(res, dw, hud_label, surf_w, surf_h, utf16_scratch)?;
                 }
                 if let Some((cx_n, cy_n, rad_dip, col)) = self.cursor_ring {
                     let ring = D2D1_ELLIPSE {
@@ -1783,7 +1817,13 @@ unsafe fn draw_d2d_stroke(
     Ok(())
 }
 
-unsafe fn draw_d2d_shape(res: &DeviceResources, shape: &ShapeItem, mon_w: f32, mon_h: f32) {
+unsafe fn draw_d2d_shape_with_frozen(
+    res: &DeviceResources,
+    shape: &ShapeItem,
+    frozen: Option<&FrozenFrame>,
+    mon_w: f32,
+    mon_h: f32,
+) {
     if shape.color.a == 0
         || !shape.start.0.is_finite()
         || !shape.start.1.is_finite()
@@ -1889,8 +1929,311 @@ unsafe fn draw_d2d_shape(res: &DeviceResources, shape: &ShapeItem, mon_w: f32, m
                         .DrawEllipse(&el, &res.solid_brush, w, Some(style));
                 }
             }
+            ShapeKind::Redact => {
+                let left = x0.min(x1);
+                let top = y0.min(y1);
+                let right = x0.max(x1);
+                let bottom = y0.max(y1);
+                let rw = (right - left).max(1.0);
+                let rh = (bottom - top).max(1.0);
+                let block = 12.0f32.max(rw / 64.0).max(rh / 64.0);
+                let valid_frozen = frozen.filter(|f| {
+                    f.width > 0
+                        && f.height > 0
+                        && (f.width as usize)
+                            .checked_mul(f.height as usize)
+                            .and_then(|n| n.checked_mul(4))
+                            .is_some_and(|n| f.rgba.len() >= n)
+                });
+                let mut row_idx = 0usize;
+                let mut y = top;
+                while y < bottom {
+                    let y2 = (y + block).min(bottom);
+                    let mut col_idx = 0usize;
+                    let mut x = left;
+                    while x < right {
+                        let x2 = (x + block).min(right);
+                        let col = if let Some(frame) = valid_frozen {
+                            let sx = ((((x + x2) * 0.5) / mon_w.max(1.0)).clamp(0.0, 1.0)
+                                * (frame.width as f32 - 1.0))
+                                .round() as usize;
+                            let sy = ((((y + y2) * 0.5) / mon_h.max(1.0)).clamp(0.0, 1.0)
+                                * (frame.height as f32 - 1.0))
+                                .round() as usize;
+                            let off = (sy.min(frame.height as usize - 1) * frame.width as usize
+                                + sx.min(frame.width as usize - 1))
+                                * 4;
+                            ColorRgba::new(
+                                frame.rgba[off],
+                                frame.rgba[off + 1],
+                                frame.rgba[off + 2],
+                                255,
+                            )
+                        } else if (row_idx + col_idx) & 1 == 0 {
+                            ColorRgba::new(0x1E, 0x29, 0x3B, 0xFF)
+                        } else {
+                            ColorRgba::new(0x33, 0x41, 0x55, 0xFF)
+                        };
+                        res.set_brush_color(col);
+                        res.d2d_ctx.FillRectangle(
+                            &D2D_RECT_F {
+                                left: x,
+                                top: y,
+                                right: x2,
+                                bottom: y2,
+                            },
+                            &res.solid_brush,
+                        );
+                        x = x2;
+                        col_idx += 1;
+                    }
+                    y = y2;
+                    row_idx += 1;
+                }
+                res.set_brush_color(ColorRgba::new(0x0F, 0x17, 0x2A, 0xFF));
+                res.d2d_ctx.DrawRectangle(
+                    &D2D_RECT_F {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                    },
+                    &res.solid_brush,
+                    1.5,
+                    None,
+                );
+            }
         }
     }
+}
+
+unsafe fn draw_d2d_loupe(
+    res: &DeviceResources,
+    engine: &CapInkEngine,
+    mon_w: f32,
+    mon_h: f32,
+) -> WinResult<()> {
+    let cx = engine.loupe_pos.0.clamp(0.0, 1.0) * mon_w;
+    let cy = engine.loupe_pos.1.clamp(0.0, 1.0) * mon_h;
+    let radius = engine.loupe_radius_dip.clamp(36.0, 260.0);
+    let lens = D2D1_ELLIPSE {
+        point: Vector2 { X: cx, Y: cy },
+        radiusX: radius,
+        radiusY: radius,
+    };
+    let zoom = engine.loupe_scale.clamp(1.5, 6.0);
+    // SAFETY: Valid Direct2D draw calls inside paired BeginDraw/EndDraw.
+    unsafe {
+        if let Some(bmp) = res.frozen_bitmap.as_ref() {
+            let bmp_w = (res.frozen_dims.0.max(1)) as f32;
+            let bmp_h = (res.frozen_dims.1.max(1)) as f32;
+            let sx = zoom * (mon_w / bmp_w);
+            let sy = zoom * (mon_h / bmp_h);
+            let tx = cx * (1.0 - zoom);
+            let ty = cy * (1.0 - zoom);
+            let mat = Matrix3x2 {
+                M11: sx,
+                M12: 0.0,
+                M21: 0.0,
+                M22: sy,
+                M31: tx,
+                M32: ty,
+            };
+            let props = D2D1_BRUSH_PROPERTIES {
+                opacity: 1.0,
+                transform: mat,
+            };
+            let brush = res
+                .d2d_ctx
+                .CreateBitmapBrush(Some(&**bmp), None, Some(&props))?;
+            brush.SetInterpolationMode1(D2D1_INTERPOLATION_MODE_LINEAR);
+            res.d2d_ctx.FillEllipse(&lens, &brush);
+        } else {
+            res.set_brush_color(ColorRgba::new(0x16, 0x1E, 0x2E, 0xEB));
+            res.d2d_ctx.FillEllipse(&lens, &res.solid_brush);
+        }
+        res.set_brush_color(ColorRgba::new(0x4F, 0x7C, 0xFF, 0xFF));
+        res.d2d_ctx.DrawEllipse(&lens, &res.solid_brush, 2.5, None);
+        res.set_brush_color(ColorRgba::new(0x93, 0xB4, 0xFF, 0xDD));
+        res.d2d_ctx.DrawLine(
+            Vector2 { X: cx - 8.0, Y: cy },
+            Vector2 { X: cx + 8.0, Y: cy },
+            &res.solid_brush,
+            1.2,
+            None,
+        );
+        res.d2d_ctx.DrawLine(
+            Vector2 { X: cx, Y: cy - 8.0 },
+            Vector2 { X: cx, Y: cy + 8.0 },
+            &res.solid_brush,
+            1.2,
+            None,
+        );
+    }
+    Ok(())
+}
+
+unsafe fn draw_d2d_click_ripples(
+    res: &DeviceResources,
+    engine: &CapInkEngine,
+    mon_w: f32,
+    mon_h: f32,
+) {
+    let now_us = engine.last_seen_us();
+    for r in engine.active_click_ripples(now_us) {
+        let t = (now_us.saturating_sub(r.started_us) as f32 / r.duration_us.max(1) as f32)
+            .clamp(0.0, 1.0);
+        let rad = 8.0 + 30.0 * t;
+        let alpha = ((1.0 - t) * 230.0).round().clamp(0.0, 255.0) as u8;
+        if alpha == 0 {
+            continue;
+        }
+        let ring = D2D1_ELLIPSE {
+            point: Vector2 {
+                X: r.x * mon_w,
+                Y: r.y * mon_h,
+            },
+            radiusX: rad,
+            radiusY: rad,
+        };
+        // SAFETY: Valid D2D1 DrawEllipse inside BeginDraw/EndDraw.
+        unsafe {
+            res.set_brush_color(ColorRgba::new(r.color.r, r.color.g, r.color.b, alpha));
+            res.d2d_ctx.DrawEllipse(&ring, &res.solid_brush, 2.2, None);
+        }
+    }
+}
+
+unsafe fn draw_d2d_timer_hud(
+    res: &DeviceResources,
+    dw: &DWriteResources,
+    engine: &CapInkEngine,
+    mon_w: f32,
+    mon_h: f32,
+    utf16_scratch: &mut Vec<u16>,
+) -> WinResult<()> {
+    let aabb = engine.timer_hud_aabb();
+    let left = aabb.min_x * mon_w;
+    let right = aabb.max_x * mon_w;
+    let top = aabb.min_y * mon_h;
+    let bottom = aabb.max_y * mon_h;
+    let secs = engine.timer.remaining_ms.div_ceil(1_000);
+    let mins = (secs / 60).min(99) as u8;
+    let rem_s = (secs % 60) as u8;
+    let buf = [
+        b'0' + (mins / 10),
+        b'0' + (mins % 10),
+        b':',
+        b'0' + (rem_s / 10),
+        b'0' + (rem_s % 10),
+    ];
+    let text = core::str::from_utf8(&buf).unwrap_or("00:00");
+    let accent = if secs == 0 {
+        ColorRgba::LASER_CRIMSON
+    } else if secs < 60 {
+        ColorRgba::AMBER
+    } else {
+        ColorRgba::BLUE_ACCENT
+    };
+    let pill = D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left,
+            top,
+            right,
+            bottom,
+        },
+        radiusX: 10.0,
+        radiusY: 10.0,
+    };
+    let bar_h = 4.0f32;
+    let total_ms = f32::from(engine.timer.duration_secs.max(1) as u16) * 1_000.0;
+    let frac = (engine.timer.remaining_ms as f32 / total_ms).clamp(0.0, 1.0);
+    let layout = create_text_layout(
+        dw,
+        text,
+        &dw.text_format_badge,
+        ((bottom - top) * 0.45).clamp(14.0, 32.0),
+        true,
+        (right - left).max(40.0),
+        (bottom - top - bar_h).max(20.0),
+        utf16_scratch,
+    )?;
+    // SAFETY: Valid D2D1 rounded rect & text layout draw inside BeginDraw/EndDraw.
+    unsafe {
+        res.set_brush_color(ColorRgba::new(0x0F, 0x17, 0x2A, 0xEA));
+        res.d2d_ctx.FillRoundedRectangle(&pill, &res.solid_brush);
+        res.set_brush_color(ColorRgba::new(0x33, 0x41, 0x55, 0xFF));
+        res.d2d_ctx
+            .DrawRoundedRectangle(&pill, &res.solid_brush, 1.2, None);
+        res.set_brush_color(accent);
+        res.d2d_ctx.FillRectangle(
+            &D2D_RECT_F {
+                left: left + 6.0,
+                top: bottom - bar_h - 3.0,
+                right: left + 6.0 + ((right - left - 12.0).max(0.0) * frac),
+                bottom: bottom - 3.0,
+            },
+            &res.solid_brush,
+        );
+        res.set_brush_color(ColorRgba::CHALK_WHITE);
+        res.d2d_ctx.DrawTextLayout(
+            Vector2 { X: left, Y: top },
+            &layout,
+            &res.solid_brush,
+            D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+        );
+    }
+    Ok(())
+}
+
+unsafe fn draw_d2d_action_hud(
+    res: &DeviceResources,
+    dw: &DWriteResources,
+    label: &str,
+    mon_w: f32,
+    mon_h: f32,
+    utf16_scratch: &mut Vec<u16>,
+) -> WinResult<()> {
+    let left = 0.34 * mon_w;
+    let right = 0.66 * mon_w;
+    let top = 0.85 * mon_h;
+    let bottom = 0.94 * mon_h;
+    let pill = D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left,
+            top,
+            right,
+            bottom,
+        },
+        radiusX: 10.0,
+        radiusY: 10.0,
+    };
+    let layout = create_text_layout(
+        dw,
+        label,
+        &dw.text_format_badge,
+        15.0,
+        true,
+        (right - left).max(40.0),
+        (bottom - top).max(20.0),
+        utf16_scratch,
+    )?;
+    // SAFETY: Valid D2D1 rounded rect & text layout draw inside BeginDraw/EndDraw.
+    unsafe {
+        res.set_brush_color(ColorRgba::new(0x0B, 0x11, 0x20, 0xEA));
+        res.d2d_ctx.FillRoundedRectangle(&pill, &res.solid_brush);
+        res.set_brush_color(ColorRgba::BLUE_ACCENT);
+        res.d2d_ctx
+            .DrawRoundedRectangle(&pill, &res.solid_brush, 1.2, None);
+        res.set_brush_color(ColorRgba::CHALK_WHITE);
+        res.d2d_ctx.DrawTextLayout(
+            Vector2 { X: left, Y: top },
+            &layout,
+            &res.solid_brush,
+            D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+        );
+    }
+    Ok(())
 }
 
 unsafe fn draw_d2d_text(
@@ -3758,5 +4101,49 @@ mod tests {
             px_full[idx_hl + 1] > 40,
             "D2D highlighter missing at midpoint"
         );
+    }
+
+    #[test]
+    fn live_warp_redact_timer_ripples_loupe_and_action_hud() {
+        use capink_core::{
+            EngineConfig, MonitorId, MonitorRect, PenButton, PointerPhase, PointerSource,
+        };
+        let win = HiddenD2dTestWindow::new(640, 360);
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 360, 1.0).unwrap();
+        let mut eng = CapInkEngine::new(mon, EngineConfig::default());
+        let mut surface = WindowsD2dSurface::new_with_backend(
+            win.hwnd.0 as isize,
+            640,
+            360,
+            1.75,
+            RendererBackend::Software,
+        )
+        .unwrap();
+        eng.set_board_mode(BoardMode::Blackboard);
+        eng.active_tool = ToolKind::Redact;
+        eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.1, 0.1, 0.5, 10_000),
+        );
+        eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.3, 0.3, 0.5, 20_000),
+        );
+        eng.toggle_timer(20_000);
+        eng.click_ripples_enabled = true;
+        eng.emit_click_ripple(0.5, 0.5, PenButton::Primary, 20_000);
+        eng.toggle_loupe();
+        eng.set_loupe_pos(0.2, 0.7);
+        eng.push_action_hud("Privacy Redact", 20_000);
+
+        eng.mark_all_dirty();
+        assert!(surface.render_if_dirty(&mut eng).unwrap());
+        let bgra = read_committed_cache_bgra(&surface).unwrap();
+        let ridx = ((72 * 640 + 128) as usize) * 4;
+        assert_ne!(&bgra[ridx..ridx + 4], &[29, 22, 18, 255]);
     }
 }

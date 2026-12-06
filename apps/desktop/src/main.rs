@@ -1067,6 +1067,79 @@ fn run_smoke_and_bench_with_options(
             no_leaks,
             format!("entries={}, scrubbed={no_leaks}", inflated.len()),
         ));
+
+        // Competitor superset parity: Redact mosaic + PDF redaction, Timer MM:SS zero-idle,
+        // Click Ripples expiry, Loupe zoomed pixels, and Rainbow Ink hue cycling.
+        let sup_mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 360, 1.0)?;
+        let mut sup_eng = CapInkEngine::new(sup_mon, EngineConfig::default());
+        let mut sup_ren = SoftwareTiledRenderer::new(640, 360);
+        sup_eng.set_board_mode(BoardMode::Blackboard);
+        sup_eng.active_tool = ToolKind::Redact;
+        sup_eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.1, 0.1, 0.5, 10_000),
+        );
+        sup_eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.3, 0.3, 0.5, 20_000),
+        );
+        sup_eng.toggle_timer(20_000);
+        sup_eng.click_ripples_enabled = true;
+        sup_eng.emit_click_ripple(0.5, 0.5, PenButton::Primary, 20_000);
+        sup_eng.toggle_loupe();
+        sup_eng.set_loupe_pos(0.2, 0.7);
+        sup_eng.toggle_rainbow_ink();
+        sup_eng.active_tool = ToolKind::Pen;
+        sup_eng.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.4, 0.4, 0.7, 25_000),
+        );
+        sup_eng.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.6, 0.4, 0.7, 30_000),
+        );
+        sup_eng.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.4, 0.6, 0.7, 35_000),
+        );
+        sup_eng.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.6, 0.6, 0.7, 40_000),
+        );
+        let rainbow_ok = sup_eng.doc.strokes.len() == 2
+            && sup_eng.doc.strokes[0].color != sup_eng.doc.strokes[1].color;
+        sup_eng.mark_all_dirty();
+        let sup_stats = sup_ren.render_incremental(&mut sup_eng);
+        let ridx = ((72 * 640 + 128) as usize) * 4;
+        let redact_px_ok =
+            sup_stats.repainted_tiles >= 4 && sup_ren.rgba_buf[ridx..ridx + 4] != [18, 22, 29, 255];
+        let sup_pdf = export_deck_to_pdf(&sup_eng.export_deck("sup").pages, 640.0, 360.0);
+        let redact_pdf_ok = String::from_utf8_lossy(&sup_pdf).contains("0.12 0.16 0.23 rg");
+        let ripple_exp_ok =
+            sup_eng.tick(450_000) && sup_eng.click_ripples().iter().all(Option::is_none);
+        sup_eng.toggle_timer(450_000); // hide/pause timer
+        let timer_idle_ok = !sup_eng.has_active_animations() && !sup_eng.tick(500_000);
+        let sup_ok = rainbow_ok && redact_px_ok && redact_pdf_ok && ripple_exp_ok && timer_idle_ok;
+        all_ok &= sup_ok;
+        checks.push((
+            "COMPETITOR_PARITY_FEATURES",
+            sup_ok,
+            format!(
+                "redact_px={redact_px_ok}, redact_pdf={redact_pdf_ok}, rainbow={rainbow_ok}, ripple_exp={ripple_exp_ok}, timer_idle={timer_idle_ok}"
+            ),
+        ));
     }
 
     let mut p50 = 0;
@@ -2034,6 +2107,26 @@ fn apply_remote_command(
                 };
                 Ok(format!("stroke_style={:?}", eng.stroke_style))
             }
+            RemoteCommand::ToggleTimer => {
+                eng.toggle_timer_now();
+                Ok(format!("timer_visible={}", eng.timer.visible))
+            }
+            RemoteCommand::AdjustTimerSecs(delta) => {
+                eng.timer_adjust_secs(delta);
+                Ok(format!("timer_secs={}", eng.timer.duration_secs))
+            }
+            RemoteCommand::ResetTimer => {
+                eng.timer_reset();
+                Ok(format!("timer_secs={}", eng.timer.duration_secs))
+            }
+            RemoteCommand::ToggleLoupe => {
+                eng.toggle_loupe();
+                Ok(format!("loupe_enabled={}", eng.loupe_enabled()))
+            }
+            RemoteCommand::ToggleRainbowInk => {
+                eng.toggle_rainbow_ink();
+                Ok(format!("rainbow_ink={}", eng.rainbow_ink))
+            }
             RemoteCommand::ScreenshotClipboard
             | RemoteCommand::SaveSnapshotPng
             | RemoteCommand::ExportPdf => unreachable!(),
@@ -2560,6 +2653,26 @@ mod tests {
         assert_eq!(
             apply_remote_command(&eng, RemoteCommand::CycleStrokeStyle).unwrap(),
             "stroke_style=Dashed"
+        );
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::ToggleTimer).unwrap(),
+            "timer_visible=true"
+        );
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::AdjustTimerSecs(60)).unwrap(),
+            "timer_secs=360"
+        );
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::ResetTimer).unwrap(),
+            "timer_secs=360"
+        );
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::ToggleLoupe).unwrap(),
+            "loupe_enabled=true"
+        );
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::ToggleRainbowInk).unwrap(),
+            "rainbow_ink=true"
         );
         assert!(
             apply_remote_command(&eng, RemoteCommand::SetColor(ColorRgba::BLUE_ACCENT))

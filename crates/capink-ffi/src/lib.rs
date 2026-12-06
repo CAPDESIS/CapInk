@@ -201,7 +201,7 @@ pub unsafe extern "C" fn capink_engine_redo(handle: *mut CapInkHandle) -> bool {
 
 /// Sets the active tool (`0=Pen`, `1=Highlighter`, `2=EraserStroke`, `3=EraserArea`,
 /// `4=Arrow`, `5=Rect`, `6=Ellipse`, `7=Line`, `8=TextBlock`, `9=StepBadge`,
-/// `10=Laser`, `11=Spotlight`). Returns `0` on success, `-1` on null/panic, `-2` on invalid `tool_id`.
+/// `10=Laser`, `11=Spotlight`, `12=Redact`). Returns `0` on success, `-1` on null/panic, `-2` on invalid `tool_id`.
 ///
 /// # Safety
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
@@ -224,6 +224,7 @@ pub unsafe extern "C" fn capink_engine_set_tool(handle: *mut CapInkHandle, tool_
             9 => ToolKind::StepBadge,
             10 => ToolKind::Laser,
             11 => ToolKind::Spotlight,
+            12 => ToolKind::Redact,
             _ => return -2,
         };
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
@@ -359,6 +360,104 @@ pub unsafe extern "C" fn capink_engine_cycle_stroke_style(handle: *mut CapInkHan
         };
         engine.stroke_style = next;
         code
+    }))
+    .unwrap_or(-1)
+}
+
+/// Toggles the presenter break timer visibility/running state.
+/// Returns `1` if visible & running, `0` if hidden, `-1` on null/panic.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_toggle_timer(handle: *mut CapInkHandle) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return -1;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        let mut engine = unsafe { &(*handle).engine }.lock();
+        engine.toggle_timer_now();
+        i32::from(engine.timer.visible)
+    }))
+    .unwrap_or(-1)
+}
+
+/// Adjusts the presenter break timer by `delta_secs` seconds (clamped to `10..=5999`).
+/// Returns the updated duration in seconds, or `-1` on null/panic.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_adjust_timer_secs(
+    handle: *mut CapInkHandle,
+    delta_secs: i32,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return -1;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        let mut engine = unsafe { &(*handle).engine }.lock();
+        engine.timer_adjust_secs(delta_secs);
+        engine.timer.duration_secs as i32
+    }))
+    .unwrap_or(-1)
+}
+
+/// Resets and starts the presenter break timer from its configured duration.
+/// Returns duration in seconds, or `-1` on null/panic.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_reset_timer(handle: *mut CapInkHandle) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return -1;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        let mut engine = unsafe { &(*handle).engine }.lock();
+        engine.timer_reset();
+        engine.timer.duration_secs as i32
+    }))
+    .unwrap_or(-1)
+}
+
+/// Toggles the magnifier loupe lens.
+/// Returns `1` if enabled, `0` if disabled, `-1` on null/panic.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_toggle_loupe(handle: *mut CapInkHandle) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return -1;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        let mut engine = unsafe { &(*handle).engine }.lock();
+        engine.toggle_loupe();
+        i32::from(engine.loupe_enabled())
+    }))
+    .unwrap_or(-1)
+}
+
+/// Toggles dynamic Rainbow Ink stroke cycling.
+/// Returns `1` if enabled, `0` if disabled, `-1` on null/panic.
+///
+/// # Safety
+/// `handle` must be null or a valid pointer from `capink_engine_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn capink_engine_toggle_rainbow_ink(handle: *mut CapInkHandle) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle.is_null() {
+            return -1;
+        }
+        // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
+        let mut engine = unsafe { &(*handle).engine }.lock();
+        engine.toggle_rainbow_ink();
+        i32::from(engine.rainbow_ink)
     }))
     .unwrap_or(-1)
 }
@@ -1346,7 +1445,7 @@ mod tests {
             assert_eq!(capink_engine_load_json(h, std::ptr::null()), -1);
             assert!(capink_engine_export_pdf(h, std::ptr::null_mut()).is_null());
 
-            // Tool mapping 0..=11 and invalid 12
+            // Tool mapping 0..=12 and invalid 13
             let expected_tools = [
                 ToolKind::Pen,
                 ToolKind::Highlighter,
@@ -1360,14 +1459,32 @@ mod tests {
                 ToolKind::StepBadge,
                 ToolKind::Laser,
                 ToolKind::Spotlight,
+                ToolKind::Redact,
             ];
             for (id, expected) in expected_tools.iter().enumerate() {
                 assert_eq!(capink_engine_set_tool(h, id as u8), 0);
                 assert_eq!((*h).engine.lock().active_tool, *expected);
             }
-            assert_eq!(capink_engine_set_tool(h, 12), -2);
+            assert_eq!(capink_engine_set_tool(h, 13), -2);
             assert_eq!(capink_engine_set_tool(h, 255), -2);
             assert_eq!(capink_engine_set_tool(h, 0), 0);
+
+            assert_eq!(capink_engine_toggle_timer(std::ptr::null_mut()), -1);
+            assert_eq!(
+                capink_engine_adjust_timer_secs(std::ptr::null_mut(), 30),
+                -1
+            );
+            assert_eq!(capink_engine_reset_timer(std::ptr::null_mut()), -1);
+            assert_eq!(capink_engine_toggle_loupe(std::ptr::null_mut()), -1);
+            assert_eq!(capink_engine_toggle_rainbow_ink(std::ptr::null_mut()), -1);
+            assert_eq!(capink_engine_toggle_timer(h), 1);
+            assert_eq!(capink_engine_adjust_timer_secs(h, 60), 360);
+            assert_eq!(capink_engine_reset_timer(h), 360);
+            assert_eq!(capink_engine_toggle_timer(h), 0);
+            assert_eq!(capink_engine_toggle_loupe(h), 1);
+            assert_eq!(capink_engine_toggle_loupe(h), 0);
+            assert_eq!(capink_engine_toggle_rainbow_ink(h), 1);
+            assert_eq!(capink_engine_toggle_rainbow_ink(h), 0);
 
             // Color, pen width, stroke style
             assert_eq!(capink_engine_set_color(h, 10, 20, 30, 200), 0);
@@ -1633,10 +1750,17 @@ mod tests {
                                 0.0,
                                 tid * 20_000 + step * 500,
                             );
-                            let tool = ((tid + step) % 12) as u8;
+                            let tool = ((tid + step) % 13) as u8;
                             assert_eq!(capink_engine_set_tool(h, tool), 0);
                             assert!(capink_engine_toggle_shape_filled(h) >= 0);
                             assert!(capink_engine_cycle_stroke_style(h) >= 0);
+                            if step == 3 {
+                                assert!(capink_engine_toggle_timer(h) >= 0);
+                                assert!(capink_engine_adjust_timer_secs(h, 60) >= 10);
+                                assert!(capink_engine_reset_timer(h) >= 10);
+                                assert!(capink_engine_toggle_loupe(h) >= 0);
+                                assert!(capink_engine_toggle_rainbow_ink(h) >= 0);
+                            }
                             if step % 5 == 0 {
                                 let _ = capink_engine_undo(h);
                                 let _ = capink_engine_redo(h);

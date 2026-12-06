@@ -167,6 +167,7 @@ pub fn item_matches_tool(item: ToolbarItem, tool: ToolKind) -> bool {
             | (ToolbarItem::StepBadge, ToolKind::StepBadge)
             | (ToolbarItem::Laser, ToolKind::Laser)
             | (ToolbarItem::Spotlight, ToolKind::Spotlight)
+            | (ToolbarItem::Redact, ToolKind::Redact)
     )
 }
 
@@ -193,6 +194,7 @@ pub fn is_tool_slot(slot: ToolbarSlot) -> bool {
                 | ToolbarItem::StepBadge
                 | ToolbarItem::Laser
                 | ToolbarItem::Spotlight
+                | ToolbarItem::Redact
         )
     )
 }
@@ -218,10 +220,13 @@ pub fn is_divider_before(slots: &[ToolbarSlot], idx: usize) -> bool {
                     | ToolbarItem::Text
                     | ToolbarItem::StepBadge
                     | ToolbarItem::Laser
-                    | ToolbarItem::Spotlight => 1,
+                    | ToolbarItem::Spotlight
+                    | ToolbarItem::Redact => 1,
                     ToolbarItem::BoardMode
                     | ToolbarItem::GridStyle
                     | ToolbarItem::FreezeZoom
+                    | ToolbarItem::Loupe
+                    | ToolbarItem::Timer
                     | ToolbarItem::ColorCycle => 2,
                     ToolbarItem::Undo
                     | ToolbarItem::Redo
@@ -1036,6 +1041,9 @@ fn toolbar_item_action(item: ToolbarItem) -> Option<Action> {
         ToolbarItem::StepBadge => Some(Action::SelectTool(ToolKind::StepBadge)),
         ToolbarItem::Laser => Some(Action::SelectTool(ToolKind::Laser)),
         ToolbarItem::Spotlight => Some(Action::SelectTool(ToolKind::Spotlight)),
+        ToolbarItem::Redact => Some(Action::SelectTool(ToolKind::Redact)),
+        ToolbarItem::Loupe => Some(Action::ToggleLoupe),
+        ToolbarItem::Timer => Some(Action::ToggleTimer),
         ToolbarItem::BoardMode | ToolbarItem::GridStyle | ToolbarItem::HideOrQuit => None,
         ToolbarItem::FreezeZoom => Some(Action::ToggleFreezeZoom),
         ToolbarItem::ColorCycle => Some(Action::CycleColor),
@@ -1078,6 +1086,9 @@ pub fn button_tooltip_for_slot_localized(
                 ToolbarItem::StepBadge => UiKey::ToolStepBadge,
                 ToolbarItem::Laser => UiKey::ToolLaserPointer,
                 ToolbarItem::Spotlight => UiKey::ToolSpotlight,
+                ToolbarItem::Redact => UiKey::ToolRedact,
+                ToolbarItem::Loupe => UiKey::ToolLoupe,
+                ToolbarItem::Timer => UiKey::ToolTimer,
                 ToolbarItem::BoardMode => UiKey::ToolBoardMode,
                 ToolbarItem::GridStyle => UiKey::ToolCycleGrid,
                 ToolbarItem::FreezeZoom => UiKey::ToolFreezeZoom,

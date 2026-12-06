@@ -3220,6 +3220,65 @@ unsafe fn draw_slot_icon_d2d(
                         brush,
                     );
                 }
+                ToolbarItem::Redact => {
+                    for (ix, iy, alpha) in [
+                        (-5.5f32, -5.5f32, 0.9f32),
+                        (0.5, -5.5, 0.45),
+                        (-5.5, 0.5, 0.45),
+                        (0.5, 0.5, 0.9),
+                    ] {
+                        brush.SetColor(&d2d_color(fg, alpha));
+                        rt.FillRectangle(
+                            &D2D_RECT_F {
+                                left: ix,
+                                top: iy,
+                                right: ix + 5.0,
+                                bottom: iy + 5.0,
+                            },
+                            brush,
+                        );
+                    }
+                    brush.SetColor(&d2d_color(fg, 1.0));
+                    rt.DrawRectangle(
+                        &D2D_RECT_F {
+                            left: -6.0,
+                            top: -6.0,
+                            right: 6.0,
+                            bottom: 6.0,
+                        },
+                        brush,
+                        1.2,
+                        stroke_style,
+                    );
+                }
+                ToolbarItem::Loupe => {
+                    rt.DrawEllipse(
+                        &D2D1_ELLIPSE {
+                            point: pt(-1.8, -1.8),
+                            radiusX: 4.8,
+                            radiusY: 4.8,
+                        },
+                        brush,
+                        1.7,
+                        stroke_style,
+                    );
+                    rt.DrawLine(pt(1.6, 1.6), pt(6.8, 6.8), brush, 2.0, stroke_style);
+                }
+                ToolbarItem::Timer => {
+                    rt.DrawEllipse(
+                        &D2D1_ELLIPSE {
+                            point: pt(0.0, 0.5),
+                            radiusX: 6.0,
+                            radiusY: 6.0,
+                        },
+                        brush,
+                        1.6,
+                        stroke_style,
+                    );
+                    rt.DrawLine(pt(-2.0, -7.2), pt(2.0, -7.2), brush, 1.6, stroke_style);
+                    rt.DrawLine(pt(0.0, 0.5), pt(0.0, -3.2), brush, 1.6, stroke_style);
+                    rt.DrawLine(pt(0.0, 0.5), pt(3.2, 2.0), brush, 1.6, stroke_style);
+                }
                 ToolbarItem::BoardMode => {
                     let back_rr = D2D1_ROUNDED_RECT {
                         rect: D2D_RECT_F {
@@ -3522,6 +3581,9 @@ fn slot_gdi_label(slot: ToolbarSlot, snap: ToolbarPaintSnapshot, locale: Locale)
             ToolbarItem::StepBadge => UiKey::GdiStep,
             ToolbarItem::Laser => UiKey::GdiLaser,
             ToolbarItem::Spotlight => UiKey::GdiSpotlight,
+            ToolbarItem::Redact => UiKey::GdiRedact,
+            ToolbarItem::Loupe => UiKey::GdiLoupe,
+            ToolbarItem::Timer => UiKey::GdiTimer,
             ToolbarItem::BoardMode => match snap.board_mode {
                 BoardMode::Transparent | BoardMode::FrozenScreen => UiKey::GdiBoardClear,
                 BoardMode::Whiteboard => UiKey::GdiBoardWhite,
@@ -3731,9 +3793,9 @@ mod tests {
 
         cfg.compact = false;
         let full_slots = build_slots(&cfg);
-        assert_eq!(full_slots.len(), 25);
+        assert_eq!(full_slots.len(), 28);
         let (_, _, full_h, full_w) = toolbar_dimensions_for(full_slots.len(), 96);
-        assert_eq!((full_w, full_h), (24 + 24 * 38, 36));
+        assert_eq!((full_w, full_h), (24 + 27 * 38, 36));
     }
 
     #[test]

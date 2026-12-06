@@ -40,6 +40,7 @@ typedef enum CapInkToolId {
     CAPINK_TOOL_STEP_BADGE = 9,
     CAPINK_TOOL_LASER = 10,
     CAPINK_TOOL_SPOTLIGHT = 11,
+    CAPINK_TOOL_REDACT = 12,
 } CapInkToolId;
 
 /** Stroke styles accepted by capink_engine_set_stroke_style(). */
@@ -104,7 +105,7 @@ bool capink_engine_undo(CapInkHandle *handle);
 /** Redoes the last undone operation on the active page. Returns true if state changed. */
 bool capink_engine_redo(CapInkHandle *handle);
 
-/** Sets the active tool (0..=11). Returns 0 on success, -1 on null/panic, -2 if invalid. */
+/** Sets the active tool (0..=12). Returns 0 on success, -1 on null/panic, -2 if invalid. */
 int32_t capink_engine_set_tool(CapInkHandle *handle, uint8_t tool_id);
 
 /** Sets the active RGBA color. Returns 0 on success, -1 on null/panic. */
@@ -243,6 +244,36 @@ int32_t capink_engine_resize(
  * Returns 0 on success, -1 on null/panic, -2 on non-finite floats or scale <= 0.0.
  */
 int32_t capink_engine_set_zoom(CapInkHandle *handle, float scale, float cx, float cy);
+
+/**
+ * Toggles the presenter break timer visibility/running state.
+ * Returns 1 if visible & running, 0 if hidden, -1 on null/panic.
+ */
+int32_t capink_engine_toggle_timer(CapInkHandle *handle);
+
+/**
+ * Adjusts the presenter break timer by delta_secs seconds (clamped to 10..=5999s).
+ * Returns new timer duration in seconds, or -1 on null/panic.
+ */
+int32_t capink_engine_adjust_timer_secs(CapInkHandle *handle, int32_t delta_secs);
+
+/**
+ * Resets and starts the presenter break timer from its configured duration.
+ * Returns duration in seconds, or -1 on null/panic.
+ */
+int32_t capink_engine_reset_timer(CapInkHandle *handle);
+
+/**
+ * Toggles the magnifier loupe lens.
+ * Returns 1 if enabled, 0 if disabled, -1 on null/panic.
+ */
+int32_t capink_engine_toggle_loupe(CapInkHandle *handle);
+
+/**
+ * Toggles dynamic Rainbow Ink stroke cycling.
+ * Returns 1 if enabled, 0 if disabled, -1 on null/panic.
+ */
+int32_t capink_engine_toggle_rainbow_ink(CapInkHandle *handle);
 
 /**
  * Verifies an offline CAPINK1.* license token against a 32-byte Ed25519 public key.

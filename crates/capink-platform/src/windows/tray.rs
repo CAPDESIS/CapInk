@@ -92,6 +92,13 @@ const IDM_TOGGLE_AUTO_HIDE: usize = 4061;
 const IDM_TOGGLE_CURSOR_RING: usize = 4062;
 const IDM_TOGGLE_AUTOSTART: usize = 4063;
 const IDM_SAVE_PNG: usize = 4064;
+const IDM_TOGGLE_TIMER: usize = 4065;
+const IDM_TIMER_PLUS_MIN: usize = 4066;
+const IDM_TIMER_RESET: usize = 4067;
+const IDM_TOGGLE_LOUPE: usize = 4068;
+const IDM_TOGGLE_RAINBOW: usize = 4069;
+const IDM_TOGGLE_RIPPLES: usize = 4070;
+const IDM_TOGGLE_ACTION_HUD: usize = 4071;
 const IDM_SWITCH_MONITOR_BASE: usize = 4100;
 const MAX_TRAY_MONITORS: usize = 16;
 
@@ -110,6 +117,13 @@ pub enum TrayAction {
     ToggleReducedMotion,
     ToggleAutoHide,
     ToggleCursorRing,
+    ToggleClickRipples,
+    TogglePresenterHud,
+    ToggleTimer,
+    TimerPlusMinute,
+    TimerReset,
+    ToggleLoupe,
+    ToggleRainbowInk,
     ToggleAutostart,
     ScreenshotClipboard,
     SaveSnapshotPng,
@@ -136,6 +150,11 @@ pub struct TrayMenuState {
     pub reduced_motion: bool,
     pub auto_hide_while_drawing: bool,
     pub cursor_ring: bool,
+    pub click_ripples: bool,
+    pub presenter_hud: bool,
+    pub timer_visible: bool,
+    pub loupe_enabled: bool,
+    pub rainbow_ink: bool,
     pub autostart: bool,
     pub locale: Locale,
 }
@@ -396,6 +415,48 @@ fn build_context_menu(state: TrayMenuState) -> Option<HMENU> {
         );
         append_str_item(
             hmenu,
+            state.click_ripples,
+            IDM_TOGGLE_RIPPLES,
+            tr(loc, UiKey::MenuClickRipples),
+        );
+        append_str_item(
+            hmenu,
+            state.presenter_hud,
+            IDM_TOGGLE_ACTION_HUD,
+            tr(loc, UiKey::MenuPresenterHud),
+        );
+        append_str_item(
+            hmenu,
+            state.loupe_enabled,
+            IDM_TOGGLE_LOUPE,
+            tr(loc, UiKey::MenuLoupe),
+        );
+        append_str_item(
+            hmenu,
+            state.rainbow_ink,
+            IDM_TOGGLE_RAINBOW,
+            tr(loc, UiKey::MenuRainbowInk),
+        );
+        append_str_item(
+            hmenu,
+            state.timer_visible,
+            IDM_TOGGLE_TIMER,
+            tr(loc, UiKey::MenuTimer),
+        );
+        append_str_item(
+            hmenu,
+            false,
+            IDM_TIMER_PLUS_MIN,
+            tr(loc, UiKey::MenuTimerPlusMinute),
+        );
+        append_str_item(
+            hmenu,
+            false,
+            IDM_TIMER_RESET,
+            tr(loc, UiKey::MenuTimerReset),
+        );
+        append_str_item(
+            hmenu,
             state.autostart,
             IDM_TOGGLE_AUTOSTART,
             tr(loc, UiKey::MenuAutostart),
@@ -551,6 +612,13 @@ pub(crate) fn map_menu_id_to_action(cmd_id: usize) -> Option<TrayAction> {
         IDM_TOGGLE_REDUCED_MOTION => Some(TrayAction::ToggleReducedMotion),
         IDM_TOGGLE_AUTO_HIDE => Some(TrayAction::ToggleAutoHide),
         IDM_TOGGLE_CURSOR_RING => Some(TrayAction::ToggleCursorRing),
+        IDM_TOGGLE_RIPPLES => Some(TrayAction::ToggleClickRipples),
+        IDM_TOGGLE_ACTION_HUD => Some(TrayAction::TogglePresenterHud),
+        IDM_TOGGLE_TIMER => Some(TrayAction::ToggleTimer),
+        IDM_TIMER_PLUS_MIN => Some(TrayAction::TimerPlusMinute),
+        IDM_TIMER_RESET => Some(TrayAction::TimerReset),
+        IDM_TOGGLE_LOUPE => Some(TrayAction::ToggleLoupe),
+        IDM_TOGGLE_RAINBOW => Some(TrayAction::ToggleRainbowInk),
         IDM_TOGGLE_AUTOSTART => Some(TrayAction::ToggleAutostart),
         IDM_SCREENSHOT => Some(TrayAction::ScreenshotClipboard),
         IDM_SAVE_PNG => Some(TrayAction::SaveSnapshotPng),
@@ -809,13 +877,18 @@ mod tests {
             reduced_motion: true,
             auto_hide_while_drawing: true,
             cursor_ring: false,
+            click_ripples: true,
+            presenter_hud: true,
+            timer_visible: true,
+            loupe_enabled: true,
+            rainbow_ink: true,
             autostart: true,
             locale: Locale::Es,
         };
         let hmenu1 = build_context_menu(state1).expect("build_context_menu should succeed");
         // SAFETY: Inspecting localized submenus, check states, and cleaning up HMENU.
         unsafe {
-            assert_eq!(GetMenuItemCount(Some(hmenu1)), 21);
+            assert_eq!(GetMenuItemCount(Some(hmenu1)), 28);
             assert!(is_checked(hmenu1, IDM_TOGGLE_OVERLAY));
             assert!(!is_checked(hmenu1, IDM_TOGGLE_CLICK_THROUGH));
             assert!(is_checked(hmenu1, IDM_TOGGLE_TOOLBAR_CAPTURE));
@@ -823,6 +896,11 @@ mod tests {
             assert!(is_checked(hmenu1, IDM_TOGGLE_REDUCED_MOTION));
             assert!(is_checked(hmenu1, IDM_TOGGLE_AUTO_HIDE));
             assert!(!is_checked(hmenu1, IDM_TOGGLE_CURSOR_RING));
+            assert!(is_checked(hmenu1, IDM_TOGGLE_RIPPLES));
+            assert!(is_checked(hmenu1, IDM_TOGGLE_ACTION_HUD));
+            assert!(is_checked(hmenu1, IDM_TOGGLE_TIMER));
+            assert!(is_checked(hmenu1, IDM_TOGGLE_LOUPE));
+            assert!(is_checked(hmenu1, IDM_TOGGLE_RAINBOW));
             assert!(is_checked(hmenu1, IDM_TOGGLE_AUTOSTART));
 
             let mon_sub = GetSubMenu(hmenu1, 5);

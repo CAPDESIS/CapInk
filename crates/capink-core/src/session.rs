@@ -99,6 +99,30 @@ pub fn apply_action(eng: &mut CapInkEngine, palette: &[ColorRgba], action: Actio
             };
             HostEffect::SyncOverlay
         }
+        Action::ToggleTimer => {
+            eng.toggle_timer_now();
+            HostEffect::SyncOverlay
+        }
+        Action::AdjustTimerSecs(delta) => {
+            eng.timer_adjust_secs(delta);
+            HostEffect::SyncOverlay
+        }
+        Action::ResetTimer => {
+            eng.timer_reset();
+            HostEffect::SyncOverlay
+        }
+        Action::ToggleLoupe => {
+            eng.toggle_loupe();
+            if eng.loupe_enabled() && eng.frozen_frame.is_none() {
+                HostEffect::CaptureFreezeZoom
+            } else {
+                HostEffect::SyncOverlay
+            }
+        }
+        Action::ToggleRainbowInk => {
+            eng.toggle_rainbow_ink();
+            HostEffect::SyncOverlay
+        }
         Action::ScreenshotClipboard => HostEffect::ScreenshotClipboard,
         Action::SaveSnapshotPng => HostEffect::SaveSnapshotPng,
         Action::ExportPdf => HostEffect::ExportPdf,
@@ -148,7 +172,11 @@ fn adjust_active_tool_width(eng: &mut CapInkEngine, delta_steps: f32) {
                 eng.set_laser_width_dip(next);
             }
         }
-        ToolKind::Line | ToolKind::Arrow | ToolKind::Rect | ToolKind::Ellipse => {
+        ToolKind::Line
+        | ToolKind::Arrow
+        | ToolKind::Rect
+        | ToolKind::Ellipse
+        | ToolKind::Redact => {
             if let Some(ov) = eng.get_tool_width_dip(tool) {
                 let next = (ov + delta_steps).clamp(1.0, 64.0);
                 eng.set_tool_width_dip(tool, next);
@@ -210,6 +238,9 @@ pub fn apply_toolbar_item(
         ToolbarItem::Spotlight => {
             apply_action(eng, palette, Action::SelectTool(ToolKind::Spotlight))
         }
+        ToolbarItem::Redact => apply_action(eng, palette, Action::SelectTool(ToolKind::Redact)),
+        ToolbarItem::Loupe => apply_action(eng, palette, Action::ToggleLoupe),
+        ToolbarItem::Timer => apply_action(eng, palette, Action::ToggleTimer),
         ToolbarItem::BoardMode => {
             let next = match eng.doc.mode {
                 BoardMode::Transparent => BoardMode::Whiteboard,
@@ -296,6 +327,7 @@ mod tests {
             ToolKind::StepBadge,
             ToolKind::Laser,
             ToolKind::Spotlight,
+            ToolKind::Redact,
         ] {
             eng.click_through = true;
             assert_eq!(

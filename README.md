@@ -20,7 +20,7 @@ CapInk is a pure-Rust, zero-WebView screen annotation workspace engineered by **
 
 - **Live GPU Composition + Freeze & Live Zoom:** `Direct2D 1.1 + DirectWrite + DirectComposition` overlay with real desktop Freeze+Live Zoom (`BitBlt` capture -> `ID2D1Bitmap1` -> `Matrix3x2` pan/zoom), `DWMWA_CLOAK` instant toggle, full-cache incremental composition (`committed_cache`), and `256×256` dirty-tile invalidation (`240Hz+` stylus input · **0 idle repaints**).
 - **Rich Teaching Toolkit & Multi-Board `BoardDeck`:**
-  - Pressure-sensitive pen, highlighter, stroke/area eraser, laser fade, and spotlight vignette.
+  - Pressure-sensitive pen, highlighter, **Rainbow Ink**, **Privacy Redact / Mosaic**, stroke/area eraser, laser fade, spotlight vignette, **Zoom Loupe**, **Click Ripples**, **Break Timer**, and **keylogger-free Action HUD**.
   - Shift-constrained shapes (lines, arrows, rectangles, ellipses) with filled and dashed styles.
   - Numbered **Step callouts (`1, 2, 3`)** for live step-by-step walkthroughs.
   - Interactive **DirectWrite** on-screen text and Markdown/code blocks.
@@ -44,10 +44,10 @@ CapInk is a pure-Rust, zero-WebView screen annotation workspace engineered by **
 
 ## Verified Metrics & Release Targets (`v0.1.0`)
 
-- **Test Suite:** **`290+` tests on Windows** (full workspace unit, WARP/D2D, Win32 HWND, FFI, CLI & TCP concurrency suites) plus cross-platform suites on Linux & macOS.
+- **Test Suite:** **`298` tests on Windows** (full workspace unit, WARP/D2D, Win32 HWND, FFI, CLI & TCP concurrency suites) plus **`200+` cross-platform tests on Linux & macOS**.
 - **Code Coverage:** Automated **`cargo-llvm-cov`** CI gates enforce **`>= 85%` line coverage on both Windows and Linux** (`--fail-under-lines 85`).
-- **Binary & Memory Footprint:** **`~1.5–2.0 MB` single-arch** (`< 2.5 MiB` / `2,621,440` bytes hard CI ceiling; **`~3.4 MB` macOS Universal** Mach-O); **`<= 24 MiB` Windows / `<= 16 MiB` Unix startup RSS** (`P09` gate) and **`~20–45 MB` active GPU working set**.
-- **Latency Budgets:** **`< 1 ms p95`** on the synthetic 10,000-segment incremental CPU benchmark (`< 16 ms` CI gate via `--smoke --bench`), paired with **`< 10 ms`** live interactive GPU overlay target (`240Hz+` stylus input · `0` idle repaints / `0%` idle CPU).
+- **Binary & Memory Footprint:** **`2,456,064` bytes (`2.34 MiB`) measured Windows x64 single-arch release** (`< 2.5 MiB` / `2,621,440` bytes hard CI ceiling; **`~3.4 MB` macOS Universal** Mach-O); **`9,188 KiB` (`~9.0 MiB`) measured startup RSS** (`<= 24 MiB` Win / `<= 16 MiB` Unix `P09` gate) and **`~20–45 MB` active GPU working set**.
+- **Latency Budgets:** **`29 µs p50` / `87 µs p95`** (`P07` 120 Hz incremental frame) and **`1,218 µs` (`1.22 ms`) `p95`** (`413 µs` `p50`, `20,270 seg/s` on Zenbook Intel Arc 140V; `< 16 ms` CI gate) on the 10,000-segment CPU benchmark via `--smoke --bench --json`, paired with **`< 10 ms`** live interactive GPU overlay target (`240Hz+` stylus input · `0` idle repaints / `0%` idle CPU).
 
 ### Release Targets (6 OS × Arch Targets + Universal)
 
@@ -60,7 +60,7 @@ CapInk is a pure-Rust, zero-WebView screen annotation workspace engineered by **
 | `capink-macos-universal` | `arm64` + `x86_64` (`lipo`) | **Core / CLI / Headless Control Bridge Ready · Verified on both arches** |
 | `capink-linux-x86_64` | `x86_64-unknown-linux-gnu` | **Core / CLI / Headless Control Bridge Ready · Native Overlay In Progress** |
 | `capink-linux-arm64` | `aarch64-unknown-linux-gnu` | **Core / CLI / Headless Control Bridge Ready · Native Overlay In Progress** |
-| `capink-ffi` (`dll` / `dylib` / `so` + `capink.h`) | All 6 targets + mobile cross-compile | **FFI Ready** (33 C-ABI exports; Android `.so` / iOS `.xcframework` shells downstream) |
+| `capink-ffi` (`dll` / `dylib` / `so` + `capink.h`) | All 6 targets + mobile cross-compile | **FFI Ready** (38 C-ABI exports; Android `.so` / iOS `.xcframework` shells downstream) |
 
 ---
 
@@ -71,7 +71,7 @@ CapInk is a pure-Rust, zero-WebView screen annotation workspace engineered by **
 | **Windows 10 / 11 (`x86_64` & `arm64`)** | **Native GPU Live** | Full `Direct2D 1.1 + DirectWrite + DirectComposition` overlay (`committed_cache`), Freeze+Zoom (`BitBlt` + `ID2D1Bitmap1` + `Matrix3x2`), `GetPointerPenInfoHistory` + `Wintab32` + `WM_POINTERLEAVE`, `RegisterHotKey`, `Shell_NotifyIconW` tray (`Board Mode`, `Switch Monitor`, `diag.zip`), active-monitor draggable DPI-aware Stealth Toolbar (`WDA_EXCLUDEFROMCAPTURE`). |
 | **macOS (`arm64`, `x86_64`, `universal`)** | **Core / CLI / Headless Control Bridge Ready · Native Overlay In Progress** | Core engine, `SoftwareTiledRenderer`, multi-page PDF/PNG export, `AppConfig`, Ed25519 licensing, OSC/TCP control bridge, diagnostics, and `P01–P09` `--smoke --bench` CLI pass natively; `NSWindow` / `NSEvent` overlay shell in progress. |
 | **Linux (`x86_64` & `arm64`)** | **Core / CLI / Headless Control Bridge Ready · Native Overlay In Progress** | Core engine, `SoftwareTiledRenderer`, multi-page PDF/PNG export, `AppConfig`, Ed25519 licensing, OSC/TCP control bridge, diagnostics, and `P01–P09` `--smoke --bench` CLI pass natively; `XShape` / `zwlr_layer_shell_v1` overlay shell in progress. |
-| **Android & iOS / iPadOS** | **FFI Ready** | Stable 33-function C-ABI bridge (`crates/capink-ffi` + `crates/capink-ffi/include/capink.h`) ready for downstream Android (`SYSTEM_ALERT_WINDOW` / `.so`) and iOS/iPadOS (`PencilKit` companion / `.xcframework`) shells. See [docs/MOBILE_FFI.md](docs/MOBILE_FFI.md). |
+| **Android & iOS / iPadOS** | **FFI Ready** | Stable 38-function C-ABI bridge (`crates/capink-ffi` + `crates/capink-ffi/include/capink.h`) ready for downstream Android (`SYSTEM_ALERT_WINDOW` / `.so`) and iOS/iPadOS (`PencilKit` companion / `.xcframework`) shells. See [docs/MOBILE_FFI.md](docs/MOBILE_FFI.md). |
 
 ---
 
@@ -85,9 +85,9 @@ CapInk is a pure-Rust, zero-WebView screen annotation workspace engineered by **
 | `crates/capink-license` | Pure-Rust constant-time RFC 8032 Ed25519 offline-first license verifier with small-order rejection (Stripe/Store billing integrations *Planned for v0.2+*) | `#![forbid(unsafe_code)]` |
 | `crates/capink-protocol` | Hardened OSC 1.0 parser/serializer, TCP Stream Deck / Companion JSON-RPC, Mobile Companion sync, XML-AST allowlist SVG sanitizer | `#![forbid(unsafe_code)]` |
 | `crates/capink-diag` | Telemetry ring (`p50/p95/p99`), rolling daily logger, privacy-scrubbed `diag.zip` generator (path + email + token redaction) | `#![forbid(unsafe_code)]` |
-| `crates/capink-ffi` | Stable 33-function C-ABI bridge (`include/capink.h`) for downstream Android (`.so` / `SYSTEM_ALERT_WINDOW`) and iOS/iPadOS (`.xcframework` / `PencilKit`) apps | C-ABI boundary |
+| `crates/capink-ffi` | Stable 38-function C-ABI bridge (`include/capink.h`) for downstream Android (`.so` / `SYSTEM_ALERT_WINDOW`) and iOS/iPadOS (`.xcframework` / `PencilKit`) apps | C-ABI boundary |
 | `apps/desktop` | `capink` binary (`AppConfig` persistence, CLI overrides `--profile`/`--lang`/`--theme`/`--monitor`, tray, global hotkeys, hardened OSC/TCP listeners, overlay + toolbar, `P01–P09` `--smoke`, `--bench`, `--check-env`, `--diag-zip`) | `#![forbid(unsafe_code)]` |
-| `plugins/streamdeck` | `com.capdesis.capink.sdPlugin` Stream Deck SDK v2 plugin (17 actions with multi-state icons, Property Inspector `pi.html`/`pi.js`, & TCP JSON-RPC bridge `127.0.0.1:9002`) | JS/JSON |
+| `plugins/streamdeck` | `com.capdesis.capink.sdPlugin` Stream Deck SDK v2 plugin (21 actions with multi-state icons, Property Inspector `pi.html`/`pi.js`, & TCP JSON-RPC bridge `127.0.0.1:9002`) | JS/JSON |
 | `web/site` | Official landing page, Light/Dark/System zero-FOUC theme switcher, full EN/ES UI, `#compare` matrix, & HTML5 pressure-ink canvas demo for [`capink.pro`](https://capink.pro/) (Astro + Tailwind v4) | Static Web |
 
 ---
@@ -158,7 +158,7 @@ npm run build
 
 ## Resumen en Español
 
-**CapInk `v0.1.0`** *(Arquitectura v2.1)* es una aplicación open source en **Rust nativo** para anotar sobre cualquier pantalla en clases en vivo de programación, matemáticas y arquitectura de sistemas. Elimina por completo WebView/Electron para ofrecer un overlay GPU en vivo en Windows (`Direct2D 1.1 + DirectWrite + DirectComposition` con selección de adaptador NVIDIA/AMD/Intel DXGI, entrada de lápiz `240Hz+`, `0` repintados en reposo y `< 1 ms p95` en el benchmark sintético incremental de CPU de 10k segmentos — `< 16 ms` gate CI, con rasterizador paralelo multi-núcleo `RenderWorkerPool` y perfiles `Auto`/`Eco`/`Balanced`/`Performance`/`Ultra` con advertencias locales no bloqueantes), Zoom+Congelado real (`BitBlt` BGRA + `ID2D1Bitmap1` + `Matrix3x2` + paneo), texto interactivo con Markdown/código, callouts numerados (`1, 2, 3`), figuras geométricas con relleno/guiones y restricción `Shift`, fondos con cuadrícula, multi-pizarra `BoardDeck` con exportación PDF multipágina y PNG, idioma **Inglés/Español (`EN/ES`)** reactivo sin strings hardcodeados, temas **Sistema / Claro / Oscuro / Alto Contraste** reactivos en vivo, soporte **multi-monitor (`AllMonitors` / `ActiveMonitor` / `SpecificMonitor`) y ultrawide**, accesibilidad `prefers-reduced-motion`, antirrebote sin asignaciones (`ActionDebouncer`), rechazo estricto de palma, mini-toolbar horizontal/vertical con auto-ocultamiento ocultable en OBS/Zoom/Teams (`WDA_EXCLUDEFROMCAPTURE`), hotkeys globales compatibles con **LATAM `AltGr`**, bandeja del sistema con menú completo y autostart, plugin Stream Deck SDK v2 (17 acciones), verificador Ed25519 RFC 8032, sanitizador SVG por AST XML, trazabilidad de cumplimiento ([`docs/SECURITY_COMPLIANCE.md`](docs/SECURITY_COMPLIANCE.md)), comparativa transparente ([`docs/COMPARISON.md`](docs/COMPARISON.md) y `https://capink.pro/#compare`), **`>= 85%` gate de cobertura en CI (`90%+` objetivo)**, RSS inicial `<= 24 MiB` Win / `<= 16 MiB` Unix (`P09`) y binarios de `~1.5–2.0 MB` junto con 33 exportaciones FFI C-ABI para Android e iOS/iPadOS.
+**CapInk `v0.1.0`** *(Arquitectura v2.1)* es una aplicación open source en **Rust nativo** para anotar sobre cualquier pantalla en clases en vivo de programación, matemáticas y arquitectura de sistemas. Elimina por completo WebView/Electron para ofrecer un overlay GPU en vivo en Windows (`Direct2D 1.1 + DirectWrite + DirectComposition` con selección de adaptador NVIDIA/AMD/Intel DXGI, entrada de lápiz `240Hz+`, `0` repintados en reposo y `< 1.3 ms p95` observado / `< 1 ms p95` base pre-superset en el benchmark sintético incremental de CPU de 10k segmentos — `< 16 ms` gate CI, con rasterizador paralelo multi-núcleo `RenderWorkerPool` y perfiles `Auto`/`Eco`/`Balanced`/`Performance`/`Ultra` con advertencias locales no bloqueantes), Zoom+Congelado real (`BitBlt` BGRA + `ID2D1Bitmap1` + `Matrix3x2` + paneo), **Privacy Redact/Mosaic**, **Break Timer**, **Zoom Loupe**, **Click Ripples**, **Rainbow Ink**, **Action HUD sin keylogging**, texto interactivo con Markdown/código, callouts numerados (`1, 2, 3`), figuras geométricas con relleno/guiones y restricción `Shift`, fondos con cuadrícula, multi-pizarra `BoardDeck` con exportación PDF multipágina y PNG, idioma **Inglés/Español (`EN/ES`)** reactivo sin strings hardcodeados, temas **Sistema / Claro / Oscuro / Alto Contraste** reactivos en vivo, soporte **multi-monitor (`AllMonitors` / `ActiveMonitor` / `SpecificMonitor`) y ultrawide**, accesibilidad `prefers-reduced-motion`, antirrebote sin asignaciones (`ActionDebouncer`), rechazo estricto de palma, mini-toolbar horizontal/vertical con auto-ocultamiento ocultable en OBS/Zoom/Teams (`WDA_EXCLUDEFROMCAPTURE`), hotkeys globales compatibles con **LATAM `AltGr`**, bandeja del sistema con menú completo y autostart, plugin Stream Deck SDK v2 (21 acciones), verificador Ed25519 RFC 8032, sanitizador SVG por AST XML, trazabilidad de cumplimiento ([`docs/SECURITY_COMPLIANCE.md`](docs/SECURITY_COMPLIANCE.md)), comparativa transparente de 9 herramientas ([`docs/COMPARISON.md`](docs/COMPARISON.md) y `https://capink.pro/#compare`), **`>= 85%` gate de cobertura en CI (`90%+` objetivo)**, RSS inicial `<= 24 MiB` Win (`~9.0 MiB` medido) / `<= 16 MiB` Unix (`P09`) y binarios de `< 2.5 MiB` (`2,456,064` bytes medido) junto con 38 exportaciones FFI C-ABI para Android e iOS/iPadOS.
 
 ---
 

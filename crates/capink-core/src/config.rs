@@ -357,6 +357,9 @@ pub enum ToolbarItem {
     StepBadge,
     Laser,
     Spotlight,
+    Redact,
+    Loupe,
+    Timer,
     BoardMode,
     GridStyle,
     FreezeZoom,
@@ -443,9 +446,12 @@ impl ToolbarConfig {
             ToolbarItem::StepBadge,
             ToolbarItem::Laser,
             ToolbarItem::Spotlight,
+            ToolbarItem::Redact,
             ToolbarItem::BoardMode,
             ToolbarItem::GridStyle,
             ToolbarItem::FreezeZoom,
+            ToolbarItem::Loupe,
+            ToolbarItem::Timer,
             ToolbarItem::ColorCycle,
             ToolbarItem::Undo,
             ToolbarItem::Redo,
@@ -503,7 +509,7 @@ impl ToolbarConfig {
         if self.full_items.len() < 4 {
             self.full_items = Self::default_full_items();
         }
-        self.full_items.truncate(24);
+        self.full_items.truncate(28);
     }
 }
 
@@ -541,12 +547,35 @@ impl Default for FadingInkConfig {
     }
 }
 
+#[inline]
+const fn canvas_default_true() -> bool {
+    true
+}
+
+#[inline]
+const fn canvas_default_loupe_scale() -> f32 {
+    2.5
+}
+
+#[inline]
+const fn canvas_default_timer_secs() -> u32 {
+    300
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CanvasConfig {
     pub default_board_mode: BoardMode,
     pub grid_style: GridStyle,
     pub cursor_ring: bool,
+    #[serde(default = "canvas_default_true")]
+    pub click_ripples: bool,
+    #[serde(default = "canvas_default_true")]
+    pub presenter_hud: bool,
+    #[serde(default = "canvas_default_loupe_scale")]
+    pub loupe_scale: f32,
+    #[serde(default = "canvas_default_timer_secs")]
+    pub timer_default_secs: u32,
     pub spotlight: SpotlightConfig,
     pub fading_ink: FadingInkConfig,
 }
@@ -557,6 +586,10 @@ impl Default for CanvasConfig {
             default_board_mode: BoardMode::Transparent,
             grid_style: GridStyle::Blank,
             cursor_ring: true,
+            click_ripples: true,
+            presenter_hud: true,
+            loupe_scale: canvas_default_loupe_scale(),
+            timer_default_secs: canvas_default_timer_secs(),
             spotlight: SpotlightConfig::default(),
             fading_ink: FadingInkConfig::default(),
         }
@@ -565,6 +598,8 @@ impl Default for CanvasConfig {
 
 impl CanvasConfig {
     pub fn sanitize(&mut self) {
+        self.loupe_scale = clamp_finite(self.loupe_scale, 2.5, 1.5, 6.0);
+        self.timer_default_secs = self.timer_default_secs.clamp(10, 5_999);
         self.spotlight.radius_norm = clamp_finite(self.spotlight.radius_norm, 0.14, 0.03, 0.5);
         self.spotlight.dim_opacity = clamp_finite(self.spotlight.dim_opacity, 0.65, 0.1, 0.95);
         self.fading_ink.lifetime_ms = self.fading_ink.lifetime_ms.clamp(250, 30_000);

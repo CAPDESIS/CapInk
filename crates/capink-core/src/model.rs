@@ -488,6 +488,31 @@ impl PointSample {
     }
 }
 
+#[inline]
+pub fn hsv_to_rgba(hue_deg: f32, alpha: u8) -> ColorRgba {
+    let h = if hue_deg.is_finite() {
+        hue_deg.rem_euclid(360.0) / 60.0
+    } else {
+        0.0
+    };
+    let sector = (h.floor() as u8) % 6;
+    let f = h - h.floor();
+    // Vivid high-saturation neon Ink palette (S=0.88, V=0.98) for legible dark/light overlay ink.
+    let v = 250.0f32;
+    let p = 250.0 * 0.12;
+    let q = 250.0 * (1.0 - 0.88 * f);
+    let t = 250.0 * (1.0 - 0.88 * (1.0 - f));
+    let (r, g, b) = match sector {
+        0 => (v, t, p),
+        1 => (q, v, p),
+        2 => (p, v, t),
+        3 => (p, q, v),
+        4 => (t, p, v),
+        _ => (v, p, q),
+    };
+    ColorRgba::new(r.round() as u8, g.round() as u8, b.round() as u8, alpha)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ToolKind {
     Pen,
@@ -502,6 +527,7 @@ pub enum ToolKind {
     StepBadge,
     Laser,
     Spotlight,
+    Redact,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -598,6 +624,7 @@ pub enum ShapeKind {
     Arrow,
     Rect,
     Ellipse,
+    Redact,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

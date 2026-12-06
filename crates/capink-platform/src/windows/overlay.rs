@@ -138,6 +138,8 @@ struct OverlayState {
     auto_hide_while_drawing: bool,
     toolbar_hidden_for_draw: bool,
     cursor_ring_enabled: bool,
+    click_ripples_enabled: bool,
+    presenter_hud_enabled: bool,
     autostart: bool,
     inflight_export: Arc<AtomicBool>,
     tray: Option<TrayIcon>,
@@ -1277,6 +1279,9 @@ fn action_to_debounce_key(action: Action) -> DebounceKey {
         Action::ExportPdf => DebounceKey::ExportPdf,
         Action::ToggleShapeFilled => DebounceKey::ToggleShapeFilled,
         Action::CycleStrokeStyle => DebounceKey::CycleStrokeStyle,
+        Action::ToggleTimer => DebounceKey::ToggleTimer,
+        Action::ToggleLoupe => DebounceKey::ToggleLoupe,
+        Action::ToggleRainbowInk => DebounceKey::ToggleRainbowInk,
         Action::SelectTool(_)
         | Action::CycleColor
         | Action::Undo
@@ -1284,10 +1289,47 @@ fn action_to_debounce_key(action: Action) -> DebounceKey {
         | Action::NextPage
         | Action::PrevPage
         | Action::NewPage
+        | Action::AdjustTimerSecs(_)
+        | Action::ResetTimer
         | Action::IncreaseWidth
         | Action::DecreaseWidth
         | Action::ToggleFadingInk => DebounceKey::Repeatable,
     }
+}
+
+fn hud_label_for_action(
+    action: Action,
+    eng: &CapInkEngine,
+    locale: Locale,
+) -> Option<&'static str> {
+    let key = match action {
+        Action::SelectTool(ToolKind::Pen) => UiKey::ToolPen,
+        Action::SelectTool(ToolKind::Highlighter) => UiKey::ToolHighlighter,
+        Action::SelectTool(ToolKind::EraserStroke | ToolKind::EraserArea) => UiKey::ToolEraser,
+        Action::SelectTool(ToolKind::Arrow) => UiKey::ToolArrow,
+        Action::SelectTool(ToolKind::Rect) => UiKey::ToolRectangle,
+        Action::SelectTool(ToolKind::Ellipse) => UiKey::ToolEllipse,
+        Action::SelectTool(ToolKind::Line) => UiKey::ToolLine,
+        Action::SelectTool(ToolKind::TextBlock) => UiKey::ToolTextBlock,
+        Action::SelectTool(ToolKind::StepBadge) => UiKey::ToolStepBadge,
+        Action::SelectTool(ToolKind::Laser) => UiKey::ToolLaserPointer,
+        Action::SelectTool(ToolKind::Spotlight) => UiKey::ToolSpotlight,
+        Action::SelectTool(ToolKind::Redact) => UiKey::ToolRedact,
+        Action::ToggleTimer => UiKey::ToolTimer,
+        Action::ToggleLoupe => UiKey::ToolLoupe,
+        Action::ToggleRainbowInk => UiKey::ToolRainbowInk,
+        Action::ToggleWhiteboard => UiKey::BoardWhiteboard,
+        Action::ToggleBlackboard => UiKey::BoardBlackboard,
+        Action::ToggleFreezeZoom => UiKey::ToolFreezeZoom,
+        Action::ToggleClickThrough => UiKey::ToolClickThrough,
+        Action::ToggleShapeFilled => UiKey::ToolToggleFill,
+        Action::CycleStrokeStyle => UiKey::ToolStrokeStyle,
+        Action::Undo if eng.doc.strokes.len() < usize::MAX => UiKey::ToolUndo,
+        Action::Redo => UiKey::ToolRedo,
+        Action::ClearBoard => UiKey::ToolClearBoard,
+        _ => return None,
+    };
+    Some(tr(locale, key))
 }
 
 fn resolve_target_monitor(
@@ -1399,6 +1441,8 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
             st.perf_profile,
             st.auto_hide_while_drawing,
             st.cursor_ring_enabled,
+            st.click_ripples_enabled,
+            st.presenter_hud_enabled,
             st.autostart,
         )
     };
@@ -1412,6 +1456,8 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
         perf_profile,
         auto_hide_while_drawing,
         cursor_ring,
+        click_ripples,
+        presenter_hud,
         autostart,
     ) = snapshot;
     let mut cfg = AppConfig::load_or_default(&path);
@@ -1419,6 +1465,8 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
     cfg.toolbar.theme = theme;
     cfg.toolbar.auto_hide_while_drawing = auto_hide_while_drawing;
     cfg.canvas.cursor_ring = cursor_ring;
+    cfg.canvas.click_ripples = click_ripples;
+    cfg.canvas.presenter_hud = presenter_hud;
     cfg.system.language = language.canonical_tag().to_owned();
     cfg.system.autostart = autostart;
     cfg.accessibility.reduced_motion = motion_pref;
@@ -1518,6 +1566,27 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
                 HostEffect::CaptureFreezeZoom
             }
         }
+        Action::ToggleTimer => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.toggle_timer(qpc_now_us());
+            }
+            HostEffect::SyncOverlay
+        }
+        Action::ToggleLoupe => {
+            let need_capture = if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.toggle_loupe();
+                eng.loupe_enabled() && eng.frozen_frame.is_none()
+            } else {
+                return;
+            };
+            if need_capture {
+                HostEffect::CaptureFreezeZoom
+            } else {
+                HostEffect::SyncOverlay
+            }
+        }
         other => {
             if let Ok(st) = rc.try_borrow() {
                 let mut eng = st.engine.lock();
@@ -1528,13 +1597,24 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
         }
     };
 
+    if let Ok(st) = rc.try_borrow() {
+        let now_us = qpc_now_us();
+        let mut eng = st.engine.lock();
+        if let Some(label) = hud_label_for_action(action, &eng, st.locale) {
+            eng.push_action_hud(label, now_us);
+        }
+    }
+
+    let is_loupe_capture = matches!(action, Action::ToggleLoupe);
+
     match effect {
         HostEffect::CaptureFreezeZoom => {
             let monitor = match rc.try_borrow() {
                 Ok(st) => st.monitor,
                 Err(_) => return,
             };
-            if let Some(bgra_snap) = capture_desktop_with_stealth_toolbar(hwnd, rc, monitor, true)
+            if let Some(bgra_snap) =
+                capture_desktop_with_stealth_toolbar(hwnd, rc, monitor, !is_loupe_capture)
                 && let Ok(mut st) = rc.try_borrow_mut()
             {
                 let mut rgba = bgra_snap.bgra.clone();
@@ -1562,8 +1642,10 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
                         frozen_gen,
                     );
                 }
-                eng.set_board_mode(BoardMode::FrozenScreen);
-                eng.set_zoom(2.0, (0.5, 0.5));
+                if !is_loupe_capture {
+                    eng.set_board_mode(BoardMode::FrozenScreen);
+                    eng.set_zoom(2.0, (0.5, 0.5));
+                }
                 eng.overlay_visible = true;
                 eng.click_through = false;
                 if let Some(surf) = surface.as_mut() {
@@ -1783,6 +1865,8 @@ pub fn run_overlay_event_loop_with_config_path(
             auto_hide_while_drawing: clean_cfg.toolbar.auto_hide_while_drawing,
             toolbar_hidden_for_draw: false,
             cursor_ring_enabled: clean_cfg.canvas.cursor_ring,
+            click_ripples_enabled: clean_cfg.canvas.click_ripples,
+            presenter_hud_enabled: clean_cfg.canvas.presenter_hud,
             autostart: clean_cfg.system.autostart,
             inflight_export: Arc::new(AtomicBool::new(false)),
             tray: None,
@@ -2165,6 +2249,35 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
                 }
             }
             persist_overlay_settings(rc);
+        }
+        TrayAction::ToggleClickRipples => {
+            if let Ok(mut st) = rc.try_borrow_mut() {
+                st.click_ripples_enabled = !st.click_ripples_enabled;
+                st.engine.lock().click_ripples_enabled = st.click_ripples_enabled;
+            }
+            persist_overlay_settings(rc);
+        }
+        TrayAction::TogglePresenterHud => {
+            if let Ok(mut st) = rc.try_borrow_mut() {
+                st.presenter_hud_enabled = !st.presenter_hud_enabled;
+                st.engine.lock().presenter_hud_enabled = st.presenter_hud_enabled;
+            }
+            persist_overlay_settings(rc);
+        }
+        TrayAction::ToggleTimer => {
+            dispatch_action(hwnd, rc, Action::ToggleTimer);
+        }
+        TrayAction::TimerPlusMinute => {
+            dispatch_action(hwnd, rc, Action::AdjustTimerSecs(60));
+        }
+        TrayAction::TimerReset => {
+            dispatch_action(hwnd, rc, Action::ResetTimer);
+        }
+        TrayAction::ToggleLoupe => {
+            dispatch_action(hwnd, rc, Action::ToggleLoupe);
+        }
+        TrayAction::ToggleRainbowInk => {
+            dispatch_action(hwnd, rc, Action::ToggleRainbowInk);
         }
         TrayAction::ToggleAutostart => {
             let next_autostart = {
@@ -2575,6 +2688,11 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         locale: st.locale,
                         auto_hide_while_drawing: st.auto_hide_while_drawing,
                         cursor_ring: st.cursor_ring_enabled,
+                        click_ripples: st.click_ripples_enabled,
+                        presenter_hud: st.presenter_hud_enabled,
+                        timer_visible: eng.timer.visible,
+                        loupe_enabled: eng.loupe_enabled(),
+                        rainbow_ink: eng.rainbow_ink,
                         autostart: st.autostart,
                     }
                 };
@@ -2887,9 +3005,10 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             }
 
             if msg == WM_MOUSEMOVE {
-                let need_track = rc
-                    .try_borrow()
-                    .is_ok_and(|st| st.cursor_ring_enabled && !st.tracking_mouse_leave);
+                let need_track = rc.try_borrow().is_ok_and(|st| {
+                    (st.cursor_ring_enabled || st.engine.lock().loupe_enabled())
+                        && !st.tracking_mouse_leave
+                });
                 if need_track {
                     let mut tme = TRACKMOUSEEVENT {
                         cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -2938,7 +3057,8 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         if st.panning {
                             (PointerPhase::Move, MouseCap::None, st.monitor, true)
                         } else if !st.mouse_down {
-                            if st.cursor_ring_enabled {
+                            let loupe_on = st.engine.lock().loupe_enabled();
+                            if st.cursor_ring_enabled || loupe_on {
                                 let x = (lparam.0 & 0xFFFF) as i16 as f32;
                                 let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
                                 let nx = (x / st.monitor.physical_width() as f32).clamp(0.0, 1.0);
@@ -2959,16 +3079,22 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                                     engine,
                                     surface,
                                     telemetry,
+                                    cursor_ring_enabled,
                                     ..
                                 } = &mut *st;
                                 if let Some(surf) = surface.as_mut() {
                                     let mut eng = engine.lock();
-                                    update_cursor_ring_overlay(
-                                        surf,
-                                        &mut eng,
-                                        true,
-                                        Some((nx, ny)),
-                                    );
+                                    if loupe_on {
+                                        eng.set_loupe_pos(nx, ny);
+                                    }
+                                    if *cursor_ring_enabled {
+                                        update_cursor_ring_overlay(
+                                            surf,
+                                            &mut eng,
+                                            true,
+                                            Some((nx, ny)),
+                                        );
+                                    }
                                     if !has_more {
                                         render_surface_and_record(surf, &mut eng, telemetry);
                                     }
@@ -3541,6 +3667,8 @@ mod tests {
             auto_hide_while_drawing: false,
             toolbar_hidden_for_draw: false,
             cursor_ring_enabled: false,
+            click_ripples_enabled: false,
+            presenter_hud_enabled: false,
             autostart: false,
             inflight_export: Arc::new(AtomicBool::new(false)),
             tray: None,
@@ -4872,15 +5000,30 @@ mod tests {
         assert_eq!(rc.borrow().perf_profile, PerformanceProfile::Auto);
         assert_eq!(engine.lock().doc.strokes.len(), 1);
 
-        // 4. AutoHide, CursorRing, Autostart tray toggles persist cleanly without losing Auto profile
+        // 4. AutoHide, CursorRing, ClickRipples, PresenterHud, Timer, RainbowInk, Loupe & Autostart tray toggles persist cleanly
         dispatch_tray_action(hwnd, &rc, TrayAction::ToggleAutoHide);
         dispatch_tray_action(hwnd, &rc, TrayAction::ToggleCursorRing);
+        dispatch_tray_action(hwnd, &rc, TrayAction::ToggleClickRipples);
+        dispatch_tray_action(hwnd, &rc, TrayAction::TogglePresenterHud);
+        dispatch_tray_action(hwnd, &rc, TrayAction::ToggleTimer);
+        dispatch_tray_action(hwnd, &rc, TrayAction::TimerPlusMinute);
+        dispatch_tray_action(hwnd, &rc, TrayAction::TimerReset);
+        dispatch_tray_action(hwnd, &rc, TrayAction::ToggleRainbowInk);
         dispatch_tray_action(hwnd, &rc, TrayAction::ToggleAutostart);
         let persisted = AppConfig::load_or_default(&cfg_path);
         assert_eq!(persisted.performance.profile, PerformanceProfile::Auto);
         assert!(persisted.toolbar.auto_hide_while_drawing);
         assert!(persisted.canvas.cursor_ring);
+        assert!(persisted.canvas.click_ripples);
+        assert!(persisted.canvas.presenter_hud);
+        dispatch_tray_action(hwnd, &rc, TrayAction::ToggleClickRipples);
+        dispatch_tray_action(hwnd, &rc, TrayAction::TogglePresenterHud);
+        let persisted2 = AppConfig::load_or_default(&cfg_path);
+        assert!(!persisted2.canvas.click_ripples);
+        assert!(!persisted2.canvas.presenter_hud);
         assert!(persisted.system.autostart);
+        assert!(engine.lock().timer.visible);
+        assert!(engine.lock().rainbow_ink);
 
         // 5. Text editing VK_LEFT / VK_RIGHT / VK_HOME / VK_END / VK_DELETE
         dispatch_action(hwnd, &rc, Action::SelectTool(ToolKind::TextBlock));

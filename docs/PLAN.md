@@ -27,10 +27,10 @@ En la versión v1.0 del plan existía una contradicción crítica: se proponía 
 **Arquitectura v2.1 (máximo rendimiento sin concesiones + suite docente completa para `v0.1.0`):**
 1. **Eliminación total del WebView en la capa de overlay y UI en vivo.**
    - *Justificación:* En Windows, cada ventana transparente fullscreen de WebView2 (Chromium multi-proceso) consume 80–180 MB base más superficies DWM; en configuraciones de 2–3 monitores supera fácilmente 250–500 MB en reposo y añade 2–4 frames de composición (30–90 ms).
-   - Con **Rust nativo puro**, la app logra `< 10 ms` como objetivo de overlay GPU interactivo en vivo (`240Hz+` entrada de lápiz · `0` repintados en reposo / `0%` CPU en reposo; `< 1 ms p95` en el benchmark sintético incremental de CPU de 10k segmentos — `848 µs` Win x64 / `< 16 ms` gate CI), `<= 24 MiB` RSS inicial en Windows (`<= 16 MiB` en Unix) con `~20–45 MB` de conjunto de trabajo GPU activo, y un binario single-arch de `~1.5–2.0 MB` (techo duro CI `< 2.5 MiB` / `2,621,440` bytes; `~3.4 MB` para `macos-universal`).
+   - Con **Rust nativo puro**, la app logra `< 10 ms` como objetivo de overlay GPU interactivo en vivo (`240Hz+` entrada de lápiz · `0` repintados en reposo / `0%` CPU en reposo; `p95 = 1,218 µs` medido en el benchmark sintético incremental de CPU de 10k segmentos en Zenbook Intel Arc 140V — `< 16 ms` gate CI), `<= 24 MiB` RSS inicial en Windows (`9,188 KiB` medido) / `<= 16 MiB` en Unix con `~20–45 MB` de conjunto de trabajo GPU activo, y un binario single-arch de `2,456,064` bytes (techo duro CI `< 2.5 MiB` / `2,621,440` bytes; `~3.4 MB` para `macos-universal`).
 2. **Motor único compartido entre 5 plataformas:**
-   - `crates/capink-core` (`#![forbid(unsafe_code)]`): modelo vectorial normalizado, filtro One-Euro, teselación de presión/tilt, palm rejection estricto, dirty tiles `256×256`, controlador de calidad adaptativo con histéresis `Q3→Q0` (`target_frame_budget_us = 16_000`), figuras geométricas con restricción `Shift` y estilos **rellenos/punteados (filled/dashed)**, **Step callouts numerados (`1, 2, 3`)**, **fondos con cuadrícula (`Blank`, `Dots`, `Ruled`, `Grid`)**, multi-pizarra **`BoardDeck`**, **`ToolbarConfig` Compact Mode** (`compact: true` por defecto + `compact_items` / `full_items` personalizables), perfiles de hotkeys US/LATAM, Undo/Redo y **exportación PDF 1.4 multipágina WinAnsi**.
-   - `crates/capink-ffi`: fachada C-ABI estable (`extern "C"`, 33 funciones exportadas) con encabezado `crates/capink-ffi/include/capink.h` lista para enlazarse con wrappers móviles downstream en Android (`.so` vía `cargo-ndk` + JNI) e iOS/iPadOS (`.xcframework` + Swift/PencilKit).
+   - `crates/capink-core` (`#![forbid(unsafe_code)]`): modelo vectorial normalizado, filtro One-Euro, teselación de presión/tilt, palm rejection estricto, dirty tiles `256×256`, controlador de calidad adaptativo con histéresis `Q3→Q0` (`target_frame_budget_us = 16_000`), **Privacy Redact/Mosaic**, **Break Timer (`MM:SS`)**, **Click Ripples**, **Zoom Loupe**, **Rainbow Ink**, **Action HUD sin keylogging**, figuras geométricas con restricción `Shift` y estilos **rellenos/punteados (filled/dashed)**, **Step callouts numerados (`1, 2, 3`)**, **fondos con cuadrícula (`Blank`, `Dots`, `Ruled`, `Grid`)**, multi-pizarra **`BoardDeck`**, **`ToolbarConfig` Compact Mode** (`compact: true` por defecto + `compact_items` / `full_items` personalizables), perfiles de hotkeys US/LATAM, Undo/Redo y **exportación PDF 1.4 multipágina WinAnsi**.
+   - `crates/capink-ffi`: fachada C-ABI estable (`extern "C"`, 38 funciones exportadas) con encabezado `crates/capink-ffi/include/capink.h` lista para enlazarse con wrappers móviles downstream en Android (`.so` vía `cargo-ndk` + JNI) e iOS/iPadOS (`.xcframework` + Swift/PencilKit).
    - `crates/capink-render`:
      - **Windows GPU (`WindowsD2dSurface`):** `Direct2D 1.1 + DirectWrite + Direct3D 11 + DirectComposition` con `DXGI_ALPHA_MODE_PREMULTIPLIED`, composición incremental de caché completo O(1) (`committed_cache` para tinta confirmada `!stroke.fading` + pasada dinámica de tinta efímera/láser + anillo de cursor GPU encima), rejilla cached por brush (`Dots`/`Ruled`/`Grid`), texto interactivo y bloques Markdown/código vía **DirectWrite** con idioma dinámico, y **Freeze+Live Zoom real** con captura BGRA directa (`ID2D1Bitmap1` + `Matrix3x2` pan/zoom).
      - **Fallback / Cross-OS / Headless:** `SoftwareTiledRenderer` incremental por dirty tiles `256×256` con pool de hilos persistente cero-alloc (`RenderWorkerPool`), aritmética exacta `div255_round` + `UNPREMUL_RECIP` LUT, **recorte por tile (per-tile clipping)**, cápsulas anti-aliased por presión, blending premultiplicado, fuente bitmap embebida nítida y export PNG.
@@ -74,7 +74,7 @@ En la versión v1.0 del plan existía una contradicción crítica: se proponía 
 - *En progreso (capa nativa X11 / Wayland):* Soporte para **X11** (`XShape` + `XInput2` Wacom/libinput) y **Wayland KDE Plasma 6 / wlroots** (`zwlr_layer_shell_v1` + `wl_surface.set_input_region` + `zwp_tablet_manager_v2`), documentando explícitamente XWayland/extensión puente para GNOME (Mutter). *WSL2* se restringe a compilación y pruebas headless.
 
 ### 3.5 Android e iOS / iPadOS — **Estado: FFI Ready (app shells downstream)**
-- *Estado actual:* `crates/capink-ffi` expone la fachada C-ABI estable (33 funciones en `crates/capink-ffi/include/capink.h`) lista para enlazarse con shells móviles downstream (`android/` e `ios/` viven fuera del workspace Rust central).
+- *Estado actual:* `crates/capink-ffi` expone la fachada C-ABI estable (38 funciones en `crates/capink-ffi/include/capink.h`) lista para enlazarse con shells móviles downstream (`android/` e `ios/` viven fuera del workspace Rust central).
 - **Android (downstream):** Overlay del sistema (`SYSTEM_ALERT_WINDOW` / `TYPE_APPLICATION_OVERLAY` + `FLAG_NOT_TOUCHABLE` + `MotionEvent.TOOL_TYPE_STYLUS`) + Companion inalámbrico + Pizarra local.
 - **iOS / iPadOS (downstream):** Companion inalámbrico de alta frecuencia con Apple Pencil (`PencilKit` → `capink-protocol`) + Pizarra y anotador de PDFs/slides para AirPlay/HDMI/Zoom.
 
@@ -100,7 +100,7 @@ En la versión v1.0 del plan existía una contradicción crítica: se proponía 
 | Métrica | Presupuesto / Medición Verificada (`v0.1.0`) | Verificación |
 |---|---|---|
 | Responsividad overlay GPU en vivo (Windows D2D) | **`< 10 ms`** objetivo interactivo en vivo (`240Hz+` stylus input) | `TelemetryRing` + D2D `committed_cache` |
-| Benchmark sintético 10k segmentos (CPU incremental) | **`< 1 ms p95`** (`848 µs` Win x64 / `< 16 ms` gate CI) | `capink --smoke --bench --json` (P03) |
+| Benchmark sintético 10k segmentos (CPU incremental) | **`p95 = 1,218 µs`** (`p50 = 413 µs`, `20,270 seg/s` Win x64 / `< 16 ms` gate CI) | `capink --smoke --bench --json` (P03) |
 | Repaints en reposo (idle) | **`0` repaints**, `0%` CPU en reposo | Test P01 (`dirty_tiles == 0`) |
 | Multi-monitor DPI mixto (150% + 100%) | Error geométrico `< 0.5 px` en conversión DIP/norm | Test P04 + P08 |
 | Cambio de calidad adaptativo (`Q3 → Q0`) | Histéresis (`3` frames `> 16 ms` bajan, `12` frames `< 8 ms` suben) + batería forzada | Test P06 |
@@ -108,8 +108,8 @@ En la versión v1.0 del plan existía una contradicción crítica: se proponía 
 | Teclado LATAM `AltGr` | 0 colisiones con `Ctrl+RAlt` en perfil por defecto | Tests `capink-core::hotkeys` |
 | Memoria RSS inicial (P09) y working set GPU | **`<= 24 MiB` Win / `<= 16 MiB` Unix RSS inicial**; `~20–45 MB` working set GPU | Test P09 (`--smoke`) |
 | Export PDF 1.4 multipágina / PNG / `diag.zip` | WinAnsi + `BoardDeck` multipágina + scrubbing paths/email/tokens | Tests `export_pdf`, `software`, `diag` |
-| Suite de pruebas y cobertura | **`240+` tests Windows / `170+` Linux & macOS** · **`~94.3%` core/Unix** (`>= 85%` Win / `>= 85%` Linux CI gates) | `cargo test` + `cargo-llvm-cov` |
-| Tamaño binario release | **Techo `< 2.5 MiB` (`2,621,440` B)** (`~1.5–2.0 MB` single-arch, `~3.4 MB` universal) | Gate CI en `ci.yml` y `release.yml` |
+| Suite de pruebas y cobertura | **`298` tests Windows / `200+` Linux & macOS** · (`>= 85%` Win / `>= 85%` Linux CI gates vía `cargo-llvm-cov`) | `cargo test` + `cargo-llvm-cov` |
+| Tamaño binario release | **Techo `< 2.5 MiB` (`2,621,440` B)** (`2,456,064` B Win x64 medido, `~3.4 MB` universal) | Gate CI en `ci.yml` y `release.yml` |
 
 ---
 
@@ -145,19 +145,19 @@ CapInk/
 │   ├── capink-diag/            # Telemetría p50/p95/p99, logger rotativo, diag.zip (scrubber path/email/token)
 │   └── capink-ffi/
 │       ├── Cargo.toml
-│       ├── include/capink.h    # Encabezado C-ABI estable (33 exports) para Android (JNI) e iOS (Swift/XCFramework)
+│       ├── include/capink.h    # Encabezado C-ABI estable (38 exports) para Android (JNI) e iOS (Swift/XCFramework)
 │       └── src/lib.rs
 ├── apps/
 │   └── desktop/                # Binario `capink` (AppConfig, tray, hotkeys, OSC/TCP, P01–P09 --smoke --bench --check-env)
 ├── plugins/
-│   └── streamdeck/             # com.capdesis.capink.sdPlugin (manifest v2: 17 acciones + States + pi.html/pi.js + bridge.js puerto 9002)
+│   └── streamdeck/             # com.capdesis.capink.sdPlugin (manifest v2: 21 acciones + States + pi.html/pi.js + bridge.js puerto 9002)
 ├── web/
 │   └── site/                   # Landing oficial https://capink.pro/ (Astro + Tailwind v4 + demo canvas + og-preview.png)
 └── docs/
     ├── PLAN.md                 # Este plan maestro (v0.1.0 · Arquitectura v2.1)
     ├── ARCHITECTURE.md         # Detalle técnico de pipelines, QualityTier, AppConfig, CI/CD y matriz por plataforma
     ├── HARDWARE_PROFILES.md    # Especificación de perfiles de hardware, núcleos CPU y selección GPU DXGI
-    ├── COMPARISON.md           # Comparativa técnica transparente frente a herramientas de anotación en pantalla
+    ├── COMPARISON.md           # Comparativa técnica transparente de 9 herramientas frente a competidores
     ├── SECURITY_COMPLIANCE.md  # Mapeo NIST SP 800-218 SSDF, MITRE ATT&CK, OWASP Top 10 / ASVS y headers CSP/TLS
-    └── MOBILE_FFI.md           # Integración downstream Android Overlay/Companion e iOS PencilKit (33 exports)
+    └── MOBILE_FFI.md           # Integración downstream Android Overlay/Companion e iOS PencilKit (38 exports)
 ```

@@ -203,7 +203,7 @@ fn cli_smoke_json_passes_all_checks() {
     let v: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(v["passed"].as_bool(), Some(true));
     let checks = v["checks"].as_array().unwrap();
-    assert_eq!(checks.len(), 12);
+    assert_eq!(checks.len(), 13);
     assert!(checks.iter().all(|c| c[1].as_bool() == Some(true)));
 
     let out_full = capink_bin()
@@ -220,7 +220,7 @@ fn cli_smoke_json_passes_all_checks() {
     let v_full: serde_json::Value = serde_json::from_str(&stdout_full).unwrap();
     assert_eq!(v_full["passed"].as_bool(), Some(true));
     let checks_full = v_full["checks"].as_array().unwrap();
-    assert_eq!(checks_full.len(), 13);
+    assert_eq!(checks_full.len(), 14);
     assert!(checks_full.iter().all(|c| c[1].as_bool() == Some(true)));
 }
 

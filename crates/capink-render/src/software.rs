@@ -226,10 +226,9 @@ impl DisjointFramebuffer {
 
 #[inline]
 #[allow(clippy::too_many_arguments)]
-fn blend_capsule_px<S: PixelSurface>(
-    surface: &mut S,
+fn blend_capsule_px_in_row(
+    slot: &mut [u8],
     px: i32,
-    uy: u32,
     py_c: f32,
     x0: f32,
     y0: f32,
@@ -258,7 +257,7 @@ fn blend_capsule_px<S: PixelSurface>(
             (outer_r - dist_sq.sqrt()).clamp(0.0, 1.0)
         };
         if coverage > 0.01 {
-            surface.blend_pixel(px as u32, uy, color, coverage);
+            blend_over_rgba_bytes(slot, 0, color, coverage);
         }
     }
 }
@@ -974,10 +973,24 @@ impl<S: PixelSurface> SurfacePainter<S> {
             self.draw_stroke_clipped(active, rect, doc_clip, dpi, tier, pressure_params, xform);
         }
         for shape in &engine.doc.shapes {
-            self.draw_shape_clipped(shape, rect, doc_clip, dpi, xform);
+            self.draw_shape_clipped(
+                shape,
+                engine.frozen_frame.as_ref(),
+                rect,
+                doc_clip,
+                dpi,
+                xform,
+            );
         }
         if let Some(preview) = engine.active_shape_preview() {
-            self.draw_shape_clipped(preview, rect, doc_clip, dpi, xform);
+            self.draw_shape_clipped(
+                preview,
+                engine.frozen_frame.as_ref(),
+                rect,
+                doc_clip,
+                dpi,
+                xform,
+            );
         }
         for text in &engine.doc.texts {
             self.draw_text_clipped(text, rect, doc_clip, dpi, mon_w_dip, mon_h_dip, xform);
@@ -988,6 +1001,10 @@ impl<S: PixelSurface> SurfacePainter<S> {
         for step in &engine.doc.steps {
             self.draw_step_badge_clipped(step, rect, doc_clip, dpi, xform);
         }
+        if engine.loupe_enabled {
+            self.draw_loupe_clipped(engine, rect, dpi, xform);
+        }
+        self.draw_click_ripples_clipped(engine, rect, dpi);
         if let Some((sx, sy)) = engine.spotlight_pos {
             self.apply_spotlight(
                 rect,
@@ -997,6 +1014,12 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 spotlight_dim_alpha,
                 dpi,
             );
+        }
+        if engine.timer.visible {
+            self.draw_timer_hud_clipped(engine, rect, dpi);
+        }
+        if let Some(label) = engine.active_action_hud(engine.last_seen_us()) {
+            self.draw_action_hud_clipped(label, rect, dpi);
         }
     }
 
@@ -1593,6 +1616,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
     fn draw_shape_clipped(
         &mut self,
         shape: &ShapeItem,
+        frozen: Option<&FrozenFrame>,
         clip: DirtyRect,
         doc_clip: Aabb2D,
         dpi: f32,
@@ -1787,7 +1811,381 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     }
                 }
             }
+            ShapeKind::Redact => {
+                let left = x0.min(x1);
+                let right = x0.max(x1);
+                let top = y0.min(y1);
+                let bottom = y0.max(y1);
+                self.draw_redact_mosaic_clipped(left, top, right, bottom, frozen, clip, dpi, xform);
+            }
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_redact_mosaic_clipped(
+        &mut self,
+        left: f32,
+        top: f32,
+        right: f32,
+        bottom: f32,
+        frozen: Option<&FrozenFrame>,
+        clip: DirtyRect,
+        dpi: f32,
+        xform: ZoomXform,
+    ) {
+        if !left.is_finite() || !top.is_finite() || !right.is_finite() || !bottom.is_finite() {
+            return;
+        }
+        let min_x = left.floor().max(clip.x as f32) as i32;
+        let min_y = top.floor().max(clip.y as f32) as i32;
+        let max_x = right
+            .ceil()
+            .min((clip.x + clip.width).saturating_sub(1) as f32) as i32;
+        let max_y = bottom
+            .ceil()
+            .min((clip.y + clip.height).saturating_sub(1) as f32) as i32;
+        if min_x > max_x || min_y > max_y {
+            return;
+        }
+        let block = (12.0 * dpi * xform.scale).round().clamp(6.0, 48.0) as i32;
+        let valid_frozen = frozen.filter(|f| {
+            f.width > 0
+                && f.height > 0
+                && (f.width as usize)
+                    .checked_mul(f.height as usize)
+                    .and_then(|n| n.checked_mul(4))
+                    .is_some_and(|n| f.rgba.len() >= n)
+        });
+        let sw_f = self.surface.width().max(1) as f32;
+        let sh_f = self.surface.height().max(1) as f32;
+
+        let grid_y0 = (min_y / block) * block;
+        let grid_x0 = (min_x / block) * block;
+        let mut by = grid_y0;
+        while by <= max_y {
+            let cy0 = by.max(min_y);
+            let cy1 = (by + block).min(max_y + 1);
+            if cy0 < cy1 {
+                let sample_y_px = (by + block / 2) as f32 + 0.5;
+                let mut bx = grid_x0;
+                while bx <= max_x {
+                    let cx0 = bx.max(min_x);
+                    let cx1 = (bx + block).min(max_x + 1);
+                    if cx0 < cx1 {
+                        let col = if let Some(frame) = valid_frozen {
+                            let sample_x_px = (bx + block / 2) as f32 + 0.5;
+                            let (dx_n, dy_n) =
+                                xform.screen_px_to_doc_norm(sample_x_px, sample_y_px);
+                            let sx = ((dx_n.clamp(0.0, 1.0) * (frame.width as f32 - 1.0)).round()
+                                as i32)
+                                .clamp(0, frame.width as i32 - 1)
+                                as usize;
+                            let sy = ((dy_n.clamp(0.0, 1.0) * (frame.height as f32 - 1.0)).round()
+                                as i32)
+                                .clamp(0, frame.height as i32 - 1)
+                                as usize;
+                            let off = (sy * frame.width as usize + sx) * 4;
+                            ColorRgba::new(
+                                frame.rgba[off],
+                                frame.rgba[off + 1],
+                                frame.rgba[off + 2],
+                                255,
+                            )
+                        } else {
+                            let checker = ((bx.div_euclid(block)) + (by.div_euclid(block))) & 1;
+                            if checker == 0 {
+                                ColorRgba::new(0x1E, 0x29, 0x3B, 0xFF)
+                            } else {
+                                ColorRgba::new(0x33, 0x41, 0x55, 0xFF)
+                            }
+                        };
+                        for py in cy0..cy1 {
+                            self.surface
+                                .with_row_mut(py as u32, cx0 as u32, cx1 as u32, |row| {
+                                    blend_span_uniform(row, col)
+                                });
+                        }
+                    }
+                    bx += block;
+                }
+            }
+            by += block;
+        }
+        // Crisp border when screen ratio is valid
+        let _ = (sw_f, sh_f);
+        let border = ColorRgba::new(0x0F, 0x17, 0x2A, 0xFF);
+        let mut d = 0.0f32;
+        self.draw_styled_segment_clipped(
+            left,
+            top,
+            right,
+            top,
+            1.2,
+            border,
+            StrokeStyleKind::Solid,
+            &mut d,
+            clip,
+            false,
+        );
+        self.draw_styled_segment_clipped(
+            right,
+            top,
+            right,
+            bottom,
+            1.2,
+            border,
+            StrokeStyleKind::Solid,
+            &mut d,
+            clip,
+            false,
+        );
+        self.draw_styled_segment_clipped(
+            right,
+            bottom,
+            left,
+            bottom,
+            1.2,
+            border,
+            StrokeStyleKind::Solid,
+            &mut d,
+            clip,
+            false,
+        );
+        self.draw_styled_segment_clipped(
+            left,
+            bottom,
+            left,
+            top,
+            1.2,
+            border,
+            StrokeStyleKind::Solid,
+            &mut d,
+            clip,
+            false,
+        );
+    }
+
+    fn draw_loupe_clipped(
+        &mut self,
+        engine: &CapInkEngine,
+        clip: DirtyRect,
+        dpi: f32,
+        xform: ZoomXform,
+    ) {
+        let w = self.surface.width().max(1) as f32;
+        let h = self.surface.height().max(1) as f32;
+        let cx = engine.loupe_pos.0.clamp(0.0, 1.0) * w;
+        let cy = engine.loupe_pos.1.clamp(0.0, 1.0) * h;
+        let radius = (engine.loupe_radius_dip * dpi.max(1.0)).clamp(36.0, 260.0);
+        let min_x = (cx - radius - 3.0).floor().max(clip.x as f32) as i32;
+        let min_y = (cy - radius - 3.0).floor().max(clip.y as f32) as i32;
+        let max_x = (cx + radius + 3.0)
+            .ceil()
+            .min((clip.x + clip.width).saturating_sub(1) as f32) as i32;
+        let max_y = (cy + radius + 3.0)
+            .ceil()
+            .min((clip.y + clip.height).saturating_sub(1) as f32) as i32;
+        if min_x > max_x || min_y > max_y {
+            return;
+        }
+        let loupe_zoom = engine.loupe_scale.clamp(1.5, 6.0);
+        let r_inner_sq = radius * radius;
+        let r_outer = radius + 2.5;
+        let r_outer_sq = r_outer * r_outer;
+        let rim = ColorRgba::new(0x4F, 0x7C, 0xFF, 0xFF);
+        let lens_tint = ColorRgba::new(0x16, 0x1E, 0x2E, 0xEB);
+        let valid_frozen = engine.frozen_frame.as_ref().filter(|f| {
+            f.width > 0
+                && f.height > 0
+                && (f.width as usize)
+                    .checked_mul(f.height as usize)
+                    .and_then(|n| n.checked_mul(4))
+                    .is_some_and(|n| f.rgba.len() >= n)
+        });
+
+        for py in min_y..=max_y {
+            let py_c = py as f32 + 0.5;
+            let dy = py_c - cy;
+            let dy_sq = dy * dy;
+            if dy_sq > r_outer_sq {
+                continue;
+            }
+            let src_screen_y = cy + dy / loupe_zoom;
+            let (_, doc_y) = xform.screen_px_to_doc_norm(cx, src_screen_y);
+            self.surface
+                .with_row_mut(py as u32, min_x as u32, (max_x + 1) as u32, |row| {
+                    for (k, slot) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                        let px = min_x + k as i32;
+                        let px_c = px as f32 + 0.5;
+                        let dx = px_c - cx;
+                        let d2 = dx * dx + dy_sq;
+                        if d2 <= r_inner_sq {
+                            if let Some(frame) = valid_frozen {
+                                let src_screen_x = cx + dx / loupe_zoom;
+                                let (doc_x, _) =
+                                    xform.screen_px_to_doc_norm(src_screen_x, src_screen_y);
+                                let fx = ((doc_x.clamp(0.0, 1.0) * (frame.width as f32 - 1.0))
+                                    .round() as i32)
+                                    .clamp(0, frame.width as i32 - 1)
+                                    as usize;
+                                let fy = ((doc_y.clamp(0.0, 1.0) * (frame.height as f32 - 1.0))
+                                    .round() as i32)
+                                    .clamp(0, frame.height as i32 - 1)
+                                    as usize;
+                                let off = (fy * frame.width as usize + fx) * 4;
+                                slot.copy_from_slice(&[
+                                    frame.rgba[off],
+                                    frame.rgba[off + 1],
+                                    frame.rgba[off + 2],
+                                    255,
+                                ]);
+                            } else {
+                                blend_over_rgba_bytes(slot, 0, lens_tint, 1.0);
+                            }
+                            if (dx.abs() < 1.0 && dy.abs() < 8.0 * dpi)
+                                || (dy.abs() < 1.0 && dx.abs() < 8.0 * dpi)
+                            {
+                                blend_over_rgba_bytes(
+                                    slot,
+                                    0,
+                                    ColorRgba::new(0x93, 0xB4, 0xFF, 220),
+                                    1.0,
+                                );
+                            }
+                        } else if d2 <= r_outer_sq {
+                            blend_over_rgba_bytes(slot, 0, rim, 1.0);
+                        }
+                    }
+                });
+        }
+    }
+
+    fn draw_click_ripples_clipped(&mut self, engine: &CapInkEngine, clip: DirtyRect, dpi: f32) {
+        let now_us = engine.last_seen_us();
+        let sw = self.surface.width().max(1) as f32;
+        let sh = self.surface.height().max(1) as f32;
+        let dpi_s = dpi.max(1.0);
+        for r in engine.active_click_ripples(now_us) {
+            let t = (now_us.saturating_sub(r.started_us) as f32 / r.duration_us.max(1) as f32)
+                .clamp(0.0, 1.0);
+            let rad = (8.0 + 30.0 * t) * dpi_s;
+            let ring_w = (2.4 * dpi_s).max(1.5);
+            let alpha = ((1.0 - t) * 230.0).round().clamp(0.0, 255.0) as u8;
+            if alpha == 0 {
+                continue;
+            }
+            let cx = r.x * sw;
+            let cy = r.y * sh;
+            let outer = rad + ring_w * 0.5;
+            let inner = (rad - ring_w * 0.5).max(0.0);
+            let min_x = (cx - outer - 1.0).floor().max(clip.x as f32) as i32;
+            let min_y = (cy - outer - 1.0).floor().max(clip.y as f32) as i32;
+            let max_x = (cx + outer + 1.0)
+                .ceil()
+                .min((clip.x + clip.width).saturating_sub(1) as f32) as i32;
+            let max_y = (cy + outer + 1.0)
+                .ceil()
+                .min((clip.y + clip.height).saturating_sub(1) as f32)
+                as i32;
+            if min_x > max_x || min_y > max_y {
+                continue;
+            }
+            let col = ColorRgba::new(r.color.r, r.color.g, r.color.b, alpha);
+            let outer_sq = (outer + 0.5) * (outer + 0.5);
+            let inner_sq = (inner - 0.5).max(0.0) * (inner - 0.5).max(0.0);
+            for py in min_y..=max_y {
+                let dy = (py as f32 + 0.5) - cy;
+                let dy_sq = dy * dy;
+                self.surface
+                    .with_row_mut(py as u32, min_x as u32, (max_x + 1) as u32, |row| {
+                        for (k, slot) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                            let dx = (min_x + k as i32) as f32 + 0.5 - cx;
+                            let d2 = dx * dx + dy_sq;
+                            if d2 <= outer_sq && d2 >= inner_sq {
+                                blend_over_rgba_bytes(slot, 0, col, 1.0);
+                            }
+                        }
+                    });
+            }
+        }
+    }
+
+    fn draw_timer_hud_clipped(&mut self, engine: &CapInkEngine, clip: DirtyRect, dpi: f32) {
+        let aabb = engine.timer_hud_aabb();
+        let sw = self.surface.width().max(1) as f32;
+        let sh = self.surface.height().max(1) as f32;
+        let left = aabb.min_x * sw;
+        let right = aabb.max_x * sw;
+        let top = aabb.min_y * sh;
+        let bottom = aabb.max_y * sh;
+        if right < clip.x as f32
+            || left > (clip.x + clip.width) as f32
+            || bottom < clip.y as f32
+            || top > (clip.y + clip.height) as f32
+        {
+            return;
+        }
+        let secs = engine.timer.remaining_ms.div_ceil(1_000);
+        let mins = (secs / 60).min(99) as u8;
+        let rem_s = (secs % 60) as u8;
+        let buf = [
+            b'0' + (mins / 10),
+            b'0' + (mins % 10),
+            b':',
+            b'0' + (rem_s / 10),
+            b'0' + (rem_s % 10),
+        ];
+        let text = core::str::from_utf8(&buf).unwrap_or("00:00");
+        let accent = if secs == 0 {
+            ColorRgba::LASER_CRIMSON
+        } else if secs < 60 {
+            ColorRgba::AMBER
+        } else {
+            ColorRgba::BLUE_ACCENT
+        };
+        let bg = ColorRgba::new(0x0F, 0x17, 0x2A, 0xEA);
+        self.fill_rect_clipped(left, top, right, bottom, bg, clip);
+        let bar_h = (4.0 * dpi.max(1.0)).max(3.0);
+        let total_ms = f32::from(engine.timer.duration_secs.max(1) as u16) * 1_000.0;
+        let frac = (engine.timer.remaining_ms as f32 / total_ms).clamp(0.0, 1.0);
+        let prog_r = left + (right - left) * frac;
+        self.fill_rect_clipped(left, bottom - bar_h, prog_r, bottom, accent, clip);
+
+        let scale = (2.5 * dpi.max(1.0)).round().clamp(2.0, 12.0) as i32;
+        let text_w = 5 * scale * 6 - scale;
+        let text_h = 7 * scale;
+        let tx = ((left + right) * 0.5 - (text_w as f32) * 0.5).round() as i32;
+        let ty = ((top + bottom - bar_h) * 0.5 - (text_h as f32) * 0.5).round() as i32;
+        self.draw_string_5x7(text, tx, ty, scale, ColorRgba::CHALK_WHITE, clip);
+    }
+
+    fn draw_action_hud_clipped(&mut self, label: &str, clip: DirtyRect, dpi: f32) {
+        let sw = self.surface.width().max(1) as f32;
+        let sh = self.surface.height().max(1) as f32;
+        let left = 0.34 * sw;
+        let right = 0.66 * sw;
+        let top = 0.85 * sh;
+        let bottom = 0.94 * sh;
+        if right < clip.x as f32
+            || left > (clip.x + clip.width) as f32
+            || bottom < clip.y as f32
+            || top > (clip.y + clip.height) as f32
+        {
+            return;
+        }
+        let bg = ColorRgba::new(0x0B, 0x11, 0x20, 0xEA);
+        self.fill_rect_clipped(left, top, right, bottom, bg, clip);
+        let accent = ColorRgba::BLUE_ACCENT;
+        self.fill_rect_clipped(left, top, left + (4.0 * dpi.max(1.0)), bottom, accent, clip);
+        let scale = (1.8 * dpi.max(1.0)).round().clamp(1.0, 8.0) as i32;
+        let char_count = label.chars().count().min(32) as i32;
+        let text_w = (char_count * scale * 6 - scale).max(0);
+        let text_h = 7 * scale;
+        let tx = ((left + right) * 0.5 - (text_w as f32) * 0.5)
+            .max(left + 10.0)
+            .round() as i32;
+        let ty = ((top + bottom) * 0.5 - (text_h as f32) * 0.5).round() as i32;
+        self.draw_string_5x7(label, tx, ty, scale, ColorRgba::CHALK_WHITE, clip);
     }
 
     fn fill_rect_clipped(
@@ -2404,14 +2802,14 @@ impl<S: PixelSurface> SurfacePainter<S> {
         } else {
             (outer_r - 1e-3).max(0.0)
         };
+        let solve_solid = (max_x - min_x) >= 10 && solid_r > 0.5;
 
         for py in min_y..=max_y {
             let py_c = (py as f32) + 0.5;
             let wy = py_c - y0;
 
-            // Compute exact interior solid X-span [solid_lo, solid_hi] so inner pixels use `blend_span_uniform`.
             let (mut s_lo_f, mut s_hi_f) = (f32::INFINITY, f32::NEG_INFINITY);
-            if solid_r > 0.5 {
+            if solve_solid {
                 if vy.abs() > 1e-3 {
                     let half_band = solid_r * seg_len / vy.abs();
                     let mid = x0 + (wy * vx) / vy;
@@ -2459,67 +2857,70 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 (1, 0)
             };
 
-            if ix0 <= ix1 {
-                for px in min_x..ix0 {
-                    blend_capsule_px(
-                        &mut self.surface,
-                        px,
-                        uy,
-                        py_c,
-                        x0,
-                        y0,
-                        vx,
-                        vy,
-                        inv_len_sq,
-                        outer_r,
-                        outer_r_sq,
-                        inner_r_sq,
-                        aa,
-                        color,
-                    );
-                }
-                self.surface
-                    .with_row_mut(uy, ix0 as u32, (ix1 + 1) as u32, |row| {
-                        blend_span_uniform(row, color)
-                    });
-                for px in (ix1 + 1)..=max_x {
-                    blend_capsule_px(
-                        &mut self.surface,
-                        px,
-                        uy,
-                        py_c,
-                        x0,
-                        y0,
-                        vx,
-                        vy,
-                        inv_len_sq,
-                        outer_r,
-                        outer_r_sq,
-                        inner_r_sq,
-                        aa,
-                        color,
-                    );
-                }
-            } else {
-                for px in min_x..=max_x {
-                    blend_capsule_px(
-                        &mut self.surface,
-                        px,
-                        uy,
-                        py_c,
-                        x0,
-                        y0,
-                        vx,
-                        vy,
-                        inv_len_sq,
-                        outer_r,
-                        outer_r_sq,
-                        inner_r_sq,
-                        aa,
-                        color,
-                    );
-                }
-            }
+            self.surface
+                .with_row_mut(uy, min_x as u32, (max_x + 1) as u32, |row| {
+                    if ix0 <= ix1 {
+                        let left_px = (ix0 - min_x) as usize;
+                        let mid_px = (ix1 - ix0 + 1) as usize;
+                        let mid_end_byte = (left_px + mid_px) * 4;
+                        let (left_bytes, rest) = row.split_at_mut(left_px * 4);
+                        let (mid_bytes, right_bytes) =
+                            rest.split_at_mut(mid_end_byte - left_px * 4);
+                        for (k, slot) in left_bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                            blend_capsule_px_in_row(
+                                slot,
+                                min_x + k as i32,
+                                py_c,
+                                x0,
+                                y0,
+                                vx,
+                                vy,
+                                inv_len_sq,
+                                outer_r,
+                                outer_r_sq,
+                                inner_r_sq,
+                                aa,
+                                color,
+                            );
+                        }
+                        blend_span_uniform(mid_bytes, color);
+                        for (k, slot) in right_bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                            blend_capsule_px_in_row(
+                                slot,
+                                (ix1 + 1) + k as i32,
+                                py_c,
+                                x0,
+                                y0,
+                                vx,
+                                vy,
+                                inv_len_sq,
+                                outer_r,
+                                outer_r_sq,
+                                inner_r_sq,
+                                aa,
+                                color,
+                            );
+                        }
+                    } else {
+                        for (k, slot) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                            blend_capsule_px_in_row(
+                                slot,
+                                min_x + k as i32,
+                                py_c,
+                                x0,
+                                y0,
+                                vx,
+                                vy,
+                                inv_len_sq,
+                                outer_r,
+                                outer_r_sq,
+                                inner_r_sq,
+                                aa,
+                                color,
+                            );
+                        }
+                    }
+                });
         }
     }
 
@@ -4021,5 +4422,48 @@ mod tests {
         eng.mark_all_dirty();
         let _ = full_r.render_incremental(&mut eng);
         assert_eq!(inc_r.rgba_buf, full_r.rgba_buf);
+    }
+
+    #[test]
+    fn render_redact_timer_ripples_loupe_rainbow_and_action_hud_pixels() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 360, 1.0).unwrap();
+        let mut eng = CapInkEngine::new(mon, EngineConfig::default());
+        eng.set_board_mode(BoardMode::Blackboard);
+        eng.active_tool = ToolKind::Redact;
+        eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            capink_core::PointSample::new(0.1, 0.1, 0.5, 10_000),
+        );
+        eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            capink_core::PointSample::new(0.3, 0.3, 0.5, 20_000),
+        );
+        eng.toggle_timer(20_000);
+        eng.click_ripples_enabled = true;
+        eng.emit_click_ripple(0.5, 0.5, PenButton::Primary, 20_000);
+        eng.toggle_loupe();
+        eng.set_loupe_pos(0.2, 0.7);
+        eng.push_action_hud("Break Timer", 20_000);
+
+        let mut r = SoftwareTiledRenderer::new(640, 360);
+        eng.mark_all_dirty();
+        let stats = r.render_incremental(&mut eng);
+        assert!(stats.repainted_tiles >= 4);
+
+        // Redact box center at (128, 72) painted slate mosaic over blackboard [18,22,29]
+        let ridx = ((72 * 640 + 128) as usize) * 4;
+        assert_ne!(&r.rgba_buf[ridx..ridx + 4], &[18, 22, 29, 255]);
+
+        // Timer HUD center at (0.86*640=550, 0.08*360=28) is painted
+        let tidx = ((28 * 640 + 550) as usize) * 4;
+        assert_ne!(&r.rgba_buf[tidx..tidx + 4], &[18, 22, 29, 255]);
+
+        // Loupe center at (0.2*640=128, 0.7*360=252) shows crosshair/lens tint
+        let lidx = ((252 * 640 + 128) as usize) * 4;
+        assert_ne!(&r.rgba_buf[lidx..lidx + 4], &[18, 22, 29, 255]);
     }
 }

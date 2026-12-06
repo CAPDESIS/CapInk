@@ -14,7 +14,7 @@ const softwareSchema = JSON.stringify({
   downloadUrl: "https://github.com/CAPDESIS/CapInk/releases",
   codeRepository: "https://github.com/CAPDESIS/CapInk",
   description:
-    "Free open-source (MIT OR Apache-2.0) native Rust screen annotation software featuring a live Windows Direct2D/DirectComposition GPU overlay, cross-platform Rust core and headless CLI bridge for Linux and macOS, 240Hz+ stylus palm rejection, 256px dirty-tile rendering, hardware-adaptive profiles (Auto to Ultra across 32+ threads and NVIDIA/AMD/Intel DXGI GPUs), and 33-export C-ABI FFI.",
+    "Free open-source (MIT OR Apache-2.0) native Rust screen annotation software featuring a live Windows Direct2D/DirectComposition GPU overlay, cross-platform Rust core and headless CLI bridge for Linux and macOS, 240Hz+ stylus palm rejection, 256px dirty-tile rendering, hardware-adaptive profiles (Auto to Ultra across 32+ threads and NVIDIA/AMD/Intel DXGI GPUs), and 38-export C-ABI FFI.",
   author: {
     "@type": "Organization",
     name: "CAPDESIS",
@@ -42,7 +42,7 @@ const softwareSchema = JSON.stringify({
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f8fafc" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#090d16" />
-    <title>CapInk — Native Rust Screen Annotation Overlay (&lt;10 ms Live / &lt;1 ms Bench)</title>
+    <title>CapInk — Native Rust Screen Annotation Overlay (29 µs P07 / 1.22 ms 10k Bench)</title>
     <meta
       id="meta-description"
       name="description"
@@ -52,7 +52,7 @@ const softwareSchema = JSON.stringify({
     <meta property="og:site_name" content="CapInk" />
     <meta property="og:locale" content="en_US" />
     <meta property="og:locale:alternate" content="es_MX" />
-    <meta property="og:title" content="CapInk — Native Rust Screen Annotation Overlay (&lt;10 ms Live / &lt;1 ms Bench)" />
+    <meta property="og:title" content="CapInk — Native Rust Screen Annotation Overlay (29 µs P07 / 1.22 ms 10k Bench)" />
     <meta
       property="og:description"
       content="Draw over VS Code, terminals, slides, and OBS/Zoom with 240Hz+ stylus input, 0 idle repaints, zero WebView overhead, strict palm rejection, hardware-adaptive profiles, and stealth toolbar capture hiding."
@@ -64,7 +64,7 @@ const softwareSchema = JSON.stringify({
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="CapInk — Native Rust Screen Annotation Overlay" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="CapInk — Native Rust Screen Annotation Overlay (&lt;10 ms Live / &lt;1 ms Bench)" />
+    <meta name="twitter:title" content="CapInk — Native Rust Screen Annotation Overlay (29 µs P07 / 1.22 ms 10k Bench)" />
     <meta
       name="twitter:description"
       content="Pure Rust + Direct2D/DirectComposition screen annotation overlay with strict palm rejection, 256px dirty-tile rendering, hardware-adaptive scaling, and OBS-invisible toolbar."
@@ -85,10 +85,10 @@ const softwareSchema = JSON.stringify({
     </a>
 
     <header class="sticky top-0 z-40 border-b border-slate-200/80 bg-slate-50/90 backdrop-blur dark:border-white/10 dark:bg-[#090d16]/90">
-      <div class="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-3.5 sm:gap-4 sm:px-6 sm:py-4 2xl:max-w-[90rem] min-[1920px]:max-w-[96rem]">
+      <div class="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-3 sm:gap-3 sm:px-5 lg:px-6 lg:py-4 2xl:max-w-[90rem] min-[1920px]:max-w-[96rem]">
         <a
           href="#"
-          class="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg font-semibold tracking-tight text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50 dark:text-white dark:focus-visible:ring-[#4F7CFF] dark:focus-visible:ring-offset-[#090d16] sm:gap-3"
+          class="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg font-semibold tracking-tight text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] focus-visible:ring-offset-2 focus-visible:ring-offset-slate-50 dark:text-white dark:focus-visible:ring-[#4F7CFF] dark:focus-visible:ring-offset-[#090d16] sm:gap-2.5 lg:gap-3"
         >
           <img
             src="/favicon.svg"
@@ -99,7 +99,7 @@ const softwareSchema = JSON.stringify({
           <span class="text-base sm:text-lg">CapInk</span>
           <span
             data-i18n="brand_badge"
-            class="hidden whitespace-nowrap rounded-full border border-[#2454D8]/30 bg-[#2454D8]/10 px-2 py-0.5 text-xs font-medium text-[#254CCB] dark:border-[#4F7CFF]/40 dark:bg-[#4F7CFF]/15 dark:text-[#93B4FF] sm:inline-flex"
+            class="hidden whitespace-nowrap rounded-full border border-[#2454D8]/30 bg-[#2454D8]/10 px-2 py-0.5 text-xs font-medium text-[#254CCB] dark:border-[#4F7CFF]/40 dark:bg-[#4F7CFF]/15 dark:text-[#93B4FF] lg:inline-flex"
           >
             Rust Native
           </span>
@@ -108,7 +108,7 @@ const softwareSchema = JSON.stringify({
         <nav
           aria-label="Primary navigation"
           data-i18n-aria-label="primary_nav_label"
-          class="hidden items-center gap-4 text-sm text-slate-600 dark:text-slate-300 md:flex lg:gap-6"
+          class="hidden items-center gap-2.5 whitespace-nowrap text-xs text-slate-600 dark:text-slate-300 md:flex lg:gap-5 lg:text-sm xl:gap-6"
         >
           <a
             href="#demo"
@@ -150,7 +150,7 @@ const softwareSchema = JSON.stringify({
             target="_blank"
             rel="noopener noreferrer"
             data-i18n="nav_github"
-            class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-900 transition-colors hover:border-[#2454D8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:border-white/15 dark:bg-transparent dark:text-white dark:hover:border-[#4F7CFF] dark:focus-visible:ring-[#4F7CFF]"
+            class="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-900 transition-colors hover:border-[#2454D8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:border-white/15 dark:bg-transparent dark:text-white dark:hover:border-[#4F7CFF] dark:focus-visible:ring-[#4F7CFF] lg:px-3 lg:py-1.5"
           >
             GitHub
           </a>
@@ -396,8 +396,8 @@ const softwareSchema = JSON.stringify({
 
             <div class="mt-8 grid grid-cols-2 gap-3 border-t border-slate-200 pt-6 dark:border-white/10 sm:grid-cols-4">
               <div class="rounded-xl border border-slate-200 bg-white/80 px-3 py-2.5 text-center dark:border-white/10 dark:bg-white/[0.03]">
-                <div data-i18n="kpi_ink_val" class="text-lg font-bold tracking-tight text-slate-900 dark:text-white">&lt; 1 ms p95</div>
-                <div data-i18n="kpi_ink_label" class="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">10k Bench · &lt;10 ms Live</div>
+                <div data-i18n="kpi_ink_val" class="text-lg font-bold tracking-tight text-slate-900 dark:text-white">1.22 ms p95</div>
+                <div data-i18n="kpi_ink_label" class="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">10k Bench · 29 µs 120Hz</div>
               </div>
               <div class="rounded-xl border border-slate-200 bg-white/80 px-3 py-2.5 text-center dark:border-white/10 dark:bg-white/[0.03]">
                 <div data-i18n="kpi_idle_val" class="text-lg font-bold tracking-tight text-emerald-700 dark:text-emerald-300">0 Repaints</div>
@@ -405,11 +405,11 @@ const softwareSchema = JSON.stringify({
               </div>
               <div class="rounded-xl border border-slate-200 bg-white/80 px-3 py-2.5 text-center dark:border-white/10 dark:bg-white/[0.03]">
                 <div data-i18n="kpi_hw_val" class="text-lg font-bold tracking-tight text-cyan-700 dark:text-cyan-300">32+ Threads</div>
-                <div data-i18n="kpi_hw_label" class="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">DXGI Auto–Ultra · ~2 MB</div>
+                <div data-i18n="kpi_hw_label" class="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">DXGI Auto–Ultra · 2.34 MiB</div>
               </div>
               <div class="rounded-xl border border-slate-200 bg-white/80 px-3 py-2.5 text-center dark:border-white/10 dark:bg-white/[0.03]">
                 <div data-i18n="kpi_cov_val" class="text-lg font-bold tracking-tight text-[#254CCB] dark:text-[#93B4FF]">&gt;= 85% CI Gate</div>
-                <div data-i18n="kpi_cov_label" class="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">280+ Win / 200+ Unix</div>
+                <div data-i18n="kpi_cov_label" class="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">298 Win / 200+ Unix</div>
               </div>
             </div>
           </div>
@@ -589,6 +589,25 @@ const softwareSchema = JSON.stringify({
                         <span data-i18n="tool_laser">Laser</span>
                       </span>
                     </button>
+
+                    <button
+                      type="button"
+                      data-tool="redact"
+                      aria-pressed="false"
+                      title="Privacy Redact / Mosaic"
+                      data-i18n-title="tool_redact_title"
+                      class="demo-tool group inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-900/10 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:text-slate-200 dark:hover:bg-white/10 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:px-2"
+                    >
+                      <span class="tool-inner inline-flex items-center gap-1.5 transition-transform duration-100 group-active:scale-95 sm:gap-1">
+                        <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <rect x="3" y="4" width="18" height="16" rx="2" />
+                          <path d="M9 4v16" />
+                          <path d="M15 4v16" />
+                          <path d="M3 12h18" />
+                        </svg>
+                        <span data-i18n="tool_redact">Redact</span>
+                      </span>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -700,6 +719,53 @@ const softwareSchema = JSON.stringify({
                       <rect x="3" y="14" width="7" height="7" rx="1" />
                     </svg>
                     <span data-i18n="demo_tiles">256px Dirty Tiles</span>
+                  </button>
+
+                  <button
+                    id="demo-rainbow"
+                    type="button"
+                    aria-pressed="false"
+                    title="Cycle HSV Rainbow Ink on Pen strokes"
+                    data-i18n-title="demo_rainbow_title"
+                    class="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300/80 bg-slate-900/[0.04] px-2.5 py-1.5 text-slate-700 transition duration-150 hover:border-slate-400 hover:bg-slate-900/10 hover:text-slate-950 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:border-white/25 dark:hover:bg-white/15 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:py-1"
+                  >
+                    <svg class="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M22 17a10 10 0 0 0-20 0" />
+                      <path d="M6 17a6 6 0 0 1 12 0" />
+                      <path d="M10 17a2 2 0 0 1 4 0" />
+                    </svg>
+                    <span data-i18n="demo_rainbow">Rainbow Ink</span>
+                  </button>
+
+                  <button
+                    id="demo-ripples"
+                    type="button"
+                    aria-pressed="false"
+                    title="Show expanding radial Click Ripples"
+                    data-i18n-title="demo_ripples_title"
+                    class="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300/80 bg-slate-900/[0.04] px-2.5 py-1.5 text-slate-700 transition duration-150 hover:border-slate-400 hover:bg-slate-900/10 hover:text-slate-950 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:border-white/25 dark:hover:bg-white/15 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:py-1"
+                  >
+                    <svg class="h-3.5 w-3.5 shrink-0 text-sky-700 dark:text-sky-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="12" cy="12" r="9" />
+                      <circle cx="12" cy="12" r="4" />
+                    </svg>
+                    <span data-i18n="demo_ripples">Click Ripples</span>
+                  </button>
+
+                  <button
+                    id="demo-timer"
+                    type="button"
+                    aria-pressed="false"
+                    title="Toggle presenter Break Timer HUD"
+                    data-i18n-title="demo_timer_title"
+                    class="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300/80 bg-slate-900/[0.04] px-2.5 py-1.5 text-slate-700 transition duration-150 hover:border-slate-400 hover:bg-slate-900/10 hover:text-slate-950 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2454D8] dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:border-white/25 dark:hover:bg-white/15 dark:hover:text-white dark:focus-visible:ring-[#4F7CFF] sm:min-h-8 sm:py-1"
+                  >
+                    <svg class="h-3.5 w-3.5 shrink-0 text-cyan-700 dark:text-cyan-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <line x1="10" x2="14" y1="2" y2="2" />
+                      <line x1="12" x2="15" y1="14" y2="11" />
+                      <circle cx="12" cy="14" r="8" />
+                    </svg>
+                    <span data-i18n="demo_timer">Timer 15:00</span>
                   </button>
 
                   <button
@@ -897,9 +963,9 @@ const softwareSchema = JSON.stringify({
               <div data-i18n="bench1_eyebrow" class="font-mono text-[11px] font-semibold uppercase tracking-wider text-cyan-700 dark:text-cyan-300">
                 10k-Segment CPU Bench
               </div>
-              <div data-i18n="bench1_val" class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white">&lt; 1 ms p95</div>
+              <div data-i18n="bench1_val" class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white">29 µs P07 · 1.22 ms P03</div>
               <p data-i18n="bench1_desc" class="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Synthetic 10k-segment incremental CPU bench runs sub-millisecond p95 on release builds (&lt; 16 ms CI gate); &lt; 10 ms live GPU overlay target.
+                Zenbook Intel Arc 140V release bench: 29 µs 120Hz p50 and 1,218 µs 10k-seg p95 (&lt; 16 ms CI gate); &lt; 10 ms live GPU target.
               </p>
             </div>
 
@@ -917,9 +983,9 @@ const softwareSchema = JSON.stringify({
               <div data-i18n="bench3_eyebrow" class="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#254CCB] dark:text-[#93B4FF]">
                 6-Target Release Matrix
               </div>
-              <div data-i18n="bench3_val" class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white">< 2.5 MiB</div>
+              <div data-i18n="bench3_val" class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white">2.34 MiB (&lt; 2.5)</div>
               <p data-i18n="bench3_desc" class="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Single-arch native release binary (~3.4 MB macOS Universal) across Windows, macOS, and Linux (x86_64 &amp; ARM64).
+                Measured capink.exe = 2,456,064 B (~3.4 MB macOS Universal) across Windows, macOS, and Linux (x86_64 &amp; ARM64).
               </p>
             </div>
 
@@ -929,7 +995,7 @@ const softwareSchema = JSON.stringify({
               </div>
               <div data-i18n="bench4_val" class="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white">&gt;= 85% CI Coverage</div>
               <p data-i18n="bench4_desc" class="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Automated Windows &amp; Linux line coverage enforced via cargo-llvm-cov (&gt;= 85% gates) backed by 280+ Win / 200+ Unix tests.
+                Automated Windows &amp; Linux line coverage enforced via cargo-llvm-cov (&gt;= 85% gates) backed by 298 Win / 200+ Unix tests.
               </p>
             </div>
           </div>
@@ -993,7 +1059,7 @@ const softwareSchema = JSON.stringify({
               FFI Bridge Ready / Mobile Apps Roadmap
             </span>
             <p class="mt-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              <span data-i18n="plat_and_p1">33-export C-ABI </span><code class="text-[#254CCB] dark:text-[#93B4FF]">capink-ffi</code><span data-i18n="plat_and_p2"> + high-frequency protocol packets ready; Kotlin (</span><code class="text-[#254CCB] dark:text-[#93B4FF]">SYSTEM_ALERT_WINDOW</code><span data-i18n="plat_and_p3">) app coming next.</span>
+              <span data-i18n="plat_and_p1">38-export C-ABI </span><code class="text-[#254CCB] dark:text-[#93B4FF]">capink-ffi</code><span data-i18n="plat_and_p2"> + high-frequency protocol packets ready; Kotlin (</span><code class="text-[#254CCB] dark:text-[#93B4FF]">SYSTEM_ALERT_WINDOW</code><span data-i18n="plat_and_p3">) app coming next.</span>
             </p>
           </div>
 
@@ -1006,7 +1072,7 @@ const softwareSchema = JSON.stringify({
               FFI Bridge Ready / Mobile Apps Roadmap
             </span>
             <p class="mt-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              <span data-i18n="plat_ios_p1">33-export C-ABI </span><code class="text-[#254CCB] dark:text-[#93B4FF]">capink-ffi</code><span data-i18n="plat_ios_p2"> + high-frequency protocol packets ready; Swift (</span><code class="text-[#254CCB] dark:text-[#93B4FF]">PencilKit</code><span data-i18n="plat_ios_p3">) companion coming next.</span>
+              <span data-i18n="plat_ios_p1">38-export C-ABI </span><code class="text-[#254CCB] dark:text-[#93B4FF]">capink-ffi</code><span data-i18n="plat_ios_p2"> + high-frequency protocol packets ready; Swift (</span><code class="text-[#254CCB] dark:text-[#93B4FF]">PencilKit</code><span data-i18n="plat_ios_p3">) companion coming next.</span>
             </p>
           </div>
         </div>
@@ -1038,8 +1104,45 @@ const softwareSchema = JSON.stringify({
             </p>
           </div>
 
-          <div class="mt-8 overflow-x-auto rounded-2xl border border-slate-200 bg-white/90 shadow-sm dark:border-white/10 dark:bg-[#0f1624]/90">
-            <table class="w-full min-w-[920px] border-collapse text-left text-xs sm:text-sm">
+          <!-- Measured Reproducible Proof Cards -->
+          <div class="mt-6 grid gap-4 md:grid-cols-3">
+            <div class="capink-glass-card rounded-xl border-emerald-600/30 p-4 dark:border-emerald-400/25">
+              <div data-i18n="proof1_label" class="font-mono text-[11px] uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
+                Binary Size &amp; RSS (P09)
+              </div>
+              <div data-i18n="proof1_val" class="mt-1 text-xl font-bold text-slate-900 dark:text-white">
+                2.34 MiB · 9.0 MiB RSS
+              </div>
+              <p data-i18n="proof1_desc" class="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                Measured release capink.exe = 2,456,064 B (&lt; 2.5 MiB cap) and startup_rss_kb = 9,188 KiB (+576 KiB delta).
+              </p>
+            </div>
+            <div class="capink-glass-card rounded-xl border-[#2454D8]/30 p-4 dark:border-[#4F7CFF]/25">
+              <div data-i18n="proof2_label" class="font-mono text-[11px] uppercase tracking-wide text-[#254CCB] dark:text-[#93B4FF]">
+                Zenbook P07 &amp; 10k-Seg P03
+              </div>
+              <div data-i18n="proof2_val" class="mt-1 text-xl font-bold text-slate-900 dark:text-white">
+                29 µs P07 · 1.22 ms P03 p95
+              </div>
+              <p data-i18n="proof2_desc" class="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                120Hz frame p50 = 29 µs (p95 = 87 µs) and 10k-seg CPU bench p50 = 413 µs, p95 = 1,218 µs, 20,270 seg/s on Intel Arc 140V.
+              </p>
+            </div>
+            <div class="capink-glass-card rounded-xl border-cyan-600/30 p-4 dark:border-cyan-400/25">
+              <div data-i18n="proof3_label" class="font-mono text-[11px] uppercase tracking-wide text-cyan-800 dark:text-cyan-300">
+                Reproducible Command &amp; Zero Hooks
+              </div>
+              <div class="mt-1 font-mono text-sm font-bold text-slate-900 dark:text-white">
+                capink --smoke --bench --json
+              </div>
+              <p data-i18n="proof3_desc" class="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                0 idle repaints (P01), 0 global keylogger hooks (MITRE T1056.001 clean), and 14/14 anti-false-positive checks.
+              </p>
+            </div>
+          </div>
+
+          <div class="mt-6 overflow-x-auto rounded-2xl border border-slate-200 bg-white/90 shadow-sm dark:border-white/10 dark:bg-[#0f1624]/90">
+            <table class="w-full min-w-[1260px] border-collapse text-left text-xs sm:text-sm">
               <thead>
                 <tr class="border-b border-slate-200 dark:border-white/10">
                   <th
@@ -1076,6 +1179,15 @@ const softwareSchema = JSON.stringify({
                     ScreenBrush
                   </th>
                   <th scope="col" class="px-4 py-4 font-semibold text-slate-800 dark:text-slate-200">
+                    Cursor Pro
+                  </th>
+                  <th scope="col" class="px-4 py-4 font-semibold text-slate-800 dark:text-slate-200">
+                    ppInk / gInk
+                  </th>
+                  <th scope="col" class="px-4 py-4 font-semibold text-slate-800 dark:text-slate-200">
+                    Flameshot
+                  </th>
+                  <th scope="col" class="px-4 py-4 font-semibold text-slate-800 dark:text-slate-200">
                     Gromit-MPX
                   </th>
                 </tr>
@@ -1088,25 +1200,31 @@ const softwareSchema = JSON.stringify({
                   <td data-i18n="cmp_capink_license" class="compare-highlight-col px-4 py-3.5 font-medium text-emerald-800 dark:text-emerald-300">
                     $0 • MIT / Apache-2.0 Open Source
                   </td>
-                  <td data-i18n="cmp_epic_license" class="px-4 py-3.5">Paid Pro (~$25–$39) · Closed</td>
+                  <td data-i18n="cmp_epic_license" class="px-4 py-3.5">Paid (~$25–$39) · Closed</td>
                   <td data-i18n="cmp_zoomit_license" class="px-4 py-3.5">$0 Freeware · Closed Source</td>
                   <td data-i18n="cmp_presentify_license" class="px-4 py-3.5">Paid (~$7) · Closed Source</td>
                   <td data-i18n="cmp_screenbrush_license" class="px-4 py-3.5">Freemium / Paid · Closed</td>
+                  <td data-i18n="cmp_cursorpro_license" class="px-4 py-3.5">Paid (~$15) · Closed Source</td>
+                  <td data-i18n="cmp_ppink_license" class="px-4 py-3.5">$0 • MIT Open Source</td>
+                  <td data-i18n="cmp_flameshot_license" class="px-4 py-3.5">$0 • GPL-3.0 Open Source</td>
                   <td data-i18n="cmp_gromit_license" class="px-4 py-3.5">$0 • GPL-2.0 Open Source</td>
                 </tr>
 
                 <tr class="compare-table-row">
                   <th scope="row" data-i18n="compare_row_hw" class="compare-sticky-cell sticky left-0 z-10 px-4 py-3.5 font-semibold text-slate-900 dark:text-white">
-                    Multi-Core (32+ threads) + GPU (NVIDIA/AMD/Intel DXGI)
+                    Engine &amp; 32+ Thread GPU Scaling
                   </th>
                   <td data-i18n="cmp_capink_hw" class="compare-highlight-col px-4 py-3.5 font-medium text-slate-900 dark:text-white">
-                    Yes — Direct2D/DXGI + Auto–Ultra 32+ thread scaling (Win)
+                    Rust D2D/DXGI + Auto–Ultra 32+ threads (9.0 MiB RSS)
                   </td>
-                  <td data-i18n="cmp_epic_hw" class="px-4 py-3.5">No adaptive DXGI/32+ profile</td>
-                  <td data-i18n="cmp_zoomit_hw" class="px-4 py-3.5">Legacy GDI CPU capture</td>
-                  <td data-i18n="cmp_presentify_hw" class="px-4 py-3.5">macOS Metal/AppKit only</td>
-                  <td data-i18n="cmp_screenbrush_hw" class="px-4 py-3.5">macOS AppKit/Metal only</td>
-                  <td data-i18n="cmp_gromit_hw" class="px-4 py-3.5">X11/Wayland Cairo CPU</td>
+                  <td data-i18n="cmp_epic_hw" class="px-4 py-3.5">.NET / WebView (~100–250+ MB)</td>
+                  <td data-i18n="cmp_zoomit_hw" class="px-4 py-3.5">Win32 GDI CPU capture</td>
+                  <td data-i18n="cmp_presentify_hw" class="px-4 py-3.5">macOS AppKit / Metal only</td>
+                  <td data-i18n="cmp_screenbrush_hw" class="px-4 py-3.5">macOS AppKit / Metal only</td>
+                  <td data-i18n="cmp_cursorpro_hw" class="px-4 py-3.5">macOS AppKit / Metal only</td>
+                  <td data-i18n="cmp_ppink_hw" class="px-4 py-3.5">.NET WinForms / GDI+ (Win)</td>
+                  <td data-i18n="cmp_flameshot_hw" class="px-4 py-3.5">C++ Qt6 (snapshot-first)</td>
+                  <td data-i18n="cmp_gromit_hw" class="px-4 py-3.5">C GTK3 / Cairo CPU</td>
                 </tr>
 
                 <tr class="compare-table-row">
@@ -1114,13 +1232,50 @@ const softwareSchema = JSON.stringify({
                     Idle Repaints / 256px Dirty Tiles
                   </th>
                   <td data-i18n="cmp_capink_tiles" class="compare-highlight-col px-4 py-3.5 font-medium text-emerald-800 dark:text-emerald-300">
-                    0 Idle Repaints · 256×256 dirty tiles
+                    0 Idle Repaints · 29 µs p50 · 256×256 tiles
                   </td>
-                  <td data-i18n="cmp_epic_tiles" class="px-4 py-3.5">Full-overlay / WebView UI</td>
+                  <td data-i18n="cmp_epic_tiles" class="px-4 py-3.5">Full-overlay redraw</td>
                   <td data-i18n="cmp_zoomit_tiles" class="px-4 py-3.5">Static screenshot freeze</td>
                   <td data-i18n="cmp_presentify_tiles" class="px-4 py-3.5">Standard window redraw</td>
                   <td data-i18n="cmp_screenbrush_tiles" class="px-4 py-3.5">Standard window redraw</td>
-                  <td data-i18n="cmp_gromit_tiles" class="px-4 py-3.5">Region invalidation (no GPU tiles)</td>
+                  <td data-i18n="cmp_cursorpro_tiles" class="px-4 py-3.5">Overlay cursor loop</td>
+                  <td data-i18n="cmp_ppink_tiles" class="px-4 py-3.5">Full layered bitmap</td>
+                  <td data-i18n="cmp_flameshot_tiles" class="px-4 py-3.5">Snapshot canvas only</td>
+                  <td data-i18n="cmp_gromit_tiles" class="px-4 py-3.5">Region invalidation (no GPU)</td>
+                </tr>
+
+                <tr class="compare-table-row">
+                  <th scope="row" data-i18n="compare_row_superset" class="compare-sticky-cell sticky left-0 z-10 px-4 py-3.5 font-semibold text-slate-900 dark:text-white">
+                    Redact, Timer, 2.5× Loupe &amp; Rainbow Ink
+                  </th>
+                  <td data-i18n="cmp_capink_superset" class="compare-highlight-col px-4 py-3.5 font-medium text-emerald-800 dark:text-emerald-300">
+                    Yes — All 4 built-in + PDF Redact rects
+                  </td>
+                  <td data-i18n="cmp_epic_superset" class="px-4 py-3.5">Highlighter only (no Timer/Redact/Loupe)</td>
+                  <td data-i18n="cmp_zoomit_superset" class="px-4 py-3.5">Zoom + Break Timer (no Redact/Rainbow)</td>
+                  <td data-i18n="cmp_presentify_superset" class="px-4 py-3.5">Gradient ink + Timer (no Redact mosaic)</td>
+                  <td data-i18n="cmp_screenbrush_superset" class="px-4 py-3.5">Spotlight torch + Fading (no Timer/Redact)</td>
+                  <td data-i18n="cmp_cursorpro_superset" class="px-4 py-3.5">Magnifier only (no drawing/Timer)</td>
+                  <td data-i18n="cmp_ppink_superset" class="px-4 py-3.5">Steps + zoom snapshot (no Redact/Timer)</td>
+                  <td data-i18n="cmp_flameshot_superset" class="px-4 py-3.5">Pixelate on screenshot (no live HUD/Timer)</td>
+                  <td data-i18n="cmp_gromit_superset" class="px-4 py-3.5">Pen / Eraser only</td>
+                </tr>
+
+                <tr class="compare-table-row">
+                  <th scope="row" data-i18n="compare_row_ripples" class="compare-sticky-cell sticky left-0 z-10 px-4 py-3.5 font-semibold text-slate-900 dark:text-white">
+                    Click Ripples &amp; Keylogger-Free Action HUD
+                  </th>
+                  <td data-i18n="cmp_capink_ripples" class="compare-highlight-col px-4 py-3.5 font-medium text-slate-900 dark:text-white">
+                    Yes — Zero MITRE T1056.001 hooks
+                  </td>
+                  <td data-i18n="cmp_epic_ripples" class="px-4 py-3.5">Click highlight (Pro)</td>
+                  <td data-i18n="cmp_zoomit_ripples" class="px-4 py-3.5">Cursor highlight only</td>
+                  <td data-i18n="cmp_presentify_ripples" class="px-4 py-3.5">Click &amp; keystroke HUD</td>
+                  <td data-i18n="cmp_screenbrush_ripples" class="px-4 py-3.5">Spotlight cursor</td>
+                  <td data-i18n="cmp_cursorpro_ripples" class="px-4 py-3.5">Ring &amp; click halo</td>
+                  <td data-i18n="cmp_ppink_ripples" class="px-4 py-3.5">Pointer highlight</td>
+                  <td data-i18n="cmp_flameshot_ripples" class="px-4 py-3.5">No</td>
+                  <td data-i18n="cmp_gromit_ripples" class="px-4 py-3.5">No</td>
                 </tr>
 
                 <tr class="compare-table-row">
@@ -1131,38 +1286,30 @@ const softwareSchema = JSON.stringify({
                     WM_POINTER + Wintab32 PT_PEN + 350ms guard
                   </td>
                   <td data-i18n="cmp_epic_stylus" class="px-4 py-3.5">Basic tablet pressure (Pro)</td>
-                  <td data-i18n="cmp_zoomit_stylus" class="px-4 py-3.5">Mouse / basic pointer only</td>
-                  <td data-i18n="cmp_presentify_stylus" class="px-4 py-3.5">macOS / iPad Sidecar input</td>
+                  <td data-i18n="cmp_zoomit_stylus" class="px-4 py-3.5">Mouse / basic pointer</td>
+                  <td data-i18n="cmp_presentify_stylus" class="px-4 py-3.5">macOS / iPad Sidecar</td>
                   <td data-i18n="cmp_screenbrush_stylus" class="px-4 py-3.5">macOS pointer / tablet</td>
+                  <td data-i18n="cmp_cursorpro_stylus" class="px-4 py-3.5">Mouse / trackpad focus</td>
+                  <td data-i18n="cmp_ppink_stylus" class="px-4 py-3.5">InkCollector pressure</td>
+                  <td data-i18n="cmp_flameshot_stylus" class="px-4 py-3.5">Qt pointer / tablet</td>
                   <td data-i18n="cmp_gromit_stylus" class="px-4 py-3.5">GTK pointer pressure</td>
                 </tr>
 
                 <tr class="compare-table-row">
                   <th scope="row" data-i18n="compare_row_monitor" class="compare-sticky-cell sticky left-0 z-10 px-4 py-3.5 font-semibold text-slate-900 dark:text-white">
-                    Multi-Monitor &amp; Ultrawide Comfort Band
+                    Multi-Monitor, Themes (Light/Dark/HC) &amp; EN/ES
                   </th>
                   <td data-i18n="cmp_capink_monitor" class="compare-highlight-col px-4 py-3.5 font-medium text-slate-900 dark:text-white">
-                    Yes — DPI-aware monitor switch &amp; comfort band
+                    Yes — DPI switch, ultrawide band, 4 themes, EN/ES
                   </td>
-                  <td data-i18n="cmp_epic_monitor" class="px-4 py-3.5">Multi-screen span (no band)</td>
-                  <td data-i18n="cmp_zoomit_monitor" class="px-4 py-3.5">Active screen snapshot</td>
-                  <td data-i18n="cmp_presentify_monitor" class="px-4 py-3.5">macOS multi-display</td>
-                  <td data-i18n="cmp_screenbrush_monitor" class="px-4 py-3.5">macOS multi-display</td>
-                  <td data-i18n="cmp_gromit_monitor" class="px-4 py-3.5">X11/Wayland screen span</td>
-                </tr>
-
-                <tr class="compare-table-row">
-                  <th scope="row" data-i18n="compare_row_themes" class="compare-sticky-cell sticky left-0 z-10 px-4 py-3.5 font-semibold text-slate-900 dark:text-white">
-                    Themes (System/Light/Dark/HC) &amp; EN/ES i18n
-                  </th>
-                  <td data-i18n="cmp_capink_themes" class="compare-highlight-col px-4 py-3.5 font-medium text-slate-900 dark:text-white">
-                    System / Light / Dark / High Contrast + EN/ES
-                  </td>
-                  <td data-i18n="cmp_epic_themes" class="px-4 py-3.5">Fixed UI · Multi-lang</td>
-                  <td data-i18n="cmp_zoomit_themes" class="px-4 py-3.5">System dialog · EN only</td>
-                  <td data-i18n="cmp_presentify_themes" class="px-4 py-3.5">macOS appearance · Multi-lang</td>
-                  <td data-i18n="cmp_screenbrush_themes" class="px-4 py-3.5">Fixed dark HUD · EN</td>
-                  <td data-i18n="cmp_gromit_themes" class="px-4 py-3.5">Config file only (no GUI bar)</td>
+                  <td data-i18n="cmp_epic_monitor" class="px-4 py-3.5">Fixed UI · Multi-lang</td>
+                  <td data-i18n="cmp_zoomit_monitor" class="px-4 py-3.5">Active screen · EN only</td>
+                  <td data-i18n="cmp_presentify_monitor" class="px-4 py-3.5">macOS displays · Multi-lang</td>
+                  <td data-i18n="cmp_screenbrush_monitor" class="px-4 py-3.5">Fixed dark HUD · EN</td>
+                  <td data-i18n="cmp_cursorpro_monitor" class="px-4 py-3.5">macOS displays · Multi-lang</td>
+                  <td data-i18n="cmp_ppink_monitor" class="px-4 py-3.5">Multi-screen · Multi-lang</td>
+                  <td data-i18n="cmp_flameshot_monitor" class="px-4 py-3.5">Qt multi-screen · Multi-lang</td>
+                  <td data-i18n="cmp_gromit_monitor" class="px-4 py-3.5">Config file only</td>
                 </tr>
 
                 <tr class="compare-table-row">
@@ -1172,10 +1319,13 @@ const softwareSchema = JSON.stringify({
                   <td data-i18n="cmp_capink_obs" class="compare-highlight-col px-4 py-3.5 font-medium text-emerald-800 dark:text-emerald-300">
                     Yes — WDA_EXCLUDEFROMCAPTURE toggle
                   </td>
-                  <td data-i18n="cmp_epic_obs" class="px-4 py-3.5">No (toolbar captured in OBS)</td>
+                  <td data-i18n="cmp_epic_obs" class="px-4 py-3.5">No (captured in OBS)</td>
                   <td data-i18n="cmp_zoomit_obs" class="px-4 py-3.5">No persistent toolbar</td>
-                  <td data-i18n="cmp_presentify_obs" class="px-4 py-3.5">Menu-bar / hotkey driven</td>
+                  <td data-i18n="cmp_presentify_obs" class="px-4 py-3.5">Menu-bar driven</td>
                   <td data-i18n="cmp_screenbrush_obs" class="px-4 py-3.5">Hideable hotkey overlay</td>
+                  <td data-i18n="cmp_cursorpro_obs" class="px-4 py-3.5">Menu-bar driven</td>
+                  <td data-i18n="cmp_ppink_obs" class="px-4 py-3.5">Toolbar visible unless hidden</td>
+                  <td data-i18n="cmp_flameshot_obs" class="px-4 py-3.5">Hidden after shot</td>
                   <td data-i18n="cmp_gromit_obs" class="px-4 py-3.5">No floating toolbar</td>
                 </tr>
 
@@ -1184,34 +1334,40 @@ const softwareSchema = JSON.stringify({
                     Automation (OSC / TCP / Stream Deck)
                   </th>
                   <td data-i18n="cmp_capink_auto" class="compare-highlight-col px-4 py-3.5 font-medium text-slate-900 dark:text-white">
-                    Yes — Auth-hardened OSC + TCP JSON-RPC + Free Plugin
+                    Yes — Auth OSC + TCP + 21-Action Stream Deck v2
                   </td>
                   <td data-i18n="cmp_epic_auto" class="px-4 py-3.5">Hotkeys only</td>
                   <td data-i18n="cmp_zoomit_auto" class="px-4 py-3.5">Hotkeys &amp; CLI flags</td>
-                  <td data-i18n="cmp_presentify_auto" class="px-4 py-3.5">macOS Shortcuts / AppleScript</td>
+                  <td data-i18n="cmp_presentify_auto" class="px-4 py-3.5">macOS Shortcuts</td>
                   <td data-i18n="cmp_screenbrush_auto" class="px-4 py-3.5">Hotkeys only</td>
+                  <td data-i18n="cmp_cursorpro_auto" class="px-4 py-3.5">Hotkeys only</td>
+                  <td data-i18n="cmp_ppink_auto" class="px-4 py-3.5">Hotkeys only</td>
+                  <td data-i18n="cmp_flameshot_auto" class="px-4 py-3.5">CLI subcommands</td>
                   <td data-i18n="cmp_gromit_auto" class="px-4 py-3.5">Hotkeys / CLI toggle</td>
                 </tr>
 
                 <tr class="compare-table-row">
                   <th scope="row" data-i18n="compare_row_ai" class="compare-sticky-cell sticky left-0 z-10 px-4 py-3.5 font-semibold text-slate-900 dark:text-white">
-                    AI-Agent &amp; Open PR Readiness
+                    38-Export Mobile FFI &amp; AI-Agent Specs
                   </th>
                   <td data-i18n="cmp_capink_ai" class="compare-highlight-col px-4 py-3.5 font-medium text-[#254CCB] dark:text-[#93B4FF]">
-                    AGENTS.md / CLAUDE.md + CodeRabbit + Sourcery
+                    38-fn C-ABI + AGENTS.md / CLAUDE.md + CodeRabbit
                   </td>
                   <td data-i18n="cmp_epic_ai" class="px-4 py-3.5">Closed source</td>
                   <td data-i18n="cmp_zoomit_ai" class="px-4 py-3.5">Closed source</td>
                   <td data-i18n="cmp_presentify_ai" class="px-4 py-3.5">Closed source</td>
                   <td data-i18n="cmp_screenbrush_ai" class="px-4 py-3.5">Closed source</td>
-                  <td data-i18n="cmp_gromit_ai" class="px-4 py-3.5">Standard OSS (no AI-agent specs)</td>
+                  <td data-i18n="cmp_cursorpro_ai" class="px-4 py-3.5">Closed source</td>
+                  <td data-i18n="cmp_ppink_ai" class="px-4 py-3.5">Standard OSS (Win only)</td>
+                  <td data-i18n="cmp_flameshot_ai" class="px-4 py-3.5">Standard OSS (no FFI/specs)</td>
+                  <td data-i18n="cmp_gromit_ai" class="px-4 py-3.5">Standard OSS (no FFI/specs)</td>
                 </tr>
               </tbody>
             </table>
           </div>
 
           <p data-i18n="compare_note" class="mt-4 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-            Note: CapInk’s native GPU overlay (Direct2D 1.1 + DirectComposition) is live on Windows 10/11 (v0.1.0). On macOS and Linux, the shared Rust core, OSC/TCP headless control bridge, and --smoke --bench CLI ship natively while native Cocoa/Metal and Wayland/X11 overlay shells are in active development.
+            Note: CapInk’s native GPU overlay (Direct2D 1.1 + DirectComposition) is live on Windows 10/11 (v0.1.0). On macOS and Linux, the shared Rust core, OSC/TCP headless control bridge, 21-action Stream Deck plugin, and --smoke --bench CLI ship natively while native Cocoa/Metal and Wayland/X11 overlay shells are in active development. Android &amp; iOS link downstream via the 38-export C-ABI.
           </p>
         </div>
       </section>
@@ -1236,7 +1392,7 @@ const softwareSchema = JSON.stringify({
               <div data-i18n="tier1_name" class="text-sm font-semibold text-slate-800 dark:text-slate-200">Open-Source &amp; CI Binaries</div>
               <div data-i18n="tier1_price" class="mt-2 text-3xl font-bold text-slate-900 dark:text-white">$0</div>
               <p data-i18n="tier1_desc" class="mt-2 flex-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Dual MIT / Apache-2.0. &gt;= 85% Windows &amp; Linux line-coverage CI gates via cargo-llvm-cov (280+ Win / 200+ Unix tests) and < 2.5 MiB single-arch binaries (~3.4 MB macOS Universal).
+                Dual MIT / Apache-2.0. &gt;= 85% Windows &amp; Linux line-coverage CI gates via cargo-llvm-cov (298 Win / 200+ Unix tests) and &lt; 2.5 MiB single-arch binaries (~3.4 MB macOS Universal).
               </p>
               <a
                 href="https://github.com/CAPDESIS/CapInk/releases"
@@ -1326,7 +1482,7 @@ const softwareSchema = JSON.stringify({
 
       const translations: Record<Lang, Record<string, string>> = {
         en: {
-          page_title: "CapInk — Native Rust Screen Annotation Overlay (<10 ms Live / <1 ms Bench)",
+          page_title: "CapInk — Native Rust Screen Annotation Overlay (29 µs P07 / 1.22 ms 10k Bench)",
           meta_description:
             "Open-source native Rust screen annotation workspace: Windows Direct2D GPU overlay, hardware-adaptive profiles (32+ threads & DXGI GPUs), cross-platform Rust core, and C-ABI FFI for macOS/Linux/Android/iOS.",
           skip_to_content: "Skip to content",
@@ -1359,14 +1515,14 @@ const softwareSchema = JSON.stringify({
           hero_cta_download: "Download Preview (GitHub Releases)",
           hero_cta_source: "Build Free from Source",
           hero_cta_sponsor: "Sponsor CAPDESIS (@chochy2001)",
-          kpi_ink_val: "< 1 ms p95",
-          kpi_ink_label: "10k Bench · <10 ms Live",
+          kpi_ink_val: "1.22 ms p95",
+          kpi_ink_label: "10k Bench · 29 µs 120Hz",
           kpi_idle_val: "0 Repaints",
           kpi_idle_label: "240Hz+ Stylus · 0% Idle",
           kpi_hw_val: "32+ Threads",
-          kpi_hw_label: "DXGI Auto–Ultra · ~2 MB",
+          kpi_hw_label: "DXGI Auto–Ultra · 2.34 MiB",
           kpi_cov_val: ">= 85% CI Gate",
-          kpi_cov_label: "280+ Win / 200+ Unix",
+          kpi_cov_label: "298 Win / 200+ Unix",
           toolbar_grip_title: "Draggable WS_EX_NOACTIVATE Stealth Pill",
           toolbar_aria_label: "Annotation tools",
           palette_aria_label: "Ink palette",
@@ -1388,6 +1544,15 @@ const softwareSchema = JSON.stringify({
           tool_step_title: "Numbered Step Callout (1, 2, 3)",
           tool_laser: "Laser",
           tool_laser_title: "Fade Laser Pointer",
+          tool_redact: "Redact",
+          tool_redact_title: "Privacy Redact / Mosaic",
+          demo_rainbow: "Rainbow Ink",
+          demo_rainbow_title: "Cycle HSV Rainbow Ink on Pen strokes",
+          demo_ripples: "Click Ripples",
+          demo_ripples_title: "Show expanding radial Click Ripples",
+          demo_timer: "Timer 15:00",
+          demo_timer_title: "Toggle presenter Break Timer HUD",
+          timer_hud_prefix: "BREAK",
           color_blue: "CapInk Blue",
           color_red: "Coral Red",
           color_amber: "Amber Gold",
@@ -1458,19 +1623,19 @@ const softwareSchema = JSON.stringify({
           pillar6_p2: ", ",
           pillar6_p3: ", CodeRabbit, and Sourcery PR readiness.",
           bench1_eyebrow: "10k-Segment CPU Bench",
-          bench1_val: "< 1 ms p95",
+          bench1_val: "29 µs P07 · 1.22 ms P03",
           bench1_desc:
-            "Synthetic 10k-segment incremental CPU bench runs sub-millisecond p95 on release builds (< 16 ms CI gate); < 10 ms live GPU overlay target.",
+            "Zenbook Intel Arc 140V release bench: 29 µs 120Hz p50 and 1,218 µs 10k-seg p95 (< 16 ms CI gate); < 10 ms live GPU target.",
           bench2_eyebrow: "256px Dirty-Tile Engine",
           bench2_val: "0 Idle Repaints",
           bench2_desc: "Demand-driven 256×256 dirty-tile invalidation keeps idle CPU and GPU usage at 0%.",
           bench3_eyebrow: "6-Target Release Matrix",
-          bench3_val: "< 2.5 MiB",
-          bench3_desc: "Single-arch native release binary (~3.4 MB macOS Universal) across Windows, macOS, and Linux (x86_64 & ARM64).",
+          bench3_val: "2.34 MiB (< 2.5)",
+          bench3_desc: "Measured capink.exe = 2,456,064 B (~3.4 MB macOS Universal) across Windows, macOS, and Linux (x86_64 & ARM64).",
           bench4_eyebrow: "Deterministic Quality",
           bench4_val: ">= 85% CI Coverage",
           bench4_desc:
-            "Automated Windows & Linux line coverage enforced via cargo-llvm-cov (>= 85% gates) backed by 280+ Win / 200+ Unix tests.",
+            "Automated Windows & Linux line coverage enforced via cargo-llvm-cov (>= 85% gates) backed by 298 Win / 200+ Unix tests.",
           platforms_title: "One Rust Core. Five Platforms.",
           platforms_subtitle: "Transparent maturity status across desktop and mobile targets.",
           plat_win_name: "Windows 10/11",
@@ -1488,12 +1653,12 @@ const softwareSchema = JSON.stringify({
           plat_lin_p2: " green on Linux (sub-ms bench, x86_64 & ARM64); Wayland/X11 overlays in active development.",
           plat_and_name: "Android",
           plat_and_badge: "FFI Bridge Ready / Mobile Apps Roadmap",
-          plat_and_p1: "33-export C-ABI ",
+          plat_and_p1: "38-export C-ABI ",
           plat_and_p2: " + high-frequency protocol packets ready; Kotlin (",
           plat_and_p3: ") app coming next.",
           plat_ios_name: "iOS / iPadOS",
           plat_ios_badge: "FFI Bridge Ready / Mobile Apps Roadmap",
-          plat_ios_p1: "33-export C-ABI ",
+          plat_ios_p1: "38-export C-ABI ",
           plat_ios_p2: " + high-frequency protocol packets ready; Swift (",
           plat_ios_p3: ") companion coming next.",
           compare_badge: "Transparent Technical Matrix",
@@ -1501,73 +1666,121 @@ const softwareSchema = JSON.stringify({
           compare_subtitle:
             "An honest side-by-side look at architecture, GPU/multi-core scaling, accessibility, and openness against popular screen annotation tools.",
           compare_scroll_hint: "Swipe horizontally to inspect all tools →",
+          proof1_label: "Binary Size & RSS (P09)",
+          proof1_val: "2.34 MiB · 9.0 MiB RSS",
+          proof1_desc:
+            "Measured release capink.exe = 2,456,064 B (< 2.5 MiB cap) and startup_rss_kb = 9,188 KiB (+576 KiB delta).",
+          proof2_label: "Zenbook P07 & 10k-Seg P03",
+          proof2_val: "29 µs P07 · 1.22 ms P03 p95",
+          proof2_desc:
+            "120Hz frame p50 = 29 µs (p95 = 87 µs) and 10k-seg CPU bench p50 = 413 µs, p95 = 1,218 µs, 20,270 seg/s on Intel Arc 140V.",
+          proof3_label: "Reproducible Command & Zero Hooks",
+          proof3_desc:
+            "0 idle repaints (P01), 0 global keylogger hooks (MITRE T1056.001 clean), and 14/14 anti-false-positive checks.",
           compare_col_feature: "Capability",
           compare_capink_tag: "v0.1.0 • Win Live",
           compare_row_license: "License & Cost",
-          compare_row_hw: "Multi-Core (32+ threads) + GPU (NVIDIA/AMD/Intel DXGI)",
+          compare_row_hw: "Engine & 32+ Thread GPU Scaling",
           compare_row_tiles: "Idle Repaints / 256px Dirty Tiles",
+          compare_row_superset: "Redact, Timer, 2.5× Loupe & Rainbow Ink",
+          compare_row_ripples: "Click Ripples & Keylogger-Free Action HUD",
           compare_row_stylus: "240Hz+ Stylus & Palm Rejection",
-          compare_row_monitor: "Multi-Monitor & Ultrawide Comfort Band",
-          compare_row_themes: "Themes (System/Light/Dark/HC) & EN/ES i18n",
+          compare_row_monitor: "Multi-Monitor, Themes (Light/Dark/HC) & EN/ES",
           compare_row_obs: "OBS-Invisible Toolbar",
           compare_row_auto: "Automation (OSC / TCP / Stream Deck)",
-          compare_row_ai: "AI-Agent & Open PR Readiness",
+          compare_row_ai: "38-Export Mobile FFI & AI-Agent Specs",
           cmp_capink_license: "$0 • MIT / Apache-2.0 Open Source",
-          cmp_epic_license: "Paid Pro (~$25–$39) · Closed",
+          cmp_epic_license: "Paid (~$25–$39) · Closed",
           cmp_zoomit_license: "$0 Freeware · Closed Source",
           cmp_presentify_license: "Paid (~$7) · Closed Source",
           cmp_screenbrush_license: "Freemium / Paid · Closed",
+          cmp_cursorpro_license: "Paid (~$15) · Closed Source",
+          cmp_ppink_license: "$0 • MIT Open Source",
+          cmp_flameshot_license: "$0 • GPL-3.0 Open Source",
           cmp_gromit_license: "$0 • GPL-2.0 Open Source",
-          cmp_capink_hw: "Yes — Direct2D/DXGI + Auto–Ultra 32+ thread scaling (Win)",
-          cmp_epic_hw: "No adaptive DXGI/32+ profile",
-          cmp_zoomit_hw: "Legacy GDI CPU capture",
-          cmp_presentify_hw: "macOS Metal/AppKit only",
-          cmp_screenbrush_hw: "macOS AppKit/Metal only",
-          cmp_gromit_hw: "X11/Wayland Cairo CPU",
-          cmp_capink_tiles: "0 Idle Repaints · 256×256 dirty tiles",
-          cmp_epic_tiles: "Full-overlay / WebView UI",
+          cmp_capink_hw: "Rust D2D/DXGI + Auto–Ultra 32+ threads (9.0 MiB RSS)",
+          cmp_epic_hw: ".NET / WebView (~100–250+ MB)",
+          cmp_zoomit_hw: "Win32 GDI CPU capture",
+          cmp_presentify_hw: "macOS AppKit / Metal only",
+          cmp_screenbrush_hw: "macOS AppKit / Metal only",
+          cmp_cursorpro_hw: "macOS AppKit / Metal only",
+          cmp_ppink_hw: ".NET WinForms / GDI+ (Win)",
+          cmp_flameshot_hw: "C++ Qt6 (snapshot-first)",
+          cmp_gromit_hw: "C GTK3 / Cairo CPU",
+          cmp_capink_tiles: "0 Idle Repaints · 29 µs p50 · 256×256 tiles",
+          cmp_epic_tiles: "Full-overlay redraw",
           cmp_zoomit_tiles: "Static screenshot freeze",
           cmp_presentify_tiles: "Standard window redraw",
           cmp_screenbrush_tiles: "Standard window redraw",
-          cmp_gromit_tiles: "Region invalidation (no GPU tiles)",
+          cmp_cursorpro_tiles: "Overlay cursor loop",
+          cmp_ppink_tiles: "Full layered bitmap",
+          cmp_flameshot_tiles: "Snapshot canvas only",
+          cmp_gromit_tiles: "Region invalidation (no GPU)",
+          cmp_capink_superset: "Yes — All 4 built-in + PDF Redact rects",
+          cmp_epic_superset: "Highlighter only (no Timer/Redact/Loupe)",
+          cmp_zoomit_superset: "Zoom + Break Timer (no Redact/Rainbow)",
+          cmp_presentify_superset: "Gradient ink + Timer (no Redact mosaic)",
+          cmp_screenbrush_superset: "Spotlight torch + Fading (no Timer/Redact)",
+          cmp_cursorpro_superset: "Magnifier only (no drawing/Timer)",
+          cmp_ppink_superset: "Steps + zoom snapshot (no Redact/Timer)",
+          cmp_flameshot_superset: "Pixelate on screenshot (no live HUD/Timer)",
+          cmp_gromit_superset: "Pen / Eraser only",
+          cmp_capink_ripples: "Yes — Zero MITRE T1056.001 hooks",
+          cmp_epic_ripples: "Click highlight (Pro)",
+          cmp_zoomit_ripples: "Cursor highlight only",
+          cmp_presentify_ripples: "Click & keystroke HUD",
+          cmp_screenbrush_ripples: "Spotlight cursor",
+          cmp_cursorpro_ripples: "Ring & click halo",
+          cmp_ppink_ripples: "Pointer highlight",
+          cmp_flameshot_ripples: "No",
+          cmp_gromit_ripples: "No",
           cmp_capink_stylus: "WM_POINTER + Wintab32 PT_PEN + 350ms guard",
           cmp_epic_stylus: "Basic tablet pressure (Pro)",
-          cmp_zoomit_stylus: "Mouse / basic pointer only",
-          cmp_presentify_stylus: "macOS / iPad Sidecar input",
+          cmp_zoomit_stylus: "Mouse / basic pointer",
+          cmp_presentify_stylus: "macOS / iPad Sidecar",
           cmp_screenbrush_stylus: "macOS pointer / tablet",
+          cmp_cursorpro_stylus: "Mouse / trackpad focus",
+          cmp_ppink_stylus: "InkCollector pressure",
+          cmp_flameshot_stylus: "Qt pointer / tablet",
           cmp_gromit_stylus: "GTK pointer pressure",
-          cmp_capink_monitor: "Yes — DPI-aware monitor switch & comfort band",
-          cmp_epic_monitor: "Multi-screen span (no band)",
-          cmp_zoomit_monitor: "Active screen snapshot",
-          cmp_presentify_monitor: "macOS multi-display",
-          cmp_screenbrush_monitor: "macOS multi-display",
-          cmp_gromit_monitor: "X11/Wayland screen span",
-          cmp_capink_themes: "System / Light / Dark / High Contrast + EN/ES",
-          cmp_epic_themes: "Fixed UI · Multi-lang",
-          cmp_zoomit_themes: "System dialog · EN only",
-          cmp_presentify_themes: "macOS appearance · Multi-lang",
-          cmp_screenbrush_themes: "Fixed dark HUD · EN",
-          cmp_gromit_themes: "Config file only (no GUI bar)",
+          cmp_capink_monitor: "Yes — DPI switch, ultrawide band, 4 themes, EN/ES",
+          cmp_epic_monitor: "Fixed UI · Multi-lang",
+          cmp_zoomit_monitor: "Active screen · EN only",
+          cmp_presentify_monitor: "macOS displays · Multi-lang",
+          cmp_screenbrush_monitor: "Fixed dark HUD · EN",
+          cmp_cursorpro_monitor: "macOS displays · Multi-lang",
+          cmp_ppink_monitor: "Multi-screen · Multi-lang",
+          cmp_flameshot_monitor: "Qt multi-screen · Multi-lang",
+          cmp_gromit_monitor: "Config file only",
           cmp_capink_obs: "Yes — WDA_EXCLUDEFROMCAPTURE toggle",
-          cmp_epic_obs: "No (toolbar captured in OBS)",
+          cmp_epic_obs: "No (captured in OBS)",
           cmp_zoomit_obs: "No persistent toolbar",
-          cmp_presentify_obs: "Menu-bar / hotkey driven",
+          cmp_presentify_obs: "Menu-bar driven",
           cmp_screenbrush_obs: "Hideable hotkey overlay",
+          cmp_cursorpro_obs: "Menu-bar driven",
+          cmp_ppink_obs: "Toolbar visible unless hidden",
+          cmp_flameshot_obs: "Hidden after shot",
           cmp_gromit_obs: "No floating toolbar",
-          cmp_capink_auto: "Yes — Auth-hardened OSC + TCP JSON-RPC + Free Plugin",
+          cmp_capink_auto: "Yes — Auth OSC + TCP + 21-Action Stream Deck v2",
           cmp_epic_auto: "Hotkeys only",
           cmp_zoomit_auto: "Hotkeys & CLI flags",
-          cmp_presentify_auto: "macOS Shortcuts / AppleScript",
+          cmp_presentify_auto: "macOS Shortcuts",
           cmp_screenbrush_auto: "Hotkeys only",
+          cmp_cursorpro_auto: "Hotkeys only",
+          cmp_ppink_auto: "Hotkeys only",
+          cmp_flameshot_auto: "CLI subcommands",
           cmp_gromit_auto: "Hotkeys / CLI toggle",
-          cmp_capink_ai: "AGENTS.md / CLAUDE.md + CodeRabbit + Sourcery",
+          cmp_capink_ai: "38-fn C-ABI + AGENTS.md / CLAUDE.md + CodeRabbit",
           cmp_epic_ai: "Closed source",
           cmp_zoomit_ai: "Closed source",
           cmp_presentify_ai: "Closed source",
           cmp_screenbrush_ai: "Closed source",
-          cmp_gromit_ai: "Standard OSS (no AI-agent specs)",
+          cmp_cursorpro_ai: "Closed source",
+          cmp_ppink_ai: "Standard OSS (Win only)",
+          cmp_flameshot_ai: "Standard OSS (no FFI/specs)",
+          cmp_gromit_ai: "Standard OSS (no FFI/specs)",
           compare_note:
-            "Note: CapInk’s native GPU overlay (Direct2D 1.1 + DirectComposition) is live on Windows 10/11 (v0.1.0). On macOS and Linux, the shared Rust core, OSC/TCP headless control bridge, and --smoke --bench CLI ship natively while native Cocoa/Metal and Wayland/X11 overlay shells are in active development.",
+            "Note: CapInk’s native GPU overlay (Direct2D 1.1 + DirectComposition) is live on Windows 10/11 (v0.1.0). On macOS and Linux, the shared Rust core, OSC/TCP headless control bridge, 21-action Stream Deck plugin, and --smoke --bench CLI ship natively while native Cocoa/Metal and Wayland/X11 overlay shells are in active development. Android & iOS link downstream via the 38-export C-ABI.",
           pricing_badge: "Early Access / Planned Pricing",
           pricing_title: "Open Source. Pay Once for Signed Releases.",
           pricing_subtitle:
@@ -1575,7 +1788,7 @@ const softwareSchema = JSON.stringify({
           tier1_name: "Open-Source & CI Binaries",
           tier1_price: "$0",
           tier1_desc:
-            "Dual MIT / Apache-2.0. >= 85% Windows & Linux line-coverage CI gates via cargo-llvm-cov (280+ Win / 200+ Unix tests) and < 2.5 MiB single-arch binaries (~3.4 MB macOS Universal).",
+            "Dual MIT / Apache-2.0. >= 85% Windows & Linux line-coverage CI gates via cargo-llvm-cov (298 Win / 200+ Unix tests) and < 2.5 MiB single-arch binaries (~3.4 MB macOS Universal).",
           tier1_cta: "Download on GitHub Releases",
           tier2_name: "All-Platforms Pro (Planned)",
           tier2_badge: "Early Access / Planned",
@@ -1591,7 +1804,7 @@ const softwareSchema = JSON.stringify({
           footer_copy: "© 2026 CAPDESIS S.A. de C.V. • CapInk is dual-licensed under MIT OR Apache-2.0 •",
         },
         es: {
-          page_title: "CapInk — Overlay Nativo en Rust (<10 ms en Vivo / <1 ms Bench)",
+          page_title: "CapInk — Overlay Nativo en Rust (29 µs P07 / 1.22 ms Bench 10k)",
           meta_description:
             "Espacio de anotación en pantalla nativo en Rust open source: overlay GPU Direct2D en Windows, perfiles adaptativos por hardware (32+ hilos y GPUs DXGI), núcleo multiplataforma y FFI C-ABI para macOS/Linux/Android/iOS.",
           skip_to_content: "Saltar al contenido",
@@ -1624,14 +1837,14 @@ const softwareSchema = JSON.stringify({
           hero_cta_download: "Descargar Preview (GitHub Releases)",
           hero_cta_source: "Compilar Gratis desde Código",
           hero_cta_sponsor: "Patrocinar a CAPDESIS (@chochy2001)",
-          kpi_ink_val: "< 1 ms p95",
-          kpi_ink_label: "Bench 10k · <10 ms Vivo",
+          kpi_ink_val: "1.22 ms p95",
+          kpi_ink_label: "Bench 10k · 29 µs 120Hz",
           kpi_idle_val: "0 Repintados",
           kpi_idle_label: "Lápiz 240Hz+ · 0% Reposo",
           kpi_hw_val: "32+ Hilos",
-          kpi_hw_label: "DXGI Auto–Ultra · ~2 MB",
+          kpi_hw_label: "DXGI Auto–Ultra · 2.34 MiB",
           kpi_cov_val: ">= 85% Gate CI",
-          kpi_cov_label: "280+ Win / 200+ Unix",
+          kpi_cov_label: "298 Win / 200+ Unix",
           toolbar_grip_title: "Barra Flotante Arrastrable WS_EX_NOACTIVATE",
           toolbar_aria_label: "Herramientas de anotación",
           palette_aria_label: "Paleta de tinta",
@@ -1653,6 +1866,15 @@ const softwareSchema = JSON.stringify({
           tool_step_title: "Marcador numerado (1, 2, 3)",
           tool_laser: "Láser",
           tool_laser_title: "Puntero láser efímero",
+          tool_redact: "Censurar",
+          tool_redact_title: "Privacidad / Mosaico Redact",
+          demo_rainbow: "Tinta Arcoíris",
+          demo_rainbow_title: "Ciclar tinta HSV arcoíris en trazos de lápiz",
+          demo_ripples: "Ondas Clic",
+          demo_ripples_title: "Mostrar ondas radiales al hacer clic",
+          demo_timer: "Timer 15:00",
+          demo_timer_title: "Activar reloj de pausa / exposición",
+          timer_hud_prefix: "PAUSA",
           color_blue: "Azul CapInk",
           color_red: "Rojo Coral",
           color_amber: "Ámbar Dorado",
@@ -1723,19 +1945,19 @@ const softwareSchema = JSON.stringify({
           pillar6_p2: ", ",
           pillar6_p3: ", CodeRabbit y Sourcery para PRs.",
           bench1_eyebrow: "Bench CPU 10k Segmentos",
-          bench1_val: "< 1 ms p95",
+          bench1_val: "29 µs P07 · 1.22 ms P03",
           bench1_desc:
-            "Bench sintético incremental de 10k segmentos en CPU debajo de 1 ms p95 en builds release (gate CI < 16 ms); objetivo < 10 ms en overlay GPU en vivo.",
+            "Medición release en Zenbook Intel Arc 140V: 29 µs p50 a 120Hz y 1,218 µs p95 en bench 10k (< 16 ms gate CI); objetivo < 10 ms en GPU en vivo.",
           bench2_eyebrow: "Motor Dirty-Tile 256px",
           bench2_val: "0 Repintados en Reposo",
           bench2_desc: "La invalidación bajo demanda por mosaicos de 256×256 mantiene el uso de CPU y GPU en 0%.",
           bench3_eyebrow: "Matriz Release 6 Targets",
-          bench3_val: "< 2.5 MiB",
-          bench3_desc: "Binario nativo single-arch (~3.4 MB macOS Universal) en Windows, macOS y Linux (x86_64 y ARM64).",
+          bench3_val: "2.34 MiB (< 2.5)",
+          bench3_desc: "Binario release medido capink.exe = 2,456,064 B (~3.4 MB macOS Universal) en Windows, macOS y Linux (x86_64 y ARM64).",
           bench4_eyebrow: "Calidad Determinista",
           bench4_val: ">= 85% Cobertura CI",
           bench4_desc:
-            "Cobertura automática de líneas Windows y Linux exigida vía cargo-llvm-cov (gates CI >= 85%) respaldada por 280+ tests Win / 200+ Unix.",
+            "Cobertura automática de líneas Windows y Linux exigida vía cargo-llvm-cov (gates CI >= 85%) respaldada por 298 tests Win / 200+ Unix.",
           platforms_title: "Un Núcleo Rust. Cinco Plataformas.",
           platforms_subtitle: "Estado transparente de madurez en escritorio y dispositivos móviles.",
           plat_win_name: "Windows 10/11",
@@ -1753,12 +1975,12 @@ const softwareSchema = JSON.stringify({
           plat_lin_p2: " en verde en Linux (bench sub-ms, x86_64 y ARM64); overlays Wayland/X11 en desarrollo activo.",
           plat_and_name: "Android",
           plat_and_badge: "Puente FFI Listo / Apps Móviles en Roadmap",
-          plat_and_p1: "Paquetes C-ABI (33 exports) ",
+          plat_and_p1: "Paquetes C-ABI (38 exports) ",
           plat_and_p2: " + protocolo de alta frecuencia listos; app Kotlin (",
           plat_and_p3: ") en camino.",
           plat_ios_name: "iOS / iPadOS",
           plat_ios_badge: "Puente FFI Listo / Apps Móviles en Roadmap",
-          plat_ios_p1: "Paquetes C-ABI (33 exports) ",
+          plat_ios_p1: "Paquetes C-ABI (38 exports) ",
           plat_ios_p2: " + protocolo de alta frecuencia listos; app Swift (",
           plat_ios_p3: ") companion en camino.",
           compare_badge: "Matriz Técnica Transparente",
@@ -1766,73 +1988,121 @@ const softwareSchema = JSON.stringify({
           compare_subtitle:
             "Una comparación honesta frente a herramientas populares de anotación en pantalla en arquitectura, escalado GPU/multi-core, accesibilidad y apertura.",
           compare_scroll_hint: "Desliza horizontalmente para ver todas las herramientas →",
+          proof1_label: "Peso Binario y RSS (P09)",
+          proof1_val: "2.34 MiB · 9.0 MiB RSS",
+          proof1_desc:
+            "Medición release capink.exe = 2,456,064 B (techo < 2.5 MiB) y startup_rss_kb = 9,188 KiB (delta +576 KiB).",
+          proof2_label: "Zenbook P07 y Bench 10k P03",
+          proof2_val: "29 µs P07 · 1.22 ms P03 p95",
+          proof2_desc:
+            "Frame 120Hz p50 = 29 µs (p95 = 87 µs) y bench CPU 10k p50 = 413 µs, p95 = 1,218 µs, 20,270 seg/s en Intel Arc 140V.",
+          proof3_label: "Comando Reproducible y Cero Hooks",
+          proof3_desc:
+            "0 repintados en reposo (P01), 0 hooks globales keylogger (MITRE T1056.001 limpio) y 14/14 verificaciones anti-falsos positivos.",
           compare_col_feature: "Capacidad",
           compare_capink_tag: "v0.1.0 • Win en Vivo",
           compare_row_license: "Licencia y Costo",
-          compare_row_hw: "Multi-Core (32+ hilos) + GPU (NVIDIA/AMD/Intel DXGI)",
-          compare_row_tiles: "Repintados en Reposo / Mosaicos Sucios 256px",
+          compare_row_hw: "Motor y Escalado 32+ Hilos + GPU",
+          compare_row_tiles: "Repintados en Reposo / Mosaicos 256px",
+          compare_row_superset: "Redact, Timer, Lupa 2.5× y Tinta Arcoíris",
+          compare_row_ripples: "Ondas Clic y Action HUD sin Keylogger",
           compare_row_stylus: "Lápiz 240Hz+ y Palm Rejection",
-          compare_row_monitor: "Multi-Monitor y Banda Ultrawide",
-          compare_row_themes: "Temas (Sistema/Claro/Oscuro/HC) e i18n EN/ES",
+          compare_row_monitor: "Multi-Monitor, Temas (Claro/Oscuro/HC) y EN/ES",
           compare_row_obs: "Barra Invisible en OBS",
           compare_row_auto: "Automatización (OSC / TCP / Stream Deck)",
-          compare_row_ai: "Preparación para Agentes IA y PRs Abiertos",
+          compare_row_ai: "FFI Móvil 38 Exports y Agentes IA",
           cmp_capink_license: "$0 • Código Abierto MIT / Apache-2.0",
-          cmp_epic_license: "Pro de Pago (~$25–$39) · Cerrado",
+          cmp_epic_license: "Pago (~$25–$39) · Cerrado",
           cmp_zoomit_license: "$0 Freeware · Código Cerrado",
           cmp_presentify_license: "De Pago (~$7) · Código Cerrado",
-          cmp_screenbrush_license: "Freemium / De Pago · Cerrado",
+          cmp_screenbrush_license: "Freemium / Pago · Cerrado",
+          cmp_cursorpro_license: "De Pago (~$15) · Código Cerrado",
+          cmp_ppink_license: "$0 • Código Abierto MIT",
+          cmp_flameshot_license: "$0 • Código Abierto GPL-3.0",
           cmp_gromit_license: "$0 • Código Abierto GPL-2.0",
-          cmp_capink_hw: "Sí — Direct2D/DXGI + escalado Auto–Ultra 32+ hilos (Win)",
-          cmp_epic_hw: "Sin perfil adaptativo DXGI/32+",
+          cmp_capink_hw: "Rust D2D/DXGI + Auto–Ultra 32+ hilos (9.0 MiB RSS)",
+          cmp_epic_hw: ".NET / WebView (~100–250+ MB)",
           cmp_zoomit_hw: "Captura GDI clásica en CPU",
-          cmp_presentify_hw: "Solo macOS Metal/AppKit",
-          cmp_screenbrush_hw: "Solo macOS AppKit/Metal",
-          cmp_gromit_hw: "X11/Wayland Cairo en CPU",
-          cmp_capink_tiles: "0 Repintados en reposo · Mosaicos 256×256",
-          cmp_epic_tiles: "Overlay completo / UI WebView",
+          cmp_presentify_hw: "Solo macOS AppKit / Metal",
+          cmp_screenbrush_hw: "Solo macOS AppKit / Metal",
+          cmp_cursorpro_hw: "Solo macOS AppKit / Metal",
+          cmp_ppink_hw: ".NET WinForms / GDI+ (Win)",
+          cmp_flameshot_hw: "C++ Qt6 (captura estática)",
+          cmp_gromit_hw: "C GTK3 / Cairo en CPU",
+          cmp_capink_tiles: "0 Repintados · 29 µs p50 · mosaicos 256×256",
+          cmp_epic_tiles: "Redibujado overlay completo",
           cmp_zoomit_tiles: "Captura estática congelada",
           cmp_presentify_tiles: "Redibujado estándar de ventana",
           cmp_screenbrush_tiles: "Redibujado estándar de ventana",
-          cmp_gromit_tiles: "Invalidación por región (sin tiles GPU)",
+          cmp_cursorpro_tiles: "Loop de cursor en overlay",
+          cmp_ppink_tiles: "Bitmap completo en capas",
+          cmp_flameshot_tiles: "Solo lienzo de captura",
+          cmp_gromit_tiles: "Invalidación por región (sin GPU)",
+          cmp_capink_superset: "Sí — Los 4 integrados + Redact PDF",
+          cmp_epic_superset: "Solo resaltador (sin Timer/Redact/Lupa)",
+          cmp_zoomit_superset: "Zoom + Timer (sin Redact/Arcoíris)",
+          cmp_presentify_superset: "Gradiente + Timer (sin mosaico Redact)",
+          cmp_screenbrush_superset: "Linterna + Efímero (sin Timer/Redact)",
+          cmp_cursorpro_superset: "Solo Lupa (sin dibujo/Timer)",
+          cmp_ppink_superset: "Pasos + zoom captura (sin Redact/Timer)",
+          cmp_flameshot_superset: "Pixelado en captura (sin HUD/Timer vivo)",
+          cmp_gromit_superset: "Solo Lápiz / Borrador",
+          cmp_capink_ripples: "Sí — Cero hooks MITRE T1056.001",
+          cmp_epic_ripples: "Anillo clic (Pro)",
+          cmp_zoomit_ripples: "Solo resaltado de cursor",
+          cmp_presentify_ripples: "HUD de clic y teclas",
+          cmp_screenbrush_ripples: "Cursor spotlight",
+          cmp_cursorpro_ripples: "Anillo y halo de clic",
+          cmp_ppink_ripples: "Resaltado de puntero",
+          cmp_flameshot_ripples: "No",
+          cmp_gromit_ripples: "No",
           cmp_capink_stylus: "WM_POINTER + Wintab32 PT_PEN + guarda 350ms",
-          cmp_epic_stylus: "Presión básica de tableta (Pro)",
-          cmp_zoomit_stylus: "Solo ratón / puntero básico",
-          cmp_presentify_stylus: "Entrada macOS / iPad Sidecar",
+          cmp_epic_stylus: "Presión básica tableta (Pro)",
+          cmp_zoomit_stylus: "Ratón / puntero básico",
+          cmp_presentify_stylus: "macOS / iPad Sidecar",
           cmp_screenbrush_stylus: "Puntero / tableta macOS",
+          cmp_cursorpro_stylus: "Foco ratón / trackpad",
+          cmp_ppink_stylus: "Presión InkCollector",
+          cmp_flameshot_stylus: "Puntero / tableta Qt",
           cmp_gromit_stylus: "Presión vía puntero GTK",
-          cmp_capink_monitor: "Sí — Cambio por monitor DPI y banda ultrawide",
-          cmp_epic_monitor: "Extensión multi-pantalla (sin banda)",
-          cmp_zoomit_monitor: "Captura de pantalla activa",
-          cmp_presentify_monitor: "Multi-pantalla en macOS",
-          cmp_screenbrush_monitor: "Multi-pantalla en macOS",
-          cmp_gromit_monitor: "Extensión X11/Wayland",
-          cmp_capink_themes: "Sistema / Claro / Oscuro / Alto Contraste + EN/ES",
-          cmp_epic_themes: "UI fija · Multi-idioma",
-          cmp_zoomit_themes: "Diálogo del sistema · Solo EN",
-          cmp_presentify_themes: "Apariencia macOS · Multi-idioma",
-          cmp_screenbrush_themes: "HUD oscuro fijo · EN",
-          cmp_gromit_themes: "Solo archivo de config (sin barra GUI)",
+          cmp_capink_monitor: "Sí — Cambio monitor DPI, banda ultrawide, 4 temas, EN/ES",
+          cmp_epic_monitor: "UI fija · Multi-idioma",
+          cmp_zoomit_monitor: "Pantalla activa · Solo EN",
+          cmp_presentify_monitor: "Pantallas macOS · Multi-idioma",
+          cmp_screenbrush_monitor: "HUD oscuro fijo · EN",
+          cmp_cursorpro_monitor: "Pantallas macOS · Multi-idioma",
+          cmp_ppink_monitor: "Multi-pantalla · Multi-idioma",
+          cmp_flameshot_monitor: "Multi-pantalla Qt · Multi-idioma",
+          cmp_gromit_monitor: "Solo archivo config",
           cmp_capink_obs: "Sí — Alternancia WDA_EXCLUDEFROMCAPTURE",
-          cmp_epic_obs: "No (barra visible en OBS)",
+          cmp_epic_obs: "No (barra capturada en OBS)",
           cmp_zoomit_obs: "Sin barra persistente",
-          cmp_presentify_obs: "Barra de menú / atajos",
+          cmp_presentify_obs: "Control barra de menú",
           cmp_screenbrush_obs: "Overlay ocultable con atajo",
+          cmp_cursorpro_obs: "Control barra de menú",
+          cmp_ppink_obs: "Barra visible salvo ocultamiento",
+          cmp_flameshot_obs: "Oculta tras captura",
           cmp_gromit_obs: "Sin barra flotante",
-          cmp_capink_auto: "Sí — OSC + TCP JSON-RPC con auth + Plugin gratis",
+          cmp_capink_auto: "Sí — OSC + TCP Auth + Stream Deck v2 (21 acciones)",
           cmp_epic_auto: "Solo atajos",
           cmp_zoomit_auto: "Atajos y flags CLI",
-          cmp_presentify_auto: "Atajos macOS / AppleScript",
+          cmp_presentify_auto: "Atajos macOS",
           cmp_screenbrush_auto: "Solo atajos",
+          cmp_cursorpro_auto: "Solo atajos",
+          cmp_ppink_auto: "Solo atajos",
+          cmp_flameshot_auto: "Subcomandos CLI",
           cmp_gromit_auto: "Atajos / toggle CLI",
-          cmp_capink_ai: "AGENTS.md / CLAUDE.md + CodeRabbit + Sourcery",
+          cmp_capink_ai: "C-ABI 38-fn + AGENTS.md / CLAUDE.md + CodeRabbit",
           cmp_epic_ai: "Código cerrado",
           cmp_zoomit_ai: "Código cerrado",
           cmp_presentify_ai: "Código cerrado",
           cmp_screenbrush_ai: "Código cerrado",
-          cmp_gromit_ai: "OSS estándar (sin specs para agentes IA)",
+          cmp_cursorpro_ai: "Código cerrado",
+          cmp_ppink_ai: "OSS estándar (solo Win)",
+          cmp_flameshot_ai: "OSS estándar (sin FFI/specs)",
+          cmp_gromit_ai: "OSS estándar (sin FFI/specs)",
           compare_note:
-            "Nota: El overlay GPU nativo de CapInk (Direct2D 1.1 + DirectComposition) ya funciona en vivo en Windows 10/11 (v0.1.0). En macOS y Linux, el núcleo Rust compartido, el puente de control headless OSC/TCP y el CLI --smoke --bench funcionan de forma nativa mientras avanzan los overlays Cocoa/Metal y Wayland/X11.",
+            "Nota: El overlay GPU nativo de CapInk (Direct2D 1.1 + DirectComposition) ya funciona en vivo en Windows 10/11 (v0.1.0). En macOS y Linux, el núcleo Rust compartido, el puente OSC/TCP headless, el plugin Stream Deck de 21 acciones y el CLI --smoke --bench funcionan de forma nativa mientras avanzan los overlays Cocoa/Metal y Wayland/X11. Android e iOS enlazan vía el C-ABI de 38 exports.",
           pricing_badge: "Acceso Anticipado / Precios Planificados",
           pricing_title: "Código Abierto. Pago Único por Binarios Firmados.",
           pricing_subtitle:
@@ -1840,7 +2110,7 @@ const softwareSchema = JSON.stringify({
           tier1_name: "Open Source y Binarios CI",
           tier1_price: "$0",
           tier1_desc:
-            "Licencia dual MIT / Apache-2.0. Gates CI >= 85% cobertura de líneas en Windows y Linux vía cargo-llvm-cov (280+ tests Win / 200+ Unix) y binarios single-arch de < 2.5 MiB (~3.4 MB macOS Universal).",
+            "Licencia dual MIT / Apache-2.0. Gates CI >= 85% cobertura de líneas en Windows y Linux vía cargo-llvm-cov (298 tests Win / 200+ Unix) y binarios single-arch de < 2.5 MiB (~3.4 MB macOS Universal).",
           tier1_cta: "Descargar en GitHub Releases",
           tier2_name: "All-Platforms Pro (Planificado)",
           tier2_badge: "Acceso Anticipado / Planificado",
@@ -1971,7 +2241,7 @@ const softwareSchema = JSON.stringify({
       });
 
       // ---- Vector Canvas State & Types ----
-      type Tool = "pen" | "highlighter" | "eraser" | "arrow" | "rect" | "text" | "step" | "laser";
+      type Tool = "pen" | "highlighter" | "eraser" | "arrow" | "rect" | "text" | "step" | "laser" | "redact";
       type BoardMode = "code" | "whiteboard" | "blackboard" | "dotgrid";
 
       interface Point {
@@ -1988,15 +2258,23 @@ const softwareSchema = JSON.stringify({
       }
 
       type DrawItem =
-        | { kind: "pen"; color: string; pts: Point[] }
+        | { kind: "pen"; color: string; rainbow?: boolean; pts: Point[] }
         | { kind: "highlighter"; color: string; pts: Point[] }
         | { kind: "arrow"; color: string; x1: number; y1: number; x2: number; y2: number }
         | { kind: "rect"; color: string; x1: number; y1: number; x2: number; y2: number }
+        | { kind: "redact"; x1: number; y1: number; x2: number; y2: number }
         | { kind: "text"; color: string; x: number; y: number; text: string }
         | { kind: "step"; color: string; x: number; y: number; num: number };
 
       interface LaserStroke {
         pts: Point[];
+        createdAt: number;
+      }
+
+      interface ClickRipple {
+        x: number;
+        y: number;
+        color: string;
         createdAt: number;
       }
 
@@ -2007,6 +2285,7 @@ const softwareSchema = JSON.stringify({
 
       const TILE_SIZE = 256;
       const LASER_TTL_MS = 1200;
+      const RIPPLE_TTL_MS = 380;
 
       const canvas = document.getElementById("ink-canvas") as HTMLCanvasElement | null;
       const ctx = canvas?.getContext("2d") ?? null;
@@ -2017,6 +2296,9 @@ const softwareSchema = JSON.stringify({
       const boardBtn = document.getElementById("demo-board") as HTMLButtonElement | null;
       const boardBtnLabelEl = document.getElementById("demo-board-label");
       const tilesBtn = document.getElementById("demo-tiles") as HTMLButtonElement | null;
+      const rainbowBtn = document.getElementById("demo-rainbow") as HTMLButtonElement | null;
+      const ripplesBtn = document.getElementById("demo-ripples") as HTMLButtonElement | null;
+      const timerBtn = document.getElementById("demo-timer") as HTMLButtonElement | null;
       const textInput = document.getElementById("canvas-text-input") as HTMLInputElement | null;
       const toolTrack = document.getElementById("tool-pill-track");
       const toolSliderPill = document.getElementById("tool-active-pill");
@@ -2025,11 +2307,17 @@ const softwareSchema = JSON.stringify({
       let activeColor = "#4F7CFF";
       let boardMode: BoardMode = "code";
       let showDirtyTiles = false;
+      let rainbowMode = false;
+      let ripplesEnabled = false;
+      let timerActive = false;
+      let timerRemainingSecs = 900;
+      let timerIntervalId: number | null = null;
 
       let items: DrawItem[] = [];
       let laserStrokes: LaserStroke[] = [];
+      let clickRipples: ClickRipple[] = [];
       let activeDirtyTiles: DirtyTile[] = [];
-      let laserRafId: number | null = null;
+      let animRafId: number | null = null;
 
       let drawing = false;
       let startPos: Point = { x: 0, y: 0, p: 0.6 };
@@ -2246,7 +2534,7 @@ const softwareSchema = JSON.stringify({
           }
           return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
         }
-        if (item.kind === "arrow" || item.kind === "rect") {
+        if (item.kind === "arrow" || item.kind === "rect" || item.kind === "redact") {
           const pad = 14;
           return {
             minX: Math.min(item.x1, item.x2) - pad,
@@ -2280,11 +2568,11 @@ const softwareSchema = JSON.stringify({
         activeDirtyTiles = tiles;
       }
 
-      function drawPenStroke(pts: Point[], color: string) {
+      function drawPenStroke(pts: Point[], color: string, rainbow = false) {
         if (!ctx || pts.length === 0) return;
         ctx.save();
-        ctx.strokeStyle = color;
-        ctx.fillStyle = color;
+        ctx.strokeStyle = rainbow ? "hsl(210, 92%, 62%)" : color;
+        ctx.fillStyle = rainbow ? "hsl(210, 92%, 62%)" : color;
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
         if (pts.length === 1) {
@@ -2295,9 +2583,15 @@ const softwareSchema = JSON.stringify({
           ctx.restore();
           return;
         }
+        let hue = 0;
         for (let i = 1; i < pts.length; i++) {
           const prev = pts[i - 1];
           const curr = pts[i];
+          if (rainbow) {
+            const dist = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+            hue = (hue + Math.max(4, dist * 1.4)) % 360;
+            ctx.strokeStyle = `hsl(${Math.round(hue)}, 92%, 60%)`;
+          }
           ctx.lineWidth = 2 + ((prev.p + curr.p) * 0.5) * 5.5;
           ctx.beginPath();
           ctx.moveTo(prev.x, prev.y);
@@ -2367,6 +2661,60 @@ const softwareSchema = JSON.stringify({
         ctx.fillRect(x, y, w, h);
         ctx.globalAlpha = 1;
         ctx.strokeRect(x, y, w, h);
+        ctx.restore();
+      }
+
+      function drawRedactRect(x1: number, y1: number, x2: number, y2: number) {
+        if (!ctx) return;
+        const x = Math.min(x1, x2);
+        const y = Math.min(y1, y2);
+        const w = Math.abs(x2 - x1);
+        const h = Math.abs(y2 - y1);
+        if (w < 2 || h < 2) return;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x, y, w, h);
+        ctx.clip();
+        const cell = 12;
+        const cols = Math.ceil(w / cell);
+        const rows = Math.ceil(h / cell);
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const shade = (r + c) % 3 === 0 ? "#0f172a" : (r + c) % 3 === 1 ? "#1e293b" : "#334155";
+            ctx.fillStyle = shade;
+            ctx.fillRect(x + c * cell, y + r * cell, cell, cell);
+          }
+        }
+        ctx.restore();
+        ctx.save();
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.7)";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(x, y, w, h);
+        ctx.restore();
+      }
+
+      function drawTimerHud(width: number) {
+        if (!ctx || !timerActive) return;
+        const mins = Math.floor(timerRemainingSecs / 60);
+        const secs = timerRemainingSecs % 60;
+        const timeStr = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+        const label = `${i18n[currentLang].timer_hud_prefix || "BREAK"} ${timeStr}`;
+        ctx.save();
+        ctx.font = "700 13px ui-monospace, SFMono-Regular, Menlo, monospace";
+        const boxW = Math.max(108, ctx.measureText(label).width + 24);
+        const bx = Math.max(12, width - boxW - 14);
+        const by = 14;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+        ctx.strokeStyle = "#22D3EE";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, boxW, 30, 8);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#F8FAFC";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, bx + boxW / 2, by + 15);
         ctx.restore();
       }
 
@@ -2449,20 +2797,22 @@ const softwareSchema = JSON.stringify({
         ctx.clearRect(0, 0, rect.width, rect.height);
 
         for (const item of items) {
-          if (item.kind === "pen") drawPenStroke(item.pts, item.color);
+          if (item.kind === "pen") drawPenStroke(item.pts, item.color, Boolean(item.rainbow));
           else if (item.kind === "highlighter") drawHighlighterStroke(item.pts, item.color);
           else if (item.kind === "arrow") drawArrow(item.x1, item.y1, item.x2, item.y2, item.color);
           else if (item.kind === "rect") drawRect(item.x1, item.y1, item.x2, item.y2, item.color);
+          else if (item.kind === "redact") drawRedactRect(item.x1, item.y1, item.x2, item.y2);
           else if (item.kind === "text") drawTextItem(item.x, item.y, item.text, item.color);
           else if (item.kind === "step") drawStepBadge(item.x, item.y, item.num, item.color);
         }
 
         // Live preview for active stroke/shape
         if (drawing) {
-          if (activeTool === "pen") drawPenStroke(currentStrokePts, activeColor);
+          if (activeTool === "pen") drawPenStroke(currentStrokePts, activeColor, rainbowMode);
           else if (activeTool === "highlighter") drawHighlighterStroke(currentStrokePts, activeColor);
           else if (activeTool === "arrow") drawArrow(startPos.x, startPos.y, currentPos.x, currentPos.y, activeColor);
           else if (activeTool === "rect") drawRect(startPos.x, startPos.y, currentPos.x, currentPos.y, activeColor);
+          else if (activeTool === "redact") drawRedactRect(startPos.x, startPos.y, currentPos.x, currentPos.y);
         }
 
         // Demand-driven fading laser strokes (instant collapse when reduced motion is active after lift)
@@ -2488,16 +2838,35 @@ const softwareSchema = JSON.stringify({
           ctx.restore();
         }
 
+        // Demand-driven Click Ripples
+        for (const cr of clickRipples) {
+          const age = now - cr.createdAt;
+          if (age < 0 || age >= RIPPLE_TTL_MS) continue;
+          const progress = age / RIPPLE_TTL_MS;
+          const alpha = (1 - progress) * 0.78;
+          const radius = 8 + progress * 24;
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.strokeStyle = cr.color;
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.arc(cr.x, cr.y, radius, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        drawTimerHud(rect.width);
         drawDirtyTilesOverlay(rect.width, rect.height);
       }
 
-      function tickLaser(now: number) {
+      function tickTransientEffects(now: number) {
         if (prefersReducedMotion()) {
           if (!drawing) {
             laserStrokes = [];
           }
+          clickRipples = [];
           renderAll(now);
-          laserRafId = null;
+          animRafId = null;
           if (!drawing && laserStrokes.length === 0) {
             setIdleStatus();
           }
@@ -2505,24 +2874,25 @@ const softwareSchema = JSON.stringify({
         }
 
         laserStrokes = laserStrokes.filter((ls) => now - ls.createdAt < LASER_TTL_MS);
+        clickRipples = clickRipples.filter((cr) => now - cr.createdAt < RIPPLE_TTL_MS);
         renderAll(now);
-        if (laserStrokes.length > 0 || (drawing && activeTool === "laser")) {
-          laserRafId = requestAnimationFrame(tickLaser);
+        if (laserStrokes.length > 0 || clickRipples.length > 0 || (drawing && activeTool === "laser")) {
+          animRafId = requestAnimationFrame(tickTransientEffects);
         } else {
-          laserRafId = null;
+          animRafId = null;
           if (!drawing) {
             setIdleStatus();
           }
         }
       }
 
-      function ensureLaserLoop() {
+      function ensureAnimLoop() {
         if (prefersReducedMotion()) {
           renderAll();
           return;
         }
-        if (laserRafId === null) {
-          laserRafId = requestAnimationFrame(tickLaser);
+        if (animRafId === null) {
+          animRafId = requestAnimationFrame(tickTransientEffects);
         }
       }
 
@@ -2583,6 +2953,13 @@ const softwareSchema = JSON.stringify({
             distToSegment(px, py, maxX, maxY, minX, maxY) <= radius ||
             distToSegment(px, py, minX, maxY, minX, minY) <= radius
           );
+        }
+        if (item.kind === "redact") {
+          const minX = Math.min(item.x1, item.x2) - radius;
+          const maxX = Math.max(item.x1, item.x2) + radius;
+          const minY = Math.min(item.y1, item.y2) - radius;
+          const maxY = Math.max(item.y1, item.y2) + radius;
+          return px >= minX && px <= maxX && py >= minY && py <= maxY;
         }
         if (item.kind === "step") {
           return Math.hypot(px - item.x, py - item.y) <= 18;
@@ -2789,6 +3166,73 @@ const softwareSchema = JSON.stringify({
         renderAll();
       });
 
+      function styleDemoToggle(btn: HTMLButtonElement, active: boolean, accentClasses: string[]) {
+        btn.setAttribute("aria-pressed", String(active));
+        for (const cls of accentClasses) {
+          btn.classList.toggle(cls, active);
+        }
+        btn.classList.toggle("border-slate-300/80", !active);
+        btn.classList.toggle("bg-slate-900/[0.04]", !active);
+        btn.classList.toggle("text-slate-700", !active);
+        btn.classList.toggle("dark:border-white/10", !active);
+        btn.classList.toggle("dark:bg-white/[0.06]", !active);
+        btn.classList.toggle("dark:text-slate-200", !active);
+      }
+
+      rainbowBtn?.addEventListener("click", () => {
+        if (!canTriggerAction("demo-rainbow")) return;
+        rainbowMode = !rainbowMode;
+        styleDemoToggle(rainbowBtn, rainbowMode, [
+          "border-amber-500/60",
+          "bg-amber-500/15",
+          "text-amber-900",
+          "dark:border-amber-400/50",
+          "dark:bg-amber-500/20",
+          "dark:text-amber-200",
+        ]);
+      });
+
+      ripplesBtn?.addEventListener("click", () => {
+        if (!canTriggerAction("demo-ripples")) return;
+        ripplesEnabled = !ripplesEnabled;
+        styleDemoToggle(ripplesBtn, ripplesEnabled, [
+          "border-sky-600/50",
+          "bg-sky-500/15",
+          "text-sky-900",
+          "dark:border-sky-400/50",
+          "dark:bg-sky-500/20",
+          "dark:text-sky-200",
+        ]);
+      });
+
+      timerBtn?.addEventListener("click", () => {
+        if (!canTriggerAction("demo-timer")) return;
+        timerActive = !timerActive;
+        if (timerActive) {
+          timerRemainingSecs = 900;
+          if (timerIntervalId === null) {
+            timerIntervalId = window.setInterval(() => {
+              if (timerRemainingSecs > 0) {
+                timerRemainingSecs -= 1;
+              }
+              renderAll();
+            }, 1000);
+          }
+        } else if (timerIntervalId !== null) {
+          clearInterval(timerIntervalId);
+          timerIntervalId = null;
+        }
+        styleDemoToggle(timerBtn, timerActive, [
+          "border-cyan-600/50",
+          "bg-cyan-500/15",
+          "text-cyan-900",
+          "dark:border-cyan-400/50",
+          "dark:bg-cyan-500/20",
+          "dark:text-cyan-200",
+        ]);
+        renderAll();
+      });
+
       function undoLast() {
         const popped = items.pop();
         if (!popped) return;
@@ -2806,10 +3250,11 @@ const softwareSchema = JSON.stringify({
         cancelPendingText();
         items = [];
         laserStrokes = [];
+        clickRipples = [];
         activeDirtyTiles = [];
-        if (laserRafId !== null) {
-          cancelAnimationFrame(laserRafId);
-          laserRafId = null;
+        if (animRafId !== null) {
+          cancelAnimationFrame(animRafId);
+          animRafId = null;
         }
         renderAll();
         setIdleStatus();
@@ -2859,6 +3304,11 @@ const softwareSchema = JSON.stringify({
         const pos = relPos(e);
         const now = performance.now();
 
+        if (ripplesEnabled) {
+          clickRipples.push({ x: pos.x, y: pos.y, color: activeColor, createdAt: now });
+          ensureAnimLoop();
+        }
+
         if (activeTool === "text") {
           e.preventDefault();
           if (now - lastTextOpen.time < 220 && Math.hypot(pos.x - lastTextOpen.x, pos.y - lastTextOpen.y) < 16) {
@@ -2906,7 +3356,7 @@ const softwareSchema = JSON.stringify({
         if (activeTool === "laser") {
           activeLaserStroke = { pts: [pos], createdAt: performance.now() };
           laserStrokes.push(activeLaserStroke);
-          ensureLaserLoop();
+          ensureAnimLoop();
           setActiveStatus(0.4, e.pointerType);
           return;
         }
@@ -2936,25 +3386,24 @@ const softwareSchema = JSON.stringify({
         if (activeTool === "laser" && activeLaserStroke) {
           activeLaserStroke.pts.push(pos);
           activeLaserStroke.createdAt = performance.now();
-          ensureLaserLoop();
+          ensureAnimLoop();
           setActiveStatus(performance.now() - t0, e.pointerType);
           return;
         }
 
         if (activeTool === "pen" || activeTool === "highlighter") {
           currentStrokePts.push(pos);
-          const tempItem: DrawItem = {
-            kind: activeTool,
-            color: activeColor,
-            pts: currentStrokePts,
-          };
+          const tempItem: DrawItem =
+            activeTool === "pen"
+              ? { kind: "pen", color: activeColor, rainbow: rainbowMode, pts: currentStrokePts }
+              : { kind: "highlighter", color: activeColor, pts: currentStrokePts };
           updateDirtyTilesForBBox(computeItemBBox(tempItem));
           renderAll();
           setActiveStatus(performance.now() - t0, e.pointerType);
           return;
         }
 
-        if (activeTool === "arrow" || activeTool === "rect") {
+        if (activeTool === "arrow" || activeTool === "rect" || activeTool === "redact") {
           updateDirtyTilesForBBox({
             minX: Math.min(startPos.x, pos.x) - 14,
             minY: Math.min(startPos.y, pos.y) - 14,
@@ -2974,11 +3423,10 @@ const softwareSchema = JSON.stringify({
 
         if (activeTool === "pen" || activeTool === "highlighter") {
           if (currentStrokePts.length > 0) {
-            const item: DrawItem = {
-              kind: activeTool,
-              color: activeColor,
-              pts: [...currentStrokePts],
-            };
+            const item: DrawItem =
+              activeTool === "pen"
+                ? { kind: "pen", color: activeColor, rainbow: rainbowMode, pts: [...currentStrokePts] }
+                : { kind: "highlighter", color: activeColor, pts: [...currentStrokePts] };
             items.push(item);
             updateDirtyTilesForBBox(computeItemBBox(item));
           }
@@ -3015,10 +3463,24 @@ const softwareSchema = JSON.stringify({
           }
           renderAll();
           setActiveStatus(performance.now() - t0, e.pointerType);
+        } else if (activeTool === "redact") {
+          if (Math.abs(pos.x - startPos.x) >= 4 && Math.abs(pos.y - startPos.y) >= 4) {
+            const item: DrawItem = {
+              kind: "redact",
+              x1: startPos.x,
+              y1: startPos.y,
+              x2: pos.x,
+              y2: pos.y,
+            };
+            items.push(item);
+            updateDirtyTilesForBBox(computeItemBBox(item));
+          }
+          renderAll();
+          setActiveStatus(performance.now() - t0, e.pointerType);
         } else if (activeTool === "laser") {
           activeLaserStroke = null;
           if (prefersReducedMotion()) {
-            tickLaser(performance.now());
+            tickTransientEffects(performance.now());
           }
         }
       }

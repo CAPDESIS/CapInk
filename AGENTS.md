@@ -17,8 +17,8 @@ This guide defines the non-negotiable architecture, safety, localization, themin
 | `apps/desktop` | `capink` binary: CLI (`--smoke`, `--bench`, `--json`, `--check-env`, `--diag-zip`, `--config`), `AppConfig` persistence, OSC/TCP listeners, overlay + tray + hotkeys launch | **`#![forbid(unsafe_code)]`** (`apps/desktop/src/main.rs`) |
 | `crates/capink-render` | `SoftwareTiledRenderer` (`256×256` per-tile clipping, PNG encoder) + `WindowsD2dSurface` (`Direct2D 1.1 + DirectWrite + DirectComposition`, `committed_cache`, Freeze+Zoom) | Safe CPU; Win32/COM `unsafe` isolated to `windows_d2d.rs` with `// SAFETY:` |
 | `crates/capink-platform` | Cross-platform traits (`traits.rs`: `DisplayProbe`, `PlatformMonitorProbe`) + OS modules (`windows/`, `macos.rs`, `linux.rs`) | OS-isolated `unsafe` with `// SAFETY:` |
-| `crates/capink-ffi` | Stable 33-function C-ABI bridge + `include/capink.h` for Android (`.so`) and iOS/iPadOS (`.xcframework`) | C-ABI `unsafe` with `// SAFETY:` |
-| `plugins/streamdeck` | `com.capdesis.capink.sdPlugin` Stream Deck SDK v2 manifest + Node.js TCP JSON-RPC bridge (`bridge.js`) | JS/JSON |
+| `crates/capink-ffi` | Stable 38-function C-ABI bridge + `include/capink.h` for Android (`.so`) and iOS/iPadOS (`.xcframework`) | C-ABI `unsafe` with `// SAFETY:` |
+| `plugins/streamdeck` | `com.capdesis.capink.sdPlugin` Stream Deck SDK v2 manifest (21 actions) + Node.js TCP JSON-RPC bridge (`bridge.js`) | JS/JSON |
 | `web/site` | Static Astro + Tailwind v4 landing page & interactive HTML5 canvas demo for `https://capink.pro/` | Strict CSP (`script-src 'self'`) |
 
 ### Hard Invariants
@@ -39,7 +39,7 @@ This guide defines the non-negotiable architecture, safety, localization, themin
 |---|---|---|
 | **P01** | `0` idle repaints (`dirty_tiles == 0`, `engine.tick(10_000) == false`) | `capink --smoke` |
 | **P02** | Strict palm rejection (`Touch` dropped during `Pen` + `350 ms` guard), `60 Hz` stroke, `EraserTip` erasure, PNG pixel decode | `capink --smoke` |
-| **P03** | 10,000-segment incremental CPU benchmark (`p95 < 16 ms` & `p99 < 16 ms` release; `< 1 ms p95` observed Win x64) | `capink --smoke --bench` |
+| **P03** | 10,000-segment incremental CPU benchmark (`p95 < 16 ms` & `p99 < 16 ms` release; `1,218 µs p95` observed Zenbook Intel Arc 140V) | `capink --smoke --bench` |
 | **P04 + P08** | Multi-monitor non-zero origins + mixed DPI (`150%`, `100%`, `175%`) + live `150% → 200%` switch (`< 0.5 dip` roundtrip error) | `capink --smoke` |
 | **P05** | Cold init (`CapInkEngine` + `SoftwareTiledRenderer`) + `AppConfig` JSON roundtrip/sanitize `< 50 ms` release | `capink --smoke` |
 | **P06** | Battery forces `Q0LowLatency`; load hysteresis degrades `Q3 → Q0` (3 frames `> 16 ms`) & recovers `Q0 → Q3` (12 frames `< 8 ms`) | `capink --smoke` |

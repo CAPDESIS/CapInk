@@ -29,7 +29,8 @@ pub use config::{
 };
 pub use debounce::{ActionDebouncer, DebounceKey};
 pub use engine::{
-    BoardPageState, CapInkEngine, EngineConfig, PointerPhase, PointerResolution, PointerStats,
+    ActionHudState, BoardPageState, CapInkEngine, ClickRipple, EngineConfig, PointerPhase,
+    PointerResolution, PointerStats, PresenterTimer, RIPPLE_DURATION_US,
 };
 pub use export_pdf::{export_board_to_pdf, export_deck_to_pdf, format_export_pdf_filename};
 pub use filter::{
@@ -51,7 +52,7 @@ pub use model::{
     Aabb2D, ActiveTextSession, BoardDeck, BoardDocument, BoardMode, CHUNK_SIZE, ColorRgba,
     FrozenFrame, GridStyle, MarkdownBlock, MarkdownLine, MarkdownLineRef, ModelError, MonitorId,
     MonitorRect, PointSample, SegmentChunk, ShapeItem, ShapeKind, StepBadgeItem, Stroke,
-    StrokeStyleKind, TextItem, ToolKind, iter_markdown_lines, parse_markdown_lines,
+    StrokeStyleKind, TextItem, ToolKind, hsv_to_rgba, iter_markdown_lines, parse_markdown_lines,
 };
 pub use palm::{PalmDecision, PalmRejectionConfig, PalmRejectionState, PenButton, PointerSource};
 pub use quality::{QualityController, QualityPolicy, QualityTier};

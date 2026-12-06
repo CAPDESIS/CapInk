@@ -122,6 +122,30 @@
       "Name": "Save Snapshot PNG",
       "UUID": "com.capdesis.capink.savepng",
       "States": [{ "Image": "icons/savepng" }]
+    },
+    {
+      "Icon": "icons/redact-action",
+      "Name": "Privacy Redact / Mosaic",
+      "UUID": "com.capdesis.capink.redact",
+      "States": [{ "Image": "icons/redact" }]
+    },
+    {
+      "Icon": "icons/timer-action",
+      "Name": "Toggle Break Timer",
+      "UUID": "com.capdesis.capink.timer",
+      "States": [{ "Image": "icons/timer" }]
+    },
+    {
+      "Icon": "icons/loupe-action",
+      "Name": "Toggle Zoom Loupe",
+      "UUID": "com.capdesis.capink.loupe",
+      "States": [{ "Image": "icons/loupe" }]
+    },
+    {
+      "Icon": "icons/rainbow-action",
+      "Name": "Toggle Rainbow Ink",
+      "UUID": "com.capdesis.capink.rainbow",
+      "States": [{ "Image": "icons/rainbow" }]
     }
   ]
 }

@@ -358,6 +358,14 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> String {
                 let op = if shape.filled { "B" } else { "S" };
                 let _ = writeln!(stream, "{op}");
             }
+            ShapeKind::Redact => {
+                let rx = x0.min(x1);
+                let ry = y0.min(y1);
+                let rw = (x1 - x0).abs();
+                let rh = (y1 - y0).abs();
+                stream.push_str("[] 0 d\n0.12 0.16 0.23 rg\n");
+                let _ = writeln!(stream, "{rx:.2} {ry:.2} {rw:.2} {rh:.2} re f");
+            }
         }
     }
 

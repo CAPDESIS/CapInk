@@ -65,6 +65,14 @@ const ACTION_COMMANDS = Object.freeze({
   "com.capdesis.capink.strokestyle": "CycleStrokeStyle",
   savepng: "SaveSnapshotPng",
   "com.capdesis.capink.savepng": "SaveSnapshotPng",
+  redact: { SetTool: "Redact" },
+  "com.capdesis.capink.redact": { SetTool: "Redact" },
+  timer: "ToggleTimer",
+  "com.capdesis.capink.timer": "ToggleTimer",
+  loupe: "ToggleLoupe",
+  "com.capdesis.capink.loupe": "ToggleLoupe",
+  rainbow: "ToggleRainbowInk",
+  "com.capdesis.capink.rainbow": "ToggleRainbowInk",
 });
 
 function isValidPort(port) {

@@ -208,6 +208,14 @@ impl OscMessage {
             "/capink/fading/toggle" => Some(RemoteCommand::ToggleFadingInk),
             "/capink/shape/filled" => Some(RemoteCommand::ToggleShapeFilled),
             "/capink/stroke/style" => Some(RemoteCommand::CycleStrokeStyle),
+            "/capink/timer/toggle" => Some(RemoteCommand::ToggleTimer),
+            "/capink/timer/adjust" => match self.args.first() {
+                Some(OscArg::Int(secs)) => Some(RemoteCommand::AdjustTimerSecs(*secs)),
+                _ => None,
+            },
+            "/capink/timer/reset" => Some(RemoteCommand::ResetTimer),
+            "/capink/loupe/toggle" => Some(RemoteCommand::ToggleLoupe),
+            "/capink/ink/rainbow" => Some(RemoteCommand::ToggleRainbowInk),
             "/capink/screenshot" => Some(RemoteCommand::ScreenshotClipboard),
             "/capink/snapshot/png" => Some(RemoteCommand::SaveSnapshotPng),
             "/capink/export/pdf" => Some(RemoteCommand::ExportPdf),
@@ -240,6 +248,7 @@ fn parse_tool(name: &str) -> Option<ToolKind> {
         "step" | "step_badge" | "stepbadge" => Some(ToolKind::StepBadge),
         "laser" => Some(ToolKind::Laser),
         "spotlight" => Some(ToolKind::Spotlight),
+        "redact" | "mosaic" | "pixelate" => Some(ToolKind::Redact),
         _ => None,
     }
 }
@@ -495,6 +504,19 @@ mod tests {
                 vec![],
                 RemoteCommand::CycleStrokeStyle,
             ),
+            ("/capink/timer/toggle", vec![], RemoteCommand::ToggleTimer),
+            (
+                "/capink/timer/adjust",
+                vec![OscArg::Int(60)],
+                RemoteCommand::AdjustTimerSecs(60),
+            ),
+            ("/capink/timer/reset", vec![], RemoteCommand::ResetTimer),
+            ("/capink/loupe/toggle", vec![], RemoteCommand::ToggleLoupe),
+            (
+                "/capink/ink/rainbow",
+                vec![],
+                RemoteCommand::ToggleRainbowInk,
+            ),
             (
                 "/capink/screenshot",
                 vec![],
@@ -513,11 +535,11 @@ mod tests {
             ),
             (
                 "/capink/tool",
-                vec![OscArg::String("pen".to_owned())],
-                RemoteCommand::SetTool(ToolKind::Pen),
+                vec![OscArg::String("redact".to_owned())],
+                RemoteCommand::SetTool(ToolKind::Redact),
             ),
         ];
-        assert_eq!(all_cmds.len(), 19);
+        assert_eq!(all_cmds.len(), 24);
         for (addr, args, expected) in all_cmds {
             let msg = OscMessage {
                 address: addr.to_owned(),

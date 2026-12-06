@@ -26,6 +26,11 @@ pub enum Action {
     ToggleFadingInk,
     ToggleShapeFilled,
     CycleStrokeStyle,
+    ToggleTimer,
+    AdjustTimerSecs(i32),
+    ResetTimer,
+    ToggleLoupe,
+    ToggleRainbowInk,
     ScreenshotClipboard,
     SaveSnapshotPng,
     ExportPdf,
@@ -42,7 +47,9 @@ impl Action {
             Self::ToggleOverlay => HotkeyScope::AlwaysGlobal,
             Self::ToggleClickThrough
             | Self::ToggleToolbarCaptureVisibility
-            | Self::ToggleFreezeZoom => HotkeyScope::WhenOverlayVisible,
+            | Self::ToggleFreezeZoom
+            | Self::ToggleTimer
+            | Self::ToggleLoupe => HotkeyScope::WhenOverlayVisible,
             Self::ClearBoard
             | Self::Undo
             | Self::Redo
@@ -53,6 +60,9 @@ impl Action {
             | Self::ToggleFadingInk
             | Self::ToggleShapeFilled
             | Self::CycleStrokeStyle
+            | Self::AdjustTimerSecs(_)
+            | Self::ResetTimer
+            | Self::ToggleRainbowInk
             | Self::ScreenshotClipboard
             | Self::SaveSnapshotPng
             | Self::ExportPdf
@@ -352,6 +362,22 @@ impl HotkeyProfile {
         bindings.insert(
             Action::SelectTool(ToolKind::Spotlight),
             HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::O),
+        );
+        bindings.insert(
+            Action::SelectTool(ToolKind::Redact),
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::R),
+        );
+        bindings.insert(
+            Action::ToggleTimer,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::F8),
+        );
+        bindings.insert(
+            Action::ToggleLoupe,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::L),
+        );
+        bindings.insert(
+            Action::ToggleRainbowInk,
+            HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::I),
         );
         bindings.insert(
             Action::CycleColor,

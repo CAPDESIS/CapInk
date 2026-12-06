@@ -593,6 +593,63 @@ function glyphSavePng(px, u, v, aa, mask) {
   drawSeg(px, u, v, aa, mask, 0.61, 0.47, 0.5, 0.58, 0.025, COL_EMERALD);
 }
 
+function glyphRedact(px, u, v, aa, mask) {
+  const outer = sdRoundRect(u, v, 0.5, 0.5, 0.28, 0.22, 0.04);
+  const aFill = (1 - smoothstep(-aa, aa, outer)) * mask;
+  if (aFill > 0) overPremul(px, 30 / 255, 41 / 255, 59 / 255, aFill);
+  const cells = [
+    [0.34, 0.41, COL_SLATE],
+    [0.50, 0.41, COL_COBALT],
+    [0.66, 0.41, COL_SLATE],
+    [0.34, 0.59, COL_COBALT],
+    [0.50, 0.59, COL_WHITE],
+    [0.66, 0.59, COL_COBALT],
+  ];
+  for (const [cx, cy, col] of cells) {
+    const dc = sdRoundRect(u, v, cx, cy, 0.068, 0.068, 0.015);
+    const ac = (1 - smoothstep(-aa, aa, dc)) * mask;
+    if (ac > 0) overPremul(px, col[0], col[1], col[2], ac);
+  }
+  const aBorder = (1 - smoothstep(-aa, aa, Math.abs(outer) - 0.02)) * mask;
+  if (aBorder > 0) overPremul(px, ...COL_WHITE, aBorder);
+}
+
+function glyphTimer(px, u, v, aa, mask) {
+  const ring = Math.abs(Math.hypot(u - 0.5, v - 0.54) - 0.26) - 0.026;
+  const aRing = (1 - smoothstep(-aa, aa, ring)) * mask;
+  if (aRing > 0) overPremul(px, ...COL_CYAN, aRing);
+  drawSeg(px, u, v, aa, mask, 0.41, 0.21, 0.59, 0.21, 0.026, COL_WHITE);
+  drawSeg(px, u, v, aa, mask, 0.5, 0.54, 0.5, 0.37, 0.026, COL_WHITE);
+  drawSeg(px, u, v, aa, mask, 0.5, 0.54, 0.64, 0.61, 0.026, COL_EMERALD);
+}
+
+function glyphLoupe(px, u, v, aa, mask) {
+  const ring = Math.abs(Math.hypot(u - 0.43, v - 0.43) - 0.21) - 0.028;
+  const aRing = (1 - smoothstep(-aa, aa, ring)) * mask;
+  if (aRing > 0) overPremul(px, ...COL_SKY, aRing);
+  drawSeg(px, u, v, aa, mask, 0.35, 0.43, 0.51, 0.43, 0.022, COL_WHITE);
+  drawSeg(px, u, v, aa, mask, 0.43, 0.35, 0.43, 0.51, 0.022, COL_WHITE);
+  drawSeg(px, u, v, aa, mask, 0.58, 0.58, 0.77, 0.77, 0.038, COL_COBALT);
+}
+
+function glyphRainbow(px, u, v, aa, mask) {
+  const cx = 0.5;
+  const cy = 0.66;
+  const bands = [
+    [0.34, COL_ROSE],
+    [0.25, COL_AMBER],
+    [0.16, COL_EMERALD],
+    [0.08, COL_SKY],
+  ];
+  for (const [r, col] of bands) {
+    if (v <= cy + 0.02) {
+      const d = Math.abs(Math.hypot(u - cx, v - cy) - r) - 0.028;
+      const a = (1 - smoothstep(-aa, aa, d)) * mask;
+      if (a > 0) overPremul(px, col[0], col[1], col[2], a);
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Raster 1200x630 Open Graph Preview Generator (Zero External Deps)
 // ---------------------------------------------------------------------------
@@ -945,6 +1002,10 @@ const SD_SVGS = {
   togglefill: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><rect x="40" y="40" width="46" height="46" rx="6" fill="#4F7CFF"/><rect x="58" y="58" width="46" height="46" rx="6" stroke="#F8FAFC" stroke-width="6"/></svg>`,
   strokestyle: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><path d="M34 49H110" stroke="#F8FAFC" stroke-width="7" stroke-linecap="round"/><path d="M34 72H63M81 72H110" stroke="#22D3EE" stroke-width="7" stroke-linecap="round"/><circle cx="37" cy="95" r="5" fill="#10B981"/><circle cx="60" cy="95" r="5" fill="#10B981"/><circle cx="84" cy="95" r="5" fill="#10B981"/><circle cx="107" cy="95" r="5" fill="#10B981"/></svg>`,
   savepng: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><rect x="34" y="40" width="76" height="69" rx="10" stroke="#F8FAFC" stroke-width="7"/><path d="M72 37V84M56 68L72 84L88 68" stroke="#10B981" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  redact: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><rect x="32" y="40" width="80" height="64" rx="8" fill="#1E293B" stroke="#F8FAFC" stroke-width="6"/><rect x="42" y="50" width="18" height="18" rx="3" fill="#94A3B8"/><rect x="63" y="50" width="18" height="18" rx="3" fill="#4F7CFF"/><rect x="84" y="50" width="18" height="18" rx="3" fill="#94A3B8"/><rect x="42" y="72" width="18" height="18" rx="3" fill="#4F7CFF"/><rect x="63" y="72" width="18" height="18" rx="3" fill="#F8FAFC"/><rect x="84" y="72" width="18" height="18" rx="3" fill="#4F7CFF"/></svg>`,
+  timer: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><path d="M58 30H86" stroke="#F8FAFC" stroke-width="8" stroke-linecap="round"/><circle cx="72" cy="78" r="38" stroke="#22D3EE" stroke-width="8"/><path d="M72 54V78L92 88" stroke="#10B981" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  loupe: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><circle cx="62" cy="62" r="30" stroke="#38BDF8" stroke-width="8"/><path d="M50 62H74M62 50V74" stroke="#F8FAFC" stroke-width="7" stroke-linecap="round"/><path d="M84 84L110 110" stroke="#4F7CFF" stroke-width="11" stroke-linecap="round"/></svg>`,
+  rainbow: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" fill="none"><rect width="144" height="144" rx="26" fill="#0B1120"/><path d="M26 94A46 46 0 0 1 118 94" stroke="#F43F5E" stroke-width="8" stroke-linecap="round"/><path d="M38 94A34 34 0 0 1 106 94" stroke="#F59E0B" stroke-width="8" stroke-linecap="round"/><path d="M50 94A22 22 0 0 1 94 94" stroke="#10B981" stroke-width="8" stroke-linecap="round"/><path d="M62 94A10 10 0 0 1 82 94" stroke="#38BDF8" stroke-width="8" stroke-linecap="round"/></svg>`,
 };
 
 // ---------------------------------------------------------------------------
@@ -1014,6 +1075,10 @@ const sdGlyphs = {
   togglefill: glyphToggleFill,
   strokestyle: glyphStrokeStyle,
   savepng: glyphSavePng,
+  redact: glyphRedact,
+  timer: glyphTimer,
+  loupe: glyphLoupe,
+  rainbow: glyphRainbow,
 };
 
 for (const [name, fn] of Object.entries(sdGlyphs)) {

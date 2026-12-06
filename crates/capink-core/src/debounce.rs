@@ -20,12 +20,15 @@ pub enum DebounceKey {
     ToggleShapeFilled,
     CycleStrokeStyle,
     SaveSnapshotPng,
+    ToggleTimer,
+    ToggleLoupe,
+    ToggleRainbowInk,
     /// Undo, Redo, ColorCycle, StrokeWidth, Page navigation, etc. are never debounced.
     Repeatable,
 }
 
 impl DebounceKey {
-    const COUNT: usize = 20;
+    const COUNT: usize = 23;
 
     #[inline]
     const fn index(self) -> usize {
@@ -49,7 +52,10 @@ impl DebounceKey {
             Self::ToggleShapeFilled => 16,
             Self::CycleStrokeStyle => 17,
             Self::SaveSnapshotPng => 18,
-            Self::Repeatable => 19,
+            Self::ToggleTimer => 19,
+            Self::ToggleLoupe => 20,
+            Self::ToggleRainbowInk => 21,
+            Self::Repeatable => 22,
         }
     }
 
