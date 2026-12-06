@@ -918,7 +918,7 @@ pub fn export_diag_zip(
         opts.write(true).create_new(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+            use std::os::unix::fs::OpenOptionsExt as _;
             opts.mode(0o600).custom_flags(UNIX_O_NOFOLLOW);
         }
         let mut f = opts.open(&tmp_path)?;

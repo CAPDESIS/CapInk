@@ -107,21 +107,14 @@ jobs:
             SSL_CHECK_HOST="yes"
           fi
 
-          esc_netrc() {
-            local s="$1"
-            s="${s//\\/\\\\}"
-            s="${s//\"/\\\"}"
-            printf '%s' "$s"
-          }
-
           TMP_HOME="$(mktemp -d)"
           trap 'rm -rf "$TMP_HOME"' EXIT
           umask 077
           NETRC_FILE="${TMP_HOME}/.netrc"
           {
-            printf 'machine "%s"\n' "$(esc_netrc "$FTP_SERVER")"
-            printf 'login "%s"\n' "$(esc_netrc "$FTP_USERNAME")"
-            printf 'password "%s"\n' "$(esc_netrc "$FTP_PASSWORD")"
+            printf 'machine %s\n' "$FTP_SERVER"
+            printf 'login %s\n' "$FTP_USERNAME"
+            printf 'password %s\n' "$FTP_PASSWORD"
           } > "$NETRC_FILE"
           chmod 600 "$NETRC_FILE"
           export HOME="$TMP_HOME"

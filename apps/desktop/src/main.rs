@@ -1768,18 +1768,29 @@ fn handle_tcp_connection(
 
 fn finish_control_response(mut stream: TcpStream, response: &ControlResponse) {
     write_control_response(&mut stream, response);
-    // Drain already-buffered request bytes without blocking so Windows/Winsock
-    // does not emit TCP RST on close and wipe the JSON response before the client reads it.
-    let _ = stream.set_nonblocking(true);
+    // Send response EOF (FIN) first, then perform a short bounded lingering read
+    // so in-flight request bytes and the peer's FIN arrive before socket close.
+    // Without this, Winsock loopback can emit TCP RST (WSAECONNABORTED 10053)
+    // and discard the unread JSON response in the client's receive buffer.
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let linger_deadline = Instant::now() + Duration::from_millis(50);
     let mut sink = [0u8; 4096];
     let mut drained = 0usize;
     while drained < 65_536 {
+        let Some(remaining) = linger_deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        if remaining.is_zero() {
+            break;
+        }
+        if stream.set_read_timeout(Some(remaining)).is_err() {
+            break;
+        }
         match stream.read(&mut sink) {
             Ok(0) | Err(_) => break,
             Ok(n) => drained += n,
         }
     }
-    let _ = stream.shutdown(std::net::Shutdown::Both);
 }
 
 fn handle_tcp_connection_with_limiters(
