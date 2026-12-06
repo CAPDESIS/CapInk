@@ -1,0 +1,215 @@
+# CapInk `v0.1.0` *(Arquitectura v2.1)* — Manual Oficial de Usuario
+
+> **Anotación en pantalla en tiempo real sobre Rust nativo · Windows Direct2D GPU · macOS / Linux Core & CLI · FFI Móvil · Stream Deck SDK v2**
+> Versión PDF descargable incluida en cada release y en `https://capink.pro/CapInk-User-Manual.pdf`
+
+## Índice rápido
+
+- [1. Introducción, Arquitectura y Plataformas](#1-introduccion-arquitectura-y-plataformas)
+- [2. Instalación, Primer Arranque y Modo Ratón Normal](#2-instalacion-primer-arranque-y-modo-raton-normal)
+- [3. Las 13 Herramientas de Anotación y Control de Grosor](#3-las-13-herramientas-de-anotacion-y-control-de-grosor)
+- [4. Figuras: Relleno Opcional, Estilo de Trazo y Tecla Shift](#4-figuras-relleno-opcional-estilo-de-trazo-y-tecla-shift)
+- [5. Pizarras, Multi-Página (BoardDeck), Congelar+Zoom y Efectos](#5-pizarras-multi-pagina-boarddeck-congelarzoom-y-efectos)
+- [6. Ventana Nativa de Configuración y Atajos (EN / ES)](#6-ventana-nativa-de-configuracion-y-atajos-en-es)
+- [7. Referencia Completa de Atajos Mnemotécnicos por Defecto](#7-referencia-completa-de-atajos-mnemotecnicos-por-defecto)
+- [8. Rendimiento 60-480Hz+, Multi-Monitor y Barra Sigilosa](#8-rendimiento-60-480hz-multi-monitor-y-barra-sigilosa)
+- [9. CLI, Automatización OSC/TCP y Stream Deck SDK v2](#9-cli-automatizacion-osctcp-y-stream-deck-sdk-v2)
+- [10. Descarga, Compra de CapInk Pro, Activación y Auto-Updates](#10-descarga-compra-de-capink-pro-activacion-y-auto-updates)
+- [11. Seguridad (MITRE T1056.001), Privacidad y Solución de Problemas](#11-seguridad-mitre-t1056001-privacidad-y-solucion-de-problemas)
+
+---
+
+## 1. Introducción, Arquitectura y Plataformas
+
+CapInk es una suite de anotación en pantalla de latencia ultrabaja diseñada para clases en vivo de programación, matemáticas, arquitectura de sistemas, tutoriales y transmisiones técnicas. Está programada en Rust nativo sin WebView, Chromium ni Electron, lo que permite un binario compacto (< 2.5 MiB) y cero repintados en reposo (0% CPU cuando no estás dibujando).
+
+En Windows 10 y Windows 11 (x86_64 y arm64), CapInk utiliza Direct2D 1.1, DirectWrite y DirectComposition con respaldo de renderizador tiled multi-núcleo en CPU (hasta 64 hilos lógicos) para garantizar trazos fluidos desde 60 Hz hasta 480 Hz+.
+
+| Plataforma / Módulo | Estado actual (v0.1.0) | Capacidades principales |
+| --- | --- | --- |
+| Windows 10/11 (x64 & ARM64) | Nativo GPU en vivo | Overlay transparente Direct2D/DirectComposition, Freeze+Zoom, lápiz 240Hz+, Barra Sigilosa OBS, Bandeja y Ventana de Configuración. |
+| macOS (Universal / ARM64 / x64) | Core / CLI / Bridge listos | Motor vectorial, exportador PDF/PNG, OSC/TCP Stream Deck, licencia Ed25519 y suite P01-P09. Overlay Cocoa/Metal en v0.2+. |
+| Linux (x86_64 & ARM64) | Core / CLI / Bridge listos | Mismas capacidades Core/CLI/OSC/PDF/PNG compiladas con Full RELRO. Overlay nativo Wayland/XShape en v0.2+. |
+| Android & iOS / iPadOS | FFI C-ABI listo (40 exports) | Biblioteca compartida capink-ffi + encabezado include/capink.h listos para Kotlin/JNI y Swift/PencilKit. |
+
+> **Nota:** Nota de honestidad técnica: En v0.1.0, el overlay interactivo de pantalla completa se ejecuta de forma nativa en Windows 10/11; macOS y Linux ejecutan el motor Core, exportación PDF/PNG, puente remoto Stream Deck y benchmark P01-P09 mientras los shells nativos de ventana completan su desarrollo para v0.2+.
+
+---
+
+## 2. Instalación, Primer Arranque y Modo Ratón Normal
+
+El ejecutable capink.exe compila con subsistema GUI de Windows (PE Subsystem = 2), por lo que al abrirlo desde el Explorador, menú Inicio o acceso directo inicia directamente sin mostrar una consola de terminal detrás.
+
+Para alternar entre dibujar en pantalla y usar tu computadora normalmente con el ratón (clic en ventanas, código o navegador) sin tener que cerrar y volver a abrir CapInk, usa cualquiera de estas tres vías:
+
+- Atajo rápido para usar el mouse normal (Clic Transparente): Ctrl + Shift + Space. Púlsalo una vez para pasar clics al escritorio manteniendo tus trazos visibles; púlsalo otra vez para volver a dibujar al instante.
+- Tecla Esc mientras el lienzo está activo: activa el modo clic transparente o sale del modo dibujo según tu herramienta activa.
+- Mostrar u ocultar todo el overlay: Ctrl + Shift + D (o clic en el icono de bandeja del sistema / botón Mostrar/Ocultar de la barra flotante).
+- Si prefieres modo portable, descomprime el archivo ZIP de GitHub Releases en cualquier carpeta (por ejemplo C:\Herramientas\CapInk\) junto con este manual PDF y ejecuta capink.exe.
+
+---
+
+## 3. Las 13 Herramientas de Anotación y Control de Grosor
+
+CapInk incluye 13 herramientas diseñadas para explicar código, diagramas y flujos complejos sobre cualquier ventana o pizarra.
+
+- Ajuste continuo de grosor: usa Ctrl + Shift + [ para adelgazar el trazo y Ctrl + Shift + ] para engrosarlo en tiempo real.
+- También puedes girar la rueda del ratón sobre el lienzo (o usar la barra flotante / submenú XS..XL en la bandeja del sistema) para ajustar el tamaño de cada herramienta, el radio del Spotlight o el diámetro de la Lupa.
+
+| Herramienta | Atajo por defecto | Uso recomendado |
+| --- | --- | --- |
+| Pluma (Pen) | Ctrl+Shift+P | Dibujo libre con suavizado One-Euro 240Hz+ y sensibilidad de presión/inclinación. |
+| Resaltador (Highlighter) | Ctrl+Shift+H | Subrayado translúcido para destacar líneas de código o párrafos. |
+| Borrador de trazo | Ctrl+Shift+E | Elimina trazos o figuras tocadas de forma precisa. |
+| Flecha (Arrow) | Ctrl+Shift+A | Conecta componentes, llamadas entre funciones y diagramas. |
+| Rectángulo (Rect) | Ctrl+Shift+R | Encierra bloques o módulos. Con contorno limpio por defecto (relleno opcional). |
+| Óvalo / Elipse (Ellipse) | Ctrl+Shift+O | Rodea nodos o conceptos clave; soporta fondo activable. |
+| Línea recta (Line) | Ctrl+Shift+Alt+L | Trazos rectos precisos o diagramas técnicos. |
+| Bloque de Texto / Markdown | Ctrl+Shift+T | Escribe notas o bloques de código sobre la pantalla con cursores Left/Right/Home/End/Delete. |
+| Paso numerado (1, 2, 3) | Ctrl+Shift+1 | Inserta insignias secuenciales automáticas para explicar algoritmos paso a paso. |
+| Puntero Láser (Laser) | Ctrl+Shift+L | Trazo temporal que se desvanece solo tras unos segundos. |
+| Foco (Spotlight) | Ctrl+Shift+S | Oscurece el resto de la pantalla dejando iluminada el área bajo el cursor. |
+| Mosaico Privacidad (Redact) | Ctrl+Shift+Alt+R | Censura al instante tokens, contraseñas o datos sensibles en vivo y en PDF. |
+
+---
+
+## 4. Figuras: Relleno Opcional, Estilo de Trazo y Tecla Shift
+
+A diferencia de herramientas donde los rectángulos y elipses tapan el contenido con un fondo fijo, en CapInk las figuras inician solo con contorno (shape_filled = false) tanto en la aplicación Windows como en la demo interactiva de capink.pro.
+
+- Activar o quitar fondo en figuras: presiona Ctrl + Shift + F, haz clic en el botón Relleno (ToggleFill) de la barra expandida, selecciona Relleno en Figuras en el menú de la bandeja o marca la casilla dentro de Configuración y Atajos.
+- Estilo de borde (Sólido / Guiones / Punteado): presiona Ctrl + Shift + Alt + D, haz clic en el botón Estilo de trazo de la barra o elígelo en el submenú de la bandeja.
+- Restricción geométrica con Shift: mantén presionada la tecla Shift mientras arrastras para dibujar cuadrados perfectos, círculos exactos o líneas y flechas alineadas cada 45 grados.
+
+---
+
+## 5. Pizarras, Multi-Página (BoardDeck), Congelar+Zoom y Efectos
+
+Convierte cualquier clase o demo en un pizarrón multi-página sin salir de tu flujo de trabajo:
+
+- Modos de pizarra y cuadrículas: alterna Transparente, Pizarra Blanca (Ctrl+Shift+W), Pizarra Negra (Ctrl+Shift+B) y fondos de cuadrícula (Blanco, Puntos, Rayado, Cuadrícula) desde la barra o bandeja.
+- Múltiples páginas (BoardDeck): crea páginas nuevas (Ctrl+Shift+N) y navega entre ellas (Ctrl+Shift+PgUp / Ctrl+Shift+PgDn) manteniendo su historial independiente.
+- Congelar + Zoom en vivo (Freeze+Zoom): pulsa Ctrl+Shift+Alt+Z para capturar la pantalla actual vía BitBlt DXGI, hacer zoom suave y desplazarte arrastrando con el botón central del ratón.
+- Lupa 2.5x y Temporizador de Descanso: activa la Lupa con Ctrl+Shift+M y el Temporizador MM:SS con Ctrl+Shift+Alt+T (0% CPU adicional entre actualizaciones de segundo).
+- Efectos de presentación y exportación: alterna Tinta Desvaneciente (Ctrl+Shift+Alt+F), Tinta Arcoíris (Ctrl+Shift+Alt+C), Ondas de Clic (Click Ripples) y Action HUD sin keylogging; exporta copia al portapapeles (Ctrl+Shift+Alt+S), PNG (Ctrl+Shift+Alt+P) o PDF multipágina (Ctrl+Shift+Alt+E).
+
+---
+
+## 6. Ventana Nativa de Configuración y Atajos (EN / ES)
+
+CapInk integra una ventana nativa Win32 de Configuración y Atajos (CapInkSettingsWindow) que aplica cambios en vivo sin necesidad de reiniciar la aplicación.
+
+- Cómo abrirla: haz clic en el icono de Ajustes (engranaje) en la barra expandida, haz clic derecho sobre la barra -> Configuración y Atajos..., o abre el menú de bandeja del sistema -> Configuración y Atajos...
+- Opciones generales y figuras: configura en tiempo real Relleno de figuras, Estilo de trazo (Sólido / Guiones / Punteado), Idioma (Sistema / Inglés / Español), Tema visual (Sistema / Claro / Oscuro / Alto Contraste), Ocultar barra de captura (OBS/Zoom/Teams) y Auto-ocultar barra al dibujar.
+- Editor visual de atajos: elige tu distribución (US ANSI o LATAM AltGr-Safe), selecciona cualquiera de las 36 acciones configurables, haz clic en el cuadro de captura y presiona la nueva combinación (54 teclas soportadas).
+- Validación en tiempo real: mientras editas atajos en Configuración, los hotkeys globales del overlay se pausan automáticamente y CapInk bloquea colisiones con AltGr (Ctrl+RAlt en LATAM) o duplicados antes de guardar de forma atómica en config.json.
+
+---
+
+## 7. Referencia Completa de Atajos Mnemotécnicos por Defecto
+
+Todos los atajos por defecto usan Ctrl+Shift (o Ctrl+Shift+Alt para acciones secundarias) para seguir iniciales fáciles de recordar, respetar los atajos de editores como VS Code y evitar cualquier conflicto con AltGr en teclados de Latinoamérica.
+
+| Acción | Atajo por defecto | Grupo |
+| --- | --- | --- |
+| Mostrar / Ocultar Overlay | Ctrl+Shift+D | Overlay |
+| Modo clic transparente (usar ratón normal) | Ctrl+Shift+Space | Overlay |
+| Ocultar / Mostrar barra en captura OBS | Ctrl+Shift+V | Overlay |
+| Congelar pantalla + Zoom | Ctrl+Shift+Alt+Z | Overlay |
+| Pluma (Pen) | Ctrl+Shift+P | Herramientas |
+| Resaltador (Highlighter) | Ctrl+Shift+H | Herramientas |
+| Borrador de trazo (Eraser) | Ctrl+Shift+E | Herramientas |
+| Flecha (Arrow) | Ctrl+Shift+A | Herramientas |
+| Rectángulo (Rectangle) | Ctrl+Shift+R | Herramientas |
+| Óvalo / Elipse (Ellipse) | Ctrl+Shift+O | Herramientas |
+| Línea (Line) | Ctrl+Shift+Alt+L | Herramientas |
+| Bloque de Texto / Markdown | Ctrl+Shift+T | Herramientas |
+| Paso numerado (Step 1-2-3) | Ctrl+Shift+1 | Herramientas |
+| Puntero Láser (Laser) | Ctrl+Shift+L | Herramientas |
+| Foco (Spotlight) | Ctrl+Shift+S | Herramientas |
+| Mosaico Privacidad (Redact) | Ctrl+Shift+Alt+R | Herramientas |
+| Alternar relleno en figuras | Ctrl+Shift+F | Estilo / Efectos |
+| Ciclar estilo de trazo (Sólido/Guión/Punto) | Ctrl+Shift+Alt+D | Estilo / Efectos |
+| Siguiente color de paleta | Ctrl+Shift+C | Estilo / Efectos |
+| Alternar tinta desvaneciente | Ctrl+Shift+Alt+F | Estilo / Efectos |
+| Alternar tinta arcoíris | Ctrl+Shift+Alt+C | Estilo / Efectos |
+| Alternar Lupa 2.5x | Ctrl+Shift+M | Estilo / Efectos |
+| Alternar Temporizador | Ctrl+Shift+Alt+T | Estilo / Efectos |
+| Alternar Pizarra Blanca | Ctrl+Shift+W | Pizarra y Páginas |
+| Alternar Pizarra Negra | Ctrl+Shift+B | Pizarra y Páginas |
+| Deshacer (Undo) | Ctrl+Shift+Z | Pizarra y Páginas |
+| Rehacer (Redo) | Ctrl+Shift+Y | Pizarra y Páginas |
+| Limpiar pizarra actual | Ctrl+Shift+X | Pizarra y Páginas |
+| Nueva página en blanco | Ctrl+Shift+N | Pizarra y Páginas |
+| Página anterior | Ctrl+Shift+PgUp | Pizarra y Páginas |
+| Página siguiente | Ctrl+Shift+PgDn | Pizarra y Páginas |
+| Captura al portapapeles | Ctrl+Shift+Alt+S | Captura y Export |
+| Guardar instantánea PNG | Ctrl+Shift+Alt+P | Captura y Export |
+| Exportar PDF multipágina | Ctrl+Shift+Alt+E | Captura y Export |
+| Reducir grosor de trazo | Ctrl+Shift+[ | Grosor |
+| Aumentar grosor de trazo | Ctrl+Shift+] | Grosor |
+
+---
+
+## 8. Rendimiento 60-480Hz+, Multi-Monitor y Barra Sigilosa
+
+CapInk detecta automáticamente la frecuencia nativa de refresco de cada monitor mediante EnumDisplaySettingsW/DEVMODEW para adaptarse tanto a monitores estándar de 60 Hz como a paneles de 120 Hz, 144 Hz, 240 Hz, 360 Hz y 480 Hz+.
+
+- Refresco configurable (Frecuencia / FPS): elige Auto (coincide con los Hz del monitor activo), 60, 120, 144, 240, 360 o Sin límite desde el menú de bandeja o con el argumento --max-fps.
+- Perfiles de hardware: Auto (recomendado), Eco, Balanced, Performance y Ultra escalando el RenderWorkerPool paralelo según núcleos CPU, RAM, batería y adaptador DXGI (NVIDIA / AMD / Intel / WARP).
+- Multi-monitor y pantallas ultrawide: modo Todo el Escritorio (AllMonitors), Seguir Monitor Activo (ActiveMonitor) o Monitor Específico con márgenes ergonómicos automáticos en resoluciones 3440x1440 / 5120x1440.
+- Stylus y Palm Rejection: soporta GetPointerPenInfoHistory y carga dinámica de Wintab32.dll con enrutado automático de borrador trasero (PEN_FLAG_ERASER) y bloqueo de palma de 350 ms tras levantar el lápiz.
+- Barra Sigilosa (WDA_EXCLUDEFROMCAPTURE): la barra de herramientas puede ocultarse ante OBS Studio, Zoom, Discord y Teams mientras tus trazos siguen visibles para tu audiencia.
+
+---
+
+## 9. CLI, Automatización OSC/TCP y Stream Deck SDK v2
+
+Además de la interfaz gráfica, capink.exe ofrece opciones de línea de comandos para verificación reproducible, diagnóstico seguro y automatización.
+
+| Parámetro CLI / Endpoint | Función |
+| --- | --- |
+| capink --smoke --bench --json | Ejecuta la suite determinista P01-P09 (memoria RSS, latencia p50/p95/p99, PDF, Ed25519, SVG, OSC) y reporta JSON. |
+| capink --check-env [--json] | Inspecciona monitores, escalas DPI, frecuencia Hz, Wintab32, GPU Direct2D y perfil de hardware recomendado. |
+| capink --lang es --theme dark --profile auto --max-fps 240 --monitor active | Sobreescribe idioma, tema, perfil de rendimiento, FPS y monitor al arrancar. |
+| capink --diag-zip <ruta.zip> | Exporta diagnóstico comprimido tras limpiar rutas de usuario, correos, auth_token y tokens CAPINK1.*. |
+| OSC 1.0 (127.0.0.1:9001) | Rutas /capink/tool, /capink/shape/filled, /capink/stroke/style, /capink/width/set, /capink/timer/*, /capink/loupe/toggle, etc. |
+| TCP JSON-RPC (127.0.0.1:9002) | Canal local endurecido (8 KiB/línea, require_auth: true por defecto con SHA-256 en tiempo constante) para Stream Deck. |
+| Plugin Stream Deck SDK v2 (23 acciones) | Paquete com.capdesis.capink.sdPlugin listo para Elgato Stream Deck con soporte Node 20 RFC 6455. |
+
+---
+
+## 10. Descarga, Compra de CapInk Pro, Activación y Auto-Updates
+
+CapInk opera bajo un modelo open-core honesto: todas las herramientas de dibujo, exportación PDF/PNG, atajos y API FFI son Open Source (MIT / Apache-2.0) sin funciones bloqueadas. Tanto las descargas gratuitas como las compras de CapInk Pro entregan el paquete completo con la aplicación junto con este Manual de Usuario (CapInk-User-Manual.pdf + USER_MANUAL.md).
+
+- Activar licencia Pro en el equipo: capink --activate <TOKEN_CAPINK1> --pubkey-hex <CLAVE_PUBLICA_64HEX> [--email tu@correo.com].
+- Consultar estado sin exponer tu token: capink --account-status --json (nunca imprime el token completo).
+- Verificar manifiesto de actualización firmado: capink --verify-update-manifest manifest.json --pubkey-hex <CLAVE_64HEX> --artifact paquete.zip.
+- Hoja de ruta v0.2+: Portal web en capink.pro con Checkout de Stripe, inicio de sesión en Cloudflare y distribución en Microsoft Store (MSIX), Apple App Store y Google Play entregando el mismo paquete App + Manual PDF.
+
+| Modalidad | Qué incluye la descarga / compra | Canal de actualizaciones |
+| --- | --- | --- |
+| Open Source ($0 · MIT / Apache-2.0) | Archivo portátil ZIP/TAR.GZ con binario nativo capink, CapInk-User-Manual.pdf, USER_MANUAL.md, README.md, licencias y SHA256SUMS.txt. | Actualizaciones manuales desde GitHub Releases o compilando desde el código fuente. |
+| CapInk Pro ($19 pago único) | Paquete completo App + CapInk-User-Manual.pdf + licencia offline-first Ed25519 CAPINK1 + soporte prioritario. | Canal continuo de auto-actualizaciones firmadas CAPINK-UPDATE-V1 verificadas con Ed25519 + SHA-256 en tiempo constante. |
+
+---
+
+## 11. Seguridad (MITRE T1056.001), Privacidad y Solución de Problemas
+
+Cada cambio en CAPDESIS/CapInk pasa por escaneo de secretos (Gitleaks), auditoría de dependencias sin CVEs (cargo-audit y npm audit), validación de rutas seguras (bloqueo de symlinks y reparse points en config.json) y cumplimiento verificable.
+
+- Cero keyloggers globales (MITRE T1056.001 limpio): CapInk tiene prohibidas a nivel de CI las APIs SetWindowsHookEx, GetAsyncKeyState, GetKeyboardState y RegisterRawInputDevices. Todos los atajos globales usan RegisterHotKey acotado.
+- Scrubber de privacidad en 3 capas: ni Debug logs, ni diag.zip ni la salida de consola exponen rutas de usuario, correos electrónicos, auth_token ni tokens CAPINK1.*.
+- Si una figura tapa el fondo: verifica en Configuración -> Relleno de figuras o pulsa Ctrl+Shift+F para volver al contorno limpio por defecto.
+- Si el ratón queda atrapado dibujando: pulsa Ctrl+Shift+Space (o Esc) para volver al modo clic transparente y operar tus ventanas con normalidad.
+- Si necesitas soporte: abre el Manual de Usuario (PDF) desde la bandeja del sistema o adjunta un archivo generado con capink --diag-zip reporte.zip en el repositorio oficial https://github.com/CAPDESIS/CapInk.
+
+---
+
+## Licencia y Contacto
+
+- **Autor:** CAPDESIS S.A. de C.V.
+- **Sitio web y demo interactiva:** https://capink.pro/
+- **Repositorio y Releases:** https://github.com/CAPDESIS/CapInk
+- **Licencia:** Dual **MIT** o **Apache-2.0** (`LICENSE-MIT` / `LICENSE-APACHE`).

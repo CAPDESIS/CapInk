@@ -313,6 +313,8 @@ jobs:
               setTimeout(() => { ws.close(); if (server.closeAllConnections) server.closeAllConnections(); server.close(); globalThis.WebSocket = prevWs; console.log("Verified Stream Deck Node 20 RFC 6455 fallback."); process.exit(0); }, 350);
             });
           '
+      - name: Verify User Manual Markdown & PDF determinism
+        run: node scripts/generate-manual.mjs --check
       - working-directory: web/site
         run: |
           npm ci

@@ -6,6 +6,7 @@ interface Props {
   variant?: "primary" | "secondary" | "ghost";
   size?: "sm" | "md";
   external?: boolean;
+  download?: string;
   i18nKey: TranslationKey;
   class?: string;
 }
@@ -15,6 +16,7 @@ const {
   variant = "primary",
   size = "md",
   external = false,
+  download,
   i18nKey,
   class: className = "",
 } = Astro.props;
@@ -45,6 +47,7 @@ const classes = [
     href={href}
     target={external ? "_blank" : undefined}
     rel={external ? "noopener noreferrer" : undefined}
+    download={download}
     class:list={classes}
   >
     <slot name="icon" />

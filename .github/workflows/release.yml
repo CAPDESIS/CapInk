@@ -190,11 +190,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
       - uses: actions/download-artifact@v8
         with:
           path: all-assets
           merge-multiple: true
-      - name: Stage headers, licenses, lockfiles & build verified archives
+      - name: Stage headers, manuals, licenses, lockfiles & build verified archives
         run: |
           set -euo pipefail
           if ! command -v zip >/dev/null 2>&1 || ! command -v unzip >/dev/null 2>&1; then
@@ -202,7 +205,11 @@ jobs:
             sudo apt-get install -y --no-install-recommends zip unzip
           fi
 
+          node scripts/generate-manual.mjs --check
+
           cp crates/capink-ffi/include/capink.h all-assets/capink.h
+          cp docs/CapInk-User-Manual.pdf all-assets/CapInk-User-Manual.pdf
+          cp docs/USER_MANUAL.md all-assets/USER_MANUAL.md
           cp LICENSE-MIT all-assets/LICENSE-MIT
           cp LICENSE-APACHE all-assets/LICENSE-APACHE
           cp Cargo.lock all-assets/Cargo.lock
@@ -222,9 +229,11 @@ jobs:
             local dir="${STAGE}/zip_${out_zip}"
             mkdir -p "$dir"
             cp "all-assets/${src_bin}" "${dir}/capink.exe"
-            cp README.md LICENSE-MIT LICENSE-APACHE "$dir/"
+            cp docs/CapInk-User-Manual.pdf docs/USER_MANUAL.md README.md LICENSE-MIT LICENSE-APACHE "$dir/"
             (cd "$dir" && zip -9 -q -r "${GITHUB_WORKSPACE}/all-assets/${out_zip}" .)
             unzip -t "all-assets/${out_zip}" >/dev/null
+            unzip -l "all-assets/${out_zip}" | grep -Fq "CapInk-User-Manual.pdf"
+            unzip -l "all-assets/${out_zip}" | grep -Fq "USER_MANUAL.md"
           }
 
           pack_targz() {
@@ -233,9 +242,11 @@ jobs:
             mkdir -p "$dir"
             cp "all-assets/${src_bin}" "${dir}/capink"
             chmod +x "${dir}/capink"
-            cp README.md LICENSE-MIT LICENSE-APACHE "$dir/"
-            tar -czf "all-assets/${out_tgz}" -C "$dir" capink README.md LICENSE-MIT LICENSE-APACHE
+            cp docs/CapInk-User-Manual.pdf docs/USER_MANUAL.md README.md LICENSE-MIT LICENSE-APACHE "$dir/"
+            tar -czf "all-assets/${out_tgz}" -C "$dir" capink CapInk-User-Manual.pdf USER_MANUAL.md README.md LICENSE-MIT LICENSE-APACHE
             tar -tzf "all-assets/${out_tgz}" >/dev/null
+            tar -tzf "all-assets/${out_tgz}" | grep -Fq "CapInk-User-Manual.pdf"
+            tar -tzf "all-assets/${out_tgz}" | grep -Fq "USER_MANUAL.md"
           }
 
           pack_zip "capink-windows-x86_64.exe" "capink-windows-x86_64.zip"

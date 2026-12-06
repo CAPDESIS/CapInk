@@ -39,7 +39,7 @@ use parking_lot::Mutex;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
@@ -60,16 +60,17 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_LEFT, VK_NEXT, VK_OEM_4, VK_OEM_6, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::Input::Pointer::GetPointerType;
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyIcon,
     DestroyWindow, DispatchMessageW, GWL_EXSTYLE, GWLP_USERDATA, GetMessageExtraInfo, GetMessageW,
     GetWindowLongPtrW, HICON, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, ICON_BIG, ICON_SMALL,
     IDC_CROSS, IDC_IBEAM, IsWindow, KillTimer, LoadCursorW, LoadIconW, MSG, PM_NOREMOVE, PT_PEN,
     PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW,
-    SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
-    ShowWindow, TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CONTEXTMENU, WM_CREATE,
-    WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_KILLFOCUS,
+    SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SendMessageW, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
+    SetWindowTextW, ShowWindow, TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CONTEXTMENU,
+    WM_CREATE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_KILLFOCUS,
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN,
     WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_RBUTTONUP, WM_SETCURSOR, WM_SETICON,
@@ -3072,6 +3073,13 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
         TrayAction::OpenSettings => {
             open_settings_window(hwnd, rc);
         }
+        TrayAction::OpenUserManual => {
+            let exe_dir = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(Path::to_path_buf));
+            let target = resolve_user_manual_target(exe_dir.as_deref());
+            open_user_manual_target(&target);
+        }
         TrayAction::Quit => {
             // SAFETY: Closing CapInk via tray Quit menu item.
             unsafe {
@@ -4637,6 +4645,41 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
         }
         // SAFETY: Forwarding unhandled window messages to default Win32 proc.
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+/// Resolves the User Manual PDF path next to the executable (bundled download/install),
+/// in `docs/`, or falls back to the hosted copy on `https://capink.pro/`.
+pub(crate) fn resolve_user_manual_target(exe_dir: Option<&Path>) -> String {
+    if let Some(dir) = exe_dir {
+        let sibling = dir.join("CapInk-User-Manual.pdf");
+        if sibling.is_file() {
+            return sibling.to_string_lossy().into_owned();
+        }
+        let repo_rel = dir.join("docs").join("CapInk-User-Manual.pdf");
+        if repo_rel.is_file() {
+            return repo_rel.to_string_lossy().into_owned();
+        }
+    }
+    let cwd_rel = Path::new("docs").join("CapInk-User-Manual.pdf");
+    if cwd_rel.is_file() {
+        return cwd_rel.to_string_lossy().into_owned();
+    }
+    "https://capink.pro/CapInk-User-Manual.pdf".to_owned()
+}
+
+fn open_user_manual_target(target: &str) {
+    let target_w: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: Opening bundled local PDF manual or HTTPS URL via Windows ShellExecuteW.
+    unsafe {
+        let _ = ShellExecuteW(
+            None,
+            w!("open"),
+            PCWSTR(target_w.as_ptr()),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        );
     }
 }
 
@@ -6409,5 +6452,28 @@ mod tests {
         assert!(engine.lock().click_through);
         assert!(rc.borrow().last_effective_click_through);
         assert!(!rc.borrow().escape_hotkey_registered);
+    }
+
+    #[test]
+    fn resolve_user_manual_target_prefers_local_bundle_pdf_before_web_fallback() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let temp_dir = std::env::temp_dir().join(format!("capink-manual-resolve-{nonce}"));
+        std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+
+        let fallback = resolve_user_manual_target(Some(&temp_dir));
+        assert!(
+            fallback.ends_with("CapInk-User-Manual.pdf"),
+            "unexpected fallback target: {fallback}"
+        );
+
+        let local_pdf = temp_dir.join("CapInk-User-Manual.pdf");
+        std::fs::write(&local_pdf, b"%PDF-1.4\n").expect("write bundle pdf");
+        let found = resolve_user_manual_target(Some(&temp_dir));
+        assert_eq!(PathBuf::from(&found), local_pdf);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

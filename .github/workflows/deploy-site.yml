@@ -47,6 +47,8 @@ jobs:
           test -f web/site/dist/apple-touch-icon.png
           test -f web/site/dist/og-preview.png
           test -f web/site/dist/og-preview.svg
+          test -f web/site/dist/CapInk-User-Manual.pdf
+          head -c 8 web/site/dist/CapInk-User-Manual.pdf | grep -Fq "%PDF-1.4"
           grep -Fq "https://capink.pro/" web/site/dist/index.html
           grep -Fq '<meta http-equiv="Content-Security-Policy"' web/site/dist/index.html
           test -f web/site/dist/.htaccess
@@ -167,7 +169,7 @@ jobs:
               && grep -Fq 'id="demo-fullscreen"' "$TMP_HTML" \
               && grep -Fq 'id="demo-fill"' "$TMP_HTML" \
               && grep -Fq 'id="demo-width-range"' "$TMP_HTML" \
-              && grep -Fq "2,094,080 B" "$TMP_HTML"; then
+              && grep -Fq "2,096,640 B" "$TMP_HTML"; then
               break
             fi
             if [ "$attempt" -eq 5 ]; then
@@ -188,6 +190,8 @@ jobs:
           test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro/favicon.ico")" = "200"
           test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro/apple-touch-icon.png")" = "200"
           test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro/og-preview.png")" = "200"
+          test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro/CapInk-User-Manual.pdf")" = "200"
+          curl -fsSL --max-time 20 "https://capink.pro/CapInk-User-Manual.pdf" | head -c 8 | grep -Fq "%PDF-1.4"
 
           CSS_PATH="$(grep -oE '/_astro/[^"'"'"' >]+\.css' "$TMP_HTML" | head -n 1)"
           test -n "$CSS_PATH"

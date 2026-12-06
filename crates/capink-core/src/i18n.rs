@@ -259,6 +259,7 @@ pub enum UiKey {
     SettingsErrInvalidKey,
     ActionNewPage,
     ActionToggleFadingInk,
+    MenuOpenUserManual,
 }
 
 impl UiKey {
@@ -455,6 +456,7 @@ impl UiKey {
         Self::SettingsErrInvalidKey,
         Self::ActionNewPage,
         Self::ActionToggleFadingInk,
+        Self::MenuOpenUserManual,
     ];
 }
 
@@ -879,6 +881,8 @@ pub const fn tr(locale: Locale, key: UiKey) -> &'static str {
         (Locale::Es, UiKey::ActionNewPage) => "Nueva Página",
         (Locale::En, UiKey::ActionToggleFadingInk) => "Fading Ink",
         (Locale::Es, UiKey::ActionToggleFadingInk) => "Tinta Desvanecible",
+        (Locale::En, UiKey::MenuOpenUserManual) => "User Manual (PDF)",
+        (Locale::Es, UiKey::MenuOpenUserManual) => "Manual de Usuario (PDF)",
     }
 }
 

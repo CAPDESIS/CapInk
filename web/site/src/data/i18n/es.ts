@@ -31,14 +31,15 @@ export const es: TranslationDict = {
   hero_title: "Dibuja sobre cualquier app. Fluido como papel, invisible en OBS.",
   hero_subtitle:
     "Explica código, da clases de matemáticas, resalta presentaciones o graba tutoriales sin cambiar de ventana ni sufrir lag. Tinta instantánea con lápiz en Windows, interfaz limpia para tu audiencia y privacidad integrada.",
-  hero_cta_download: "Descargar para Windows (GitHub)",
+  hero_cta_download: "Descargar App + Manual (GitHub)",
   hero_cta_demo: "Probar Lienzo Interactivo",
-  hero_cta_source: "Ver Código Fuente",
+  hero_cta_manual: "Manual de Usuario (PDF)",
+  hero_cta_source: "Código Fuente",
   hero_proof_1_val: "0% CPU en Reposo",
   hero_proof_1_lbl: "Actúa solo mientras dibujas",
   hero_proof_2_val: "Invisible en OBS",
   hero_proof_2_lbl: "Solo se ve tu tinta, no la barra",
-  hero_proof_3_val: "App de 1.94 MiB",
+  hero_proof_3_val: "App de 2.00 MiB",
   hero_proof_3_lbl: "Sin Chromium ni WebView",
   hero_proof_4_val: "13 Herramientas",
   hero_proof_4_lbl: "Lápiz, Redact, Timer y Lupa",
@@ -279,12 +280,12 @@ export const es: TranslationDict = {
   eng_subtitle:
     "Escrito en Rust puro sin Chromium ni Electron, validado en cada commit sobre 6 combinaciones de sistema operativo y arquitectura.",
   eng_tablist_label: "Especificaciones técnicas",
-  eng_stat1_val: "2.00 MiB (2,094,080 B)",
+  eng_stat1_val: "2.00 MiB (2,096,640 B)",
   eng_stat1_lbl: "Binario release Windows (< 2.5 MiB límite)",
   eng_stat2_val: "14 µs P07 · 595 µs P03",
   eng_stat2_lbl: "Refresco 60-480Hz+ y bench 10k seg (42,046 seg/s)",
   eng_stat3_val: "92.80% Linux · 90.82% Win",
-  eng_stat3_lbl: "Cobertura CI de líneas (cargo-llvm-cov, 315 tests)",
+  eng_stat3_lbl: "Cobertura CI de líneas (cargo-llvm-cov, 316 tests)",
   eng_stat4_val: "0 Hooks Keylogger",
   eng_stat4_lbl: "Limpio MITRE T1056.001 + NIST SSDF / OWASP",
 
@@ -308,10 +309,10 @@ export const es: TranslationDict = {
     "Detecta los Hz reales del monitor (60 a 480Hz+) o aplica tu límite elegido en bandeja/--max-fps (Auto, 60, 120, 144, 240, 360, Sin límite). Línea base Zenbook Intel Arc 140V: bench CPU P03 207 µs p50 / 595 µs p95 / 800 µs p99 (42,046 seg/s); cuadro incremental P07 14 µs p50 / 25 µs p95.",
   eng_bench_2_t: "Uso de Memoria y Techo de Binario (P09)",
   eng_bench_2_d:
-    "Memoria residente al arranque medida: 9,212 KiB (9,744 KiB post-motor, delta +532 KiB frente a techo <= 24 MiB). Binario release capink.exe de 2,094,080 B (2.00 MiB, límite estricto < 2.5 MiB).",
+    "Memoria residente al arranque medida: 9,216 KiB (9,748 KiB post-motor, delta +532 KiB frente a techo <= 24 MiB). Binario release capink.exe de 2,096,640 B (2.00 MiB, límite estricto < 2.5 MiB).",
   eng_bench_3_t: "Matriz CI de 13 Jobs y Cobertura de Código",
   eng_bench_3_d:
-    "Cada push ejecuta fmt, clippy (-D warnings), Gitleaks, cargo-audit, guardas MITRE T1056.001, 315 tests Windows + 200+ Unix y cargo-llvm-cov (umbral >= 85%: 92.80% Linux, 90.82% Windows).",
+    "Cada push ejecuta fmt, clippy (-D warnings), Gitleaks, cargo-audit, guardas MITRE T1056.001, 316 tests Windows + 200+ Unix y cargo-llvm-cov (umbral >= 85%: 92.80% Linux, 90.82% Windows).",
 
   eng_sec_1_t: "Cero Hooks de Teclado Globales (MITRE T1056.001 Limpio)",
   eng_sec_1_d:
@@ -345,7 +346,8 @@ export const es: TranslationDict = {
   tier1_f1: "Las 13 herramientas, Redact, Timer y Lupa",
   tier1_f2: "Actualizaciones manuales vía GitHub Releases",
   tier1_f3: "Código fuente completo y builds CI deterministas",
-  tier1_cta: "Descargar Gratis en GitHub",
+  tier1_f4: "Incluye paquete App + CapInk-User-Manual.pdf",
+  tier1_cta: "Descargar App + Manual en GitHub",
   tier2_name: "Cuenta Pro · Auto-Actualizaciones Continuas",
   tier2_badge: "CLI Vivo · Portal v0.2+",
   tier2_price: "$19",
@@ -355,11 +357,18 @@ export const es: TranslationDict = {
   tier2_f1: "Todo lo incluido en Open Source",
   tier2_f2: "Canal de auto-actualización continua firmado Ed25519",
   tier2_f3: "Activación offline CAPINK1 y soporte prioritario",
-  tier2_cta: "Patrocinar y Acceso Anticipado",
+  tier2_f4: "Incluye paquete App + CapInk-User-Manual.pdf",
+  tier2_cta: "Patrocinar y Obtener App + Manual",
+  pricing_bundle_title: "Cada descarga y compra Pro entrega el paquete completo",
+  pricing_bundle_desc:
+    "Los archivos portátiles y las compras Pro incluyen el ejecutable nativo junto con CapInk-User-Manual.pdf y USER_MANUAL.md (atajos, ventana de Ajustes, CLI, OSC/Stream Deck y activación).",
+  pricing_bundle_download_manual: "Descargar Manual de Usuario (PDF)",
+  pricing_bundle_download_app: "Obtener Paquete App + Manual",
   pricing_footnote:
     "Planeado para v0.2+: Microsoft Store (MSIX), Apple App Store, Google Play y paquetes de 5 equipos al lanzar las apps nativas restantes.",
 
   footer_copy: "© 2026 CAPDESIS S.A. de C.V. · Licencia dual MIT o Apache-2.0 ·",
   footer_github: "Repositorio en GitHub",
+  footer_manual: "Manual de Usuario (PDF)",
   footer_monetization: "Docs de Actualizaciones y Licencias",
 };

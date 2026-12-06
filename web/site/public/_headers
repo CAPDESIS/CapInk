@@ -6,5 +6,9 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
 
+/*.pdf
+  Content-Security-Policy: default-src 'self'; object-src 'self'; frame-ancestors 'none'; upgrade-insecure-requests
+  Cache-Control: public, max-age=3600
+
 /_astro/*
   Cache-Control: public, max-age=31536000, immutable

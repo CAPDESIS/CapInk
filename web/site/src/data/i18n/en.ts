@@ -29,14 +29,15 @@ export const en = {
   hero_title: "Draw over any app. Smooth as paper, invisible in OBS.",
   hero_subtitle:
     "Explain code, teach math, highlight slides, or stream tutorials without switching windows or fighting lag. Instant stylus ink on Windows, zero clutter for your audience, and full privacy redaction.",
-  hero_cta_download: "Download for Windows (GitHub)",
+  hero_cta_download: "Download App + Manual (GitHub)",
   hero_cta_demo: "Try Interactive Canvas",
-  hero_cta_source: "Explore Source Code",
+  hero_cta_manual: "User Manual (PDF)",
+  hero_cta_source: "Source Code",
   hero_proof_1_val: "0% Idle CPU",
   hero_proof_1_lbl: "Wakes only while drawing",
   hero_proof_2_val: "OBS-Invisible",
   hero_proof_2_lbl: "Audience sees ink, not UI",
-  hero_proof_3_val: "1.94 MiB App",
+  hero_proof_3_val: "2.00 MiB App",
   hero_proof_3_lbl: "No Chromium or WebView",
   hero_proof_4_val: "13 Built-in Tools",
   hero_proof_4_lbl: "Pen, Redact, Timer & Loupe",
@@ -277,12 +278,12 @@ export const en = {
   eng_subtitle:
     "Built in pure Rust without Chromium or Electron bloat, verified on every commit across 6 OS/architecture targets.",
   eng_tablist_label: "Technical specifications",
-  eng_stat1_val: "2.00 MiB (2,094,080 B)",
+  eng_stat1_val: "2.00 MiB (2,096,640 B)",
   eng_stat1_lbl: "Release Windows binary (< 2.5 MiB cap)",
   eng_stat2_val: "14 µs P07 · 595 µs P03",
   eng_stat2_lbl: "Adaptive 60-480Hz+ & 10k-seg bench (42,046 seg/s)",
   eng_stat3_val: "92.80% Linux · 90.82% Win",
-  eng_stat3_lbl: "CI line coverage (cargo-llvm-cov, 315 Win tests)",
+  eng_stat3_lbl: "CI line coverage (cargo-llvm-cov, 316 Win tests)",
   eng_stat4_val: "0 Keylogger Hooks",
   eng_stat4_lbl: "MITRE T1056.001 clean + NIST SSDF / OWASP",
 
@@ -306,10 +307,10 @@ export const en = {
     "Auto-detects monitor Hz (60 to 480Hz+) or uses any custom Tray/--max-fps limit (Auto, 60, 120, 144, 240, 360, Uncapped). Zenbook Intel Arc 140V release baseline: P03 10,000-seg 207 µs p50 / 595 µs p95 / 800 µs p99 (42,046 seg/s); P07 incremental frame 14 µs p50 / 25 µs p95.",
   eng_bench_2_t: "Memory Footprint & Binary Ceiling (P09)",
   eng_bench_2_d:
-    "Measured startup resident memory: 9,212 KiB (9,744 KiB post-engine, +532 KiB delta vs <= 24 MiB ceiling). Single-arch release capink.exe is 2,094,080 B (2.00 MiB, enforced < 2.5 MiB).",
+    "Measured startup resident memory: 9,216 KiB (9,748 KiB post-engine, +532 KiB delta vs <= 24 MiB ceiling). Single-arch release capink.exe is 2,096,640 B (2.00 MiB, enforced < 2.5 MiB).",
   eng_bench_3_t: "13-Job CI Matrix & Line Coverage",
   eng_bench_3_d:
-    "Every push runs fmt, clippy (-D warnings), Gitleaks, cargo-audit, MITRE T1056.001 checks, 315 Windows + 200+ Unix tests, and cargo-llvm-cov (>= 85% gate: 92.80% Linux, 90.82% Windows).",
+    "Every push runs fmt, clippy (-D warnings), Gitleaks, cargo-audit, MITRE T1056.001 checks, 316 Windows + 200+ Unix tests, and cargo-llvm-cov (>= 85% gate: 92.80% Linux, 90.82% Windows).",
 
   eng_sec_1_t: "Zero Keylogger Hooks (MITRE T1056.001 Clean)",
   eng_sec_1_d:
@@ -343,7 +344,8 @@ export const en = {
   tier1_f1: "All 13 drawing tools, Redact, Timer & Loupe",
   tier1_f2: "Manual updates via GitHub Releases",
   tier1_f3: "Full source code & deterministic CI builds",
-  tier1_cta: "Download Free on GitHub",
+  tier1_f4: "Includes App + CapInk-User-Manual.pdf bundle",
+  tier1_cta: "Download App + Manual on GitHub",
   tier2_name: "Pro Account · Continuous Auto-Updates",
   tier2_badge: "CLI Live · Portal v0.2+",
   tier2_price: "$19",
@@ -353,11 +355,18 @@ export const en = {
   tier2_f1: "Everything in Open Source included",
   tier2_f2: "Signed Ed25519 continuous auto-update channel",
   tier2_f3: "Offline CAPINK1 activation & priority support",
-  tier2_cta: "Sponsor & Get Early Access",
+  tier2_f4: "Includes App + CapInk-User-Manual.pdf bundle",
+  tier2_cta: "Sponsor & Get App + Manual",
+  pricing_bundle_title: "Every download and Pro purchase includes the complete bundle",
+  pricing_bundle_desc:
+    "Portable release archives and Pro purchases deliver the native app alongside CapInk-User-Manual.pdf and USER_MANUAL.md (shortcuts, Settings window, CLI, OSC/Stream Deck, and license activation).",
+  pricing_bundle_download_manual: "Download User Manual (PDF)",
+  pricing_bundle_download_app: "Get Portable App + Manual Bundle",
   pricing_footnote:
     "Planned for v0.2+: Microsoft Store (MSIX), Apple App Store, Google Play, and 5-seat Team bundles once mobile and Mac/Linux native overlays ship.",
 
   footer_copy: "© 2026 CAPDESIS S.A. de C.V. · Dual-licensed under MIT or Apache-2.0 ·",
   footer_github: "GitHub Repository",
+  footer_manual: "User Manual (PDF)",
   footer_monetization: "Updates & Licensing Docs",
 } as const;

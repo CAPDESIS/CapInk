@@ -4,6 +4,8 @@ export const SITE = {
   repoUrl: "https://github.com/CAPDESIS/CapInk",
   releasesUrl: "https://github.com/CAPDESIS/CapInk/releases",
   sponsorUrl: "https://github.com/sponsors/chochy2001",
+  manualPdfUrl: "/CapInk-User-Manual.pdf",
+  manualMdUrl: "https://github.com/CAPDESIS/CapInk/blob/main/docs/USER_MANUAL.md",
   company: "CAPDESIS S.A. de C.V.",
   year: "2026",
   version: "0.1.0",

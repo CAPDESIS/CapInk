@@ -1,0 +1,797 @@
+#!/usr/bin/env node
+/**
+ * Deterministic generator and verifier for CapInk's complete User Manual:
+ *   1) docs/USER_MANUAL.md
+ *   2) docs/CapInk-User-Manual.pdf
+ *   3) web/site/public/CapInk-User-Manual.pdf
+ *
+ * Usage:
+ *   node scripts/generate-manual.mjs          # Generate/update all 3 files
+ *   node scripts/generate-manual.mjs --check  # Verify byte-identical sync & PDF validity
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT = path.resolve(__dirname, "..");
+
+const MD_PATH = path.join(ROOT, "docs", "USER_MANUAL.md");
+const DOCS_PDF_PATH = path.join(ROOT, "docs", "CapInk-User-Manual.pdf");
+const SITE_PDF_PATH = path.join(ROOT, "web", "site", "public", "CapInk-User-Manual.pdf");
+
+const VERSION = "0.1.0";
+const ARCH_VERSION = "2.1";
+const DOC_TITLE = "CapInk v0.1.0 - Manual Oficial de Usuario";
+const DOC_SUBTITLE =
+  "Anotación en pantalla en tiempo real sobre Rust nativo · Windows Direct2D GPU · macOS / Linux Core & CLI · FFI Móvil · Stream Deck SDK v2";
+
+const SECTIONS = [
+  {
+    id: "01",
+    title: "1. Introducción, Arquitectura y Plataformas",
+    paragraphs: [
+      "CapInk es una suite de anotación en pantalla de latencia ultrabaja diseñada para clases en vivo de programación, matemáticas, arquitectura de sistemas, tutoriales y transmisiones técnicas. Está programada en Rust nativo sin WebView, Chromium ni Electron, lo que permite un binario compacto (< 2.5 MiB) y cero repintados en reposo (0% CPU cuando no estás dibujando).",
+      "En Windows 10 y Windows 11 (x86_64 y arm64), CapInk utiliza Direct2D 1.1, DirectWrite y DirectComposition con respaldo de renderizador tiled multi-núcleo en CPU (hasta 64 hilos lógicos) para garantizar trazos fluidos desde 60 Hz hasta 480 Hz+.",
+    ],
+    table: {
+      headers: ["Plataforma / Módulo", "Estado actual (v0.1.0)", "Capacidades principales"],
+      rows: [
+        [
+          "Windows 10/11 (x64 & ARM64)",
+          "Nativo GPU en vivo",
+          "Overlay transparente Direct2D/DirectComposition, Freeze+Zoom, lápiz 240Hz+, Barra Sigilosa OBS, Bandeja y Ventana de Configuración.",
+        ],
+        [
+          "macOS (Universal / ARM64 / x64)",
+          "Core / CLI / Bridge listos",
+          "Motor vectorial, exportador PDF/PNG, OSC/TCP Stream Deck, licencia Ed25519 y suite P01-P09. Overlay Cocoa/Metal en v0.2+.",
+        ],
+        [
+          "Linux (x86_64 & ARM64)",
+          "Core / CLI / Bridge listos",
+          "Mismas capacidades Core/CLI/OSC/PDF/PNG compiladas con Full RELRO. Overlay nativo Wayland/XShape en v0.2+.",
+        ],
+        [
+          "Android & iOS / iPadOS",
+          "FFI C-ABI listo (40 exports)",
+          "Biblioteca compartida capink-ffi + encabezado include/capink.h listos para Kotlin/JNI y Swift/PencilKit.",
+        ],
+      ],
+    },
+    callout:
+      "Nota de honestidad técnica: En v0.1.0, el overlay interactivo de pantalla completa se ejecuta de forma nativa en Windows 10/11; macOS y Linux ejecutan el motor Core, exportación PDF/PNG, puente remoto Stream Deck y benchmark P01-P09 mientras los shells nativos de ventana completan su desarrollo para v0.2+.",
+  },
+  {
+    id: "02",
+    title: "2. Instalación, Primer Arranque y Modo Ratón Normal",
+    paragraphs: [
+      "El ejecutable capink.exe compila con subsistema GUI de Windows (PE Subsystem = 2), por lo que al abrirlo desde el Explorador, menú Inicio o acceso directo inicia directamente sin mostrar una consola de terminal detrás.",
+      "Para alternar entre dibujar en pantalla y usar tu computadora normalmente con el ratón (clic en ventanas, código o navegador) sin tener que cerrar y volver a abrir CapInk, usa cualquiera de estas tres vías:",
+    ],
+    bullets: [
+      "Atajo rápido para usar el mouse normal (Clic Transparente): Ctrl + Shift + Space. Púlsalo una vez para pasar clics al escritorio manteniendo tus trazos visibles; púlsalo otra vez para volver a dibujar al instante.",
+      "Tecla Esc mientras el lienzo está activo: activa el modo clic transparente o sale del modo dibujo según tu herramienta activa.",
+      "Mostrar u ocultar todo el overlay: Ctrl + Shift + D (o clic en el icono de bandeja del sistema / botón Mostrar/Ocultar de la barra flotante).",
+      "Si prefieres modo portable, descomprime el archivo ZIP de GitHub Releases en cualquier carpeta (por ejemplo C:\\Herramientas\\CapInk\\) junto con este manual PDF y ejecuta capink.exe.",
+    ],
+  },
+  {
+    id: "03",
+    title: "3. Las 13 Herramientas de Anotación y Control de Grosor",
+    paragraphs: [
+      "CapInk incluye 13 herramientas diseñadas para explicar código, diagramas y flujos complejos sobre cualquier ventana o pizarra.",
+    ],
+    table: {
+      headers: ["Herramienta", "Atajo por defecto", "Uso recomendado"],
+      rows: [
+        ["Pluma (Pen)", "Ctrl+Shift+P", "Dibujo libre con suavizado One-Euro 240Hz+ y sensibilidad de presión/inclinación."],
+        ["Resaltador (Highlighter)", "Ctrl+Shift+H", "Subrayado translúcido para destacar líneas de código o párrafos."],
+        ["Borrador de trazo", "Ctrl+Shift+E", "Elimina trazos o figuras tocadas de forma precisa."],
+        ["Flecha (Arrow)", "Ctrl+Shift+A", "Conecta componentes, llamadas entre funciones y diagramas."],
+        ["Rectángulo (Rect)", "Ctrl+Shift+R", "Encierra bloques o módulos. Con contorno limpio por defecto (relleno opcional)."],
+        ["Óvalo / Elipse (Ellipse)", "Ctrl+Shift+O", "Rodea nodos o conceptos clave; soporta fondo activable."],
+        ["Línea recta (Line)", "Ctrl+Shift+Alt+L", "Trazos rectos precisos o diagramas técnicos."],
+        ["Bloque de Texto / Markdown", "Ctrl+Shift+T", "Escribe notas o bloques de código sobre la pantalla con cursores Left/Right/Home/End/Delete."],
+        ["Paso numerado (1, 2, 3)", "Ctrl+Shift+1", "Inserta insignias secuenciales automáticas para explicar algoritmos paso a paso."],
+        ["Puntero Láser (Laser)", "Ctrl+Shift+L", "Trazo temporal que se desvanece solo tras unos segundos."],
+        ["Foco (Spotlight)", "Ctrl+Shift+S", "Oscurece el resto de la pantalla dejando iluminada el área bajo el cursor."],
+        ["Mosaico Privacidad (Redact)", "Ctrl+Shift+Alt+R", "Censura al instante tokens, contraseñas o datos sensibles en vivo y en PDF."],
+      ],
+    },
+    bullets: [
+      "Ajuste continuo de grosor: usa Ctrl + Shift + [ para adelgazar el trazo y Ctrl + Shift + ] para engrosarlo en tiempo real.",
+      "También puedes girar la rueda del ratón sobre el lienzo (o usar la barra flotante / submenú XS..XL en la bandeja del sistema) para ajustar el tamaño de cada herramienta, el radio del Spotlight o el diámetro de la Lupa.",
+    ],
+  },
+  {
+    id: "04",
+    title: "4. Figuras: Relleno Opcional, Estilo de Trazo y Tecla Shift",
+    paragraphs: [
+      "A diferencia de herramientas donde los rectángulos y elipses tapan el contenido con un fondo fijo, en CapInk las figuras inician solo con contorno (shape_filled = false) tanto en la aplicación Windows como en la demo interactiva de capink.pro.",
+    ],
+    bullets: [
+      "Activar o quitar fondo en figuras: presiona Ctrl + Shift + F, haz clic en el botón Relleno (ToggleFill) de la barra expandida, selecciona Relleno en Figuras en el menú de la bandeja o marca la casilla dentro de Configuración y Atajos.",
+      "Estilo de borde (Sólido / Guiones / Punteado): presiona Ctrl + Shift + Alt + D, haz clic en el botón Estilo de trazo de la barra o elígelo en el submenú de la bandeja.",
+      "Restricción geométrica con Shift: mantén presionada la tecla Shift mientras arrastras para dibujar cuadrados perfectos, círculos exactos o líneas y flechas alineadas cada 45 grados.",
+    ],
+  },
+  {
+    id: "05",
+    title: "5. Pizarras, Multi-Página (BoardDeck), Congelar+Zoom y Efectos",
+    paragraphs: [
+      "Convierte cualquier clase o demo en un pizarrón multi-página sin salir de tu flujo de trabajo:",
+    ],
+    bullets: [
+      "Modos de pizarra y cuadrículas: alterna Transparente, Pizarra Blanca (Ctrl+Shift+W), Pizarra Negra (Ctrl+Shift+B) y fondos de cuadrícula (Blanco, Puntos, Rayado, Cuadrícula) desde la barra o bandeja.",
+      "Múltiples páginas (BoardDeck): crea páginas nuevas (Ctrl+Shift+N) y navega entre ellas (Ctrl+Shift+PgUp / Ctrl+Shift+PgDn) manteniendo su historial independiente.",
+      "Congelar + Zoom en vivo (Freeze+Zoom): pulsa Ctrl+Shift+Alt+Z para capturar la pantalla actual vía BitBlt DXGI, hacer zoom suave y desplazarte arrastrando con el botón central del ratón.",
+      "Lupa 2.5x y Temporizador de Descanso: activa la Lupa con Ctrl+Shift+M y el Temporizador MM:SS con Ctrl+Shift+Alt+T (0% CPU adicional entre actualizaciones de segundo).",
+      "Efectos de presentación y exportación: alterna Tinta Desvaneciente (Ctrl+Shift+Alt+F), Tinta Arcoíris (Ctrl+Shift+Alt+C), Ondas de Clic (Click Ripples) y Action HUD sin keylogging; exporta copia al portapapeles (Ctrl+Shift+Alt+S), PNG (Ctrl+Shift+Alt+P) o PDF multipágina (Ctrl+Shift+Alt+E).",
+    ],
+  },
+  {
+    id: "06",
+    title: "6. Ventana Nativa de Configuración y Atajos (EN / ES)",
+    paragraphs: [
+      "CapInk integra una ventana nativa Win32 de Configuración y Atajos (CapInkSettingsWindow) que aplica cambios en vivo sin necesidad de reiniciar la aplicación.",
+    ],
+    bullets: [
+      "Cómo abrirla: haz clic en el icono de Ajustes (engranaje) en la barra expandida, haz clic derecho sobre la barra -> Configuración y Atajos..., o abre el menú de bandeja del sistema -> Configuración y Atajos...",
+      "Opciones generales y figuras: configura en tiempo real Relleno de figuras, Estilo de trazo (Sólido / Guiones / Punteado), Idioma (Sistema / Inglés / Español), Tema visual (Sistema / Claro / Oscuro / Alto Contraste), Ocultar barra de captura (OBS/Zoom/Teams) y Auto-ocultar barra al dibujar.",
+      "Editor visual de atajos: elige tu distribución (US ANSI o LATAM AltGr-Safe), selecciona cualquiera de las 36 acciones configurables, haz clic en el cuadro de captura y presiona la nueva combinación (54 teclas soportadas).",
+      "Validación en tiempo real: mientras editas atajos en Configuración, los hotkeys globales del overlay se pausan automáticamente y CapInk bloquea colisiones con AltGr (Ctrl+RAlt en LATAM) o duplicados antes de guardar de forma atómica en config.json.",
+    ],
+  },
+  {
+    id: "07",
+    title: "7. Referencia Completa de Atajos Mnemotécnicos por Defecto",
+    paragraphs: [
+      "Todos los atajos por defecto usan Ctrl+Shift (o Ctrl+Shift+Alt para acciones secundarias) para seguir iniciales fáciles de recordar, respetar los atajos de editores como VS Code y evitar cualquier conflicto con AltGr en teclados de Latinoamérica.",
+    ],
+    table: {
+      headers: ["Acción", "Atajo por defecto", "Grupo"],
+      rows: [
+        ["Mostrar / Ocultar Overlay", "Ctrl+Shift+D", "Overlay"],
+        ["Modo clic transparente (usar ratón normal)", "Ctrl+Shift+Space", "Overlay"],
+        ["Ocultar / Mostrar barra en captura OBS", "Ctrl+Shift+V", "Overlay"],
+        ["Congelar pantalla + Zoom", "Ctrl+Shift+Alt+Z", "Overlay"],
+        ["Pluma (Pen)", "Ctrl+Shift+P", "Herramientas"],
+        ["Resaltador (Highlighter)", "Ctrl+Shift+H", "Herramientas"],
+        ["Borrador de trazo (Eraser)", "Ctrl+Shift+E", "Herramientas"],
+        ["Flecha (Arrow)", "Ctrl+Shift+A", "Herramientas"],
+        ["Rectángulo (Rectangle)", "Ctrl+Shift+R", "Herramientas"],
+        ["Óvalo / Elipse (Ellipse)", "Ctrl+Shift+O", "Herramientas"],
+        ["Línea (Line)", "Ctrl+Shift+Alt+L", "Herramientas"],
+        ["Bloque de Texto / Markdown", "Ctrl+Shift+T", "Herramientas"],
+        ["Paso numerado (Step 1-2-3)", "Ctrl+Shift+1", "Herramientas"],
+        ["Puntero Láser (Laser)", "Ctrl+Shift+L", "Herramientas"],
+        ["Foco (Spotlight)", "Ctrl+Shift+S", "Herramientas"],
+        ["Mosaico Privacidad (Redact)", "Ctrl+Shift+Alt+R", "Herramientas"],
+        ["Alternar relleno en figuras", "Ctrl+Shift+F", "Estilo / Efectos"],
+        ["Ciclar estilo de trazo (Sólido/Guión/Punto)", "Ctrl+Shift+Alt+D", "Estilo / Efectos"],
+        ["Siguiente color de paleta", "Ctrl+Shift+C", "Estilo / Efectos"],
+        ["Alternar tinta desvaneciente", "Ctrl+Shift+Alt+F", "Estilo / Efectos"],
+        ["Alternar tinta arcoíris", "Ctrl+Shift+Alt+C", "Estilo / Efectos"],
+        ["Alternar Lupa 2.5x", "Ctrl+Shift+M", "Estilo / Efectos"],
+        ["Alternar Temporizador", "Ctrl+Shift+Alt+T", "Estilo / Efectos"],
+        ["Alternar Pizarra Blanca", "Ctrl+Shift+W", "Pizarra y Páginas"],
+        ["Alternar Pizarra Negra", "Ctrl+Shift+B", "Pizarra y Páginas"],
+        ["Deshacer (Undo)", "Ctrl+Shift+Z", "Pizarra y Páginas"],
+        ["Rehacer (Redo)", "Ctrl+Shift+Y", "Pizarra y Páginas"],
+        ["Limpiar pizarra actual", "Ctrl+Shift+X", "Pizarra y Páginas"],
+        ["Nueva página en blanco", "Ctrl+Shift+N", "Pizarra y Páginas"],
+        ["Página anterior", "Ctrl+Shift+PgUp", "Pizarra y Páginas"],
+        ["Página siguiente", "Ctrl+Shift+PgDn", "Pizarra y Páginas"],
+        ["Captura al portapapeles", "Ctrl+Shift+Alt+S", "Captura y Export"],
+        ["Guardar instantánea PNG", "Ctrl+Shift+Alt+P", "Captura y Export"],
+        ["Exportar PDF multipágina", "Ctrl+Shift+Alt+E", "Captura y Export"],
+        ["Reducir grosor de trazo", "Ctrl+Shift+[", "Grosor"],
+        ["Aumentar grosor de trazo", "Ctrl+Shift+]", "Grosor"],
+      ],
+    },
+  },
+  {
+    id: "08",
+    title: "8. Rendimiento 60-480Hz+, Multi-Monitor y Barra Sigilosa",
+    paragraphs: [
+      "CapInk detecta automáticamente la frecuencia nativa de refresco de cada monitor mediante EnumDisplaySettingsW/DEVMODEW para adaptarse tanto a monitores estándar de 60 Hz como a paneles de 120 Hz, 144 Hz, 240 Hz, 360 Hz y 480 Hz+.",
+    ],
+    bullets: [
+      "Refresco configurable (Frecuencia / FPS): elige Auto (coincide con los Hz del monitor activo), 60, 120, 144, 240, 360 o Sin límite desde el menú de bandeja o con el argumento --max-fps.",
+      "Perfiles de hardware: Auto (recomendado), Eco, Balanced, Performance y Ultra escalando el RenderWorkerPool paralelo según núcleos CPU, RAM, batería y adaptador DXGI (NVIDIA / AMD / Intel / WARP).",
+      "Multi-monitor y pantallas ultrawide: modo Todo el Escritorio (AllMonitors), Seguir Monitor Activo (ActiveMonitor) o Monitor Específico con márgenes ergonómicos automáticos en resoluciones 3440x1440 / 5120x1440.",
+      "Stylus y Palm Rejection: soporta GetPointerPenInfoHistory y carga dinámica de Wintab32.dll con enrutado automático de borrador trasero (PEN_FLAG_ERASER) y bloqueo de palma de 350 ms tras levantar el lápiz.",
+      "Barra Sigilosa (WDA_EXCLUDEFROMCAPTURE): la barra de herramientas puede ocultarse ante OBS Studio, Zoom, Discord y Teams mientras tus trazos siguen visibles para tu audiencia.",
+    ],
+  },
+  {
+    id: "09",
+    title: "9. CLI, Automatización OSC/TCP y Stream Deck SDK v2",
+    paragraphs: [
+      "Además de la interfaz gráfica, capink.exe ofrece opciones de línea de comandos para verificación reproducible, diagnóstico seguro y automatización.",
+    ],
+    table: {
+      headers: ["Parámetro CLI / Endpoint", "Función"],
+      rows: [
+        ["capink --smoke --bench --json", "Ejecuta la suite determinista P01-P09 (memoria RSS, latencia p50/p95/p99, PDF, Ed25519, SVG, OSC) y reporta JSON."],
+        ["capink --check-env [--json]", "Inspecciona monitores, escalas DPI, frecuencia Hz, Wintab32, GPU Direct2D y perfil de hardware recomendado."],
+        ["capink --lang es --theme dark --profile auto --max-fps 240 --monitor active", "Sobreescribe idioma, tema, perfil de rendimiento, FPS y monitor al arrancar."],
+        ["capink --diag-zip <ruta.zip>", "Exporta diagnóstico comprimido tras limpiar rutas de usuario, correos, auth_token y tokens CAPINK1.*."],
+        ["OSC 1.0 (127.0.0.1:9001)", "Rutas /capink/tool, /capink/shape/filled, /capink/stroke/style, /capink/width/set, /capink/timer/*, /capink/loupe/toggle, etc."],
+        ["TCP JSON-RPC (127.0.0.1:9002)", "Canal local endurecido (8 KiB/línea, require_auth: true por defecto con SHA-256 en tiempo constante) para Stream Deck."],
+        ["Plugin Stream Deck SDK v2 (23 acciones)", "Paquete com.capdesis.capink.sdPlugin listo para Elgato Stream Deck con soporte Node 20 RFC 6455."],
+      ],
+    },
+  },
+  {
+    id: "10",
+    title: "10. Descarga, Compra de CapInk Pro, Activación y Auto-Updates",
+    paragraphs: [
+      "CapInk opera bajo un modelo open-core honesto: todas las herramientas de dibujo, exportación PDF/PNG, atajos y API FFI son Open Source (MIT / Apache-2.0) sin funciones bloqueadas. Tanto las descargas gratuitas como las compras de CapInk Pro entregan el paquete completo con la aplicación junto con este Manual de Usuario (CapInk-User-Manual.pdf + USER_MANUAL.md).",
+    ],
+    table: {
+      headers: ["Modalidad", "Qué incluye la descarga / compra", "Canal de actualizaciones"],
+      rows: [
+        [
+          "Open Source ($0 · MIT / Apache-2.0)",
+          "Archivo portátil ZIP/TAR.GZ con binario nativo capink, CapInk-User-Manual.pdf, USER_MANUAL.md, README.md, licencias y SHA256SUMS.txt.",
+          "Actualizaciones manuales desde GitHub Releases o compilando desde el código fuente.",
+        ],
+        [
+          "CapInk Pro ($19 pago único)",
+          "Paquete completo App + CapInk-User-Manual.pdf + licencia offline-first Ed25519 CAPINK1 + soporte prioritario.",
+          "Canal continuo de auto-actualizaciones firmadas CAPINK-UPDATE-V1 verificadas con Ed25519 + SHA-256 en tiempo constante.",
+        ],
+      ],
+    },
+    bullets: [
+      "Activar licencia Pro en el equipo: capink --activate <TOKEN_CAPINK1> --pubkey-hex <CLAVE_PUBLICA_64HEX> [--email tu@correo.com].",
+      "Consultar estado sin exponer tu token: capink --account-status --json (nunca imprime el token completo).",
+      "Verificar manifiesto de actualización firmado: capink --verify-update-manifest manifest.json --pubkey-hex <CLAVE_64HEX> --artifact paquete.zip.",
+      "Hoja de ruta v0.2+: Portal web en capink.pro con Checkout de Stripe, inicio de sesión en Cloudflare y distribución en Microsoft Store (MSIX), Apple App Store y Google Play entregando el mismo paquete App + Manual PDF.",
+    ],
+  },
+  {
+    id: "11",
+    title: "11. Seguridad (MITRE T1056.001), Privacidad y Solución de Problemas",
+    paragraphs: [
+      "Cada cambio en CAPDESIS/CapInk pasa por escaneo de secretos (Gitleaks), auditoría de dependencias sin CVEs (cargo-audit y npm audit), validación de rutas seguras (bloqueo de symlinks y reparse points en config.json) y cumplimiento verificable.",
+    ],
+    bullets: [
+      "Cero keyloggers globales (MITRE T1056.001 limpio): CapInk tiene prohibidas a nivel de CI las APIs SetWindowsHookEx, GetAsyncKeyState, GetKeyboardState y RegisterRawInputDevices. Todos los atajos globales usan RegisterHotKey acotado.",
+      "Scrubber de privacidad en 3 capas: ni Debug logs, ni diag.zip ni la salida de consola exponen rutas de usuario, correos electrónicos, auth_token ni tokens CAPINK1.*.",
+      "Si una figura tapa el fondo: verifica en Configuración -> Relleno de figuras o pulsa Ctrl+Shift+F para volver al contorno limpio por defecto.",
+      "Si el ratón queda atrapado dibujando: pulsa Ctrl+Shift+Space (o Esc) para volver al modo clic transparente y operar tus ventanas con normalidad.",
+      "Si necesitas soporte: abre el Manual de Usuario (PDF) desde la bandeja del sistema o adjunta un archivo generado con capink --diag-zip reporte.zip en el repositorio oficial https://github.com/CAPDESIS/CapInk.",
+    ],
+  },
+];
+
+function buildMarkdown() {
+  const lines = [];
+  lines.push(`# CapInk \`v${VERSION}\` *(Arquitectura v${ARCH_VERSION})* — Manual Oficial de Usuario`);
+  lines.push("");
+  lines.push(`> **${DOC_SUBTITLE}**`);
+  lines.push(`> Versión PDF descargable incluida en cada release y en \`https://capink.pro/CapInk-User-Manual.pdf\``);
+  lines.push("");
+  lines.push("## Índice rápido");
+  lines.push("");
+  for (const sec of SECTIONS) {
+    const anchor = sec.title
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9\s-]/g, "")
+      .trim()
+      .replace(/\s+/g, "-");
+    lines.push(`- [${sec.title}](#${anchor})`);
+  }
+  lines.push("");
+  lines.push("---");
+  lines.push("");
+
+  for (const sec of SECTIONS) {
+    lines.push(`## ${sec.title}`);
+    lines.push("");
+    for (const p of sec.paragraphs ?? []) {
+      lines.push(p);
+      lines.push("");
+    }
+    if (sec.bullets && sec.bullets.length > 0) {
+      for (const b of sec.bullets) {
+        lines.push(`- ${b}`);
+      }
+      lines.push("");
+    }
+    if (sec.table) {
+      const { headers, rows } = sec.table;
+      lines.push(`| ${headers.join(" | ")} |`);
+      lines.push(`| ${headers.map(() => "---").join(" | ")} |`);
+      for (const row of rows) {
+        lines.push(`| ${row.join(" | ")} |`);
+      }
+      lines.push("");
+    }
+    if (sec.callout) {
+      lines.push(`> **Nota:** ${sec.callout}`);
+      lines.push("");
+    }
+    lines.push("---");
+    lines.push("");
+  }
+
+  lines.push("## Licencia y Contacto");
+  lines.push("");
+  lines.push("- **Autor:** CAPDESIS S.A. de C.V.");
+  lines.push("- **Sitio web y demo interactiva:** https://capink.pro/");
+  lines.push("- **Repositorio y Releases:** https://github.com/CAPDESIS/CapInk");
+  lines.push("- **Licencia:** Dual **MIT** o **Apache-2.0** (`LICENSE-MIT` / `LICENSE-APACHE`).");
+  lines.push("");
+  return lines.join("\n").replace(/\r\n/g, "\n");
+}
+
+// ---------- Deterministic WinAnsi PDF 1.4 Writer ----------
+
+function toWinAnsiBytes(str) {
+  let out = "";
+  for (const ch of str) {
+    const code = ch.codePointAt(0);
+    if (code === undefined) continue;
+    if (code >= 0x20 && code <= 0x7e) {
+      out += ch;
+    } else if (code >= 0xa0 && code <= 0xff) {
+      out += String.fromCharCode(code);
+    } else if (code === 0x2014 || code === 0x2013) {
+      out += "-";
+    } else if (code === 0x2018 || code === 0x2019) {
+      out += "'";
+    } else if (code === 0x201c || code === 0x201d) {
+      out += '"';
+    } else if (code === 0x2022) {
+      out += String.fromCharCode(0x95); // bullet in WinAnsi
+    } else if (code === 0x20ac) {
+      out += String.fromCharCode(0x80); // euro in WinAnsi
+    } else if (code === 0x2192 || code === 0x2190) {
+      out += "->";
+    } else {
+      out += "?";
+    }
+  }
+  return out;
+}
+
+function pdfStrLiteral(text) {
+  const win = toWinAnsiBytes(text);
+  let escaped = "";
+  for (let i = 0; i < win.length; i++) {
+    const c = win[i];
+    if (c === "\\" || c === "(" || c === ")") {
+      escaped += `\\${c}`;
+    } else {
+      escaped += c;
+    }
+  }
+  return `(${escaped})`;
+}
+
+// Approximate character width ratio for Helvetica / Courier in points
+function estimateTextWidth(text, fontSize, isMono = false) {
+  if (isMono) return text.length * fontSize * 0.6;
+  let w = 0;
+  for (const ch of text) {
+    if ("ilI.,:;!'| ".includes(ch)) w += 0.28;
+    else if ("mwMW".includes(ch)) w += 0.82;
+    else if (ch >= "A" && ch <= "Z") w += 0.66;
+    else w += 0.52;
+  }
+  return w * fontSize;
+}
+
+function wrapText(text, maxWidthPt, fontSize, isMono = false) {
+  const words = text.trim().split(/\s+/);
+  const lines = [];
+  let current = "";
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (estimateTextWidth(candidate, fontSize, isMono) <= maxWidthPt) {
+      current = candidate;
+    } else {
+      if (current) lines.push(current);
+      if (estimateTextWidth(word, fontSize, isMono) <= maxWidthPt) {
+        current = word;
+      } else {
+        // Hard-break long tokens like URLs/CLI flags
+        let chunk = "";
+        for (const ch of word) {
+          if (estimateTextWidth(chunk + ch, fontSize, isMono) > maxWidthPt && chunk) {
+            lines.push(chunk);
+            chunk = ch;
+          } else {
+            chunk += ch;
+          }
+        }
+        current = chunk;
+      }
+    }
+  }
+  if (current) lines.push(current);
+  return lines.length > 0 ? lines : [""];
+}
+
+function buildPdfBytes() {
+  const PAGE_W = 612; // US Letter width (pt)
+  const PAGE_H = 792; // US Letter height (pt)
+  const MARGIN_X = 46;
+  const CONTENT_W = PAGE_W - MARGIN_X * 2; // 520 pt
+  const TOP_Y = PAGE_H - 54;
+  const BOTTOM_Y = 56;
+
+  const pages = [];
+  let ops = [];
+  let y = TOP_Y;
+
+  function flushPage() {
+    if (ops.length > 0) {
+      pages.push(ops);
+    }
+    ops = [];
+    y = TOP_Y;
+  }
+
+  function ensureSpace(neededPt) {
+    if (y - neededPt < BOTTOM_Y) {
+      flushPage();
+    }
+  }
+
+  function drawRectFill(rx, ry, rw, rh, rgb) {
+    ops.push(`${rgb[0]} ${rgb[1]} ${rgb[2]} rg`);
+    ops.push(`${rx.toFixed(2)} ${ry.toFixed(2)} ${rw.toFixed(2)} ${rh.toFixed(2)} re f`);
+  }
+
+  function drawRectStroke(rx, ry, rw, rh, rgb, lw = 0.7) {
+    ops.push(`${lw.toFixed(2)} w`);
+    ops.push(`${rgb[0]} ${rgb[1]} ${rgb[2]} RG`);
+    ops.push(`${rx.toFixed(2)} ${ry.toFixed(2)} ${rw.toFixed(2)} ${rh.toFixed(2)} re S`);
+  }
+
+  function drawText(fontKey, size, x, ty, rgb, text) {
+    ops.push("BT");
+    ops.push(`/${fontKey} ${size.toFixed(1)} Tf`);
+    ops.push(`${rgb[0]} ${rgb[1]} ${rgb[2]} rg`);
+    ops.push(`1 0 0 1 ${x.toFixed(2)} ${ty.toFixed(2)} Tm`);
+    ops.push(`${pdfStrLiteral(text)} Tj`);
+    ops.push("ET");
+  }
+
+  // Palette (normalized 0..1 RGB matching CapInk #4F7CFF accent & dark slate inks)
+  const INK_PRIMARY = [0.09, 0.12, 0.18];
+  const INK_BODY = [0.20, 0.24, 0.31];
+  const INK_MUTED = [0.43, 0.48, 0.56];
+  const ACCENT_BLUE = [0.31, 0.49, 1.00];
+  const HEADER_BG = [0.06, 0.09, 0.16];
+  const TINT_BLUE_BG = [0.94, 0.96, 1.00];
+  const TINT_ROW_BG = [0.97, 0.98, 0.995];
+  const BORDER_LIGHT = [0.85, 0.88, 0.93];
+  const WHITE = [1, 1, 1];
+
+  // Cover Header Banner on Page 1
+  const bannerH = 92;
+  drawRectFill(MARGIN_X, TOP_Y - bannerH + 14, CONTENT_W, bannerH, HEADER_BG);
+  drawRectFill(MARGIN_X, TOP_Y - bannerH + 14, 6, bannerH, ACCENT_BLUE);
+  drawText("F2", 20, MARGIN_X + 20, TOP_Y - 16, WHITE, DOC_TITLE);
+  drawText(
+    "F1",
+    9.5,
+    MARGIN_X + 20,
+    TOP_Y - 36,
+    [0.82, 0.87, 0.96],
+    "Anotación en pantalla en tiempo real · Rust nativo sin WebView · < 2.5 MiB · 60-480Hz+",
+  );
+  drawText(
+    "F3",
+    8.5,
+    MARGIN_X + 20,
+    TOP_Y - 56,
+    [0.65, 0.77, 1.0],
+    `Versión ${VERSION} (Arquitectura v${ARCH_VERSION}) · https://capink.pro · CAPDESIS S.A. de C.V.`,
+  );
+  y = TOP_Y - bannerH - 6;
+
+  // Quick package box
+  const pkgBoxH = 44;
+  drawRectFill(MARGIN_X, y - pkgBoxH + 10, CONTENT_W, pkgBoxH, TINT_BLUE_BG);
+  drawRectStroke(MARGIN_X, y - pkgBoxH + 10, CONTENT_W, pkgBoxH, ACCENT_BLUE, 0.8);
+  drawText(
+    "F2",
+    9.5,
+    MARGIN_X + 12,
+    y - 4,
+    INK_PRIMARY,
+    "Incluido en cada descarga y compra de CapInk Pro:",
+  );
+  drawText(
+    "F1",
+    9.0,
+    MARGIN_X + 12,
+    y - 20,
+    INK_BODY,
+    "Ejecutable nativo capink (Windows / macOS / Linux) + CapInk-User-Manual.pdf + USER_MANUAL.md + Licencias.",
+  );
+  y -= pkgBoxH + 14;
+
+  // Render Sections
+  for (const sec of SECTIONS) {
+    ensureSpace(58);
+    y -= 6;
+    drawText("F2", 13.0, MARGIN_X, y, INK_PRIMARY, sec.title);
+    y -= 6;
+    drawRectFill(MARGIN_X, y, CONTENT_W, 1.4, ACCENT_BLUE);
+    y -= 14;
+
+    for (const p of sec.paragraphs ?? []) {
+      const wrapped = wrapText(p, CONTENT_W, 9.8);
+      for (const line of wrapped) {
+        ensureSpace(15);
+        drawText("F1", 9.8, MARGIN_X, y, INK_BODY, line);
+        y -= 13.5;
+      }
+      y -= 4;
+    }
+
+    if (sec.bullets && sec.bullets.length > 0) {
+      for (const b of sec.bullets) {
+        const wrapped = wrapText(b, CONTENT_W - 16, 9.5);
+        for (let idx = 0; idx < wrapped.length; idx++) {
+          ensureSpace(15);
+          if (idx === 0) {
+            drawText("F2", 9.5, MARGIN_X + 4, y, ACCENT_BLUE, "•");
+          }
+          drawText("F1", 9.5, MARGIN_X + 15, y, INK_BODY, wrapped[idx]);
+          y -= 13.0;
+        }
+        y -= 2;
+      }
+      y -= 4;
+    }
+
+    if (sec.table) {
+      const { headers, rows } = sec.table;
+      const colWidths =
+        headers.length === 2
+          ? [CONTENT_W * 0.36, CONTENT_W * 0.64]
+          : [CONTENT_W * 0.30, CONTENT_W * 0.23, CONTENT_W * 0.47];
+
+      const renderTableHeader = () => {
+        const hdrH = 20;
+        drawRectFill(MARGIN_X, y - hdrH + 13, CONTENT_W, hdrH, HEADER_BG);
+        let cx = MARGIN_X + 6;
+        for (let c = 0; c < headers.length; c++) {
+          drawText("F2", 8.8, cx, y - 1, WHITE, headers[c]);
+          cx += colWidths[c];
+        }
+        y -= hdrH + 2;
+      };
+
+      ensureSpace(44);
+      renderTableHeader();
+
+      for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+        const row = rows[rIdx];
+        const cellLines = row.map((cell, c) =>
+          wrapText(cell, colWidths[c] - 12, 8.6, c === 1 && headers[c].includes("Atajo")),
+        );
+        const maxLines = Math.max(...cellLines.map((l) => l.length));
+        const rowH = maxLines * 11.5 + 7;
+
+        if (y - rowH < BOTTOM_Y) {
+          flushPage();
+          renderTableHeader();
+        }
+
+        if (rIdx % 2 === 1) {
+          drawRectFill(MARGIN_X, y - rowH + 11, CONTENT_W, rowH, TINT_ROW_BG);
+        }
+        drawRectStroke(MARGIN_X, y - rowH + 11, CONTENT_W, rowH, BORDER_LIGHT, 0.4);
+
+        let cx = MARGIN_X + 6;
+        for (let c = 0; c < row.length; c++) {
+          const isShortcut = c === 1 && row[c].includes("Ctrl+");
+          const fontKey = isShortcut ? "F3" : c === 0 ? "F2" : "F1";
+          const color = c === 0 ? INK_PRIMARY : INK_BODY;
+          for (let li = 0; li < cellLines[c].length; li++) {
+            drawText(fontKey, 8.6, cx, y - li * 11.5, color, cellLines[c][li]);
+          }
+          cx += colWidths[c];
+        }
+        y -= rowH;
+      }
+      y -= 10;
+    }
+
+    if (sec.callout) {
+      const wrapped = wrapText(sec.callout, CONTENT_W - 22, 9.1);
+      const boxH = wrapped.length * 12.5 + 12;
+      ensureSpace(boxH + 8);
+      drawRectFill(MARGIN_X, y - boxH + 11, CONTENT_W, boxH, TINT_BLUE_BG);
+      drawRectFill(MARGIN_X, y - boxH + 11, 3.5, boxH, ACCENT_BLUE);
+      for (let i = 0; i < wrapped.length; i++) {
+        drawText("F1", 9.1, MARGIN_X + 11, y - 2 - i * 12.5, INK_PRIMARY, wrapped[i]);
+      }
+      y -= boxH + 10;
+    }
+  }
+
+  flushPage();
+
+  // Add running headers & footers with exact page numbers
+  const totalPages = pages.length;
+  for (let i = 0; i < totalPages; i++) {
+    const pOps = pages[i];
+    if (i > 0) {
+      pOps.unshift(
+        "0.85 0.88 0.93 RG 0.5 w " +
+          `${MARGIN_X} ${(PAGE_H - 36).toFixed(2)} m ${(PAGE_W - MARGIN_X).toFixed(2)} ${(PAGE_H - 36).toFixed(2)} l S`,
+        `BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 ${MARGIN_X} ${(PAGE_H - 29).toFixed(2)} Tm ${pdfStrLiteral(`CapInk v${VERSION} - Manual Oficial de Usuario`)} Tj ET`,
+        `BT /F3 8.0 Tf 0.31 0.49 1.00 rg 1 0 0 1 ${(PAGE_W - MARGIN_X - 90).toFixed(2)} ${(PAGE_H - 29).toFixed(2)} Tm ${pdfStrLiteral("https://capink.pro")} Tj ET`,
+      );
+    }
+    pOps.push(
+      `0.85 0.88 0.93 RG 0.5 w ${MARGIN_X} 38.00 m ${(PAGE_W - MARGIN_X).toFixed(2)} 38.00 l S`,
+      `BT /F1 8.0 Tf ${INK_MUTED[0]} ${INK_MUTED[1]} ${INK_MUTED[2]} rg 1 0 0 1 ${MARGIN_X} 26.00 Tm ${pdfStrLiteral("CAPDESIS S.A. de C.V. · Open Source MIT/Apache-2.0 · Bundle App + Manual")} Tj ET`,
+      `BT /F2 8.0 Tf ${INK_MUTED[0]} ${INK_MUTED[1]} ${INK_MUTED[2]} rg 1 0 0 1 ${(PAGE_W - MARGIN_X - 58).toFixed(2)} 26.00 Tm ${pdfStrLiteral(`Página ${i + 1} / ${totalPages}`)} Tj ET`,
+    );
+  }
+
+  // Assemble PDF objects
+  // 1: Catalog, 2: Pages, 3: F1 Helvetica, 4: F2 Helvetica-Bold, 5: F3 Courier, 6..: Page + Content pairs
+  const objects = [];
+  const pageObjNums = [];
+  let nextObj = 6;
+  for (let i = 0; i < pages.length; i++) {
+    pageObjNums.push(nextObj);
+    nextObj += 2;
+  }
+
+  objects.push(`1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`);
+  objects.push(
+    `2 0 obj\n<< /Type /Pages /Kids [${pageObjNums.map((n) => `${n} 0 R`).join(" ")}] /Count ${pageObjNums.length} >>\nendobj\n`,
+  );
+  objects.push(
+    `3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n`,
+  );
+  objects.push(
+    `4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\nendobj\n`,
+  );
+  objects.push(
+    `5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>\nendobj\n`,
+  );
+
+  for (let i = 0; i < pages.length; i++) {
+    const pageId = pageObjNums[i];
+    const contentId = pageId + 1;
+    const stream = pages[i].join("\n") + "\n";
+    const streamLen = Buffer.byteLength(stream, "latin1");
+    objects.push(
+      `${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents ${contentId} 0 R >>\nendobj\n`,
+    );
+    objects.push(
+      `${contentId} 0 obj\n<< /Length ${streamLen} >>\nstream\n${stream}endstream\nendobj\n`,
+    );
+  }
+
+  // Deterministic Info object
+  const infoId = nextObj;
+  objects.push(
+    `${infoId} 0 obj\n<< /Title ${pdfStrLiteral(DOC_TITLE)} /Author (CAPDESIS S.A. de C.V.) /Creator (CapInk Manual Generator) /Producer (CapInk Deterministic PDF 1.4) >>\nendobj\n`,
+  );
+
+  const chunks = ["%PDF-1.4\n%\xE2\xE3\xCF\xD3\n"];
+  let offset = Buffer.byteLength(chunks[0], "latin1");
+  const xrefOffsets = [0];
+
+  for (const objStr of objects) {
+    xrefOffsets.push(offset);
+    chunks.push(objStr);
+    offset += Buffer.byteLength(objStr, "latin1");
+  }
+
+  const startXref = offset;
+  const totalObjs = objects.length + 1;
+  chunks.push(`xref\n0 ${totalObjs}\n`);
+  chunks.push("0000000000 65535 f \n");
+  for (let i = 1; i < xrefOffsets.length; i++) {
+    chunks.push(`${String(xrefOffsets[i]).padStart(10, "0")} 00000 n \n`);
+  }
+  chunks.push(
+    `trailer\n<< /Size ${totalObjs} /Root 1 0 R /Info ${infoId} 0 R >>\nstartxref\n${startXref}\n%%EOF\n`,
+  );
+
+  const pdfText = chunks.join("");
+  return {
+    buffer: Buffer.from(pdfText, "latin1"),
+    pageCount: pages.length,
+  };
+}
+
+function validatePdfBuffer(buf) {
+  const head = buf.subarray(0, 8).toString("latin1");
+  if (!head.startsWith("%PDF-1.4")) {
+    throw new Error(`Invalid PDF header: ${head}`);
+  }
+  const text = buf.toString("latin1");
+  if (!text.trimEnd().endsWith("%%EOF")) {
+    throw new Error("PDF missing trailing %%EOF marker");
+  }
+  const match = /startxref\s+(\d+)\s+%%EOF/.exec(text);
+  if (!match) {
+    throw new Error("PDF missing valid startxref");
+  }
+  const xrefOffset = Number(match[1]);
+  if (!text.slice(xrefOffset, xrefOffset + 4).startsWith("xref")) {
+    throw new Error(`startxref offset ${xrefOffset} does not point to xref table`);
+  }
+  // Verify every object offset points to `<id> 0 obj`
+  const xrefBlock = text.slice(xrefOffset);
+  const entryRegex = /^(\d{10}) 00000 n $/gm;
+  let objIndex = 1;
+  let entryMatch;
+  while ((entryMatch = entryRegex.exec(xrefBlock)) !== null) {
+    const objOff = Number(entryMatch[1]);
+    const prefix = text.slice(objOff, objOff + 20);
+    if (!prefix.startsWith(`${objIndex} 0 obj`)) {
+      throw new Error(`xref entry ${objIndex} at ${objOff} points to "${prefix}"`);
+    }
+    objIndex++;
+  }
+}
+
+function main() {
+  const isCheck = process.argv.includes("--check");
+  const mdText = buildMarkdown();
+  const mdBuf = Buffer.from(mdText, "utf8");
+  const { buffer: pdfBuf, pageCount } = buildPdfBytes();
+  validatePdfBuffer(pdfBuf);
+
+  if (pageCount < 4) {
+    throw new Error(`Expected >= 4 pages in User Manual PDF, got ${pageCount}`);
+  }
+
+  if (isCheck) {
+    for (const [label, filePath, expected] of [
+      ["USER_MANUAL.md", MD_PATH, mdBuf],
+      ["docs/CapInk-User-Manual.pdf", DOCS_PDF_PATH, pdfBuf],
+      ["web/site/public/CapInk-User-Manual.pdf", SITE_PDF_PATH, pdfBuf],
+    ]) {
+      if (!fs.existsSync(filePath)) {
+        console.error(`ERROR: missing ${label} at ${filePath}`);
+        process.exit(1);
+      }
+      const actual = fs.readFileSync(filePath);
+      if (!actual.equals(expected)) {
+        console.error(
+          `ERROR: ${label} is out of sync with scripts/generate-manual.mjs (run node scripts/generate-manual.mjs)`,
+        );
+        process.exit(1);
+      }
+    }
+    console.log(
+      `MANUAL_CHECK_OK: ${pageCount} pages, PDF ${pdfBuf.length} B, Markdown ${mdBuf.length} B (byte-identical across docs/ and web/site/public/)`,
+    );
+    return;
+  }
+
+  fs.mkdirSync(path.dirname(MD_PATH), { recursive: true });
+  fs.mkdirSync(path.dirname(SITE_PDF_PATH), { recursive: true });
+  fs.writeFileSync(MD_PATH, mdBuf);
+  fs.writeFileSync(DOCS_PDF_PATH, pdfBuf);
+  fs.writeFileSync(SITE_PDF_PATH, pdfBuf);
+  console.log(
+    `MANUAL_GENERATED: ${pageCount} pages, PDF ${pdfBuf.length} B, Markdown ${mdBuf.length} B`,
+  );
+}
+
+main();

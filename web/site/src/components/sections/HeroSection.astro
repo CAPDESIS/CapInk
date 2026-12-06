@@ -41,6 +41,9 @@ const heroProofItems: readonly MetricItem[] = [
           <Icon slot="icon" name="download" />
         </Button>
         <Button href="#demo" variant="secondary" i18nKey="hero_cta_demo" />
+        <Button href={SITE.manualPdfUrl} variant="secondary" download="CapInk-User-Manual.pdf" i18nKey="hero_cta_manual">
+          <Icon slot="icon" name="book" />
+        </Button>
         <Button href={SITE.repoUrl} variant="ghost" external i18nKey="hero_cta_source">
           <Icon slot="icon" name="github" />
         </Button>

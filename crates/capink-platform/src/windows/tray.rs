@@ -119,6 +119,7 @@ const IDM_STROKE_SOLID: usize = 4088;
 const IDM_STROKE_DASHED: usize = 4089;
 const IDM_STROKE_DOTTED: usize = 4090;
 const IDM_OPEN_SETTINGS: usize = 4091;
+const IDM_OPEN_USER_MANUAL: usize = 4092;
 const IDM_SWITCH_MONITOR_BASE: usize = 4100;
 const MAX_TRAY_MONITORS: usize = 16;
 
@@ -139,6 +140,7 @@ pub enum TrayAction {
     ToggleShapeFilled,
     SetStrokeStyle(StrokeStyleKind),
     OpenSettings,
+    OpenUserManual,
     ToggleReducedMotion,
     ToggleAutoHide,
     ToggleCursorRing,
@@ -550,6 +552,12 @@ fn build_context_menu(state: TrayMenuState) -> Option<HMENU> {
             IDM_OPEN_SETTINGS,
             tr(loc, UiKey::MenuSettingsShortcuts),
         );
+        append_str_item(
+            hmenu,
+            false,
+            IDM_OPEN_USER_MANUAL,
+            tr(loc, UiKey::MenuOpenUserManual),
+        );
 
         append_str_item(
             hmenu,
@@ -787,6 +795,7 @@ pub(crate) fn map_menu_id_to_action(cmd_id: usize) -> Option<TrayAction> {
         IDM_STROKE_DASHED => Some(TrayAction::SetStrokeStyle(StrokeStyleKind::Dashed)),
         IDM_STROKE_DOTTED => Some(TrayAction::SetStrokeStyle(StrokeStyleKind::Dotted)),
         IDM_OPEN_SETTINGS => Some(TrayAction::OpenSettings),
+        IDM_OPEN_USER_MANUAL => Some(TrayAction::OpenUserManual),
         IDM_TOGGLE_REDUCED_MOTION => Some(TrayAction::ToggleReducedMotion),
         IDM_TOGGLE_AUTO_HIDE => Some(TrayAction::ToggleAutoHide),
         IDM_TOGGLE_CURSOR_RING => Some(TrayAction::ToggleCursorRing),
@@ -915,6 +924,10 @@ mod tests {
         assert_eq!(
             map_menu_id_to_action(IDM_OPEN_SETTINGS),
             Some(TrayAction::OpenSettings)
+        );
+        assert_eq!(
+            map_menu_id_to_action(IDM_OPEN_USER_MANUAL),
+            Some(TrayAction::OpenUserManual)
         );
         assert_eq!(
             map_menu_id_to_action(IDM_TOGGLE_REDUCED_MOTION),
@@ -1096,7 +1109,7 @@ mod tests {
         let hmenu1 = build_context_menu(state1).expect("build_context_menu should succeed");
         // SAFETY: Inspecting localized submenus, check states, and cleaning up HMENU.
         unsafe {
-            assert_eq!(GetMenuItemCount(Some(hmenu1)), 34);
+            assert_eq!(GetMenuItemCount(Some(hmenu1)), 35);
             assert_ne!(
                 GetMenuState(hmenu1, IDM_ACCOUNT_STATUS as u32, MF_BYCOMMAND) & MF_GRAYED.0,
                 0

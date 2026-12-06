@@ -20,14 +20,24 @@ const en = translations.en;
         {en.footer_github}
       </a>
     </p>
-    <a
-      href={`${SITE.repoUrl}/blob/main/docs/MONETIZATION_AND_UPDATES.md`}
-      target="_blank"
-      rel="noopener noreferrer"
-      data-i18n="footer_monetization"
-      class="text-[var(--text-secondary)] underline decoration-[var(--border-strong)] underline-offset-4 hover:text-[var(--text-primary)]"
-    >
-      {en.footer_monetization}
-    </a>
+    <div class="flex flex-wrap items-center gap-4">
+      <a
+        href={SITE.manualPdfUrl}
+        download="CapInk-User-Manual.pdf"
+        data-i18n="footer_manual"
+        class="text-[var(--text-secondary)] underline decoration-[var(--border-strong)] underline-offset-4 hover:text-[var(--text-primary)]"
+      >
+        {en.footer_manual}
+      </a>
+      <a
+        href={`${SITE.repoUrl}/blob/main/docs/MONETIZATION_AND_UPDATES.md`}
+        target="_blank"
+        rel="noopener noreferrer"
+        data-i18n="footer_monetization"
+        class="text-[var(--text-secondary)] underline decoration-[var(--border-strong)] underline-offset-4 hover:text-[var(--text-primary)]"
+      >
+        {en.footer_monetization}
+      </a>
+    </div>
   </Container>
 </footer>
