@@ -4,7 +4,7 @@ use capink_core::hardware::{PerformanceProfile, TARGET_FPS_AUTO, TARGET_FPS_UNCA
 use capink_core::i18n::{
     LanguageSetting, Locale, UiKey, format_monitor_label, format_refresh_auto_label, tr,
 };
-use capink_core::{BoardMode, StrokeStyleKind};
+use capink_core::{BoardMode, PRESET_FONT_FAMILIES, StrokeStyleKind, sanitize_font_family};
 use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::UI::Shell::{
@@ -120,10 +120,15 @@ const IDM_STROKE_DASHED: usize = 4089;
 const IDM_STROKE_DOTTED: usize = 4090;
 const IDM_OPEN_SETTINGS: usize = 4091;
 const IDM_OPEN_USER_MANUAL: usize = 4092;
+const IDM_TEXT_FONT_BASE: usize = 4200;
+const IDM_TEXT_FONT_CUSTOM: usize = 4250;
+const IDM_TOGGLE_TEXT_BACKDROP: usize = 4251;
+const IDM_TOGGLE_TEXT_BOLD: usize = 4252;
+const IDM_TOGGLE_TEXT_ITALIC: usize = 4253;
 const IDM_SWITCH_MONITOR_BASE: usize = 4100;
 const MAX_TRAY_MONITORS: usize = 16;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrayAction {
     ToggleOverlay,
     ToggleClickThrough,
@@ -139,6 +144,10 @@ pub enum TrayAction {
     SetStrokeWidthPreset(u8),
     ToggleShapeFilled,
     SetStrokeStyle(StrokeStyleKind),
+    SetTextFont(String),
+    ToggleTextBold,
+    ToggleTextItalic,
+    ToggleTextBackdrop,
     OpenSettings,
     OpenUserManual,
     ToggleReducedMotion,
@@ -160,7 +169,7 @@ pub enum TrayAction {
     Quit,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct TrayMenuState {
     pub overlay_visible: bool,
     pub click_through: bool,
@@ -187,6 +196,10 @@ pub struct TrayMenuState {
     pub active_pen_width_dip: f32,
     pub shape_filled: bool,
     pub stroke_style: StrokeStyleKind,
+    pub text_font_family: String,
+    pub text_bold: bool,
+    pub text_italic: bool,
+    pub text_background_pill: bool,
     pub account_badge: AccountLicenseBadge,
     pub autostart: bool,
     pub locale: Locale,
@@ -252,7 +265,7 @@ fn format_profile_menu_label(
     }
 }
 
-fn build_context_menu(state: TrayMenuState) -> Option<HMENU> {
+fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
     let loc = state.locale;
     // SAFETY: Creating and populating localized Win32 popup menus with nested submenus.
     unsafe {
@@ -546,6 +559,54 @@ fn build_context_menu(state: TrayMenuState) -> Option<HMENU> {
             }
         }
 
+        if let Ok(htext_menu) = CreatePopupMenu() {
+            let active_font = sanitize_font_family(&state.text_font_family);
+            if !PRESET_FONT_FAMILIES
+                .iter()
+                .any(|f| f.eq_ignore_ascii_case(&active_font))
+            {
+                append_str_item(htext_menu, true, IDM_TEXT_FONT_CUSTOM, &active_font);
+            }
+            for (idx, &preset) in PRESET_FONT_FAMILIES.iter().enumerate() {
+                append_str_item(
+                    htext_menu,
+                    active_font.eq_ignore_ascii_case(preset),
+                    IDM_TEXT_FONT_BASE + idx,
+                    preset,
+                );
+            }
+            let _ = AppendMenuW(htext_menu, MF_SEPARATOR, 0, None);
+            append_str_item(
+                htext_menu,
+                state.text_background_pill,
+                IDM_TOGGLE_TEXT_BACKDROP,
+                tr(loc, UiKey::MenuTextBackdrop),
+            );
+            append_str_item(
+                htext_menu,
+                state.text_bold,
+                IDM_TOGGLE_TEXT_BOLD,
+                tr(loc, UiKey::MenuTextBold),
+            );
+            append_str_item(
+                htext_menu,
+                state.text_italic,
+                IDM_TOGGLE_TEXT_ITALIC,
+                tr(loc, UiKey::MenuTextItalic),
+            );
+            let title = to_wide_z(tr(loc, UiKey::MenuTextStyle));
+            if AppendMenuW(
+                hmenu,
+                MF_POPUP,
+                htext_menu.0 as usize,
+                PCWSTR(title.as_ptr()),
+            )
+            .is_err()
+            {
+                let _ = DestroyMenu(htext_menu);
+            }
+        }
+
         append_str_item(
             hmenu,
             false,
@@ -730,7 +791,7 @@ impl TrayIcon {
 
     /// Displays the Win32 context menu at the cursor position and returns the chosen `TrayAction`.
     pub fn show_context_menu(hwnd: HWND, state: TrayMenuState) -> Option<TrayAction> {
-        let hmenu = build_context_menu(state)?;
+        let hmenu = build_context_menu(&state)?;
         // SAFETY: Tracking and destroying a transient Win32 popup menu created by `build_context_menu`.
         unsafe {
             let mut pt = POINT::default();
@@ -748,12 +809,41 @@ impl TrayIcon {
             let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
             let _ = DestroyMenu(hmenu);
 
-            map_menu_id_to_action(cmd.0 as usize)
+            map_menu_id_to_action_with_font(cmd.0 as usize, &state.text_font_family)
         }
     }
 }
 
+pub(crate) fn map_menu_id_to_action_with_font(
+    cmd_id: usize,
+    current_custom_font: &str,
+) -> Option<TrayAction> {
+    if cmd_id == IDM_TEXT_FONT_CUSTOM {
+        return Some(TrayAction::SetTextFont(sanitize_font_family(
+            current_custom_font,
+        )));
+    }
+    if (IDM_TEXT_FONT_BASE..IDM_TEXT_FONT_BASE + PRESET_FONT_FAMILIES.len()).contains(&cmd_id) {
+        let idx = cmd_id - IDM_TEXT_FONT_BASE;
+        return Some(TrayAction::SetTextFont(
+            PRESET_FONT_FAMILIES[idx].to_owned(),
+        ));
+    }
+    match cmd_id {
+        IDM_TOGGLE_TEXT_BACKDROP => Some(TrayAction::ToggleTextBackdrop),
+        IDM_TOGGLE_TEXT_BOLD => Some(TrayAction::ToggleTextBold),
+        IDM_TOGGLE_TEXT_ITALIC => Some(TrayAction::ToggleTextItalic),
+        _ => map_menu_id_to_action(cmd_id),
+    }
+}
+
 pub(crate) fn map_menu_id_to_action(cmd_id: usize) -> Option<TrayAction> {
+    if (IDM_TEXT_FONT_BASE..IDM_TEXT_FONT_BASE + PRESET_FONT_FAMILIES.len()).contains(&cmd_id) {
+        let idx = cmd_id - IDM_TEXT_FONT_BASE;
+        return Some(TrayAction::SetTextFont(
+            PRESET_FONT_FAMILIES[idx].to_owned(),
+        ));
+    }
     match cmd_id {
         IDM_TOGGLE_OVERLAY => Some(TrayAction::ToggleOverlay),
         IDM_TOGGLE_CLICK_THROUGH => Some(TrayAction::ToggleClickThrough),
@@ -1104,14 +1194,18 @@ mod tests {
             active_pen_width_dip: 8.0,
             shape_filled: true,
             stroke_style: StrokeStyleKind::Dashed,
+            text_font_family: "Consolas".to_owned(),
+            text_bold: true,
+            text_italic: false,
+            text_background_pill: true,
             account_badge: AccountLicenseBadge::ProAutoUpdate,
             autostart: true,
             locale: Locale::Es,
         };
-        let hmenu1 = build_context_menu(state1).expect("build_context_menu should succeed");
+        let hmenu1 = build_context_menu(&state1).expect("build_context_menu should succeed");
         // SAFETY: Inspecting localized submenus, check states, and cleaning up HMENU.
         unsafe {
-            assert_eq!(GetMenuItemCount(Some(hmenu1)), 35);
+            assert_eq!(GetMenuItemCount(Some(hmenu1)), 36);
             assert_ne!(
                 GetMenuState(hmenu1, IDM_ACCOUNT_STATUS as u32, MF_BYCOMMAND) & MF_GRAYED.0,
                 0
@@ -1167,6 +1261,29 @@ mod tests {
             assert_eq!(GetMenuItemCount(Some(stroke_sub)), 3);
             assert!(is_checked(stroke_sub, IDM_STROKE_DASHED));
             assert!(!is_checked(stroke_sub, IDM_STROKE_SOLID));
+
+            let text_sub = GetSubMenu(hmenu1, 13);
+            assert!(!text_sub.is_invalid());
+            assert_eq!(
+                GetMenuItemCount(Some(text_sub)),
+                (PRESET_FONT_FAMILIES.len() + 4) as i32
+            );
+            assert!(is_checked(text_sub, IDM_TEXT_FONT_BASE + 1)); // Consolas
+            assert!(is_checked(text_sub, IDM_TOGGLE_TEXT_BACKDROP));
+            assert!(is_checked(text_sub, IDM_TOGGLE_TEXT_BOLD));
+            assert!(!is_checked(text_sub, IDM_TOGGLE_TEXT_ITALIC));
+            assert_eq!(
+                map_menu_id_to_action_with_font(IDM_TEXT_FONT_BASE + 3, "JetBrains Mono"),
+                Some(TrayAction::SetTextFont("Georgia".to_owned()))
+            );
+            assert_eq!(
+                map_menu_id_to_action_with_font(IDM_TEXT_FONT_CUSTOM, "JetBrains Mono"),
+                Some(TrayAction::SetTextFont("JetBrains Mono".to_owned()))
+            );
+            assert_eq!(
+                map_menu_id_to_action_with_font(IDM_TOGGLE_TEXT_ITALIC, "Consolas"),
+                Some(TrayAction::ToggleTextItalic)
+            );
 
             DestroyMenu(hmenu1).expect("DestroyMenu(hmenu1) should succeed");
         }

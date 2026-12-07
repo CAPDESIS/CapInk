@@ -77,6 +77,13 @@ export const en = {
   tool_redact_title: "Privacy Redact Mosaic",
   demo_fill: "Shape Fill",
   demo_fill_title: "Toggle background fill inside Rectangle shapes",
+  demo_text_style_aria: "Text typography style controls",
+  demo_font_aria: "Text font family",
+  demo_font_title: "Choose font family for text annotations (presets + any Windows DirectWrite font in desktop app)",
+  demo_bold_aria: "Toggle bold text",
+  demo_bold_title: "Toggle bold weight (Ctrl+B while typing)",
+  demo_text_backdrop: "Text Card",
+  demo_text_backdrop_title: "Toggle contrast backdrop card behind text (Ctrl+K while typing)",
   demo_rainbow: "Rainbow Ink",
   demo_rainbow_title: "Cycle Rainbow Ink on Pen strokes",
   demo_ripples: "Click Ripples",
@@ -189,7 +196,7 @@ export const en = {
   cmp_ppink_license: "$0 · MIT Open Source",
   cmp_flameshot_license: "$0 · GPL-3.0 Open Source",
   cmp_gromit_license: "$0 · GPL-2.0 Open Source",
-  cmp_capink_hw: "Rust Direct2D/DXGI · 9.0 MiB RSS",
+  cmp_capink_hw: "Rust Direct2D/DXGI · 8.9 MiB RSS",
   cmp_epic_hw: ".NET / WebView (~100 to 250+ MB)",
   cmp_zoomit_hw: "Win32 GDI CPU capture",
   cmp_presentify_hw: "macOS AppKit / Metal only",
@@ -304,13 +311,13 @@ export const en = {
 
   eng_bench_1_t: "Reproducible CLI Benchmark (capink --smoke --bench --json)",
   eng_bench_1_d:
-    "Auto-detects monitor Hz (60 to 480Hz+) or uses any custom Tray/--max-fps limit (Auto, 60, 120, 144, 240, 360, Uncapped). Zenbook Intel Arc 140V release baseline: P03 10,000-seg 168 µs p50 / 522 µs p95 / 806 µs p99 (42,251 seg/s); P07 incremental frame 16 µs p50 / 65 µs p95.",
+    "Auto-detects monitor Hz (60 to 480Hz+) or uses any custom Tray/--max-fps limit (Auto, 60, 120, 144, 240, 360, Uncapped). Zenbook Intel Arc 140V release baseline: P03 10,000-seg 199 µs p50 / 949 µs p95 / 3,535 µs p99 (19,332 seg/s); P07 incremental frame 18 µs p50 / 129 µs p95.",
   eng_bench_2_t: "Memory Footprint & Binary Ceiling (P09)",
   eng_bench_2_d:
-    "Measured startup resident memory: 9,236 KiB (9,796 KiB post-engine, +560 KiB delta vs <= 24 MiB ceiling). Single-arch release capink.exe is 2,431,488 B (2.32 MiB, enforced < 2.5 MiB).",
+    "Measured startup resident memory: 9,140 KiB (9,692 KiB post-engine, +552 KiB delta vs <= 24 MiB ceiling). Single-arch release capink.exe is 2,544,128 B (2.43 MiB, enforced < 2.5 MiB).",
   eng_bench_3_t: "13-Job CI Matrix & Line Coverage",
   eng_bench_3_d:
-    "Every push runs fmt, clippy (-D warnings), Gitleaks, cargo-audit, MITRE T1056.001 checks, 322 Windows + 200+ Unix tests, and cargo-llvm-cov (>= 85% gate: 92.80% Linux, 90.82% Windows).",
+    "Every push runs fmt, clippy (-D warnings), Gitleaks, cargo-audit, MITRE T1056.001 checks, 325 Windows + 200+ Unix tests, and cargo-llvm-cov (>= 85% gate: 92.80% Linux, 90.82% Windows).",
 
   eng_sec_1_t: "Zero Keylogger Hooks (MITRE T1056.001 Clean)",
   eng_sec_1_d:

@@ -26,6 +26,8 @@ pub enum Action {
     ToggleFadingInk,
     ToggleShapeFilled,
     CycleStrokeStyle,
+    CycleTextFont,
+    ToggleTextBackdrop,
     ToggleTimer,
     AdjustTimerSecs(i32),
     ResetTimer,
@@ -60,6 +62,8 @@ impl Action {
             | Self::ToggleFadingInk
             | Self::ToggleShapeFilled
             | Self::CycleStrokeStyle
+            | Self::CycleTextFont
+            | Self::ToggleTextBackdrop
             | Self::AdjustTimerSecs(_)
             | Self::ResetTimer
             | Self::ToggleRainbowInk
@@ -74,7 +78,7 @@ impl Action {
         }
     }
 
-    /// Ordered catalog of all 36 user-configurable hotkey actions across mode, tools, style, presenter, boards, and width.
+    /// Ordered catalog of all 38 user-configurable hotkey actions across mode, tools, style, presenter, boards, and width.
     pub const ALL_CONFIGURABLE: &'static [Action] = &[
         Self::ToggleOverlay,
         Self::ToggleClickThrough,
@@ -94,6 +98,8 @@ impl Action {
         Self::SelectTool(ToolKind::Redact),
         Self::ToggleShapeFilled,
         Self::CycleStrokeStyle,
+        Self::CycleTextFont,
+        Self::ToggleTextBackdrop,
         Self::CycleColor,
         Self::ToggleFadingInk,
         Self::ToggleRainbowInk,
@@ -503,6 +509,14 @@ impl HotkeyProfile {
         bindings.insert(
             Action::CycleStrokeStyle,
             HotkeyBinding::new(Modifiers::CTRL_ALT_SAFE, KeyCode::D),
+        );
+        bindings.insert(
+            Action::CycleTextFont,
+            HotkeyBinding::new(Modifiers::CTRL_ALT_SAFE, KeyCode::A),
+        );
+        bindings.insert(
+            Action::ToggleTextBackdrop,
+            HotkeyBinding::new(Modifiers::CTRL_ALT_SAFE, KeyCode::B),
         );
         bindings.insert(
             Action::CycleColor,

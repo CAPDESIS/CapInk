@@ -1224,6 +1224,9 @@ fn run_smoke_and_bench_with_options(
             MonitorRect::new(MonitorId(1), 0, 0, 1000, 1000, 1.0)?,
             EngineConfig::default(),
         );
+        deck_eng.set_text_font_family("Georgia");
+        deck_eng.set_text_bold(true);
+        deck_eng.set_text_background_pill(true);
         deck_eng.begin_text_edit((0.1, 0.2));
         for ch in "Paso 1: áéíóúñ".chars() {
             deck_eng.text_insert_char(ch);
@@ -1233,6 +1236,12 @@ fn run_smoke_and_bench_with_options(
             deck_eng.text_insert_char(ch);
         }
         let text_committed = deck_eng.commit_text_edit();
+        let reedit_ok = deck_eng.begin_reedit_text_at((0.11, 0.2));
+        if reedit_ok {
+            deck_eng.text_insert_str("!");
+        }
+        let reedit_committed = deck_eng.commit_text_edit();
+        let text_ok = text_committed && reedit_ok && reedit_committed;
 
         deck_eng.active_tool = ToolKind::Rect;
         deck_eng.shape_filled = true;
@@ -1298,15 +1307,16 @@ fn run_smoke_and_bench_with_options(
             && pdf_text.contains("xref\n")
             && pdf_text.trim_end().ends_with("%%EOF")
             && pdf_text.contains("/Encoding /WinAnsiEncoding")
+            && pdf_text.contains("/BaseFont /Times-Bold")
             && pdf_text.contains("\\341\\351\\355\\363\\372\\361")
             && pdf_text.contains("re B");
-        let multiboard_ok = text_committed && shift_square_ok && steps_ok && pdf_ok;
+        let multiboard_ok = text_ok && shift_square_ok && steps_ok && pdf_ok;
         all_ok &= multiboard_ok;
         checks.push((
             "TEXT_SHAPES_STEPS_MULTIBOARD_PDF",
             multiboard_ok,
             format!(
-                "text={text_committed}, square={shift_square_ok}, steps={steps_ok}, pdf={}B",
+                "text={text_ok}, square={shift_square_ok}, steps={steps_ok}, pdf={}B",
                 pdf.len()
             ),
         ));
@@ -2550,6 +2560,18 @@ fn apply_remote_command(
                 };
                 Ok(format!("stroke_style={:?}", eng.stroke_style))
             }
+            RemoteCommand::SetTextFont { font_family } => {
+                eng.set_text_font_family(&font_family);
+                Ok(format!("text_font={}", eng.text_font_family()))
+            }
+            RemoteCommand::CycleTextFont => {
+                let next = eng.cycle_text_font();
+                Ok(format!("text_font={next}"))
+            }
+            RemoteCommand::ToggleTextBackdrop => {
+                let on = eng.toggle_text_background_pill();
+                Ok(format!("text_backdrop={on}"))
+            }
             RemoteCommand::ToggleTimer => {
                 eng.toggle_timer_now();
                 Ok(format!("timer_visible={}", eng.timer.visible))
@@ -3195,6 +3217,26 @@ mod tests {
                 );
             }
         }
+
+        // SetTextFont, CycleTextFont & ToggleTextBackdrop
+        assert_eq!(
+            apply_remote_command(
+                &eng,
+                RemoteCommand::SetTextFont {
+                    font_family: "  Georgia\n".to_owned(),
+                },
+            )
+            .unwrap(),
+            "text_font=Georgia"
+        );
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::CycleTextFont).unwrap(),
+            "text_font=Calibri"
+        );
+        assert_eq!(
+            apply_remote_command(&eng, RemoteCommand::ToggleTextBackdrop).unwrap(),
+            "text_backdrop=true"
+        );
     }
 
     #[test]

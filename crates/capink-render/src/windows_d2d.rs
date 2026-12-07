@@ -10,11 +10,13 @@ use capink_core::config::RendererBackend;
 use capink_core::filter::pressure_radius_dip_with;
 use capink_core::hardware::{GpuAdapterInfo, GpuVendor};
 use capink_core::model::{
-    ActiveTextSession, BoardMode, ColorRgba, FrozenFrame, GridStyle, MarkdownLineRef, PointSample,
-    ShapeItem, ShapeKind, StepBadgeItem, Stroke, StrokeStyleKind, TextItem, ToolKind,
-    iter_markdown_lines,
+    ActiveTextSession, BoardMode, ColorRgba, FrozenFrame, GridStyle, MarkdownLineRef,
+    PRESET_FONT_FAMILIES, PointSample, ShapeItem, ShapeKind, StepBadgeItem, Stroke,
+    StrokeStyleKind, TextItem, ToolKind, iter_markdown_lines, sanitize_font_family,
 };
 use capink_core::{CapInkEngine, DirtyTile, QualityTier};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HWND};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW,
@@ -43,10 +45,11 @@ use windows::Win32::Graphics::DirectComposition::{
     DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_HIT_TEST_METRICS,
-    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_METRICS,
-    DWRITE_TEXT_RANGE, DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_ITALIC,
+    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_HIT_TEST_METRICS, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWriteCreateFactory, IDWriteFactory,
+    IDWriteFontCollection, IDWriteTextFormat, IDWriteTextLayout,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
@@ -146,9 +149,11 @@ impl CommittedCacheKey {
 
 struct DWriteResources {
     factory: IDWriteFactory,
+    locale_tag: String,
     text_format_sans: IDWriteTextFormat,
     text_format_mono: IDWriteTextFormat,
     text_format_badge: IDWriteTextFormat,
+    family_formats: RefCell<HashMap<String, IDWriteTextFormat>>,
 }
 
 impl DWriteResources {
@@ -206,11 +211,131 @@ impl DWriteResources {
 
         Ok(Self {
             factory,
+            locale_tag: clean_tag.to_owned(),
             text_format_sans,
             text_format_mono,
             text_format_badge,
+            family_formats: RefCell::new(HashMap::new()),
         })
     }
+
+    fn format_for_family(&self, family: &str) -> IDWriteTextFormat {
+        let clean = sanitize_font_family(family);
+        if clean.eq_ignore_ascii_case("Segoe UI") {
+            return self.text_format_sans.clone();
+        }
+        if clean.eq_ignore_ascii_case("Consolas") {
+            return self.text_format_mono.clone();
+        }
+        let key = clean.to_ascii_lowercase();
+        if let Some(existing) = self.family_formats.borrow().get(&key) {
+            return existing.clone();
+        }
+        let family_h = HSTRING::from(clean.as_str());
+        let locale_h = HSTRING::from(self.locale_tag.as_str());
+        // SAFETY: Valid DirectWrite CreateTextFormat call with NUL-terminated HSTRINGs.
+        let created = unsafe {
+            self.factory.CreateTextFormat(
+                &family_h,
+                None,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                18.0,
+                &locale_h,
+            )
+        };
+        match created {
+            Ok(fmt) => {
+                let mut map = self.family_formats.borrow_mut();
+                if map.len() >= 32 {
+                    map.clear();
+                }
+                map.insert(key, fmt.clone());
+                fmt
+            }
+            Err(_) => self.text_format_sans.clone(),
+        }
+    }
+}
+
+/// Enumerates curated presets followed by all installed Windows DirectWrite font families.
+pub fn enumerate_system_font_families(locale_tag: &str) -> Vec<String> {
+    let mut result = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for &preset in PRESET_FONT_FAMILIES {
+        seen.insert(preset.to_ascii_lowercase());
+        result.push(preset.to_owned());
+    }
+
+    let clean_tag = if locale_tag.trim().is_empty() {
+        "en-US"
+    } else {
+        locale_tag.trim()
+    };
+    let pref_locale = HSTRING::from(clean_tag);
+    let en_locale = HSTRING::from("en-US");
+
+    // SAFETY: Querying system DirectWrite font collection and localized family names.
+    let mut installed = unsafe {
+        let Ok(factory) = DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) else {
+            return result;
+        };
+        let mut coll: Option<IDWriteFontCollection> = None;
+        if factory.GetSystemFontCollection(&mut coll, false).is_err() {
+            return result;
+        }
+        let Some(coll) = coll else {
+            return result;
+        };
+        let count = coll.GetFontFamilyCount();
+        let mut names_vec = Vec::with_capacity(count as usize);
+        for i in 0..count {
+            let Ok(family) = coll.GetFontFamily(i) else {
+                continue;
+            };
+            let Ok(names) = family.GetFamilyNames() else {
+                continue;
+            };
+            let mut idx = 0u32;
+            let mut exists = Default::default();
+            if names
+                .FindLocaleName(&pref_locale, &mut idx, &mut exists)
+                .is_err()
+                || !exists.as_bool()
+            {
+                let _ = names.FindLocaleName(&en_locale, &mut idx, &mut exists);
+                if !exists.as_bool() {
+                    if names.GetCount() == 0 {
+                        continue;
+                    }
+                    idx = 0;
+                }
+            }
+            let Ok(len) = names.GetStringLength(idx) else {
+                continue;
+            };
+            if len == 0 || len > 128 {
+                continue;
+            }
+            let mut buf = vec![0u16; (len as usize) + 1];
+            if names.GetString(idx, &mut buf).is_ok() {
+                let text = String::from_utf16_lossy(&buf[..len as usize]);
+                let clean = sanitize_font_family(&text);
+                let lower = clean.to_ascii_lowercase();
+                if seen.insert(lower) {
+                    names_vec.push(clean);
+                }
+            }
+        }
+        names_vec
+    };
+
+    installed.sort_by_key(|a| a.to_ascii_lowercase());
+    let remaining = 512usize.saturating_sub(result.len());
+    installed.truncate(remaining);
+    result.extend(installed);
+    result
 }
 
 struct DeviceResources {
@@ -2248,6 +2373,7 @@ unsafe fn draw_d2d_timer_hud(
         &dw.text_format_badge,
         ((bottom - top) * 0.45).clamp(14.0, 32.0),
         true,
+        false,
         (right - left).max(40.0),
         (bottom - top - bar_h).max(20.0),
         utf16_scratch,
@@ -2308,6 +2434,7 @@ unsafe fn draw_d2d_action_hud(
         &dw.text_format_badge,
         15.0,
         true,
+        false,
         (right - left).max(40.0),
         (bottom - top).max(20.0),
         utf16_scratch,
@@ -2355,7 +2482,22 @@ unsafe fn draw_d2d_text(
     }
     let base_size = text.font_size_dip.clamp(6.0, 256.0);
     let max_w = (mon_w - origin_x).max(200.0).clamp(16.0, 16_384.0);
+    let body_format = dw.format_for_family(&text.font_family);
     let mut iter = iter_markdown_lines(&text.markdown).peekable();
+
+    struct PreparedTextRun {
+        x: f32,
+        y: f32,
+        layout: IDWriteTextLayout,
+        color: ColorRgba,
+        code_card: Option<D2D1_ROUNDED_RECT>,
+    }
+
+    let mut prepared: Vec<PreparedTextRun> = Vec::new();
+    let mut min_x = origin_x;
+    let min_y = cur_y;
+    let mut max_x = origin_x;
+    let mut max_y = cur_y;
 
     while let Some(line) = iter.next() {
         if let MarkdownLineRef::CodeLine { text: first_code } = line {
@@ -2375,7 +2517,8 @@ unsafe fn draw_d2d_text(
                 &code_buf,
                 &dw.text_format_mono,
                 (base_size * 0.92).clamp(6.0, 256.0),
-                false,
+                text.bold,
+                text.italic,
                 max_w,
                 mon_h,
                 utf16,
@@ -2399,23 +2542,34 @@ unsafe fn draw_d2d_text(
                 radiusX: 6.0,
                 radiusY: 6.0,
             };
-            // SAFETY: Valid D2D1 fill/draw calls inside BeginDraw/EndDraw.
-            unsafe {
-                res.set_brush_color(ColorRgba::new(22, 27, 34, 232));
-                res.d2d_ctx.FillRoundedRectangle(&card, &res.solid_brush);
-                res.set_brush_color(ColorRgba::new(79, 124, 255, 110));
-                res.d2d_ctx
-                    .DrawRoundedRectangle(&card, &res.solid_brush, 1.0, None);
-                res.set_brush_color(ColorRgba::new(230, 237, 243, text.color.a));
-                res.d2d_ctx.DrawTextLayout(
-                    Vector2 {
-                        X: origin_x - 2.0 + pad_x,
-                        Y: cur_y + pad_y,
-                    },
-                    &layout,
-                    &res.solid_brush,
-                    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-                );
+            min_x = min_x.min(card.rect.left);
+            max_x = max_x.max(card.rect.right);
+            max_y = max_y.max(card.rect.bottom);
+            let run = PreparedTextRun {
+                x: origin_x - 2.0 + pad_x,
+                y: cur_y + pad_y,
+                layout,
+                color: ColorRgba::new(230, 237, 243, text.color.a),
+                code_card: Some(card),
+            };
+            if text.background_pill {
+                prepared.push(run);
+            } else {
+                // SAFETY: Valid D2D1 fill/draw calls inside BeginDraw/EndDraw.
+                unsafe {
+                    res.set_brush_color(ColorRgba::new(22, 27, 34, 232));
+                    res.d2d_ctx.FillRoundedRectangle(&card, &res.solid_brush);
+                    res.set_brush_color(ColorRgba::new(79, 124, 255, 110));
+                    res.d2d_ctx
+                        .DrawRoundedRectangle(&card, &res.solid_brush, 1.0, None);
+                    res.set_brush_color(run.color);
+                    res.d2d_ctx.DrawTextLayout(
+                        Vector2 { X: run.x, Y: run.y },
+                        &run.layout,
+                        &res.solid_brush,
+                        D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+                    );
+                }
             }
             cur_y += card_h + 6.0;
             continue;
@@ -2445,33 +2599,91 @@ unsafe fn draw_d2d_text(
 
         if line_text.is_empty() {
             cur_y += base_size * 0.9;
+            max_y = max_y.max(cur_y);
         } else {
             let layout = create_text_layout(
                 dw,
                 &line_text,
-                &dw.text_format_sans,
+                &body_format,
                 font_size,
-                bold,
+                bold || text.bold,
+                text.italic,
                 max_w,
                 mon_h,
                 utf16,
             )?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
-            // SAFETY: Valid IDWriteTextLayout::GetMetrics and DrawTextLayout calls.
+            // SAFETY: Valid IDWriteTextLayout::GetMetrics call.
             unsafe {
                 layout.GetMetrics(&mut metrics)?;
-                res.set_brush_color(text.color);
+            }
+            let line_h = metrics.height.max(font_size * 1.25);
+            max_x = max_x.max(origin_x + metrics.widthIncludingTrailingWhitespace);
+            max_y = max_y.max(cur_y + line_h);
+            if text.background_pill {
+                prepared.push(PreparedTextRun {
+                    x: origin_x,
+                    y: cur_y,
+                    layout,
+                    color: text.color,
+                    code_card: None,
+                });
+            } else {
+                // SAFETY: Valid D2D1 DrawTextLayout call inside BeginDraw/EndDraw.
+                unsafe {
+                    res.set_brush_color(text.color);
+                    res.d2d_ctx.DrawTextLayout(
+                        Vector2 {
+                            X: origin_x,
+                            Y: cur_y,
+                        },
+                        &layout,
+                        &res.solid_brush,
+                        D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+                    );
+                }
+            }
+            cur_y += line_h + 2.0;
+        }
+    }
+
+    if text.background_pill && !prepared.is_empty() {
+        let pad_x = 10.0;
+        let pad_y = 6.0;
+        let pill = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: min_x - pad_x,
+                top: min_y - pad_y,
+                right: (max_x + pad_x).max(min_x + 48.0),
+                bottom: max_y + pad_y,
+            },
+            radiusX: 6.0,
+            radiusY: 6.0,
+        };
+        let (pill_fill, pill_border) = active_text_pill_colors(text.color);
+        // SAFETY: Valid D2D1 fill/draw calls for optional contrast backdrop card and queued layouts.
+        unsafe {
+            res.set_brush_color(pill_fill);
+            res.d2d_ctx.FillRoundedRectangle(&pill, &res.solid_brush);
+            res.set_brush_color(pill_border);
+            res.d2d_ctx
+                .DrawRoundedRectangle(&pill, &res.solid_brush, 1.0, None);
+            for run in prepared {
+                if let Some(card) = run.code_card {
+                    res.set_brush_color(ColorRgba::new(22, 27, 34, 232));
+                    res.d2d_ctx.FillRoundedRectangle(&card, &res.solid_brush);
+                    res.set_brush_color(ColorRgba::new(79, 124, 255, 110));
+                    res.d2d_ctx
+                        .DrawRoundedRectangle(&card, &res.solid_brush, 1.0, None);
+                }
+                res.set_brush_color(run.color);
                 res.d2d_ctx.DrawTextLayout(
-                    Vector2 {
-                        X: origin_x,
-                        Y: cur_y,
-                    },
-                    &layout,
+                    Vector2 { X: run.x, Y: run.y },
+                    &run.layout,
                     &res.solid_brush,
                     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
                 );
             }
-            cur_y += metrics.height.max(font_size * 1.25) + 2.0;
         }
     }
 
@@ -2501,13 +2713,15 @@ unsafe fn draw_d2d_active_text_session(
     }
     let font_size = session.font_size_dip.clamp(6.0, 256.0);
     let max_w = (mon_w - origin_x).max(200.0).clamp(16.0, 16_384.0);
+    let session_format = dw.format_for_family(&session.font_family);
 
     let layout = create_text_layout(
         dw,
         &session.buffer,
-        &dw.text_format_sans,
+        &session_format,
         font_size,
-        false,
+        session.bold,
+        session.italic,
         max_w,
         mon_h,
         utf16,
@@ -2721,6 +2935,7 @@ fn create_text_layout(
     format: &IDWriteTextFormat,
     font_size: f32,
     bold: bool,
+    italic: bool,
     max_width: f32,
     max_height: f32,
     utf16: &mut Vec<u16>,
@@ -2753,6 +2968,9 @@ fn create_text_layout(
         layout.SetFontSize(safe_size, range)?;
         if bold {
             layout.SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, range)?;
+        }
+        if italic {
+            layout.SetFontStyle(DWRITE_FONT_STYLE_ITALIC, range)?;
         }
         Ok(layout)
     }
@@ -3919,6 +4137,7 @@ mod tests {
             color: ColorRgba::CHALK_WHITE,
             markdown: "Skipped".to_owned(),
             bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
         engine.doc.steps.push(StepBadgeItem {
             id: 101,
@@ -3947,6 +4166,7 @@ mod tests {
                     font_size_dip: 1e30,
                     color: ColorRgba::CHALK_WHITE,
                     cursor_char_idx: 2,
+                    ..Default::default()
                 },
                 365.7,
                 205.7,
@@ -3962,6 +4182,7 @@ mod tests {
                     font_size_dip: f32::NAN,
                     color: ColorRgba::CHALK_WHITE,
                     cursor_char_idx: 0,
+                    ..Default::default()
                 },
                 365.7,
                 205.7,
@@ -3970,6 +4191,9 @@ mod tests {
             .unwrap();
             res.d2d_ctx.EndDraw(None, None).unwrap();
         }
+        let fonts = enumerate_system_font_families("en-US");
+        assert!(fonts.iter().any(|f| f.eq_ignore_ascii_case("Segoe UI")));
+        assert!(fonts.iter().any(|f| f.eq_ignore_ascii_case("Consolas")));
     }
 
     #[test]

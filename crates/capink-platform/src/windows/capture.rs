@@ -2,15 +2,20 @@ use crate::PlatformError;
 use capink_render::encode_rgba_png;
 use std::mem::size_of;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static SNAP_FILE_SEQ: AtomicU64 = AtomicU64::new(1);
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
     DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SRCCOPY, SelectObject,
 };
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
 };
-use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+use windows::Win32::System::Memory::{
+    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+};
 
 pub struct ScreenSnapshot {
     pub width: u32,
@@ -178,7 +183,11 @@ pub fn save_snapshot_png(snapshot: &ScreenSnapshot, path: &Path) -> Result<(), P
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let tmp = parent.join(format!(".capink-snap-{}-{nonce}.tmp", std::process::id()));
+    let seq = SNAP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(
+        ".capink-snap-{}-{nonce}-{seq}.tmp",
+        std::process::id()
+    ));
     let mut f = std::fs::File::create(&tmp).map_err(|e| PlatformError::Os(e.to_string()))?;
     f.write_all(&png_bytes)
         .and_then(|()| f.flush())
@@ -187,10 +196,29 @@ pub fn save_snapshot_png(snapshot: &ScreenSnapshot, path: &Path) -> Result<(), P
             PlatformError::Os(e.to_string())
         })?;
     drop(f);
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        PlatformError::Os(e.to_string())
-    })
+    let mut last_err = None;
+    for attempt in 0..16u64 {
+        match std::fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                let transient = err.kind() == std::io::ErrorKind::PermissionDenied
+                    || matches!(err.raw_os_error(), Some(5 | 32));
+                if transient && attempt < 15 {
+                    std::thread::sleep(std::time::Duration::from_millis(20 * (attempt + 1)));
+                    last_err = Some(err);
+                    continue;
+                }
+                let _ = std::fs::remove_file(&tmp);
+                return Err(PlatformError::Os(err.to_string()));
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&tmp);
+    Err(PlatformError::Os(
+        last_err
+            .map(|e| e.to_string())
+            .unwrap_or_else(|| "rename failed".to_owned()),
+    ))
 }
 
 /// Converts top-down RGBA8 pixels into bottom-up BGRA8 rows required by standard Windows `CF_DIB`.
@@ -329,6 +357,42 @@ pub fn copy_rgba_to_clipboard(width: u32, height: u32, rgba: &[u8]) -> Result<()
         }
     }
     Ok(())
+}
+
+/// Reads plain UTF-16 (`CF_UNICODETEXT`) text from the Windows clipboard cleanly (bounded at 16k UTF-16 units).
+pub(crate) fn read_clipboard_unicode_text() -> Option<String> {
+    // SAFETY: Reading read-only shared clipboard `CF_UNICODETEXT` handle and closing clipboard on every branch.
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return None;
+        }
+        let Ok(handle) = GetClipboardData(13) else {
+            let _ = CloseClipboard();
+            return None;
+        };
+        if handle.0.is_null() {
+            let _ = CloseClipboard();
+            return None;
+        }
+        let hglobal = HGLOBAL(handle.0);
+        let byte_len = GlobalSize(hglobal);
+        if byte_len < 2 {
+            let _ = CloseClipboard();
+            return None;
+        }
+        let ptr = GlobalLock(hglobal) as *const u16;
+        if ptr.is_null() {
+            let _ = CloseClipboard();
+            return None;
+        }
+        let max_units = (byte_len / 2).min(16_384);
+        let slice = std::slice::from_raw_parts(ptr, max_units);
+        let nul_len = slice.iter().position(|&u| u == 0).unwrap_or(max_units);
+        let text = String::from_utf16_lossy(&slice[..nul_len]);
+        let _ = GlobalUnlock(hglobal);
+        let _ = CloseClipboard();
+        if text.is_empty() { None } else { Some(text) }
+    }
 }
 
 #[cfg(test)]

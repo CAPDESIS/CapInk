@@ -222,6 +222,16 @@ impl OscMessage {
             "/capink/fading/toggle" => Some(RemoteCommand::ToggleFadingInk),
             "/capink/shape/filled" => Some(RemoteCommand::ToggleShapeFilled),
             "/capink/stroke/style" => Some(RemoteCommand::CycleStrokeStyle),
+            "/capink/text_font" => match self.args.first() {
+                Some(OscArg::String(font)) if !font.trim().is_empty() => {
+                    Some(RemoteCommand::SetTextFont {
+                        font_family: font.clone(),
+                    })
+                }
+                None => Some(RemoteCommand::CycleTextFont),
+                _ => None,
+            },
+            "/capink/text_backdrop" => Some(RemoteCommand::ToggleTextBackdrop),
             "/capink/timer/toggle" => Some(RemoteCommand::ToggleTimer),
             "/capink/timer/adjust" => match self.args.first() {
                 Some(OscArg::Int(secs)) => Some(RemoteCommand::AdjustTimerSecs(*secs)),
@@ -754,5 +764,33 @@ mod tests {
             let raw = msg.encode();
             assert_eq!(OscMessage::parse(&raw), Err(OscError::InvalidAddress));
         }
+
+        // Text font & backdrop OSC mapping
+        let set_font = OscMessage {
+            address: "/capink/text_font".to_owned(),
+            args: vec![OscArg::String("Georgia".to_owned())],
+        };
+        assert_eq!(
+            set_font.to_remote_command(),
+            Some(RemoteCommand::SetTextFont {
+                font_family: "Georgia".to_owned()
+            })
+        );
+        let cycle_font = OscMessage {
+            address: "/capink/text_font".to_owned(),
+            args: vec![],
+        };
+        assert_eq!(
+            cycle_font.to_remote_command(),
+            Some(RemoteCommand::CycleTextFont)
+        );
+        let toggle_backdrop = OscMessage {
+            address: "/capink/text_backdrop".to_owned(),
+            args: vec![],
+        };
+        assert_eq!(
+            toggle_backdrop.to_remote_command(),
+            Some(RemoteCommand::ToggleTextBackdrop)
+        );
     }
 }

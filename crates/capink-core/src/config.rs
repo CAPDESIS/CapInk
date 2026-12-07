@@ -1,7 +1,10 @@
 use crate::hardware::PerformanceProfile;
 use crate::hotkeys::{Action, HotkeyBinding, HotkeyError, HotkeyProfile, KeyboardLayout};
 use crate::i18n::LanguageSetting;
-use crate::model::{BoardMode, ColorRgba, GridStyle, StrokeStyleKind, ToolKind};
+use crate::model::{
+    BoardMode, ColorRgba, GridStyle, StrokeStyleKind, ToolKind, default_text_font_family,
+    sanitize_font_family,
+};
 use crate::palm::PalmRejectionConfig;
 use crate::quality::QualityPolicy;
 use serde::{Deserialize, Serialize};
@@ -78,6 +81,14 @@ pub struct ToolsConfig {
     pub default_stroke_style: StrokeStyleKind,
     pub snap_angle_deg: f32,
     pub text_font_size_dip: f32,
+    #[serde(default = "default_text_font_family")]
+    pub text_font_family: String,
+    #[serde(default)]
+    pub text_bold: bool,
+    #[serde(default)]
+    pub text_italic: bool,
+    #[serde(default)]
+    pub text_background_pill: bool,
     pub step_badge_radius_dip: f32,
     pub per_tool_widths: BTreeMap<ToolKind, f32>,
     pub per_tool_opacities: BTreeMap<ToolKind, f32>,
@@ -96,6 +107,10 @@ impl Default for ToolsConfig {
             default_stroke_style: StrokeStyleKind::Solid,
             snap_angle_deg: 15.0,
             text_font_size_dip: 18.0,
+            text_font_family: default_text_font_family(),
+            text_bold: false,
+            text_italic: false,
+            text_background_pill: false,
             step_badge_radius_dip: 14.0,
             per_tool_widths: BTreeMap::new(),
             per_tool_opacities: BTreeMap::new(),
@@ -113,6 +128,7 @@ impl ToolsConfig {
         self.highlighter_opacity = clamp_finite(self.highlighter_opacity, 0.533, 0.05, 1.0);
         self.snap_angle_deg = clamp_finite(self.snap_angle_deg, 15.0, 1.0, 90.0);
         self.text_font_size_dip = clamp_finite(self.text_font_size_dip, 18.0, 8.0, 128.0);
+        self.text_font_family = sanitize_font_family(&self.text_font_family);
         self.step_badge_radius_dip = clamp_finite(self.step_badge_radius_dip, 14.0, 6.0, 64.0);
 
         for width in self.per_tool_widths.values_mut() {
@@ -1064,14 +1080,16 @@ impl AppConfig {
 
         let rename_result = ensure_not_symlink(path).and_then(|()| {
             let mut last_err = None;
-            for attempt in 0..4 {
+            for attempt in 0..16u64 {
                 match fs::rename(&tmp_path, path) {
                     Ok(()) => return Ok(()),
                     Err(err) => {
                         let transient = err.kind() == std::io::ErrorKind::PermissionDenied
                             || matches!(err.raw_os_error(), Some(5 | 32));
-                        if transient && attempt < 3 {
-                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        if transient && attempt < 15 {
+                            std::thread::sleep(std::time::Duration::from_millis(
+                                20 * (attempt + 1),
+                            ));
                             last_err = Some(err);
                             continue;
                         }

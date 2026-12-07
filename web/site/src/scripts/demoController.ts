@@ -23,6 +23,9 @@ export function initDemoController(deps: DemoControllerDeps) {
   const boardBtnLabelEl = document.getElementById("demo-board-label");
   const tilesBtn = document.getElementById("demo-tiles") as HTMLButtonElement | null;
   const fillBtn = document.getElementById("demo-fill") as HTMLButtonElement | null;
+  const fontSelect = document.getElementById("demo-font") as HTMLSelectElement | null;
+  const textBoldBtn = document.getElementById("demo-text-bold") as HTMLButtonElement | null;
+  const textBackdropBtn = document.getElementById("demo-text-backdrop") as HTMLButtonElement | null;
   const rainbowBtn = document.getElementById("demo-rainbow") as HTMLButtonElement | null;
   const ripplesBtn = document.getElementById("demo-ripples") as HTMLButtonElement | null;
   const timerBtn = document.getElementById("demo-timer") as HTMLButtonElement | null;
@@ -412,6 +415,34 @@ export function initDemoController(deps: DemoControllerDeps) {
     engine.shapeFilled = !engine.shapeFilled;
     setToggleVisual(fillBtn, engine.shapeFilled);
     engine.renderAll();
+  });
+
+  fontSelect?.addEventListener("change", () => {
+    const val = fontSelect.value as import("../data/demo").DemoFontId;
+    engine.setTextFont(val);
+    if (textInput && !textInput.classList.contains("hidden")) {
+      textInput.focus();
+    }
+  });
+
+  textBoldBtn?.addEventListener("click", () => {
+    if (!canTriggerAction("demo-text-bold")) return;
+    const next = !engine.textBold;
+    engine.setTextBold(next);
+    setToggleVisual(textBoldBtn, next);
+    if (textInput && !textInput.classList.contains("hidden")) {
+      textInput.focus();
+    }
+  });
+
+  textBackdropBtn?.addEventListener("click", () => {
+    if (!canTriggerAction("demo-text-backdrop")) return;
+    const next = !engine.textBackdrop;
+    engine.setTextBackdrop(next);
+    setToggleVisual(textBackdropBtn, next);
+    if (textInput && !textInput.classList.contains("hidden")) {
+      textInput.focus();
+    }
   });
 
   rainbowBtn?.addEventListener("click", () => {

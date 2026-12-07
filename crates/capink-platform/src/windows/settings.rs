@@ -60,7 +60,7 @@ const ID_DIALOG_OK: u16 = 1;
 const ID_DIALOG_CANCEL: u16 = 2;
 
 const SETTINGS_CLIENT_W_DIP: i32 = 740;
-const SETTINGS_CLIENT_H_DIP: i32 = 532;
+const SETTINGS_CLIENT_H_DIP: i32 = 648;
 
 static LIVE_SETTINGS_HWND: AtomicIsize = AtomicIsize::new(0);
 
@@ -89,6 +89,11 @@ const ID_CHK_RIPPLES: u16 = 110;
 const ID_CHK_HUD: u16 = 111;
 const ID_CHK_AUTOSTART: u16 = 112;
 const ID_BTN_RESET_TOOLBAR: u16 = 113;
+const ID_CMB_TEXT_FONT: u16 = 114;
+const ID_CMB_TEXT_SIZE: u16 = 115;
+const ID_CHK_TEXT_BACKDROP: u16 = 116;
+const ID_CHK_TEXT_BOLD: u16 = 117;
+const ID_CHK_TEXT_ITALIC: u16 = 118;
 
 const ID_CMB_LAYOUT: u16 = 201;
 const ID_CHK_GLOBAL_HOTKEYS: u16 = 202;
@@ -226,6 +231,11 @@ struct SettingsControls {
     cmb_lang: HWND,
     cmb_fps: HWND,
     cmb_profile: HWND,
+    cmb_text_font: HWND,
+    cmb_text_size: HWND,
+    chk_text_backdrop: HWND,
+    chk_text_bold: HWND,
+    chk_text_italic: HWND,
     chk_hide_capture: HWND,
     chk_auto_hide: HWND,
     chk_cursor_ring: HWND,
@@ -248,6 +258,8 @@ struct SettingsState {
     draft_stroke_style: StrokeStyleKind,
     reset_toolbar_pending: bool,
     locale: Locale,
+    text_font_families: Vec<String>,
+    text_size_options: Vec<f32>,
     selected_action_idx: usize,
     capture_armed: bool,
     status_text: String,
@@ -551,6 +563,16 @@ fn populate_controls_from_draft(state: &mut SettingsState) {
         KeyboardLayout::UsAnsi => 0,
         KeyboardLayout::LatamEs => 1,
     };
+    let font_idx = state
+        .text_font_families
+        .iter()
+        .position(|f| f.eq_ignore_ascii_case(&state.draft_cfg.tools.text_font_family))
+        .unwrap_or(0);
+    let size_idx = state
+        .text_size_options
+        .iter()
+        .position(|&s| (s - state.draft_cfg.tools.text_font_size_dip).abs() < 0.25)
+        .unwrap_or(0);
 
     let chk = |b: bool| -> usize {
         if b {
@@ -578,6 +600,36 @@ fn populate_controls_from_draft(state: &mut SettingsState) {
         let _ = SendMessageW(ctrl.cmb_lang, CB_SETCURSEL, Some(WPARAM(lang_idx)), None);
         let _ = SendMessageW(ctrl.cmb_fps, CB_SETCURSEL, Some(WPARAM(fps_idx)), None);
         let _ = SendMessageW(ctrl.cmb_profile, CB_SETCURSEL, Some(WPARAM(prof_idx)), None);
+        let _ = SendMessageW(
+            ctrl.cmb_text_font,
+            CB_SETCURSEL,
+            Some(WPARAM(font_idx)),
+            None,
+        );
+        let _ = SendMessageW(
+            ctrl.cmb_text_size,
+            CB_SETCURSEL,
+            Some(WPARAM(size_idx)),
+            None,
+        );
+        let _ = SendMessageW(
+            ctrl.chk_text_backdrop,
+            BM_SETCHECK,
+            Some(WPARAM(chk(state.draft_cfg.tools.text_background_pill))),
+            None,
+        );
+        let _ = SendMessageW(
+            ctrl.chk_text_bold,
+            BM_SETCHECK,
+            Some(WPARAM(chk(state.draft_cfg.tools.text_bold))),
+            None,
+        );
+        let _ = SendMessageW(
+            ctrl.chk_text_italic,
+            BM_SETCHECK,
+            Some(WPARAM(chk(state.draft_cfg.tools.text_italic))),
+            None,
+        );
         let _ = SendMessageW(
             ctrl.chk_hide_capture,
             BM_SETCHECK,
@@ -682,6 +734,22 @@ fn sync_draft_from_controls(state: &mut SettingsState) {
             4 => PerformanceProfile::Ultra,
             _ => PerformanceProfile::Auto,
         };
+
+        let font_sel = cur_sel(ctrl.cmb_text_font);
+        if font_sel >= 0
+            && let Some(family) = state.text_font_families.get(font_sel as usize)
+        {
+            state.draft_cfg.tools.text_font_family = family.clone();
+        }
+        let size_sel = cur_sel(ctrl.cmb_text_size);
+        if size_sel >= 0
+            && let Some(&sz) = state.text_size_options.get(size_sel as usize)
+        {
+            state.draft_cfg.tools.text_font_size_dip = sz;
+        }
+        state.draft_cfg.tools.text_background_pill = is_checked(ctrl.chk_text_backdrop);
+        state.draft_cfg.tools.text_bold = is_checked(ctrl.chk_text_bold);
+        state.draft_cfg.tools.text_italic = is_checked(ctrl.chk_text_italic);
 
         state.draft_cfg.toolbar.excluded_from_capture = is_checked(ctrl.chk_hide_capture);
         state.draft_cfg.toolbar.auto_hide_while_drawing = is_checked(ctrl.chk_auto_hide);
@@ -922,7 +990,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
     let loc = st.locale;
     let dpi = st.dpi;
 
-    // Left panel (General, Canvas & Shapes)
+    // Left panel (General, Canvas, Text & Shapes)
     let _grp_gen = create_child_dpi(
         st,
         hinstance,
@@ -931,7 +999,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsSectionGeneral),
         WINDOW_STYLE(BS_GROUPBOX as u32),
         Default::default(),
-        [14, 12, 290, 462],
+        [14, 12, 290, 578],
         0,
         true,
     );
@@ -1121,6 +1189,118 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         ],
     );
 
+    let _lbl_text_font = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("STATIC"),
+        tr(loc, UiKey::SettingsTextFontLabel),
+        Default::default(),
+        Default::default(),
+        [28, 244, 118, 20],
+        0,
+        false,
+    );
+    let cmb_text_font = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("COMBOBOX"),
+        "",
+        WINDOW_STYLE(CBS_DROPDOWNLIST as u32) | WS_VSCROLL | WS_TABSTOP,
+        Default::default(),
+        [150, 240, 140, 220],
+        ID_CMB_TEXT_FONT,
+        false,
+    );
+    for family in &st.text_font_families {
+        // SAFETY: Appending NUL-terminated UTF-16 font family names into owned ComboBox.
+        unsafe {
+            let w_item = to_wide_z(family);
+            let _ = SendMessageW(
+                cmb_text_font,
+                CB_ADDSTRING,
+                None,
+                Some(LPARAM(w_item.as_ptr() as isize)),
+            );
+        }
+    }
+
+    let _lbl_text_size = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("STATIC"),
+        tr(loc, UiKey::SettingsTextSizeLabel),
+        Default::default(),
+        Default::default(),
+        [28, 278, 118, 20],
+        0,
+        false,
+    );
+    let cmb_text_size = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("COMBOBOX"),
+        "",
+        WINDOW_STYLE(CBS_DROPDOWNLIST as u32) | WS_VSCROLL | WS_TABSTOP,
+        Default::default(),
+        [150, 274, 140, 180],
+        ID_CMB_TEXT_SIZE,
+        false,
+    );
+    for &sz in &st.text_size_options {
+        let lbl = format!("{} pt", sz.round() as u32);
+        // SAFETY: Appending NUL-terminated UTF-16 font size labels into owned ComboBox.
+        unsafe {
+            let w_item = to_wide_z(&lbl);
+            let _ = SendMessageW(
+                cmb_text_size,
+                CB_ADDSTRING,
+                None,
+                Some(LPARAM(w_item.as_ptr() as isize)),
+            );
+        }
+    }
+
+    let chk_text_backdrop = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("BUTTON"),
+        tr(loc, UiKey::SettingsTextBackdropLabel),
+        WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
+        Default::default(),
+        [28, 308, 262, 22],
+        ID_CHK_TEXT_BACKDROP,
+        false,
+    );
+    let chk_text_bold = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("BUTTON"),
+        tr(loc, UiKey::SettingsTextBoldLabel),
+        WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
+        Default::default(),
+        [28, 334, 124, 22],
+        ID_CHK_TEXT_BOLD,
+        false,
+    );
+    let chk_text_italic = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("BUTTON"),
+        tr(loc, UiKey::SettingsTextItalicLabel),
+        WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
+        Default::default(),
+        [160, 334, 130, 22],
+        ID_CHK_TEXT_ITALIC,
+        false,
+    );
+
     let chk_hide_capture = create_child_dpi(
         st,
         hinstance,
@@ -1129,7 +1309,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::MenuHideFromCaptureObs),
         WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
         Default::default(),
-        [28, 244, 262, 24],
+        [28, 360, 262, 22],
         ID_CHK_HIDE_CAPTURE,
         false,
     );
@@ -1141,7 +1321,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::MenuAutoHideDrawing),
         WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
         Default::default(),
-        [28, 272, 262, 24],
+        [28, 386, 262, 22],
         ID_CHK_AUTO_HIDE,
         false,
     );
@@ -1153,7 +1333,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::MenuCursorRing),
         WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
         Default::default(),
-        [28, 300, 262, 24],
+        [28, 412, 262, 22],
         ID_CHK_CURSOR_RING,
         false,
     );
@@ -1165,7 +1345,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::MenuClickRipples),
         WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
         Default::default(),
-        [28, 328, 262, 24],
+        [28, 438, 262, 22],
         ID_CHK_RIPPLES,
         false,
     );
@@ -1177,7 +1357,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::MenuPresenterHud),
         WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
         Default::default(),
-        [28, 356, 262, 24],
+        [28, 464, 262, 22],
         ID_CHK_HUD,
         false,
     );
@@ -1189,7 +1369,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::MenuAutostart),
         WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
         Default::default(),
-        [28, 384, 262, 24],
+        [28, 490, 262, 22],
         ID_CHK_AUTOSTART,
         false,
     );
@@ -1201,7 +1381,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsResetToolbarBtn),
         WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
         Default::default(),
-        [28, 424, 262, 30],
+        [28, 540, 262, 30],
         ID_BTN_RESET_TOOLBAR,
         false,
     );
@@ -1215,7 +1395,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsSectionShortcuts),
         WINDOW_STYLE(BS_GROUPBOX as u32),
         Default::default(),
-        [316, 12, 410, 462],
+        [316, 12, 410, 578],
         0,
         true,
     );
@@ -1276,7 +1456,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
             | WS_VSCROLL
             | WS_TABSTOP,
         Default::default(),
-        [330, 98, 382, 276],
+        [330, 98, 382, 392],
         ID_LIST_SHORTCUTS,
         false,
     );
@@ -1304,7 +1484,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
             w!(""),
             WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP,
             scale_dpi(330, dpi),
-            scale_dpi(384, dpi),
+            scale_dpi(500, dpi),
             scale_dpi(246, dpi),
             scale_dpi(30, dpi),
             Some(hwnd),
@@ -1316,7 +1496,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
     };
     if !capture_box.is_invalid() {
         st.child_layouts
-            .push((capture_box, [330, 384, 246, 30], false));
+            .push((capture_box, [330, 500, 246, 30], false));
     }
 
     let _btn_capture = create_child_dpi(
@@ -1327,7 +1507,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsCaptureBtn),
         WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
         Default::default(),
-        [584, 384, 128, 30],
+        [584, 500, 128, 30],
         ID_BTN_CAPTURE,
         false,
     );
@@ -1339,7 +1519,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsResetActionBtn),
         WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
         Default::default(),
-        [330, 424, 186, 30],
+        [330, 540, 186, 30],
         ID_BTN_RESET_ACTION,
         false,
     );
@@ -1351,7 +1531,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsResetAllShortcutsBtn),
         WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
         Default::default(),
-        [526, 424, 186, 30],
+        [526, 540, 186, 30],
         ID_BTN_RESET_ALL_SHORTCUTS,
         false,
     );
@@ -1365,7 +1545,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         "",
         Default::default(),
         Default::default(),
-        [16, 490, 452, 24],
+        [16, 606, 452, 24],
         0,
         false,
     );
@@ -1377,7 +1557,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsApplySaveBtn),
         WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
         Default::default(),
-        [478, 484, 134, 32],
+        [478, 600, 134, 32],
         ID_BTN_APPLY_SAVE,
         true,
     );
@@ -1389,7 +1569,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsCloseBtn),
         WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
         Default::default(),
-        [620, 484, 106, 32],
+        [620, 600, 106, 32],
         ID_BTN_CLOSE,
         false,
     );
@@ -1401,6 +1581,11 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         cmb_lang,
         cmb_fps,
         cmb_profile,
+        cmb_text_font,
+        cmb_text_size,
+        chk_text_backdrop,
+        chk_text_bold,
+        chk_text_italic,
         chk_hide_capture,
         chk_auto_hide,
         chk_cursor_ring,
@@ -1434,6 +1619,22 @@ fn create_settings_window(
         current_cfg.accessibility.high_contrast,
     );
     let colors = SettingsColors::for_theme(resolved_theme);
+    let mut text_font_families =
+        capink_render::windows_d2d::enumerate_system_font_families(locale.bcp47_tag());
+    let active_font = capink_core::sanitize_font_family(&current_cfg.tools.text_font_family);
+    if !text_font_families
+        .iter()
+        .any(|f| f.eq_ignore_ascii_case(&active_font))
+    {
+        text_font_families.insert(0, active_font);
+    }
+    let mut text_size_options = vec![12.0f32, 14.0, 16.0, 18.0, 22.0, 28.0, 36.0, 48.0];
+    let cur_sz = current_cfg.tools.text_font_size_dip.clamp(8.0, 128.0);
+    if !text_size_options.iter().any(|&s| (s - cur_sz).abs() < 0.25) {
+        text_size_options.push(cur_sz);
+        text_size_options.sort_by(|a, b| a.total_cmp(b));
+    }
+
     let mut init_state = Some(Rc::new(RefCell::new(SettingsState {
         overlay_hwnd,
         config_path,
@@ -1443,6 +1644,8 @@ fn create_settings_window(
         draft_stroke_style: stroke_style,
         reset_toolbar_pending: false,
         locale,
+        text_font_families,
+        text_size_options,
         selected_action_idx: 0,
         capture_armed: false,
         status_text: String::new(),
@@ -1452,7 +1655,7 @@ fn create_settings_window(
         dpi: initial_dpi,
         colors,
         controls: None,
-        child_layouts: Vec::with_capacity(32),
+        child_layouts: Vec::with_capacity(42),
     })));
 
     // SAFETY: Creating native topmost DPI-aware Win32 Settings window centered on active monitor work area.

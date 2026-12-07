@@ -220,6 +220,7 @@ fn idle_render_with_text_shape_step_badge_allocates_zero_bytes() {
         font_size_dip: 16.0,
         markdown: md,
         bounds: text_bounds,
+        ..Default::default()
     });
 
     // 4. Committed StepBadgeItem
@@ -268,6 +269,7 @@ fn hot_parallel_software_tile_rasterization_with_spotlight_grid_and_text_is_zero
         font_size_dip: 16.0,
         markdown: "# Heading\n- Zero-alloc bullet\nPlain line".to_owned(),
         bounds: Aabb2D::from_points(0.1, 0.2, 0.5, 0.4),
+        ..Default::default()
     });
     engine.spotlight_pos = Some((0.5, 0.5));
 

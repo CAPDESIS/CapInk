@@ -1,5 +1,5 @@
 import { translations, type Lang } from "../data/i18n";
-import type { ToolId } from "../data/demo";
+import { DEMO_FONTS, type DemoFontId, type ToolId } from "../data/demo";
 import { prefersReducedMotion } from "./preferences";
 
 export type BoardMode = "code" | "whiteboard" | "blackboard" | "dotgrid";
@@ -23,7 +23,16 @@ export type DrawItem =
   | { kind: "arrow"; color: string; width: number; x1: number; y1: number; x2: number; y2: number }
   | { kind: "rect"; color: string; width: number; x1: number; y1: number; x2: number; y2: number; filled?: boolean }
   | { kind: "redact"; width: number; x1: number; y1: number; x2: number; y2: number }
-  | { kind: "text"; color: string; x: number; y: number; text: string }
+  | {
+      kind: "text";
+      color: string;
+      x: number;
+      y: number;
+      text: string;
+      fontFamily: string;
+      bold: boolean;
+      backgroundPill: boolean;
+    }
   | { kind: "step"; color: string; width: number; x: number; y: number; num: number };
 
 interface LaserStroke {
@@ -71,6 +80,10 @@ export class CanvasEngine {
   rainbowMode = false;
   ripplesEnabled = false;
   shapeFilled = false;
+  textFontId: DemoFontId = "sans";
+  textFontFamily: string = DEMO_FONTS[0].stack;
+  textBold = false;
+  textBackdrop = false;
   timerActive = false;
   timerRemainingSecs = 900;
 
@@ -221,8 +234,14 @@ export class CanvasEngine {
       const r = 10 + Math.min(8, item.width * 0.25) + 4;
       return { minX: item.x - r, minY: item.y - r, maxX: item.x + r, maxY: item.y + r };
     }
-    const width = Math.max(24, item.text.length * 8.5);
-    return { minX: item.x - 4, minY: item.y - 18, maxX: item.x + width + 4, maxY: item.y + 8 };
+    const width = Math.max(24, item.text.length * (item.bold ? 9.5 : 8.5));
+    const pad = item.backgroundPill ? 8 : 4;
+    return {
+      minX: item.x - pad,
+      minY: item.y - 18 - (item.backgroundPill ? 4 : 0),
+      maxX: item.x + width + pad,
+      maxY: item.y + 8 + (item.backgroundPill ? 4 : 0),
+    };
   }
 
   updateDirtyTilesForBBox(bbox: BBox) {
@@ -253,7 +272,17 @@ export class CanvasEngine {
       else if (item.kind === "arrow") this.drawArrow(item.x1, item.y1, item.x2, item.y2, item.color, item.width);
       else if (item.kind === "rect") this.drawRect(item.x1, item.y1, item.x2, item.y2, item.color, item.width, Boolean(item.filled));
       else if (item.kind === "redact") this.drawRedactRect(item.x1, item.y1, item.x2, item.y2, item.width);
-      else if (item.kind === "text") this.drawTextItem(item.x, item.y, item.text, item.color);
+      else if (item.kind === "text") {
+        this.drawTextItem(
+          item.x,
+          item.y,
+          item.text,
+          item.color,
+          item.fontFamily,
+          item.bold,
+          item.backgroundPill,
+        );
+      }
       else if (item.kind === "step") this.drawStepBadge(item.x, item.y, item.num, item.color, item.width);
     }
 
@@ -343,6 +372,53 @@ export class CanvasEngine {
     this.hooks.onStatusIdle();
   }
 
+  setTextFont(fontId: DemoFontId) {
+    const matched = DEMO_FONTS.find((f) => f.id === fontId) ?? DEMO_FONTS[0];
+    this.textFontId = matched.id;
+    this.textFontFamily = matched.stack;
+    if (this.textInput && !this.textInput.classList.contains("hidden")) {
+      this.textInput.style.fontFamily = matched.stack;
+    }
+  }
+
+  setTextBold(bold: boolean) {
+    this.textBold = bold;
+    if (this.textInput && !this.textInput.classList.contains("hidden")) {
+      this.textInput.style.fontWeight = bold ? "800" : "600";
+    }
+  }
+
+  setTextBackdrop(enabled: boolean) {
+    this.textBackdrop = enabled;
+    if (this.textInput && !this.textInput.classList.contains("hidden")) {
+      this.syncTextInputStyle();
+    }
+  }
+
+  private syncTextInputStyle() {
+    if (!this.textInput) return;
+    this.textInput.style.color = this.activeColor;
+    this.textInput.style.fontFamily = this.textFontFamily;
+    this.textInput.style.fontWeight = this.textBold ? "800" : "600";
+    if (this.textBackdrop) {
+      const darkInk = this.isDarkColor(this.activeColor);
+      this.textInput.style.backgroundColor = darkInk
+        ? "rgba(248, 250, 252, 0.92)"
+        : "rgba(15, 23, 42, 0.88)";
+    } else {
+      this.textInput.style.backgroundColor = "";
+    }
+  }
+
+  private isDarkColor(hex: string): boolean {
+    const clean = hex.replace("#", "");
+    if (clean.length !== 6) return false;
+    const r = Number.parseInt(clean.slice(0, 2), 16);
+    const g = Number.parseInt(clean.slice(2, 4), 16);
+    const b = Number.parseInt(clean.slice(4, 6), 16);
+    return 0.299 * r + 0.587 * g + 0.114 * b < 110;
+  }
+
   commitPendingText() {
     if (!this.textInput || !this.pendingTextPos) return;
     const val = this.textInput.value.trim();
@@ -353,6 +429,9 @@ export class CanvasEngine {
         x: this.pendingTextPos.x,
         y: this.pendingTextPos.y + 12,
         text: val,
+        fontFamily: this.textFontFamily,
+        bold: this.textBold,
+        backgroundPill: this.textBackdrop,
       };
       this.items.push(item);
       this.updateDirtyTilesForBBox(this.computeItemBBox(item));
@@ -360,6 +439,7 @@ export class CanvasEngine {
       this.hooks.onObjectsChanged();
     }
     this.textInput.value = "";
+    this.textInput.style.backgroundColor = "";
     this.textInput.classList.add("hidden");
     this.pendingTextPos = null;
   }
@@ -367,6 +447,7 @@ export class CanvasEngine {
   cancelPendingText() {
     if (!this.textInput) return;
     this.textInput.value = "";
+    this.textInput.style.backgroundColor = "";
     this.textInput.classList.add("hidden");
     this.pendingTextPos = null;
   }
@@ -380,7 +461,7 @@ export class CanvasEngine {
     this.pendingTextPos = { x: clampedX, y: clampedY };
     this.textInput.style.left = `${clampedX}px`;
     this.textInput.style.top = `${clampedY}px`;
-    this.textInput.style.color = this.activeColor;
+    this.syncTextInputStyle();
     this.textInput.value = "";
     this.textInput.classList.remove("hidden");
     this.textInput.focus();
@@ -623,8 +704,9 @@ export class CanvasEngine {
       return px >= minX && px <= maxX && py >= minY && py <= maxY;
     }
     if (item.kind === "step") return Math.hypot(px - item.x, py - item.y) <= 18;
-    const w = Math.max(24, item.text.length * 8.5);
-    return px >= item.x - 8 && px <= item.x + w + 8 && py >= item.y - 20 && py <= item.y + 10;
+    const w = Math.max(24, item.text.length * (item.bold ? 9.5 : 8.5));
+    const pad = item.backgroundPill ? 10 : 8;
+    return px >= item.x - pad && px <= item.x + w + pad && py >= item.y - 22 && py <= item.y + 10;
   }
 
   private drawPenStroke(pts: Point[], color: string, rainbow: boolean, baseWidth: number) {
@@ -779,11 +861,37 @@ export class CanvasEngine {
     ctx.restore();
   }
 
-  private drawTextItem(x: number, y: number, text: string, color: string) {
+  private drawTextItem(
+    x: number,
+    y: number,
+    text: string,
+    color: string,
+    fontFamily = DEMO_FONTS[0].stack,
+    bold = false,
+    backgroundPill = false,
+  ) {
     const ctx = this.ctx;
     ctx.save();
-    ctx.font = "600 15px Inter, ui-sans-serif, system-ui, sans-serif";
+    const weight = bold ? 800 : 600;
+    ctx.font = `${weight} 15px ${fontFamily}`;
     ctx.textBaseline = "alphabetic";
+    if (backgroundPill) {
+      const m = ctx.measureText(text);
+      const padX = 8;
+      const padY = 5;
+      const boxW = Math.max(18, m.width) + padX * 2;
+      const boxH = 20 + padY * 2;
+      const bx = x - padX;
+      const by = y - 15 - padY;
+      const darkInk = this.isDarkColor(color);
+      ctx.fillStyle = darkInk ? "rgba(248, 250, 252, 0.92)" : "rgba(15, 23, 42, 0.84)";
+      ctx.strokeStyle = darkInk ? "rgba(100, 116, 139, 0.65)" : "rgba(148, 163, 184, 0.55)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, boxW, boxH, 6);
+      ctx.fill();
+      ctx.stroke();
+    }
     ctx.fillStyle = color;
     ctx.fillText(text, x, y);
     ctx.restore();

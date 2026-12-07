@@ -176,8 +176,11 @@ jobs:
               && grep -Fq "Flameshot" "$TMP_HTML" \
               && grep -Fq 'id="demo-fullscreen"' "$TMP_HTML" \
               && grep -Fq 'id="demo-fill"' "$TMP_HTML" \
+              && grep -Fq 'id="demo-font"' "$TMP_HTML" \
+              && grep -Fq 'id="demo-text-bold"' "$TMP_HTML" \
+              && grep -Fq 'id="demo-text-backdrop"' "$TMP_HTML" \
               && grep -Fq 'id="demo-width-range"' "$TMP_HTML" \
-              && grep -Fq "2,431,488 B" "$TMP_HTML"; then
+              && grep -Fq "2,544,128 B" "$TMP_HTML"; then
               break
             fi
             if [ "$attempt" -eq 5 ]; then

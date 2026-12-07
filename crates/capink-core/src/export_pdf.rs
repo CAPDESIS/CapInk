@@ -1,8 +1,26 @@
 use crate::filter::pressure_radius_dip;
 use crate::model::{
-    BoardDocument, BoardMode, ColorRgba, GridStyle, MarkdownLine, ShapeKind, StrokeStyleKind,
-    ToolKind, parse_markdown_lines,
+    BoardDocument, BoardMode, ColorRgba, FontGenericCategory, GridStyle, MarkdownLine, ShapeKind,
+    StrokeStyleKind, ToolKind, classify_font_family, parse_markdown_lines,
 };
+
+#[inline]
+fn pdf_font_key(category: FontGenericCategory, bold: bool, italic: bool) -> &'static str {
+    match (category, bold, italic) {
+        (FontGenericCategory::Monospace, false, false) => "/F2",
+        (FontGenericCategory::Monospace, true, false) => "/F2B",
+        (FontGenericCategory::Monospace, false, true) => "/F2I",
+        (FontGenericCategory::Monospace, true, true) => "/F2BI",
+        (FontGenericCategory::Serif, false, false) => "/F3",
+        (FontGenericCategory::Serif, true, false) => "/F3B",
+        (FontGenericCategory::Serif, false, true) => "/F3I",
+        (FontGenericCategory::Serif, true, true) => "/F3BI",
+        (FontGenericCategory::Sans | FontGenericCategory::Handwritten, false, false) => "/F1",
+        (FontGenericCategory::Sans | FontGenericCategory::Handwritten, true, false) => "/F1B",
+        (FontGenericCategory::Sans | FontGenericCategory::Handwritten, false, true) => "/F1I",
+        (FontGenericCategory::Sans | FontGenericCategory::Handwritten, true, true) => "/F1BI",
+    }
+}
 use std::fmt::Write as _;
 
 /// Formats a deterministic UTC filename `capink-YYYYMMDD-HHMMSS.pdf` from Unix epoch seconds.
@@ -498,6 +516,41 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
             continue;
         }
         let parsed = parse_markdown_lines(&text.markdown);
+        let category = classify_font_family(&text.font_family);
+        let base_font = pdf_font_key(category, text.bold, text.italic);
+        if text.background_pill && !parsed.lines.is_empty() {
+            let max_chars = parsed
+                .lines
+                .iter()
+                .map(|l| match l {
+                    MarkdownLine::Heading { text, .. }
+                    | MarkdownLine::Bullet { text }
+                    | MarkdownLine::CodeLine { text }
+                    | MarkdownLine::Paragraph { text } => text.chars().count(),
+                })
+                .max()
+                .unwrap_or(1)
+                .max(1);
+            let pad_x = size * 0.45;
+            let pad_y = size * 0.35;
+            let card_w = (max_chars as f32 * size * 0.62 + pad_x * 2.0).max(size * 4.0);
+            let card_h = (parsed.lines.len() as f32 * size * 1.35 + pad_y * 2.0).max(size * 1.4);
+            let lum = 0.2126 * f32::from(text.color.r)
+                + 0.7152 * f32::from(text.color.g)
+                + 0.0722 * f32::from(text.color.b);
+            if lum >= 145.0 {
+                stream.push_str("0.043 0.067 0.125 rg\n");
+            } else {
+                stream.push_str("0.973 0.980 0.988 rg\n");
+            }
+            let top_y = base_y + size * 0.95 + pad_y;
+            let card_y = top_y - card_h;
+            let card_x = base_x - pad_x;
+            let _ = writeln!(
+                stream,
+                "{card_x:.2} {card_y:.2} {card_w:.2} {card_h:.2} re f"
+            );
+        }
         for md_line in parsed.lines {
             match md_line {
                 MarkdownLine::Heading {
@@ -514,7 +567,7 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
                     let escaped = escape_pdf_text(&line_text);
                     let _ = writeln!(
                         stream,
-                        "BT /F1 {h_size:.1} Tf {base_x:.2} {base_y:.2} Td ({escaped}) Tj ET"
+                        "BT {base_font} {h_size:.1} Tf {base_x:.2} {base_y:.2} Td ({escaped}) Tj ET"
                     );
                     base_y -= h_size * 1.35;
                 }
@@ -524,7 +577,7 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
                     let escaped = escape_pdf_text(&bullet_line);
                     let _ = writeln!(
                         stream,
-                        "BT /F1 {size:.1} Tf {base_x:.2} {base_y:.2} Td ({escaped}) Tj ET"
+                        "BT {base_font} {size:.1} Tf {base_x:.2} {base_y:.2} Td ({escaped}) Tj ET"
                     );
                     base_y -= size * 1.35;
                 }
@@ -554,7 +607,7 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
                     let escaped = escape_pdf_text(&line_text);
                     let _ = writeln!(
                         stream,
-                        "BT /F1 {size:.1} Tf {base_x:.2} {base_y:.2} Td ({escaped}) Tj ET"
+                        "BT {base_font} {size:.1} Tf {base_x:.2} {base_y:.2} Td ({escaped}) Tj ET"
                     );
                     base_y -= size * 1.35;
                 }
@@ -650,7 +703,7 @@ pub fn export_deck_to_pdf(
 
         offsets.push(pdf.len());
         let page_obj = format!(
-            "{page_obj_id} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << {ext_gs} /Font << /F1 3 0 R /F2 << /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >> >> >> /Contents {content_obj_id} 0 R >>\nendobj\n"
+            "{page_obj_id} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << {ext_gs} /Font << /F1 3 0 R /F1B << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >> /F1I << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >> /F1BI << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-BoldOblique /Encoding /WinAnsiEncoding >> /F2 << /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >> /F2B << /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold /Encoding /WinAnsiEncoding >> /F2I << /Type /Font /Subtype /Type1 /BaseFont /Courier-Oblique /Encoding /WinAnsiEncoding >> /F2BI << /Type /Font /Subtype /Type1 /BaseFont /Courier-BoldOblique /Encoding /WinAnsiEncoding >> /F3 << /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >> /F3B << /Type /Font /Subtype /Type1 /BaseFont /Times-Bold /Encoding /WinAnsiEncoding >> /F3I << /Type /Font /Subtype /Type1 /BaseFont /Times-Italic /Encoding /WinAnsiEncoding >> /F3BI << /Type /Font /Subtype /Type1 /BaseFont /Times-BoldItalic /Encoding /WinAnsiEncoding >> >> >> /Contents {content_obj_id} 0 R >>\nendobj\n"
         );
         pdf.extend_from_slice(page_obj.as_bytes());
 
@@ -752,6 +805,7 @@ mod tests {
             font_size_dip: 16.0,
             markdown: "O(log n) lookup — áéíóúÁÉÍÓÚñÑ¿¡".to_owned(),
             bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
 
         let pdf = export_board_to_pdf(&doc, 960.0, 540.0);
@@ -812,6 +866,7 @@ mod tests {
             font_size_dip: 16.0,
             markdown: "Page 2 (€)".to_owned(),
             bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
 
         let pdf = export_deck_to_pdf(&[p1, p2], 960.0, 540.0);
@@ -995,6 +1050,7 @@ mod tests {
             font_size_dip: 20.0,
             markdown: "\\ ( ) € ™ — 🚀\nSecond".to_owned(),
             bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
 
         let pdf = export_board_to_pdf(&doc, 960.0, 540.0);
@@ -1043,6 +1099,7 @@ mod tests {
             font_size_dip: 16.0,
             markdown: "# Title\n- Bullet item\n```\nlet x = 1;\n```\nPlain".to_owned(),
             bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
 
         let pdf = export_board_to_pdf(&doc, 960.0, 540.0);
@@ -1140,6 +1197,7 @@ mod tests {
             font_size_dip: 16.0,
             markdown: "SkippedText".to_owned(),
             bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
 
         // 3-vertex Dashed & Dotted strokes emit continuous multi-vertex subpaths
@@ -1276,5 +1334,42 @@ mod tests {
             "arrow shaft and both head segments must stay under translucent /GA80"
         );
         let _ = shaft_and_head;
+    }
+
+    #[test]
+    fn pdf_maps_font_families_bold_italic_and_backdrop_cards() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap();
+        let mut doc = BoardDocument::new(mon);
+        doc.texts.push(TextItem {
+            id: 1,
+            color: ColorRgba::CHALK_WHITE,
+            pos: (0.1, 0.2),
+            font_size_dip: 18.0,
+            font_family: "Georgia".to_owned(),
+            bold: true,
+            italic: true,
+            background_pill: true,
+            markdown: "Serif Bold Italic".to_owned(),
+            bounds: Aabb2D::EMPTY,
+        });
+        doc.texts.push(TextItem {
+            id: 2,
+            color: ColorRgba::INK_BLACK,
+            pos: (0.1, 0.4),
+            font_size_dip: 16.0,
+            font_family: "Consolas".to_owned(),
+            bold: false,
+            italic: true,
+            background_pill: false,
+            markdown: "Mono Italic".to_owned(),
+            bounds: Aabb2D::EMPTY,
+        });
+        let pdf = export_board_to_pdf(&doc, 960.0, 540.0);
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/BaseFont /Times-BoldItalic"));
+        assert!(text.contains("/BaseFont /Courier-Oblique"));
+        assert!(text.contains("BT /F3BI 18.0 Tf"));
+        assert!(text.contains("BT /F2I 16.0 Tf"));
+        assert!(text.contains("0.043 0.067 0.125 rg\n"));
     }
 }

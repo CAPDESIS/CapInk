@@ -59,3 +59,39 @@ export const WIDTH_PRESETS: readonly WidthPresetDef[] = [
   { label: "L", width: 14 },
   { label: "XL", width: 24 },
 ];
+
+export type DemoFontId = "sans" | "mono" | "serif" | "hand" | "impact";
+
+export interface DemoFontDef {
+  id: DemoFontId;
+  label: string;
+  stack: string;
+}
+
+export const DEMO_FONTS: readonly DemoFontDef[] = [
+  {
+    id: "sans",
+    label: "Segoe UI / Sans",
+    stack: '"Segoe UI", Inter, ui-sans-serif, system-ui, sans-serif',
+  },
+  {
+    id: "mono",
+    label: "Consolas / Mono",
+    stack: '"Cascadia Code", Consolas, ui-monospace, SFMono-Regular, Menlo, monospace',
+  },
+  {
+    id: "serif",
+    label: "Georgia / Serif",
+    stack: 'Georgia, "Times New Roman", ui-serif, serif',
+  },
+  {
+    id: "hand",
+    label: "Segoe Print / Hand",
+    stack: '"Segoe Print", "Comic Sans MS", cursive',
+  },
+  {
+    id: "impact",
+    label: "Impact / Display",
+    stack: 'Impact, "Arial Black", sans-serif',
+  },
+];

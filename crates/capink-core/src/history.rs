@@ -18,6 +18,11 @@ pub enum HistoryOp {
         index: usize,
         text: TextItem,
     },
+    ReplaceText {
+        index: usize,
+        previous: TextItem,
+        next: TextItem,
+    },
     AddStep(StepBadgeItem),
     RemoveStep {
         index: usize,

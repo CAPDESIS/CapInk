@@ -54,9 +54,11 @@ pub use i18n::{
 };
 pub use model::{
     Aabb2D, ActiveTextSession, BoardDeck, BoardDocument, BoardMode, CHUNK_SIZE, ColorRgba,
-    FrozenFrame, GridStyle, MarkdownBlock, MarkdownLine, MarkdownLineRef, ModelError, MonitorId,
-    MonitorRect, PointSample, SegmentChunk, ShapeItem, ShapeKind, StepBadgeItem, Stroke,
-    StrokeStyleKind, TextItem, ToolKind, hsv_to_rgba, iter_markdown_lines, parse_markdown_lines,
+    DEFAULT_TEXT_FONT_FAMILY, FontGenericCategory, FrozenFrame, GridStyle, MarkdownBlock,
+    MarkdownLine, MarkdownLineRef, ModelError, MonitorId, MonitorRect, PRESET_FONT_FAMILIES,
+    PointSample, SegmentChunk, ShapeItem, ShapeKind, StepBadgeItem, Stroke, StrokeStyleKind,
+    TextItem, ToolKind, classify_font_family, default_text_font_family, hsv_to_rgba,
+    iter_markdown_lines, parse_markdown_lines, sanitize_font_family,
 };
 pub use palm::{PalmDecision, PalmRejectionConfig, PalmRejectionState, PenButton, PointerSource};
 pub use quality::{QualityController, QualityPolicy, QualityTier};

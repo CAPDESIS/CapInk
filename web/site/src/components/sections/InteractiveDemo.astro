@@ -245,6 +245,45 @@ const en = translations.en;
           4 px
         </span>
       </div>
+
+      <div class="ml-auto flex flex-wrap items-center gap-1.5" role="group" aria-label={en.demo_text_style_aria} data-i18n-aria-label="demo_text_style_aria">
+        <select
+          id="demo-font"
+          aria-label={en.demo_font_aria}
+          title={en.demo_font_title}
+          data-i18n-aria-label="demo_font_aria"
+          data-i18n-title="demo_font_title"
+          class="h-7 cursor-pointer rounded-md border border-[var(--border-subtle)] bg-[var(--surface-control)] px-2 text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          <option value="sans" selected>Segoe UI / Sans</option>
+          <option value="mono">Consolas / Mono</option>
+          <option value="serif">Georgia / Serif</option>
+          <option value="hand">Segoe Print / Hand</option>
+          <option value="impact">Impact / Display</option>
+        </select>
+        <button
+          id="demo-text-bold"
+          type="button"
+          aria-pressed="false"
+          aria-label={en.demo_bold_aria}
+          title={en.demo_bold_title}
+          data-i18n-aria-label="demo_bold_aria"
+          data-i18n-title="demo_bold_title"
+          class="demo-mode-toggle inline-flex h-7 min-w-7 items-center justify-center rounded-md px-2 text-xs font-bold text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          B
+        </button>
+        <button
+          id="demo-text-backdrop"
+          type="button"
+          aria-pressed="false"
+          title={en.demo_text_backdrop_title}
+          data-i18n-title="demo_text_backdrop_title"
+          class="demo-mode-toggle inline-flex h-7 items-center rounded-md px-2 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          <span data-i18n="demo_text_backdrop">{en.demo_text_backdrop}</span>
+        </button>
+      </div>
     </div>
   </div>
 

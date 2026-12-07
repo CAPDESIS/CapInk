@@ -764,6 +764,120 @@ pub fn parse_markdown_lines(source: &str) -> MarkdownBlock {
     MarkdownBlock { lines }
 }
 
+/// Curated cross-platform font families surfaced across Settings, Tray, and Web demo.
+pub const DEFAULT_TEXT_FONT_FAMILY: &str = "Segoe UI";
+pub const PRESET_FONT_FAMILIES: &[&str] = &[
+    "Segoe UI",
+    "Consolas",
+    "Cascadia Code",
+    "Georgia",
+    "Calibri",
+    "Arial",
+    "Times New Roman",
+    "Segoe Print",
+    "Comic Sans MS",
+    "Impact",
+];
+
+pub fn default_text_font_family() -> String {
+    DEFAULT_TEXT_FONT_FAMILY.to_owned()
+}
+
+/// Sanitizes an arbitrary font family name (strips control chars, trims, collapses spaces, caps at 64 chars).
+pub fn sanitize_font_family(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len().min(64));
+    let mut last_was_space = false;
+    let mut char_count = 0usize;
+    for ch in raw.chars() {
+        if ch.is_control() {
+            if !last_was_space && !out.is_empty() {
+                out.push(' ');
+                last_was_space = true;
+                char_count += 1;
+            }
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !last_was_space && !out.is_empty() {
+                out.push(' ');
+                last_was_space = true;
+                char_count += 1;
+            }
+            continue;
+        }
+        if char_count >= 64 {
+            break;
+        }
+        out.push(ch);
+        last_was_space = false;
+        char_count += 1;
+    }
+    while out.ends_with(' ') {
+        out.pop();
+    }
+    if out.is_empty() {
+        default_text_font_family()
+    } else {
+        out
+    }
+}
+
+/// Broad typographic family category used for cross-platform fallback and PDF Base-14 font mapping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FontGenericCategory {
+    Sans,
+    Serif,
+    Monospace,
+    Handwritten,
+}
+
+/// Classifies a font family name into a generic fallback bucket (`Sans`, `Serif`, `Monospace`, `Handwritten`).
+pub fn classify_font_family(family: &str) -> FontGenericCategory {
+    let lower = family.to_ascii_lowercase();
+    if [
+        "mono",
+        "consolas",
+        "cascadia",
+        "courier",
+        "fira",
+        "jetbrains",
+        "code",
+        "hack",
+        "inconsolata",
+        "menlo",
+        "lucide console",
+        "lucida console",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+    {
+        FontGenericCategory::Monospace
+    } else if [
+        "serif",
+        "georgia",
+        "times",
+        "garamond",
+        "palatino",
+        "cambria",
+        "baskerville",
+        "book",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+    {
+        FontGenericCategory::Serif
+    } else if [
+        "comic", "print", "script", "hand", "brush", "mv boli", "bradley", "ink free",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+    {
+        FontGenericCategory::Handwritten
+    } else {
+        FontGenericCategory::Sans
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TextItem {
     pub id: u64,
@@ -771,9 +885,34 @@ pub struct TextItem {
     /// Anchor position in normalized monitor coordinates.
     pub pos: (f32, f32),
     pub font_size_dip: f32,
+    #[serde(default = "default_text_font_family")]
+    pub font_family: String,
+    #[serde(default)]
+    pub bold: bool,
+    #[serde(default)]
+    pub italic: bool,
+    #[serde(default)]
+    pub background_pill: bool,
     pub markdown: String,
     #[serde(default)]
     pub bounds: Aabb2D,
+}
+
+impl Default for TextItem {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            color: ColorRgba::CHALK_WHITE,
+            pos: (0.0, 0.0),
+            font_size_dip: 18.0,
+            font_family: default_text_font_family(),
+            bold: false,
+            italic: false,
+            background_pill: false,
+            markdown: String::new(),
+            bounds: Aabb2D::EMPTY,
+        }
+    }
 }
 
 impl TextItem {
@@ -832,8 +971,35 @@ pub struct ActiveTextSession {
     pub pos: (f32, f32),
     pub buffer: String,
     pub font_size_dip: f32,
+    #[serde(default = "default_text_font_family")]
+    pub font_family: String,
+    #[serde(default)]
+    pub bold: bool,
+    #[serde(default)]
+    pub italic: bool,
+    #[serde(default)]
+    pub background_pill: bool,
     pub color: ColorRgba,
     pub cursor_char_idx: usize,
+    #[serde(skip)]
+    pub editing_original: Option<(usize, TextItem)>,
+}
+
+impl Default for ActiveTextSession {
+    fn default() -> Self {
+        Self {
+            pos: (0.0, 0.0),
+            buffer: String::new(),
+            font_size_dip: 18.0,
+            font_family: default_text_font_family(),
+            bold: false,
+            italic: false,
+            background_pill: false,
+            color: ColorRgba::CHALK_WHITE,
+            cursor_char_idx: 0,
+            editing_original: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1228,6 +1394,7 @@ mod tests {
             font_size_dip: 16.0,
             markdown: "Hi".into(),
             bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
         doc.recompute_all_bounds();
         assert!(doc.strokes[0].bounds.is_valid());
@@ -1330,5 +1497,27 @@ mod tests {
         )
         .unwrap();
         assert_eq!(legacy.refresh_rate_hz, 60);
+    }
+
+    #[test]
+    fn sanitize_and_classify_font_family_handles_control_chars_and_categories() {
+        assert_eq!(sanitize_font_family("   "), DEFAULT_TEXT_FONT_FAMILY);
+        assert_eq!(
+            sanitize_font_family("  Cascadia\n\t Code  "),
+            "Cascadia Code"
+        );
+        let long_name = "A".repeat(120);
+        assert_eq!(sanitize_font_family(&long_name).chars().count(), 64);
+
+        assert_eq!(
+            classify_font_family("Cascadia Code"),
+            FontGenericCategory::Monospace
+        );
+        assert_eq!(classify_font_family("Georgia"), FontGenericCategory::Serif);
+        assert_eq!(
+            classify_font_family("Segoe Print"),
+            FontGenericCategory::Handwritten
+        );
+        assert_eq!(classify_font_family("Segoe UI"), FontGenericCategory::Sans);
     }
 }

@@ -1,6 +1,6 @@
 use super::capture::{
     BgraScreenSnapshot, ScreenSnapshot, capture_screen_region_bgra, copy_rgba_to_clipboard,
-    save_snapshot_png,
+    read_clipboard_unicode_text, save_snapshot_png,
 };
 use super::monitors::{
     active_monitor_index_for_cursor, enable_per_monitor_dpi_v2, enumerate_monitors,
@@ -27,12 +27,12 @@ use capink_core::session::{HostEffect, apply_action};
 use capink_core::{
     Aabb2D, Action, ActionDebouncer, AppConfig, BoardMode, CapInkEngine, ColorRgba, DebounceKey,
     FrozenFrame, HotkeyBinding, HotkeyProfile, HotkeyScope, KeyCode, LanguageSetting, Locale,
-    MonitorRect, MonitorTargetMode, MotionPreference, PenButton, PerformanceProfile, PointSample,
-    PointerPhase, PointerSource, RendererBackend, StrokeStyleKind, TARGET_FPS_UNCAPPED,
-    TabletBackend, ToolKind, ToolbarPosition, ToolbarTheme, UiKey, animation_timer_ms_for_fps,
-    compute_toolbar_origin_for_dims, export_deck_to_pdf, format_export_pdf_filename,
-    frame_budget_us_for_fps, recommend_profile, resolve_effective_target_fps, sanitize_target_fps,
-    tr,
+    MonitorRect, MonitorTargetMode, MotionPreference, PRESET_FONT_FAMILIES, PenButton,
+    PerformanceProfile, PointSample, PointerPhase, PointerSource, RendererBackend, StrokeStyleKind,
+    TARGET_FPS_UNCAPPED, TabletBackend, ToolKind, ToolbarPosition, ToolbarTheme, UiKey,
+    animation_timer_ms_for_fps, compute_toolbar_origin_for_dims, export_deck_to_pdf,
+    format_export_pdf_filename, frame_budget_us_for_fps, recommend_profile,
+    resolve_effective_target_fps, sanitize_target_fps, tr,
 };
 use capink_diag::{DiagSystemInfo, TelemetryRing, export_diag_zip};
 use capink_render::WindowsD2dSurface;
@@ -56,27 +56,28 @@ use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
     RegisterHotKey, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT,
-    TrackMouseEvent, UnregisterHotKey, VK_BACK, VK_CONTROL, VK_DELETE, VK_END, VK_ESCAPE, VK_F1,
-    VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7, VK_F8, VK_F9, VK_F10, VK_F11, VK_F12, VK_HOME,
-    VK_LEFT, VK_NEXT, VK_OEM_4, VK_OEM_6, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE,
+    TrackMouseEvent, UnregisterHotKey, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
+    VK_F1, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7, VK_F8, VK_F9, VK_F10, VK_F11, VK_F12, VK_HOME,
+    VK_LEFT, VK_NEXT, VK_OEM_4, VK_OEM_6, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_UP,
 };
 use windows::Win32::UI::Input::Pointer::GetPointerType;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyIcon,
-    DestroyWindow, DispatchMessageW, GWL_EXSTYLE, GWLP_USERDATA, GetMessageExtraInfo, GetMessageW,
-    GetWindowLongPtrW, HICON, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, ICON_BIG, ICON_SMALL,
-    IDC_CROSS, IDC_IBEAM, IsDialogMessageW, IsWindow, KillTimer, LoadCursorW, LoadIconW, MSG,
-    PM_NOREMOVE, PT_PEN, PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassW, SW_HIDE,
-    SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
-    SetWindowPos, SetWindowTextW, ShowWindow, TranslateMessage, WM_CAPTURECHANGED, WM_CHAR,
-    WM_CONTEXTMENU, WM_CREATE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN,
-    WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_POINTERCAPTURECHANGED,
-    WM_POINTERDOWN, WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_RBUTTONUP, WM_SETCURSOR,
-    WM_SETICON, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    CREATESTRUCTW, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW,
+    DestroyIcon, DestroyWindow, DispatchMessageW, GWL_EXSTYLE, GWLP_USERDATA, GetMessageExtraInfo,
+    GetMessageW, GetWindowLongPtrW, HICON, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, ICON_BIG,
+    ICON_SMALL, IDC_CROSS, IDC_IBEAM, IsDialogMessageW, IsWindow, KillTimer, LoadCursorW,
+    LoadIconW, MSG, PM_NOREMOVE, PT_PEN, PeekMessageW, PostMessageW, PostQuitMessage,
+    RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, TranslateMessage,
+    WM_CAPTURECHANGED, WM_CHAR, WM_CONTEXTMENU, WM_CREATE, WM_DESTROY, WM_DISPLAYCHANGE,
+    WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
+    WM_NCHITTEST, WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERLEAVE,
+    WM_POINTERUP, WM_POINTERUPDATE, WM_RBUTTONUP, WM_SETCURSOR, WM_SETICON, WM_SETTINGCHANGE,
+    WM_SIZE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
@@ -1596,6 +1597,8 @@ fn action_to_debounce_key(action: Action) -> DebounceKey {
         Action::ExportPdf => DebounceKey::ExportPdf,
         Action::ToggleShapeFilled => DebounceKey::ToggleShapeFilled,
         Action::CycleStrokeStyle => DebounceKey::CycleStrokeStyle,
+        Action::CycleTextFont => DebounceKey::CycleTextFont,
+        Action::ToggleTextBackdrop => DebounceKey::ToggleTextBackdrop,
         Action::ToggleTimer => DebounceKey::ToggleTimer,
         Action::ToggleLoupe => DebounceKey::ToggleLoupe,
         Action::ToggleRainbowInk => DebounceKey::ToggleRainbowInk,
@@ -1641,6 +1644,23 @@ fn hud_label_for_action(
         Action::ToggleClickThrough => UiKey::ToolClickThrough,
         Action::ToggleShapeFilled => UiKey::ToolToggleFill,
         Action::CycleStrokeStyle => UiKey::ToolStrokeStyle,
+        Action::CycleTextFont => {
+            if let Some(p) = PRESET_FONT_FAMILIES
+                .iter()
+                .copied()
+                .find(|&f| f.eq_ignore_ascii_case(eng.text_font_family()))
+            {
+                return Some(p);
+            }
+            UiKey::HudTextFontUpdated
+        }
+        Action::ToggleTextBackdrop => {
+            if eng.text_background_pill() {
+                UiKey::HudTextBackdropOn
+            } else {
+                UiKey::HudTextBackdropOff
+            }
+        }
         Action::IncreaseWidth => UiKey::HudWidthIncreased,
         Action::DecreaseWidth => UiKey::HudWidthDecreased,
         Action::Undo if eng.doc.strokes.len() < usize::MAX => UiKey::ToolUndo,
@@ -1788,6 +1808,10 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
             eng.shape_width_dip(),
             eng.eraser_radius_norm(),
             eng.text_font_size_dip(),
+            eng.text_font_family().to_owned(),
+            eng.text_bold(),
+            eng.text_italic(),
+            eng.text_background_pill(),
             eng.step_badge_radius_dip(),
             eng.per_tool_widths().clone(),
             eng.spotlight_radius_norm(),
@@ -1816,6 +1840,10 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
         shape_w,
         eraser_r,
         text_fs,
+        text_font,
+        text_bold,
+        text_italic,
+        text_backdrop,
         badge_r,
         per_tool_w,
         spot_r,
@@ -1840,6 +1868,10 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
     cfg.tools.default_stroke_style = stroke_style;
     cfg.tools.eraser_radius_norm = eraser_r;
     cfg.tools.text_font_size_dip = text_fs;
+    cfg.tools.text_font_family = text_font;
+    cfg.tools.text_bold = text_bold;
+    cfg.tools.text_italic = text_italic;
+    cfg.tools.text_background_pill = text_backdrop;
     cfg.tools.step_badge_radius_dip = badge_r;
     cfg.tools.per_tool_widths = per_tool_w;
     cfg.system.language = language.canonical_tag().to_owned();
@@ -2055,6 +2087,11 @@ fn apply_settings_update(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
             let mut eng = engine.lock();
             eng.shape_filled = update.shape_filled;
             eng.stroke_style = update.stroke_style;
+            eng.set_text_font_size_dip(new_cfg.tools.text_font_size_dip);
+            eng.set_text_font_family(&new_cfg.tools.text_font_family);
+            eng.set_text_bold(new_cfg.tools.text_bold);
+            eng.set_text_italic(new_cfg.tools.text_italic);
+            eng.set_text_background_pill(new_cfg.tools.text_background_pill);
             eng.toolbar_excluded_from_capture = new_cfg.toolbar.excluded_from_capture;
             eng.click_ripples_enabled = new_cfg.canvas.click_ripples;
             eng.presenter_hud_enabled = new_cfg.canvas.presenter_hud;
@@ -2418,6 +2455,8 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
             | Action::DecreaseWidth
             | Action::ToggleShapeFilled
             | Action::CycleStrokeStyle
+            | Action::CycleTextFont
+            | Action::ToggleTextBackdrop
     ) {
         schedule_persist_overlay_settings(hwnd, rc);
     }
@@ -2502,7 +2541,7 @@ pub fn run_overlay_event_loop_with_config_path(
         let class_name = w!("CapInkOverlayWindow");
 
         let wc = WNDCLASSW {
-            style: CS_HREDRAW | CS_VREDRAW,
+            style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
             lpfnWndProc: Some(overlay_wnd_proc),
             hInstance: hinstance.into(),
             hIcon: LoadIconW(
@@ -3141,6 +3180,67 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
                 sync_overlay_and_toolbar(hwnd, rc);
             }
         }
+        TrayAction::SetTextFont(family) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.set_text_font_family(&family);
+                let hud = PRESET_FONT_FAMILIES
+                    .iter()
+                    .copied()
+                    .find(|&p| p.eq_ignore_ascii_case(eng.text_font_family()))
+                    .unwrap_or_else(|| tr(st.locale, UiKey::HudTextFontUpdated));
+                eng.push_action_hud(hud, qpc_now_us());
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::ToggleTextBold => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                let on = eng.toggle_text_bold();
+                eng.push_action_hud(
+                    tr(
+                        st.locale,
+                        if on {
+                            UiKey::HudTextBoldOn
+                        } else {
+                            UiKey::HudTextBoldOff
+                        },
+                    ),
+                    qpc_now_us(),
+                );
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::ToggleTextItalic => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                let on = eng.toggle_text_italic();
+                eng.push_action_hud(
+                    tr(
+                        st.locale,
+                        if on {
+                            UiKey::HudTextItalicOn
+                        } else {
+                            UiKey::HudTextItalicOff
+                        },
+                    ),
+                    qpc_now_us(),
+                );
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::ToggleTextBackdrop => {
+            dispatch_action(hwnd, rc, Action::ToggleTextBackdrop);
+        }
         TrayAction::OpenSettings => {
             open_settings_window(hwnd, rc);
         }
@@ -3653,6 +3753,10 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         active_pen_width_dip: eng.config.base_pen_width_dip,
                         shape_filled: eng.shape_filled,
                         stroke_style: eng.stroke_style,
+                        text_font_family: eng.text_font_family().to_owned(),
+                        text_bold: eng.text_bold(),
+                        text_italic: eng.text_italic(),
+                        text_background_pill: eng.text_background_pill(),
                         account_badge: st.account_badge,
                         autostart: st.autostart,
                     }
@@ -4035,6 +4139,51 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             }
             LRESULT(0)
         }
+        WM_LBUTTONDBLCLK => {
+            // SAFETY: Querying Win32 thread extra info signature to ignore pen-promoted mouse double-clicks.
+            let extra = unsafe { GetMessageExtraInfo().0 as usize };
+            if (extra & MI_WP_SIGNATURE_MASK) == MI_WP_SIGNATURE {
+                return LRESULT(0);
+            }
+            let x = (lparam.0 & 0xFFFF) as i16 as f32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
+            let mut started_reedit = false;
+            if let Ok(mut st) = rc.try_borrow_mut() {
+                let sx = (x / st.monitor.physical_width() as f32).clamp(0.0, 1.0);
+                let sy = (y / st.monitor.physical_height() as f32).clamp(0.0, 1.0);
+                let OverlayState {
+                    engine,
+                    surface,
+                    telemetry,
+                    ..
+                } = &mut *st;
+                let mut eng = engine.lock();
+                if eng.overlay_visible
+                    && !eng.click_through
+                    && eng.active_tool == ToolKind::TextBlock
+                {
+                    let (nx, ny) = if eng.zoom_scale > 1.001 {
+                        let inv = 1.0 / eng.zoom_scale;
+                        (
+                            (eng.zoom_center.0 + (sx - eng.zoom_center.0) * inv).clamp(0.0, 1.0),
+                            (eng.zoom_center.1 + (sy - eng.zoom_center.1) * inv).clamp(0.0, 1.0),
+                        )
+                    } else {
+                        (sx, sy)
+                    };
+                    if eng.begin_reedit_text_at((nx, ny)) {
+                        started_reedit = true;
+                        if let Some(surf) = surface.as_mut() {
+                            render_surface_and_record(surf, &mut eng, telemetry);
+                        }
+                    }
+                }
+            }
+            if started_reedit && is_overlay_alive(hwnd) {
+                enter_text_focus_mode_rc(hwnd, &rc);
+            }
+            LRESULT(0)
+        }
         WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP => {
             // Reject pen-promoted mouse messages so stylus strokes never duplicate via legacy WM_MOUSE*.
             // SAFETY: Querying Win32 thread extra info signature for pen/touch-promoted mouse events.
@@ -4406,10 +4555,32 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
         }
         WM_KEYDOWN => {
             let vk = (wparam.0 & 0xFFFF) as u16;
-            let should_exit_text = {
+            let (_shift_held, ctrl_held) = modifier_keys_held();
+            if ctrl_held && vk == u16::from(b'V') {
+                if let Some(clip) = read_clipboard_unicode_text()
+                    && let Ok(mut st) = rc.try_borrow_mut()
+                {
+                    let OverlayState {
+                        engine,
+                        surface,
+                        telemetry,
+                        ..
+                    } = &mut *st;
+                    let mut eng = engine.lock();
+                    if eng.active_text_session().is_some() {
+                        eng.text_insert_str(&clip);
+                        if let Some(surf) = surface.as_mut() {
+                            render_surface_and_record(surf, &mut eng, telemetry);
+                        }
+                    }
+                }
+                return LRESULT(0);
+            }
+            let (should_exit_text, should_persist) = {
                 let Ok(mut st) = rc.try_borrow_mut() else {
                     return LRESULT(0);
                 };
+                let locale = st.locale;
                 let OverlayState {
                     engine,
                     surface,
@@ -4417,23 +4588,90 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     ..
                 } = &mut *st;
                 let mut should_exit = false;
+                let mut persist = false;
                 let mut eng = engine.lock();
                 if eng.active_text_session().is_some() {
                     if vk == VK_BACK.0 {
-                        eng.text_backspace();
+                        if ctrl_held {
+                            eng.text_delete_word_backward();
+                        } else {
+                            eng.text_backspace();
+                        }
                     } else if vk == VK_DELETE.0 {
                         eng.text_delete_forward();
                     } else if vk == VK_LEFT.0 {
                         eng.text_move_left();
                     } else if vk == VK_RIGHT.0 {
                         eng.text_move_right();
+                    } else if vk == VK_UP.0 {
+                        if ctrl_held {
+                            let next = (eng.text_font_size_dip() + 2.0).clamp(8.0, 128.0);
+                            eng.set_text_font_size_dip(next);
+                            persist = true;
+                        } else {
+                            eng.text_move_up();
+                        }
+                    } else if vk == VK_DOWN.0 {
+                        if ctrl_held {
+                            let next = (eng.text_font_size_dip() - 2.0).clamp(8.0, 128.0);
+                            eng.set_text_font_size_dip(next);
+                            persist = true;
+                        } else {
+                            eng.text_move_down();
+                        }
                     } else if vk == VK_HOME.0 {
                         eng.text_move_home();
                     } else if vk == VK_END.0 {
                         eng.text_move_end();
+                    } else if ctrl_held && vk == u16::from(b'B') {
+                        let on = eng.toggle_text_bold();
+                        eng.push_action_hud(
+                            tr(
+                                locale,
+                                if on {
+                                    UiKey::HudTextBoldOn
+                                } else {
+                                    UiKey::HudTextBoldOff
+                                },
+                            ),
+                            qpc_now_us(),
+                        );
+                        persist = true;
+                    } else if ctrl_held && vk == u16::from(b'I') {
+                        let on = eng.toggle_text_italic();
+                        eng.push_action_hud(
+                            tr(
+                                locale,
+                                if on {
+                                    UiKey::HudTextItalicOn
+                                } else {
+                                    UiKey::HudTextItalicOff
+                                },
+                            ),
+                            qpc_now_us(),
+                        );
+                        persist = true;
+                    } else if ctrl_held && vk == u16::from(b'F') {
+                        let font = eng.cycle_text_font();
+                        eng.push_action_hud(font, qpc_now_us());
+                        persist = true;
+                    } else if ctrl_held && vk == u16::from(b'K') {
+                        let on = eng.toggle_text_background_pill();
+                        eng.push_action_hud(
+                            tr(
+                                locale,
+                                if on {
+                                    UiKey::HudTextBackdropOn
+                                } else {
+                                    UiKey::HudTextBackdropOff
+                                },
+                            ),
+                            qpc_now_us(),
+                        );
+                        persist = true;
                     } else if vk == VK_RETURN.0 {
-                        let (shift_held, ctrl_held) = modifier_keys_held();
-                        if shift_held || ctrl_held {
+                        let (shift_held, ctrl_ret) = modifier_keys_held();
+                        if shift_held || ctrl_ret {
                             eng.text_newline();
                         } else {
                             let _ = eng.commit_text_edit();
@@ -4447,8 +4685,11 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         render_surface_and_record(surf, &mut eng, telemetry);
                     }
                 }
-                should_exit
+                (should_exit, persist)
             };
+            if should_persist && is_overlay_alive(hwnd) {
+                schedule_persist_overlay_settings(hwnd, &rc);
+            }
             if should_exit_text && is_overlay_alive(hwnd) {
                 exit_text_focus_mode_rc(hwnd, &rc);
             }
@@ -4963,7 +5204,7 @@ mod tests {
             let hinstance = GetModuleHandleW(None).unwrap();
             let class_name = w!("CapInkOverlayWindow");
             let wc = WNDCLASSW {
-                style: CS_HREDRAW | CS_VREDRAW,
+                style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
                 lpfnWndProc: Some(overlay_wnd_proc),
                 hInstance: hinstance.into(),
                 hIcon: LoadIconW(
@@ -6336,6 +6577,34 @@ mod tests {
             );
         }
         assert_eq!(engine.lock().doc.texts.last().unwrap().markdown, "bXc!");
+
+        // 5b. Select custom text font & style via TrayAction/Action, plus double-click re-edit
+        dispatch_tray_action(hwnd, &rc, TrayAction::SetTextFont("Georgia".to_owned()));
+        dispatch_tray_action(hwnd, &rc, TrayAction::ToggleTextBold);
+        dispatch_tray_action(hwnd, &rc, TrayAction::ToggleTextItalic);
+        dispatch_tray_action(hwnd, &rc, TrayAction::ToggleTextBackdrop);
+        assert_eq!(engine.lock().text_font_family(), "Georgia");
+        assert!(engine.lock().text_bold());
+        assert!(engine.lock().text_italic());
+        assert!(engine.lock().text_background_pill());
+        // SAFETY: Double-click over the committed text block at (80, 90) opens inline re-edit session.
+        unsafe {
+            let _ = SendMessageW(
+                hwnd,
+                WM_LBUTTONDBLCLK,
+                Some(WPARAM(0)),
+                Some(make_xy_lparam(80, 90)),
+            );
+            assert!(engine.lock().active_text_session().is_some());
+            let _ = SendMessageW(hwnd, WM_CHAR, Some(WPARAM('2' as usize)), Some(LPARAM(0)));
+            let _ = SendMessageW(
+                hwnd,
+                WM_KEYDOWN,
+                Some(WPARAM(VK_RETURN.0 as usize)),
+                Some(LPARAM(0)),
+            );
+        }
+        assert_eq!(engine.lock().doc.texts.last().unwrap().markdown, "bXc!2");
 
         // 6. Freeze+Zoom middle-drag panning updates zoom_center
         engine.lock().set_zoom(2.0, (0.5, 0.5));

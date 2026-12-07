@@ -1,5 +1,8 @@
 pub use crate::scene::RenderError;
-use crate::scene::{ARROW_HEAD_RATIO, SurfaceRenderer, contrast_text_color, spotlight_alpha};
+use crate::scene::{
+    ARROW_HEAD_RATIO, SurfaceRenderer, active_text_pill_colors, contrast_text_color,
+    spotlight_alpha,
+};
 use capink_core::filter::pressure_radius_dip_with;
 use capink_core::model::{
     Aabb2D, ActiveTextSession, BoardMode, ColorRgba, FrozenFrame, GridStyle, MarkdownLineRef,
@@ -2494,6 +2497,34 @@ impl<S: PixelSurface> SurfacePainter<S> {
         );
         let code_fg = ColorRgba::new(230, 237, 243, text.color.a);
 
+        if text.background_pill {
+            let line_cnt = iter_markdown_lines(&text.markdown).count().max(1) as i32;
+            let max_chars = iter_markdown_lines(&text.markdown)
+                .map(|l| match l {
+                    MarkdownLineRef::Heading { text: b, .. }
+                    | MarkdownLineRef::Bullet { text: b }
+                    | MarkdownLineRef::CodeLine { text: b } => b.chars().count(),
+                    MarkdownLineRef::Paragraph { text: b } => b.chars().count(),
+                })
+                .max()
+                .unwrap_or(1)
+                .max(1) as i32;
+            let pad = base_scale.saturating_mul(3) as f32;
+            let card_w =
+                (max_chars.saturating_mul(base_scale).saturating_mul(6)) as f32 + pad * 2.0;
+            let card_h = (line_cnt.saturating_mul(base_scale).saturating_mul(9)) as f32 + pad * 2.0;
+            let (pill_fill, _) = active_text_pill_colors(text.color);
+            self.fill_rect_clipped(
+                (base_x as f32) - pad,
+                (cur_y as f32) - pad,
+                (base_x as f32) + card_w,
+                (cur_y as f32) + card_h,
+                pill_fill,
+                clip,
+            );
+        }
+
+        let bold_dx = if text.bold { base_scale.max(1) / 2 } else { 0 };
         for line in iter_markdown_lines(&text.markdown) {
             match line {
                 MarkdownLineRef::Heading { level, text: body } => {
@@ -2506,18 +2537,32 @@ impl<S: PixelSurface> SurfacePainter<S> {
                         .round()
                         .clamp(1.0, 64.0)) as i32;
                     self.draw_string_5x7(body, base_x, cur_y, sc, text.color, clip);
+                    if bold_dx > 0 {
+                        self.draw_string_5x7(
+                            body,
+                            base_x.saturating_add(bold_dx),
+                            cur_y,
+                            sc,
+                            text.color,
+                            clip,
+                        );
+                    }
                     cur_y = cur_y.saturating_add(sc.saturating_mul(9));
                 }
                 MarkdownLineRef::Bullet { text: body } => {
                     self.draw_glyph_5x7('*', base_x, cur_y, base_scale, text.color, clip);
-                    self.draw_string_5x7(
-                        body,
-                        base_x.saturating_add(base_scale.saturating_mul(10)),
-                        cur_y,
-                        base_scale,
-                        text.color,
-                        clip,
-                    );
+                    let bx_text = base_x.saturating_add(base_scale.saturating_mul(10));
+                    self.draw_string_5x7(body, bx_text, cur_y, base_scale, text.color, clip);
+                    if bold_dx > 0 {
+                        self.draw_string_5x7(
+                            body,
+                            bx_text.saturating_add(bold_dx),
+                            cur_y,
+                            base_scale,
+                            text.color,
+                            clip,
+                        );
+                    }
                     cur_y = cur_y.saturating_add(base_scale.saturating_mul(9));
                 }
                 MarkdownLineRef::CodeLine { text: body } => {
@@ -2540,6 +2585,16 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 }
                 MarkdownLineRef::Paragraph { text: ref body } => {
                     self.draw_string_5x7(body, base_x, cur_y, base_scale, text.color, clip);
+                    if bold_dx > 0 {
+                        self.draw_string_5x7(
+                            body,
+                            base_x.saturating_add(bold_dx),
+                            cur_y,
+                            base_scale,
+                            text.color,
+                            clip,
+                        );
+                    }
                     cur_y = cur_y.saturating_add(base_scale.saturating_mul(9));
                 }
             }
@@ -4425,6 +4480,7 @@ mod tests {
             color: ColorRgba::CHALK_WHITE,
             markdown: "# Huge\n- Bullet\n```\ncode\n```".to_owned(),
             bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
         engine.doc.texts.push(TextItem {
             id: 13,
@@ -4433,6 +4489,7 @@ mod tests {
             color: ColorRgba::CHALK_WHITE,
             markdown: "Far away text".to_owned(),
             bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
         engine.doc.texts.push(TextItem {
             id: 14,
@@ -4441,6 +4498,7 @@ mod tests {
             color: ColorRgba::CHALK_WHITE,
             markdown: "NaN text".to_owned(),
             bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
         engine.doc.steps.push(StepBadgeItem {
             id: 15,
@@ -4471,6 +4529,7 @@ mod tests {
                 font_size_dip: font_size,
                 color: ColorRgba::CHALK_WHITE,
                 cursor_char_idx: 2,
+                ..Default::default()
             };
             renderer.draw_active_text_session_clipped(&session, clip, 1.0, xform);
         }
@@ -4522,6 +4581,7 @@ mod tests {
                 color: ColorRgba::CHALK_WHITE,
                 markdown: "# Multi-Core\n- Exact tile parity".to_owned(),
                 bounds: Aabb2D::from_points(0.3, 0.3, 0.7, 0.5),
+                ..Default::default()
             });
             eng.doc.steps.push(StepBadgeItem {
                 id: 92,

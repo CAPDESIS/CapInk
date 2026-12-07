@@ -53,7 +53,7 @@ pub fn apply_action(eng: &mut CapInkEngine, palette: &[ColorRgba], action: Actio
                     .iter()
                     .position(|&c| c == eng.active_color)
                     .unwrap_or(0);
-                eng.active_color = palette[(pos + 1) % palette.len()];
+                eng.set_active_color(palette[(pos + 1) % palette.len()]);
             }
             HostEffect::SyncOverlay
         }
@@ -97,6 +97,14 @@ pub fn apply_action(eng: &mut CapInkEngine, palette: &[ColorRgba], action: Actio
                 crate::model::StrokeStyleKind::Dashed => crate::model::StrokeStyleKind::Dotted,
                 crate::model::StrokeStyleKind::Dotted => crate::model::StrokeStyleKind::Solid,
             };
+            HostEffect::SyncOverlay
+        }
+        Action::CycleTextFont => {
+            let _ = eng.cycle_text_font();
+            HostEffect::SyncOverlay
+        }
+        Action::ToggleTextBackdrop => {
+            let _ = eng.toggle_text_background_pill();
             HostEffect::SyncOverlay
         }
         Action::ToggleTimer => {

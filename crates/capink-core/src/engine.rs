@@ -3,8 +3,9 @@ use crate::filter::OneEuroFilter2D;
 use crate::history::{HistoryOp, HistoryStack};
 use crate::model::{
     Aabb2D, ActiveTextSession, BoardDeck, BoardDocument, BoardMode, CHUNK_SIZE, ColorRgba,
-    FrozenFrame, GridStyle, MonitorRect, PointSample, SegmentChunk, ShapeItem, ShapeKind,
-    StepBadgeItem, Stroke, StrokeStyleKind, TextItem, ToolKind, hsv_to_rgba,
+    FrozenFrame, GridStyle, MonitorRect, PRESET_FONT_FAMILIES, PointSample, SegmentChunk,
+    ShapeItem, ShapeKind, StepBadgeItem, Stroke, StrokeStyleKind, TextItem, ToolKind,
+    default_text_font_family, hsv_to_rgba, sanitize_font_family,
 };
 use crate::palm::{
     PalmDecision, PalmRejectionConfig, PalmRejectionState, PenButton, PointerSource,
@@ -159,6 +160,10 @@ pub struct CapInkEngine {
     per_tool_opacities: BTreeMap<ToolKind, f32>,
     shape_snap_angle_deg: f32,
     text_font_size_dip: f32,
+    text_font_family: String,
+    text_bold: bool,
+    text_italic: bool,
+    text_background_pill: bool,
     step_badge_radius_dip: f32,
     spotlight_radius_norm: f32,
     spotlight_dim_opacity: f32,
@@ -237,6 +242,10 @@ impl CapInkEngine {
             per_tool_opacities: BTreeMap::new(),
             shape_snap_angle_deg: 15.0,
             text_font_size_dip: 18.0,
+            text_font_family: default_text_font_family(),
+            text_bold: false,
+            text_italic: false,
+            text_background_pill: false,
             step_badge_radius_dip: 14.0,
             spotlight_radius_norm: 0.14,
             spotlight_dim_opacity: 150.0 / 255.0,
@@ -317,8 +326,111 @@ impl CapInkEngine {
 
     pub fn set_text_font_size_dip(&mut self, size_dip: f32) {
         if size_dip.is_finite() {
-            self.text_font_size_dip = size_dip.clamp(8.0, 128.0);
+            let clamped = size_dip.clamp(8.0, 128.0);
+            self.text_font_size_dip = clamped;
+            if let Some(mut session) = self.active_text_session.take() {
+                self.mark_text_session_dirty(&session);
+                session.font_size_dip = clamped;
+                self.mark_text_session_dirty(&session);
+                self.active_text_session = Some(session);
+            }
         }
+    }
+
+    pub fn set_active_color(&mut self, color: ColorRgba) {
+        self.active_color = color;
+        if let Some(mut session) = self.active_text_session.take() {
+            session.color = color;
+            self.mark_text_session_dirty(&session);
+            self.active_text_session = Some(session);
+        }
+    }
+
+    #[inline]
+    pub fn text_font_family(&self) -> &str {
+        &self.text_font_family
+    }
+
+    pub fn set_text_font_family(&mut self, family: &str) {
+        let clean = sanitize_font_family(family);
+        self.text_font_family = clean.clone();
+        if let Some(mut session) = self.active_text_session.take() {
+            self.mark_text_session_dirty(&session);
+            session.font_family = clean;
+            self.mark_text_session_dirty(&session);
+            self.active_text_session = Some(session);
+        }
+    }
+
+    pub fn cycle_text_font(&mut self) -> &'static str {
+        let pos = PRESET_FONT_FAMILIES
+            .iter()
+            .position(|f| f.eq_ignore_ascii_case(&self.text_font_family))
+            .map(|idx| (idx + 1) % PRESET_FONT_FAMILIES.len())
+            .unwrap_or(0);
+        let next = PRESET_FONT_FAMILIES[pos];
+        self.set_text_font_family(next);
+        next
+    }
+
+    #[inline]
+    pub fn text_bold(&self) -> bool {
+        self.text_bold
+    }
+
+    pub fn set_text_bold(&mut self, bold: bool) {
+        self.text_bold = bold;
+        if let Some(mut session) = self.active_text_session.take() {
+            session.bold = bold;
+            self.mark_text_session_dirty(&session);
+            self.active_text_session = Some(session);
+        }
+    }
+
+    pub fn toggle_text_bold(&mut self) -> bool {
+        let next = !self.text_bold;
+        self.set_text_bold(next);
+        next
+    }
+
+    #[inline]
+    pub fn text_italic(&self) -> bool {
+        self.text_italic
+    }
+
+    pub fn set_text_italic(&mut self, italic: bool) {
+        self.text_italic = italic;
+        if let Some(mut session) = self.active_text_session.take() {
+            session.italic = italic;
+            self.mark_text_session_dirty(&session);
+            self.active_text_session = Some(session);
+        }
+    }
+
+    pub fn toggle_text_italic(&mut self) -> bool {
+        let next = !self.text_italic;
+        self.set_text_italic(next);
+        next
+    }
+
+    #[inline]
+    pub fn text_background_pill(&self) -> bool {
+        self.text_background_pill
+    }
+
+    pub fn set_text_background_pill(&mut self, enabled: bool) {
+        self.text_background_pill = enabled;
+        if let Some(mut session) = self.active_text_session.take() {
+            session.background_pill = enabled;
+            self.mark_text_session_dirty(&session);
+            self.active_text_session = Some(session);
+        }
+    }
+
+    pub fn toggle_text_background_pill(&mut self) -> bool {
+        let next = !self.text_background_pill;
+        self.set_text_background_pill(next);
+        next
     }
 
     #[inline]
@@ -985,6 +1097,10 @@ impl CapInkEngine {
         self.per_tool_opacities = clean.tools.per_tool_opacities;
         self.shape_snap_angle_deg = clean.tools.snap_angle_deg;
         self.text_font_size_dip = clean.tools.text_font_size_dip;
+        self.text_font_family = clean.tools.text_font_family;
+        self.text_bold = clean.tools.text_bold;
+        self.text_italic = clean.tools.text_italic;
+        self.text_background_pill = clean.tools.text_background_pill;
         self.step_badge_radius_dip = clean.tools.step_badge_radius_dip;
         self.spotlight_radius_norm = clean.canvas.spotlight.radius_norm;
         self.spotlight_dim_opacity = clean.canvas.spotlight.dim_opacity;
@@ -1842,10 +1958,206 @@ impl CapInkEngine {
             pos: (pos_norm.0.clamp(0.0, 1.0), pos_norm.1.clamp(0.0, 1.0)),
             buffer: String::new(),
             font_size_dip: self.text_font_size_dip,
+            font_family: self.text_font_family.clone(),
+            bold: self.text_bold,
+            italic: self.text_italic,
+            background_pill: self.text_background_pill,
             color: self.active_color,
             cursor_char_idx: 0,
+            editing_original: None,
         };
         self.mark_text_session_dirty(&session);
+        self.active_text_session = Some(session);
+    }
+
+    /// Re-opens an existing `TextItem` at `pos_norm` (topmost first) for live inline editing.
+    pub fn begin_reedit_text_at(&mut self, pos_norm: (f32, f32)) -> bool {
+        if !pos_norm.0.is_finite() || !pos_norm.1.is_finite() {
+            return false;
+        }
+        let (x, y) = (pos_norm.0.clamp(0.0, 1.0), pos_norm.1.clamp(0.0, 1.0));
+        let pad = 0.01f32;
+        let hit_idx = self
+            .doc
+            .texts
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(idx, item)| {
+                let b = if item.bounds.is_valid() {
+                    item.bounds
+                } else {
+                    TextItem::estimate_bounds(
+                        item.pos,
+                        item.font_size_dip,
+                        &item.markdown,
+                        self.doc.monitor.width as f32,
+                        self.doc.monitor.height as f32,
+                    )
+                };
+                if x >= b.min_x - pad
+                    && x <= b.max_x + pad
+                    && y >= b.min_y - pad
+                    && y <= b.max_y + pad
+                {
+                    Some(idx)
+                } else {
+                    None
+                }
+            });
+        let Some(idx) = hit_idx else {
+            return false;
+        };
+        if let Some(existing) = &self.active_text_session {
+            if !existing.buffer.trim().is_empty() || existing.editing_original.is_some() {
+                let _ = self.commit_text_edit();
+            } else {
+                self.cancel_text_edit();
+            }
+        }
+        if idx >= self.doc.texts.len() {
+            return false;
+        }
+        let item = self.doc.texts.remove(idx);
+        mark_text_dirty_zoomed(
+            &self.doc.monitor,
+            &mut self.tiles,
+            &item,
+            self.zoom_scale,
+            self.zoom_center,
+        );
+        self.committed_revision += 1;
+        let cursor_char_idx = item.markdown.chars().count();
+        let session = ActiveTextSession {
+            pos: item.pos,
+            buffer: item.markdown.clone(),
+            font_size_dip: item.font_size_dip,
+            font_family: sanitize_font_family(&item.font_family),
+            bold: item.bold,
+            italic: item.italic,
+            background_pill: item.background_pill,
+            color: item.color,
+            cursor_char_idx,
+            editing_original: Some((idx, item)),
+        };
+        self.mark_text_session_dirty(&session);
+        self.active_text_session = Some(session);
+        true
+    }
+
+    /// Inserts a multi-character pasted string (normalizing `\r\n`/`\r` to `\n`, stripping unsafe controls).
+    pub fn text_insert_str(&mut self, raw: &str) {
+        if raw.is_empty() {
+            return;
+        }
+        let Some(mut session) = self.active_text_session.take() else {
+            return;
+        };
+        self.mark_text_session_dirty(&session);
+        let mut clean = String::with_capacity(raw.len().min(4096));
+        let mut chars_iter = raw.chars().peekable();
+        let mut count = 0usize;
+        while let Some(ch) = chars_iter.next() {
+            if count >= 4096 {
+                break;
+            }
+            if ch == '\r' {
+                if chars_iter.peek() == Some(&'\n') {
+                    let _ = chars_iter.next();
+                }
+                clean.push('\n');
+                count += 1;
+            } else if ch == '\n' {
+                clean.push('\n');
+                count += 1;
+            } else if ch == '\t' {
+                clean.push_str("  ");
+                count += 2;
+            } else if !ch.is_control() {
+                clean.push(ch);
+                count += 1;
+            }
+        }
+        if !clean.is_empty() {
+            let byte_idx = char_to_byte_idx(&session.buffer, session.cursor_char_idx);
+            session.buffer.insert_str(byte_idx, &clean);
+            session.cursor_char_idx += count;
+        }
+        self.mark_text_session_dirty(&session);
+        self.active_text_session = Some(session);
+    }
+
+    pub fn text_delete_word_backward(&mut self) {
+        let Some(mut session) = self.active_text_session.take() else {
+            return;
+        };
+        if session.cursor_char_idx > 0 {
+            self.mark_text_session_dirty(&session);
+            let cur_byte = char_to_byte_idx(&session.buffer, session.cursor_char_idx);
+            let prefix = &session.buffer[..cur_byte];
+            let chars_vec: Vec<(usize, char)> = prefix.char_indices().collect();
+            let mut idx = chars_vec.len();
+            while idx > 0 && chars_vec[idx - 1].1.is_whitespace() && chars_vec[idx - 1].1 != '\n' {
+                idx -= 1;
+            }
+            if idx == chars_vec.len() && idx > 0 && chars_vec[idx - 1].1 == '\n' {
+                idx -= 1;
+            } else {
+                while idx > 0 && !chars_vec[idx - 1].1.is_whitespace() {
+                    idx -= 1;
+                }
+            }
+            let start_byte = chars_vec.get(idx).map(|&(b, _)| b).unwrap_or(0);
+            if start_byte < cur_byte {
+                session.buffer.drain(start_byte..cur_byte);
+                session.cursor_char_idx = session.buffer[..start_byte].chars().count();
+            }
+            self.mark_text_session_dirty(&session);
+        }
+        self.active_text_session = Some(session);
+    }
+
+    pub fn text_move_up(&mut self) {
+        let Some(mut session) = self.active_text_session.take() else {
+            return;
+        };
+        let byte_idx = char_to_byte_idx(&session.buffer, session.cursor_char_idx);
+        let before = &session.buffer[..byte_idx];
+        if let Some(cur_nl) = before.rfind('\n') {
+            let col_chars = before[cur_nl + 1..].chars().count();
+            let prev_start = before[..cur_nl].rfind('\n').map(|i| i + 1).unwrap_or(0);
+            let prev_line = &before[prev_start..cur_nl];
+            let prev_chars = prev_line.chars().count();
+            let target_in_line = col_chars.min(prev_chars);
+            let line_prefix_chars = before[..prev_start].chars().count();
+            session.cursor_char_idx = line_prefix_chars + target_in_line;
+            self.mark_text_session_dirty(&session);
+        }
+        self.active_text_session = Some(session);
+    }
+
+    pub fn text_move_down(&mut self) {
+        let Some(mut session) = self.active_text_session.take() else {
+            return;
+        };
+        let byte_idx = char_to_byte_idx(&session.buffer, session.cursor_char_idx);
+        let cur_line_start = session.buffer[..byte_idx]
+            .rfind('\n')
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        let col_chars = session.buffer[cur_line_start..byte_idx].chars().count();
+        if let Some(rel_nl) = session.buffer[byte_idx..].find('\n') {
+            let next_start = byte_idx + rel_nl + 1;
+            let next_end = session.buffer[next_start..]
+                .find('\n')
+                .map(|r| next_start + r)
+                .unwrap_or(session.buffer.len());
+            let next_line_chars = session.buffer[next_start..next_end].chars().count();
+            let target_in_line = col_chars.min(next_line_chars);
+            let prefix_chars = session.buffer[..next_start].chars().count();
+            session.cursor_char_idx = prefix_chars + target_in_line;
+            self.mark_text_session_dirty(&session);
+        }
         self.active_text_session = Some(session);
     }
 
@@ -1964,19 +2276,34 @@ impl CapInkEngine {
     }
 
     pub fn commit_text_edit(&mut self) -> bool {
-        let Some(session) = self.active_text_session.take() else {
+        let Some(mut session) = self.active_text_session.take() else {
             return false;
         };
+        let editing_original = session.editing_original.take();
         self.mark_text_session_dirty(&session);
         if session.buffer.trim().is_empty() {
+            if let Some((idx, prev)) = editing_original {
+                self.history.push(HistoryOp::RemoveText {
+                    index: idx,
+                    text: prev,
+                });
+                self.committed_revision += 1;
+            }
             return false;
         }
-        let id = self.alloc_id();
+        let preserved_id = editing_original
+            .as_ref()
+            .map(|(_, prev)| prev.id)
+            .unwrap_or_else(|| self.alloc_id());
         let mut item = TextItem {
-            id,
+            id: preserved_id,
             color: session.color,
             pos: session.pos,
             font_size_dip: session.font_size_dip,
+            font_family: sanitize_font_family(&session.font_family),
+            bold: session.bold,
+            italic: session.italic,
+            background_pill: session.background_pill,
             markdown: session.buffer,
             bounds: Aabb2D::EMPTY,
         };
@@ -1991,16 +2318,39 @@ impl CapInkEngine {
             self.zoom_scale,
             self.zoom_center,
         );
-        self.history.push(HistoryOp::AddText(item.clone()));
-        self.doc.texts.push(item);
+        if let Some((orig_idx, prev)) = editing_original {
+            let insert_idx = orig_idx.min(self.doc.texts.len());
+            self.history.push(HistoryOp::ReplaceText {
+                index: insert_idx,
+                previous: prev,
+                next: item.clone(),
+            });
+            self.doc.texts.insert(insert_idx, item);
+        } else {
+            self.history.push(HistoryOp::AddText(item.clone()));
+            self.doc.texts.push(item);
+            self.append_only_revision += 1;
+        }
         self.committed_revision += 1;
-        self.append_only_revision += 1;
         true
     }
 
     pub fn cancel_text_edit(&mut self) {
-        if let Some(session) = self.active_text_session.take() {
+        if let Some(mut session) = self.active_text_session.take() {
+            let orig = session.editing_original.take();
             self.mark_text_session_dirty(&session);
+            if let Some((orig_idx, prev)) = orig {
+                let insert_idx = orig_idx.min(self.doc.texts.len());
+                mark_text_dirty_zoomed(
+                    &self.doc.monitor,
+                    &mut self.tiles,
+                    &prev,
+                    self.zoom_scale,
+                    self.zoom_center,
+                );
+                self.doc.texts.insert(insert_idx, prev);
+                self.committed_revision += 1;
+            }
         }
     }
 
@@ -2028,6 +2378,10 @@ impl CapInkEngine {
             color: self.active_color,
             pos: pos_norm,
             font_size_dip,
+            font_family: self.text_font_family.clone(),
+            bold: self.text_bold,
+            italic: self.text_italic,
+            background_pill: self.text_background_pill,
             markdown,
             bounds: Aabb2D::EMPTY,
         };
@@ -2211,6 +2565,22 @@ impl CapInkEngine {
                 self.doc.texts.insert(idx, text.clone());
                 mark_text_dirty_in(&self.doc.monitor, &mut self.tiles, text);
             }
+            HistoryOp::ReplaceText {
+                index,
+                previous,
+                next,
+            } => {
+                if let Some(pos) = self.doc.texts.iter().rposition(|x| x.id == next.id) {
+                    let removed = self.doc.texts.remove(pos);
+                    mark_text_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
+                    let idx = pos.min(self.doc.texts.len());
+                    self.doc.texts.insert(idx, previous.clone());
+                } else {
+                    let idx = (*index).min(self.doc.texts.len());
+                    self.doc.texts.insert(idx, previous.clone());
+                }
+                mark_text_dirty_in(&self.doc.monitor, &mut self.tiles, previous);
+            }
             HistoryOp::AddStep(st) => {
                 if let Some(pos) = self.doc.steps.iter().rposition(|x| x.id == st.id) {
                     let removed = self.doc.steps.remove(pos);
@@ -2291,6 +2661,22 @@ impl CapInkEngine {
                     mark_text_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
                 }
             }
+            HistoryOp::ReplaceText {
+                index,
+                previous,
+                next,
+            } => {
+                if let Some(pos) = self.doc.texts.iter().rposition(|x| x.id == previous.id) {
+                    let removed = self.doc.texts.remove(pos);
+                    mark_text_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
+                    let idx = pos.min(self.doc.texts.len());
+                    self.doc.texts.insert(idx, next.clone());
+                } else {
+                    let idx = (*index).min(self.doc.texts.len());
+                    self.doc.texts.insert(idx, next.clone());
+                }
+                mark_text_dirty_in(&self.doc.monitor, &mut self.tiles, next);
+            }
             HistoryOp::AddStep(st) => {
                 self.doc.steps.push(st.clone());
                 mark_step_dirty_in(&self.doc.monitor, &mut self.tiles, st);
@@ -2325,6 +2711,9 @@ impl CapInkEngine {
     pub fn load_json(&mut self, raw: &str) -> Result<(), serde_json::Error> {
         let mut doc: BoardDocument = serde_json::from_str(raw)?;
         validate_board_document_finite(&doc)?;
+        for text in &mut doc.texts {
+            text.font_family = sanitize_font_family(&text.font_family);
+        }
         doc.recompute_all_bounds();
 
         let max_stroke_id = doc.strokes.iter().map(|s| s.id).max().unwrap_or(0);
@@ -4660,5 +5049,71 @@ mod tests {
         engine.set_active_tool(ToolKind::Pen);
         assert!(engine.active_shape_preview().is_none());
         assert!(engine.doc.shapes.is_empty());
+    }
+
+    #[test]
+    fn text_fonts_live_styling_paste_multiline_nav_and_reedit_undo_redo_work() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        assert_eq!(engine.text_font_family(), "Segoe UI");
+
+        engine.set_text_font_family("  Georgia\n");
+        assert_eq!(engine.text_font_family(), "Georgia");
+        assert!(engine.toggle_text_bold());
+        assert!(engine.toggle_text_italic());
+        assert!(engine.toggle_text_background_pill());
+
+        engine.begin_text_edit((0.2, 0.2));
+        engine.text_insert_str("Alpha line\r\nBeta word");
+        let active = engine.active_text_session().unwrap();
+        assert_eq!(active.font_family, "Georgia");
+        assert!(active.bold);
+        assert!(active.italic);
+        assert!(active.background_pill);
+
+        // Up/Down + Ctrl+Backspace
+        engine.text_move_up();
+        assert_eq!(engine.active_text_session().unwrap().cursor_char_idx, 9);
+        engine.text_move_down();
+        assert_eq!(
+            engine.active_text_session().unwrap().cursor_char_idx,
+            engine.active_text_session().unwrap().buffer.chars().count()
+        );
+        engine.text_delete_word_backward();
+        assert_eq!(
+            engine.active_text_session().unwrap().buffer,
+            "Alpha line\nBeta "
+        );
+
+        // Live font switch updates active session immediately
+        let cycled = engine.cycle_text_font();
+        assert_eq!(cycled, PRESET_FONT_FAMILIES[4]);
+        assert_eq!(
+            engine.active_text_session().unwrap().font_family,
+            PRESET_FONT_FAMILIES[4]
+        );
+        assert!(engine.commit_text_edit());
+        assert_eq!(engine.doc.texts.len(), 1);
+        let original_id = engine.doc.texts[0].id;
+
+        // Re-edit via double-click hit + cancel restores untouched item
+        assert!(engine.begin_reedit_text_at((0.21, 0.2)));
+        assert!(engine.doc.texts.is_empty());
+        engine.text_insert_str("TEMP");
+        engine.cancel_text_edit();
+        assert_eq!(engine.doc.texts.len(), 1);
+        assert_eq!(engine.doc.texts[0].markdown, "Alpha line\nBeta ");
+        assert_eq!(engine.doc.texts[0].id, original_id);
+
+        // Re-edit and commit produces ReplaceText undo/redo preserving item identity
+        assert!(engine.begin_reedit_text_at((0.21, 0.2)));
+        engine.text_insert_str("v2");
+        assert!(engine.commit_text_edit());
+        assert_eq!(engine.doc.texts[0].markdown, "Alpha line\nBeta v2");
+        assert_eq!(engine.doc.texts[0].id, original_id);
+        assert!(engine.undo());
+        assert_eq!(engine.doc.texts[0].markdown, "Alpha line\nBeta ");
+        assert!(engine.redo());
+        assert_eq!(engine.doc.texts[0].markdown, "Alpha line\nBeta v2");
     }
 }

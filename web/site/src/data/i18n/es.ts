@@ -79,6 +79,13 @@ export const es: TranslationDict = {
   tool_redact_title: "Mosaico de Privacidad (Redact)",
   demo_fill: "Relleno",
   demo_fill_title: "Activar o quitar color de fondo en rectángulos",
+  demo_text_style_aria: "Controles de tipografía para texto",
+  demo_font_aria: "Familia de fuente para texto",
+  demo_font_title: "Elige la fuente de las notas de texto (en Windows incluye todas tus fuentes instaladas)",
+  demo_bold_aria: "Alternar texto en negrita",
+  demo_bold_title: "Alternar negrita (Ctrl+B al escribir)",
+  demo_text_backdrop: "Fondo Texto",
+  demo_text_backdrop_title: "Alternar tarjeta de contraste detrás del texto (Ctrl+K al escribir)",
   demo_rainbow: "Arcoíris",
   demo_rainbow_title: "Alternar tinta Arcoíris en trazos de Lápiz",
   demo_ripples: "Ondas Clic",
@@ -191,7 +198,7 @@ export const es: TranslationDict = {
   cmp_ppink_license: "$0 · Open Source MIT",
   cmp_flameshot_license: "$0 · Open Source GPL-3.0",
   cmp_gromit_license: "$0 · Open Source GPL-2.0",
-  cmp_capink_hw: "Rust Direct2D/DXGI · 9.0 MiB RSS",
+  cmp_capink_hw: "Rust Direct2D/DXGI · 8.9 MiB RSS",
   cmp_epic_hw: ".NET / WebView (~100 a 250+ MB)",
   cmp_zoomit_hw: "Captura GDI clásica en CPU",
   cmp_presentify_hw: "Solo macOS AppKit / Metal",
@@ -306,13 +313,13 @@ export const es: TranslationDict = {
 
   eng_bench_1_t: "Benchmark Reproducible CLI (capink --smoke --bench --json)",
   eng_bench_1_d:
-    "Detecta los Hz reales del monitor (60 a 480Hz+) o aplica tu límite elegido en bandeja/--max-fps (Auto, 60, 120, 144, 240, 360, Sin límite). Línea base Zenbook Intel Arc 140V: bench CPU P03 168 µs p50 / 522 µs p95 / 806 µs p99 (42,251 seg/s); cuadro incremental P07 16 µs p50 / 65 µs p95.",
+    "Detecta los Hz reales del monitor (60 a 480Hz+) o aplica tu límite elegido en bandeja/--max-fps (Auto, 60, 120, 144, 240, 360, Sin límite). Línea base Zenbook Intel Arc 140V: bench CPU P03 199 µs p50 / 949 µs p95 / 3,535 µs p99 (19,332 seg/s); cuadro incremental P07 18 µs p50 / 129 µs p95.",
   eng_bench_2_t: "Uso de Memoria y Techo de Binario (P09)",
   eng_bench_2_d:
-    "Memoria residente al arranque medida: 9,236 KiB (9,796 KiB post-motor, delta +560 KiB frente a techo <= 24 MiB). Binario release capink.exe de 2,431,488 B (2.32 MiB, límite estricto < 2.5 MiB).",
+    "Memoria residente al arranque medida: 9,140 KiB (9,692 KiB post-motor, delta +552 KiB frente a techo <= 24 MiB). Binario release capink.exe de 2,544,128 B (2.43 MiB, límite estricto < 2.5 MiB).",
   eng_bench_3_t: "Matriz CI de 13 Jobs y Cobertura de Código",
   eng_bench_3_d:
-    "Cada push ejecuta fmt, clippy (-D warnings), Gitleaks, cargo-audit, guardas MITRE T1056.001, 322 tests Windows + 200+ Unix y cargo-llvm-cov (umbral >= 85%: 92.80% Linux, 90.82% Windows).",
+    "Cada push ejecuta fmt, clippy (-D warnings), Gitleaks, cargo-audit, guardas MITRE T1056.001, 325 tests Windows + 200+ Unix y cargo-llvm-cov (umbral >= 85%: 92.80% Linux, 90.82% Windows).",
 
   eng_sec_1_t: "Cero Hooks de Teclado Globales (MITRE T1056.001 Limpio)",
   eng_sec_1_d:
