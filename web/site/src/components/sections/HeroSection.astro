@@ -41,12 +41,35 @@ const heroProofItems: readonly MetricItem[] = [
           <Icon slot="icon" name="download" />
         </Button>
         <Button href="#demo" variant="secondary" i18nKey="hero_cta_demo" />
-        <Button href={SITE.manualPdfUrl} variant="secondary" download="CapInk-User-Manual.pdf" i18nKey="hero_cta_manual">
-          <Icon slot="icon" name="book" />
-        </Button>
-        <Button href={SITE.repoUrl} variant="ghost" external i18nKey="hero_cta_source">
-          <Icon slot="icon" name="github" />
-        </Button>
+      </div>
+
+      <div class="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-medium text-[var(--text-muted)]">
+        <a
+          href={SITE.manualPdfUrl}
+          download="CapInk-User-Manual.pdf"
+          class="inline-flex items-center gap-1.5 rounded py-1 text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          <Icon name="book" class="h-3.5 w-3.5" />
+          <span data-i18n="hero_cta_manual">{en.hero_cta_manual}</span>
+        </a>
+        <span class="text-[var(--border-strong)]" aria-hidden="true">·</span>
+        <a
+          href="#architecture"
+          data-i18n="hero_cta_tech"
+          class="rounded py-1 text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          {en.hero_cta_tech}
+        </a>
+        <span class="text-[var(--border-strong)]" aria-hidden="true">·</span>
+        <a
+          href={SITE.repoUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex items-center gap-1.5 rounded py-1 text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          <Icon name="github" class="h-3.5 w-3.5" />
+          <span data-i18n="hero_cta_source">{en.hero_cta_source}</span>
+        </a>
       </div>
     </div>
 

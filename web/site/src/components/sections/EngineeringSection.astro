@@ -14,9 +14,16 @@ const en = translations.en;
     subtitleKey="eng_subtitle"
   />
 
-  <MetricStrip items={ENGINEERING_STATS} class="mt-10" />
+  <p
+    data-i18n="eng_skip_note"
+    class="mt-6 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-control)] px-4 py-3 text-xs leading-relaxed text-[var(--text-secondary)] sm:text-sm"
+  >
+    {en.eng_skip_note}
+  </p>
 
-  <div class="mt-10">
+  <MetricStrip items={ENGINEERING_STATS} class="mt-6" />
+
+  <div class="mt-8 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5 sm:p-7">
     <div
       role="tablist"
       aria-label={en.eng_tablist_label}
