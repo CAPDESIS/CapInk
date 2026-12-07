@@ -1,4 +1,6 @@
-use capink_core::{ColorRgba, PenButton, PointSample, PointerPhase, PointerSource, ToolKind};
+use capink_core::{
+    ColorRgba, KeyCastStyle, PenButton, PointSample, PointerPhase, PointerSource, ToolKind,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -32,6 +34,10 @@ pub enum RemoteCommand {
     CycleCameraShape,
     ToggleCameraMirror,
     ToggleKeyCastHud,
+    CycleKeyCastStyle,
+    SetKeyCastStyle {
+        style: KeyCastStyle,
+    },
     ShowKeyCap {
         keys: String,
         #[serde(default)]

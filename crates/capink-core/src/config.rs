@@ -662,11 +662,169 @@ impl CursorHighlightConfig {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum KeyCastStyle {
+    #[default]
+    Keycap3D,
+    GlassPill,
+    LightCard,
+    ChatBubble,
+    MinimalTape,
+    HighContrast,
+}
+
+impl KeyCastStyle {
+    pub const ALL: [Self; 6] = [
+        Self::Keycap3D,
+        Self::GlassPill,
+        Self::LightCard,
+        Self::ChatBubble,
+        Self::MinimalTape,
+        Self::HighContrast,
+    ];
+
+    #[inline]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Keycap3D => Self::GlassPill,
+            Self::GlassPill => Self::LightCard,
+            Self::LightCard => Self::ChatBubble,
+            Self::ChatBubble => Self::MinimalTape,
+            Self::MinimalTape => Self::HighContrast,
+            Self::HighContrast => Self::Keycap3D,
+        }
+    }
+
+    #[inline]
+    pub const fn canonical_name(self) -> &'static str {
+        match self {
+            Self::Keycap3D => "keycap3d",
+            Self::GlassPill => "glass",
+            Self::LightCard => "light",
+            Self::ChatBubble => "chat",
+            Self::MinimalTape => "minimal",
+            Self::HighContrast => "contrast",
+        }
+    }
+
+    pub fn parse_name(raw: &str) -> Option<Self> {
+        const TABLE: &[(&str, KeyCastStyle)] = &[
+            ("keycap3d", KeyCastStyle::Keycap3D),
+            ("keycap_3d", KeyCastStyle::Keycap3D),
+            ("keycap", KeyCastStyle::Keycap3D),
+            ("3d", KeyCastStyle::Keycap3D),
+            ("glass", KeyCastStyle::GlassPill),
+            ("glasspill", KeyCastStyle::GlassPill),
+            ("glass_pill", KeyCastStyle::GlassPill),
+            ("light", KeyCastStyle::LightCard),
+            ("lightcard", KeyCastStyle::LightCard),
+            ("light_card", KeyCastStyle::LightCard),
+            ("chat", KeyCastStyle::ChatBubble),
+            ("chatbubble", KeyCastStyle::ChatBubble),
+            ("chat_bubble", KeyCastStyle::ChatBubble),
+            ("bubble", KeyCastStyle::ChatBubble),
+            ("minimal", KeyCastStyle::MinimalTape),
+            ("minimaltape", KeyCastStyle::MinimalTape),
+            ("minimal_tape", KeyCastStyle::MinimalTape),
+            ("tape", KeyCastStyle::MinimalTape),
+            ("contrast", KeyCastStyle::HighContrast),
+            ("highcontrast", KeyCastStyle::HighContrast),
+            ("high_contrast", KeyCastStyle::HighContrast),
+            ("aaa", KeyCastStyle::HighContrast),
+        ];
+        let trimmed = raw.trim();
+        for &(alias, style) in TABLE {
+            if trimmed.eq_ignore_ascii_case(alias) {
+                return Some(style);
+            }
+        }
+        None
+    }
+}
+
+/// Zero-allocation token formatter for KeyCast keychips (`D2D` / Unicode UI).
+pub fn format_keycast_token(token: &str, compact_symbols: bool) -> &str {
+    const SYMBOLS: &[(&str, &str)] = &[
+        ("ctrl", "\u{2303}"),
+        ("control", "\u{2303}"),
+        ("shift", "\u{21E7}"),
+        ("alt", "\u{2325}"),
+        ("option", "\u{2325}"),
+        ("win", "\u{229E}"),
+        ("meta", "\u{229E}"),
+        ("cmd", "\u{229E}"),
+        ("super", "\u{229E}"),
+        ("esc", "\u{238B}"),
+        ("escape", "\u{238B}"),
+        ("enter", "\u{21B5}"),
+        ("return", "\u{21B5}"),
+        ("backspace", "\u{232B}"),
+        ("tab", "\u{21E5}"),
+        ("space", "\u{2423}"),
+        ("click", "LMB"),
+        ("right click", "RMB"),
+        ("middle click", "MMB"),
+    ];
+    let trimmed = token.trim();
+    if !compact_symbols {
+        return trimmed;
+    }
+    for &(alias, mapped) in SYMBOLS {
+        if trimmed.eq_ignore_ascii_case(alias) {
+            return mapped;
+        }
+    }
+    trimmed
+}
+
+/// Zero-allocation ASCII token formatter for the 5x7 software pixel font.
+pub fn format_keycast_token_ascii(token: &str, compact_symbols: bool) -> &str {
+    const ASCII_SYMBOLS: &[(&str, &str)] = &[
+        ("ctrl", "^"),
+        ("control", "^"),
+        ("shift", "Sh"),
+        ("alt", "Alt"),
+        ("option", "Alt"),
+        ("win", "Win"),
+        ("meta", "Win"),
+        ("cmd", "Win"),
+        ("super", "Win"),
+        ("esc", "Esc"),
+        ("escape", "Esc"),
+        ("enter", "Ret"),
+        ("return", "Ret"),
+        ("backspace", "Del"),
+        ("tab", "Tab"),
+        ("space", "Spc"),
+        ("click", "LMB"),
+        ("right click", "RMB"),
+        ("middle click", "MMB"),
+    ];
+    let trimmed = token.trim();
+    if trimmed == "Wheel \u{2191}" {
+        return "Wh+";
+    }
+    if trimmed == "Wheel \u{2193}" {
+        return "Wh-";
+    }
+    if !compact_symbols {
+        return trimmed;
+    }
+    for &(alias, mapped) in ASCII_SYMBOLS {
+        if trimmed.eq_ignore_ascii_case(alias) {
+            return mapped;
+        }
+    }
+    trimmed
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum KeyCastPosition {
     #[default]
     BottomCenter,
     BottomLeft,
     BottomRight,
+    TopCenter,
+    TopLeft,
     TopRight,
 }
 
@@ -674,9 +832,14 @@ pub enum KeyCastPosition {
 #[serde(default)]
 pub struct KeyCastConfig {
     pub enabled: bool,
+    pub style: KeyCastStyle,
     pub position: KeyCastPosition,
     pub duration_ms: u64,
+    pub scale_pct: u16,
+    pub opacity_pct: u8,
     pub show_mouse_clicks: bool,
+    pub show_action_label: bool,
+    pub compact_symbols: bool,
     pub max_visible: u8,
 }
 
@@ -684,9 +847,14 @@ impl Default for KeyCastConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            style: KeyCastStyle::Keycap3D,
             position: KeyCastPosition::BottomCenter,
             duration_ms: 1_600,
+            scale_pct: 100,
+            opacity_pct: 94,
             show_mouse_clicks: true,
+            show_action_label: true,
+            compact_symbols: false,
             max_visible: 4,
         }
     }
@@ -695,7 +863,19 @@ impl Default for KeyCastConfig {
 impl KeyCastConfig {
     pub fn sanitize(&mut self) {
         self.duration_ms = self.duration_ms.clamp(400, 5_000);
-        self.max_visible = self.max_visible.clamp(1, 4);
+        self.scale_pct = self.scale_pct.clamp(75, 160);
+        self.opacity_pct = self.opacity_pct.clamp(45, 100);
+        self.max_visible = self.max_visible.clamp(1, 5);
+    }
+
+    #[inline]
+    pub fn scale_factor(self) -> f32 {
+        f32::from(self.scale_pct.clamp(75, 160)) / 100.0
+    }
+
+    #[inline]
+    pub fn opacity_factor(self) -> f32 {
+        f32::from(self.opacity_pct.clamp(45, 100)) / 100.0
     }
 }
 
@@ -1752,5 +1932,54 @@ mod tests {
         assert_eq!(recovered.canvas.grid_style, GridStyle::Dots);
         assert_eq!(recovered.performance, PerformanceConfig::default());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn keycast_style_config_compat_sanitize_and_tokens_work() {
+        let mut cfg: AppConfig = serde_json::from_str(
+            r#"{"canvas":{"keycast":{"enabled":false,"position":"TopRight","duration_ms":2200,"show_mouse_clicks":false,"max_visible":3}}}"#,
+        )
+        .unwrap();
+        assert!(!cfg.canvas.keycast.enabled);
+        assert_eq!(cfg.canvas.keycast.style, KeyCastStyle::Keycap3D);
+        assert_eq!(cfg.canvas.keycast.position, KeyCastPosition::TopRight);
+        assert_eq!(cfg.canvas.keycast.scale_pct, 100);
+        assert_eq!(cfg.canvas.keycast.opacity_pct, 94);
+        assert!(cfg.canvas.keycast.show_action_label);
+        assert!(!cfg.canvas.keycast.compact_symbols);
+        assert_eq!(cfg.canvas.keycast.max_visible, 3);
+
+        cfg.canvas.keycast.scale_pct = 999;
+        cfg.canvas.keycast.opacity_pct = 10;
+        cfg.canvas.keycast.max_visible = 9;
+        cfg.canvas.keycast.duration_ms = 100;
+        cfg.sanitize();
+        assert_eq!(cfg.canvas.keycast.scale_pct, 160);
+        assert_eq!(cfg.canvas.keycast.opacity_pct, 45);
+        assert_eq!(cfg.canvas.keycast.max_visible, 5);
+        assert_eq!(cfg.canvas.keycast.duration_ms, 400);
+        assert!((cfg.canvas.keycast.scale_factor() - 1.60).abs() < 1e-4);
+        assert!((cfg.canvas.keycast.opacity_factor() - 0.45).abs() < 1e-4);
+
+        let mut style = KeyCastStyle::Keycap3D;
+        for _ in 0..KeyCastStyle::ALL.len() {
+            let parsed = KeyCastStyle::parse_name(style.canonical_name()).unwrap();
+            assert_eq!(parsed, style);
+            style = style.next();
+        }
+        assert_eq!(style, KeyCastStyle::Keycap3D);
+        assert_eq!(
+            KeyCastStyle::parse_name("high_contrast"),
+            Some(KeyCastStyle::HighContrast)
+        );
+        assert!(KeyCastStyle::parse_name("unknown").is_none());
+
+        assert_eq!(format_keycast_token(" Ctrl ", false), "Ctrl");
+        assert_eq!(format_keycast_token("Ctrl", true), "\u{2303}");
+        assert_eq!(format_keycast_token("Shift", true), "\u{21E7}");
+        assert_eq!(format_keycast_token("Right Click", true), "RMB");
+        assert_eq!(format_keycast_token_ascii("Ctrl", true), "^");
+        assert_eq!(format_keycast_token_ascii("Wheel \u{2191}", false), "Wh+");
+        assert_eq!(format_keycast_token_ascii("Wheel \u{2193}", true), "Wh-");
     }
 }

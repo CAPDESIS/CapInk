@@ -31,6 +31,11 @@ export function initDemoController(deps: DemoControllerDeps) {
   const haloBtn = document.getElementById("demo-halo") as HTMLButtonElement | null;
   const cameraBtn = document.getElementById("demo-camera") as HTMLButtonElement | null;
   const keycastBtn = document.getElementById("demo-keycast") as HTMLButtonElement | null;
+  const keycastBarEl = document.getElementById("demo-keycast-bar");
+  const keycastStyleBtns = Array.from(document.querySelectorAll<HTMLButtonElement>(".demo-kc-style-btn"));
+  const keycastPosBtn = document.getElementById("demo-keycast-pos") as HTMLButtonElement | null;
+  const keycastPosValEl = document.getElementById("demo-keycast-pos-val");
+  const keycastSymbolsBtn = document.getElementById("demo-keycast-symbols") as HTMLButtonElement | null;
   const haloRingEl = document.getElementById("demo-halo-ring");
   const cameraBubbleEl = document.getElementById("demo-camera-bubble") as HTMLButtonElement | null;
   const keycastHudEl = document.getElementById("demo-keycast-hud");
@@ -66,6 +71,34 @@ export function initDemoController(deps: DemoControllerDeps) {
   let cameraEnabled = false;
   let cameraShapeIdx = 0;
   let keycastEnabled = false;
+  type KeyCastStyleId = "keycap3d" | "glass" | "light" | "chat" | "minimal" | "contrast";
+  type KeyCastPosId =
+    | "bottom-center"
+    | "bottom-left"
+    | "bottom-right"
+    | "top-center"
+    | "top-left"
+    | "top-right";
+  const KEYCAST_POSITIONS: readonly KeyCastPosId[] = [
+    "bottom-center",
+    "bottom-left",
+    "bottom-right",
+    "top-center",
+    "top-left",
+    "top-right",
+  ];
+  let keycastStyle: KeyCastStyleId = "keycap3d";
+  let keycastPosIdx = 0;
+  let keycastCompactSymbols = false;
+  let lastKcEntry: {
+    keys: string;
+    label: string;
+    stamp: number;
+    repeat: number;
+    el: HTMLDivElement;
+    repEl: HTMLSpanElement | null;
+    timerId: number;
+  } | null = null;
 
   const CAMERA_SHAPE_CLASSES = [
     ["h-24", "w-24", "rounded-full"],
@@ -73,28 +106,220 @@ export function initDemoController(deps: DemoControllerDeps) {
     ["h-[78px]", "w-[138px]", "rounded-2xl"],
   ] as const;
 
+  const KC_TOKEN_SYMBOLS: Record<string, string> = {
+    ctrl: "\u2303",
+    control: "\u2303",
+    shift: "\u21E7",
+    alt: "\u2325",
+    esc: "\u238B",
+    escape: "\u238B",
+    enter: "\u21B5",
+    click: "LMB",
+    "right click": "RMB",
+    "middle click": "MMB",
+  };
+
+  function formatKcToken(tok: string): string {
+    const clean = tok.trim();
+    if (!keycastCompactSymbols) return clean;
+    return KC_TOKEN_SYMBOLS[clean.toLowerCase()] ?? clean;
+  }
+
+  function kcStyleLabel(style: KeyCastStyleId): string {
+    const dict = translations[deps.getLang()];
+    if (style === "glass") return dict.demo_kc_style_glass;
+    if (style === "light") return dict.demo_kc_style_light;
+    if (style === "chat") return dict.demo_kc_style_chat;
+    if (style === "minimal") return dict.demo_kc_style_minimal;
+    if (style === "contrast") return dict.demo_kc_style_contrast;
+    return dict.demo_kc_style_keycap3d;
+  }
+
+  function kcPosLabel(pos: KeyCastPosId): string {
+    const dict = translations[deps.getLang()];
+    if (pos === "bottom-left") return dict.demo_kc_pos_bottom_left;
+    if (pos === "bottom-right") return dict.demo_kc_pos_bottom_right;
+    if (pos === "top-center") return dict.demo_kc_pos_top_center;
+    if (pos === "top-left") return dict.demo_kc_pos_top_left;
+    if (pos === "top-right") return dict.demo_kc_pos_top_right;
+    return dict.demo_kc_pos_bottom_center;
+  }
+
+  function syncKeyCastUi() {
+    keycastBarEl?.classList.toggle("hidden", !keycastEnabled);
+    keycastStyleBtns.forEach((btn) => {
+      const active = btn.getAttribute("data-kc-style") === keycastStyle;
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+      btn.className = active
+        ? "demo-kc-style-btn rounded-md bg-[var(--accent)] px-2 py-0.5 text-[11px] font-semibold text-white shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        : "demo-kc-style-btn rounded-md px-2 py-0.5 text-[11px] font-semibold text-[var(--text-secondary)] transition hover:bg-[var(--surface-control-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]";
+    });
+    const pos = KEYCAST_POSITIONS[keycastPosIdx] ?? "bottom-center";
+    if (keycastPosValEl) {
+      keycastPosValEl.textContent = kcPosLabel(pos);
+    }
+    if (keycastSymbolsBtn) {
+      keycastSymbolsBtn.setAttribute("aria-pressed", keycastCompactSymbols ? "true" : "false");
+      keycastSymbolsBtn.classList.toggle("bg-[var(--accent)]/15", keycastCompactSymbols);
+      keycastSymbolsBtn.classList.toggle("text-[var(--accent-text)]", keycastCompactSymbols);
+    }
+    if (keycastHudEl) {
+      const topRow = pos.startsWith("top-");
+      const baseTop = keycastEnabled && topRow ? "top-14" : "top-3";
+      const xPos = pos.endsWith("-center")
+        ? "left-1/2 -translate-x-1/2 items-center"
+        : pos.endsWith("-left")
+          ? "left-3 items-start"
+          : "right-3 items-end";
+      const yPos = topRow ? baseTop : "bottom-3";
+      keycastHudEl.className = `pointer-events-none absolute z-30 flex flex-col gap-1.5 ${yPos} ${xPos}`;
+    }
+  }
+
+  function buildKeyCapRow(keys: string, label: string | undefined, repeatCount: number): {
+    row: HTMLDivElement;
+    repEl: HTMLSpanElement | null;
+  } {
+    const row = document.createElement("div");
+    if (keycastStyle === "light") {
+      row.className =
+        "flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white/95 px-2.5 py-1.5 text-xs font-semibold text-slate-900 shadow-lg";
+    } else if (keycastStyle === "glass") {
+      row.className =
+        "flex items-center gap-1.5 rounded-full border border-blue-400/45 bg-slate-950/85 px-3 py-1.5 text-xs font-semibold text-slate-100 shadow-lg backdrop-blur";
+    } else if (keycastStyle === "chat") {
+      row.className =
+        "flex items-center gap-1.5 rounded-2xl border border-[#4F7CFF]/55 bg-gray-900/95 px-3 py-1.5 text-xs font-semibold text-gray-50 shadow-xl";
+    } else if (keycastStyle === "minimal") {
+      row.className =
+        "flex items-center gap-1 rounded-md border border-slate-600/60 bg-slate-900/80 px-2 py-0.5 text-[11px] font-medium text-slate-100 shadow";
+    } else if (keycastStyle === "contrast") {
+      row.className =
+        "flex items-center gap-1.5 rounded-lg border-2 border-yellow-400 bg-black px-2.5 py-1.5 text-xs font-bold text-white shadow-xl";
+    } else {
+      row.className =
+        "flex items-center gap-1.5 rounded-xl border border-slate-600/80 bg-slate-950/95 px-2.5 py-1.5 text-xs font-semibold text-slate-100 shadow-xl";
+    }
+
+    if (keycastStyle === "glass" || keycastStyle === "chat") {
+      const bar = document.createElement("span");
+      bar.className =
+        keycastStyle === "chat"
+          ? "mr-0.5 h-4 w-1 rounded-full bg-emerald-400"
+          : "mr-0.5 h-4 w-1 rounded-full bg-[#4F7CFF]";
+      row.appendChild(bar);
+    }
+
+    const tokens = keys
+      .split("+")
+      .map((t) => t.trim())
+      .filter(Boolean);
+    tokens.forEach((rawTok, idx) => {
+      if (idx > 0 && keycastStyle === "minimal") {
+        const plus = document.createElement("span");
+        plus.className = "font-mono text-[10px] text-slate-400";
+        plus.textContent = "+";
+        row.appendChild(plus);
+      }
+      const kbd = document.createElement("kbd");
+      if (keycastStyle === "light") {
+        kbd.className =
+          "rounded-md border border-slate-300 border-b-2 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-900 shadow-sm";
+      } else if (keycastStyle === "glass") {
+        kbd.className =
+          "rounded-full border border-blue-400/50 bg-blue-950/90 px-2 py-0.5 font-mono text-[11px] font-semibold text-blue-100";
+      } else if (keycastStyle === "chat") {
+        kbd.className =
+          "rounded-md border border-slate-600 border-b-2 bg-gray-800 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-white";
+      } else if (keycastStyle === "minimal") {
+        kbd.className =
+          "rounded border border-slate-700 bg-slate-800/90 px-1 py-0.5 font-mono text-[10.5px] font-semibold text-slate-100";
+      } else if (keycastStyle === "contrast") {
+        kbd.className =
+          "rounded border border-white border-b-2 bg-yellow-400 px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-black";
+      } else {
+        kbd.className =
+          "rounded-md border border-slate-500 border-b-2 border-b-slate-950 bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white shadow-inner";
+      }
+      kbd.textContent = formatKcToken(rawTok);
+      row.appendChild(kbd);
+    });
+
+    if (label) {
+      const labelSpan = document.createElement("span");
+      labelSpan.className =
+        keycastStyle === "light"
+          ? "pl-1 text-[11px] font-medium text-slate-600"
+          : keycastStyle === "contrast"
+            ? "pl-1 text-[11px] font-semibold text-white"
+            : "pl-1 text-[11px] font-medium text-slate-300";
+      labelSpan.textContent = label;
+      row.appendChild(labelSpan);
+    }
+
+    let repEl: HTMLSpanElement | null = null;
+    if (repeatCount > 1) {
+      repEl = document.createElement("span");
+      repEl.className =
+        keycastStyle === "contrast"
+          ? "ml-1 rounded-full bg-white px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-black"
+          : "ml-1 rounded-full bg-[#4F7CFF] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white";
+      repEl.textContent = `x${repeatCount}`;
+      row.appendChild(repEl);
+    }
+    return { row, repEl };
+  }
+
   function pushDemoKeyCap(keys: string, label?: string) {
     if (!keycastEnabled || !keycastHudEl) return;
+    const now = performance.now();
+    const normLabel = label ?? "";
+    if (
+      lastKcEntry &&
+      lastKcEntry.el.isConnected &&
+      lastKcEntry.keys === keys &&
+      lastKcEntry.label === normLabel &&
+      now - lastKcEntry.stamp <= 900
+    ) {
+      window.clearTimeout(lastKcEntry.timerId);
+      lastKcEntry.repeat += 1;
+      lastKcEntry.stamp = now;
+      if (!lastKcEntry.repEl) {
+        const rep = document.createElement("span");
+        rep.className =
+          keycastStyle === "contrast"
+            ? "ml-1 rounded-full bg-white px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-black"
+            : "ml-1 rounded-full bg-[#4F7CFF] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white";
+        lastKcEntry.el.appendChild(rep);
+        lastKcEntry.repEl = rep;
+      }
+      lastKcEntry.repEl.textContent = `x${lastKcEntry.repeat}`;
+      const stale = lastKcEntry.el;
+      lastKcEntry.timerId = window.setTimeout(() => {
+        stale.remove();
+        if (lastKcEntry?.el === stale) lastKcEntry = null;
+      }, 1600);
+      return;
+    }
+
     while (keycastHudEl.children.length >= 4) {
       keycastHudEl.firstElementChild?.remove();
     }
-    const pill = document.createElement("div");
-    pill.className =
-      "flex items-center gap-1.5 rounded-lg border border-slate-400/35 bg-slate-950/90 px-2.5 py-1 text-xs font-semibold text-white shadow-lg";
-    const keySpan = document.createElement("span");
-    keySpan.className = "font-mono text-[#7aa2ff]";
-    keySpan.textContent = keys;
-    pill.appendChild(keySpan);
-    if (label) {
-      const labelSpan = document.createElement("span");
-      labelSpan.className = "text-[11px] font-medium text-slate-300";
-      labelSpan.textContent = label;
-      pill.appendChild(labelSpan);
-    }
-    keycastHudEl.appendChild(pill);
-    window.setTimeout(() => {
-      pill.remove();
+    const { row, repEl } = buildKeyCapRow(keys, label, 1);
+    keycastHudEl.appendChild(row);
+    const timerId = window.setTimeout(() => {
+      row.remove();
+      if (lastKcEntry?.el === row) lastKcEntry = null;
     }, 1600);
+    lastKcEntry = {
+      keys,
+      label: normLabel,
+      stamp: now,
+      repeat: 1,
+      el: row,
+      repEl,
+      timerId,
+    };
   }
 
   function announceStatus(message: string) {
@@ -531,11 +756,40 @@ export function initDemoController(deps: DemoControllerDeps) {
     if (!canTriggerAction("demo-keycast")) return;
     keycastEnabled = !keycastEnabled;
     setToggleVisual(keycastBtn, keycastEnabled);
+    syncKeyCastUi();
     if (keycastEnabled) {
-      pushDemoKeyCap("Ctrl+Shift+Alt+K", translations[deps.getLang()].demo_keycast);
+      pushDemoKeyCap("Ctrl+Shift+Alt+K", kcStyleLabel(keycastStyle));
     } else if (keycastHudEl) {
+      lastKcEntry = null;
       keycastHudEl.replaceChildren();
     }
+  });
+
+  keycastStyleBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const next = btn.getAttribute("data-kc-style") as KeyCastStyleId | null;
+      if (!next) return;
+      keycastStyle = next;
+      keycastHudEl?.replaceChildren();
+      lastKcEntry = null;
+      syncKeyCastUi();
+      pushDemoKeyCap("Ctrl+Shift+Alt+K", kcStyleLabel(keycastStyle));
+    });
+  });
+
+  keycastPosBtn?.addEventListener("click", () => {
+    keycastPosIdx = (keycastPosIdx + 1) % KEYCAST_POSITIONS.length;
+    syncKeyCastUi();
+    const pos = KEYCAST_POSITIONS[keycastPosIdx] ?? "bottom-center";
+    pushDemoKeyCap("Ctrl+Shift+Alt+K", kcPosLabel(pos));
+  });
+
+  keycastSymbolsBtn?.addEventListener("click", () => {
+    keycastCompactSymbols = !keycastCompactSymbols;
+    keycastHudEl?.replaceChildren();
+    lastKcEntry = null;
+    syncKeyCastUi();
+    pushDemoKeyCap("Ctrl+Shift+Alt+K", kcStyleLabel(keycastStyle));
   });
 
   timerBtn?.addEventListener("click", () => {
@@ -716,6 +970,21 @@ export function initDemoController(deps: DemoControllerDeps) {
     if (engine.activeTool === "step" || engine.activeTool === "text") e.preventDefault();
   });
 
+  canvasEl.addEventListener("contextmenu", (e) => {
+    if (!keycastEnabled) return;
+    e.preventDefault();
+    pushDemoKeyCap("Right Click");
+  });
+
+  canvasEl.addEventListener(
+    "wheel",
+    (e) => {
+      if (!keycastEnabled || Math.abs(e.deltaY) < 1) return;
+      pushDemoKeyCap(e.deltaY < 0 ? "Wheel \u2191" : "Wheel \u2193");
+    },
+    { passive: true },
+  );
+
   canvasEl.addEventListener("pointerdown", (e) => {
     if (!e.isPrimary) return;
     if (e.button !== 0 && e.pointerType === "mouse") return;
@@ -831,6 +1100,7 @@ export function initDemoController(deps: DemoControllerDeps) {
 
   applyStrokeWidth(4);
   applyBoardMode();
+  syncKeyCastUi();
   syncFullscreenButtonLabels();
   engine.fitCanvas();
   requestAnimationFrame(() => updateToolSlider(true));
@@ -845,6 +1115,7 @@ export function initDemoController(deps: DemoControllerDeps) {
       }
       updateObjectsHud(engine);
       applyBoardMode();
+      syncKeyCastUi();
       syncFullscreenButtonLabels();
       engine.renderAll();
       requestAnimationFrame(() => updateToolSlider(true));

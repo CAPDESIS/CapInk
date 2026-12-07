@@ -77,8 +77,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
     WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN,
-    WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_RBUTTONUP, WM_SETCURSOR, WM_SETICON,
-    WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW,
+    WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
+    WM_SETICON, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW,
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WS_POPUP,
 };
@@ -2712,6 +2712,10 @@ pub fn run_overlay_event_loop_with_config_path(
             .hotkeys
             .resolve_profile()
             .unwrap_or_else(|_| HotkeyProfile::default_for(clean_cfg.hotkeys.layout));
+        let resolved_reduced_motion =
+            resolve_reduced_motion(clean_cfg.accessibility.reduced_motion);
+        engine.lock().reduced_motion = resolved_reduced_motion;
+
         let hotkey_profile = if clean_cfg.hotkeys.global_enabled {
             Some(resolved_hotkeys.clone())
         } else {
@@ -3311,6 +3315,7 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
                 } else {
                     MotionPreference::Reduced
                 };
+                st.engine.lock().reduced_motion = resolve_reduced_motion(st.motion_pref);
                 st.toolbar.as_ref().map(|tb| {
                     (
                         tb.clone(),
@@ -3511,6 +3516,79 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
             if let Ok(st) = rc.try_borrow() {
                 let mut eng = st.engine.lock();
                 eng.keycast_config.show_mouse_clicks = !eng.keycast_config.show_mouse_clicks;
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::ToggleKeyCastActionLabel => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.keycast_config.show_action_label = !eng.keycast_config.show_action_label;
+                if eng.keycast_config.enabled {
+                    let style_lbl =
+                        capink_core::keycast_style_label(st.locale, eng.keycast_config.style);
+                    eng.push_keycap("Ctrl+Shift+Alt+K", style_lbl, qpc_now_us());
+                }
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+                sync_animation_timer(hwnd, rc, true);
+            }
+        }
+        TrayAction::ToggleKeyCastCompactSymbols => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.keycast_config.compact_symbols = !eng.keycast_config.compact_symbols;
+                if eng.keycast_config.enabled {
+                    let style_lbl =
+                        capink_core::keycast_style_label(st.locale, eng.keycast_config.style);
+                    eng.push_keycap("Ctrl+Shift+Alt+K", style_lbl, qpc_now_us());
+                }
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+                sync_animation_timer(hwnd, rc, true);
+            }
+        }
+        TrayAction::SetKeyCastStyle(style) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.set_keycast_style(style);
+                if eng.keycast_config.enabled {
+                    let style_lbl = capink_core::keycast_style_label(st.locale, style);
+                    eng.push_keycap("Ctrl+Shift+Alt+K", style_lbl, qpc_now_us());
+                }
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+                sync_animation_timer(hwnd, rc, true);
+            }
+        }
+        TrayAction::SetKeyCastScalePct(pct) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.set_keycast_scale_pct(pct);
+                if eng.keycast_config.enabled {
+                    let style_lbl =
+                        capink_core::keycast_style_label(st.locale, eng.keycast_config.style);
+                    eng.push_keycap("Ctrl+Shift+Alt+K", style_lbl, qpc_now_us());
+                }
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+                sync_animation_timer(hwnd, rc, true);
+            }
+        }
+        TrayAction::SetKeyCastDurationMs(ms) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.set_keycast_duration_ms(ms);
             }
             persist_overlay_settings(rc);
             if is_overlay_alive(hwnd) {
@@ -4475,6 +4553,37 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             }
             LRESULT(0)
         }
+        WM_RBUTTONDOWN => {
+            let has_anim = {
+                let Ok(mut st) = rc.try_borrow_mut() else {
+                    return LRESULT(0);
+                };
+                let OverlayState {
+                    engine,
+                    surface,
+                    telemetry,
+                    ..
+                } = &mut *st;
+                let mut eng = engine.lock();
+                if eng.overlay_visible
+                    && !eng.click_through
+                    && eng.keycast_config.enabled
+                    && eng.keycast_config.show_mouse_clicks
+                {
+                    eng.push_keycap("Right Click", "", qpc_now_us());
+                    if let Some(surf) = surface.as_mut() {
+                        render_surface_and_record(surf, &mut eng, telemetry);
+                    }
+                    eng.has_active_animations()
+                } else {
+                    false
+                }
+            };
+            if has_anim && is_overlay_alive(hwnd) {
+                sync_animation_timer(hwnd, &rc, true);
+            }
+            LRESULT(0)
+        }
         WM_MBUTTONDOWN | WM_MBUTTONUP => {
             let x = (lparam.0 & 0xFFFF) as i16 as f32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
@@ -4483,29 +4592,48 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 Release,
                 None,
             }
-            let cap_op = {
+            let (cap_op, has_anim) = {
                 let Ok(mut st) = rc.try_borrow_mut() else {
                     return LRESULT(0);
                 };
                 let nx = (x / st.monitor.physical_width() as f32).clamp(0.0, 1.0);
                 let ny = (y / st.monitor.physical_height() as f32).clamp(0.0, 1.0);
                 if msg == WM_MBUTTONDOWN {
-                    let zoomed = {
-                        let eng = st.engine.lock();
-                        eng.zoom_scale > 1.05 || eng.frozen_frame.is_some()
+                    let show_click = {
+                        let OverlayState {
+                            engine,
+                            surface,
+                            telemetry,
+                            ..
+                        } = &mut *st;
+                        let mut eng = engine.lock();
+                        if eng.overlay_visible
+                            && !eng.click_through
+                            && eng.keycast_config.enabled
+                            && eng.keycast_config.show_mouse_clicks
+                        {
+                            eng.push_keycap("Middle Click", "", qpc_now_us());
+                            if let Some(surf) = surface.as_mut() {
+                                render_surface_and_record(surf, &mut eng, telemetry);
+                            }
+                        }
+                        (
+                            eng.zoom_scale > 1.05 || eng.frozen_frame.is_some(),
+                            eng.has_active_animations(),
+                        )
                     };
-                    if zoomed && !st.panning {
+                    if show_click.0 && !st.panning {
                         st.panning = true;
                         st.last_pan_norm = (nx, ny);
-                        PanCap::Set
+                        (PanCap::Set, show_click.1)
                     } else {
-                        PanCap::None
+                        (PanCap::None, show_click.1)
                     }
                 } else if st.panning {
                     st.panning = false;
-                    PanCap::Release
+                    (PanCap::Release, false)
                 } else {
-                    PanCap::None
+                    (PanCap::None, false)
                 }
             };
             match cap_op {
@@ -4518,6 +4646,9 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     let _ = ReleaseCapture();
                 },
                 PanCap::None => {}
+            }
+            if has_anim && is_overlay_alive(hwnd) {
+                sync_animation_timer(hwnd, &rc, true);
             }
             LRESULT(0)
         }
@@ -7354,12 +7485,28 @@ mod tests {
         dispatch_tray_action(
             hwnd,
             &rc,
-            TrayAction::SetKeyCastPosition(capink_core::KeyCastPosition::TopRight),
+            TrayAction::SetKeyCastStyle(capink_core::KeyCastStyle::ChatBubble),
         );
-        assert_eq!(
-            engine.lock().keycast_config.position,
-            capink_core::KeyCastPosition::TopRight
+        dispatch_tray_action(hwnd, &rc, TrayAction::SetKeyCastScalePct(125));
+        dispatch_tray_action(hwnd, &rc, TrayAction::ToggleKeyCastCompactSymbols);
+        dispatch_tray_action(
+            hwnd,
+            &rc,
+            TrayAction::SetKeyCastPosition(capink_core::KeyCastPosition::TopLeft),
         );
+        {
+            let eng = engine.lock();
+            assert_eq!(
+                eng.keycast_config.style,
+                capink_core::KeyCastStyle::ChatBubble
+            );
+            assert_eq!(eng.keycast_config.scale_pct, 125);
+            assert!(eng.keycast_config.compact_symbols);
+            assert_eq!(
+                eng.keycast_config.position,
+                capink_core::KeyCastPosition::TopLeft
+            );
+        }
         dispatch_tray_action(hwnd, &rc, TrayAction::ToggleCameraMirror);
         assert!(!engine.lock().camera_config.mirror);
         dispatch_tray_action(hwnd, &rc, TrayAction::CycleCameraCorner);

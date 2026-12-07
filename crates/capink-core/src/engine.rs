@@ -1,6 +1,6 @@
 use crate::config::{
     AppConfig, CameraBubbleConfig, CameraShape, CursorHighlightConfig, KeyCastConfig,
-    KeyCastPosition,
+    KeyCastPosition, KeyCastStyle,
 };
 use crate::filter::OneEuroFilter2D;
 use crate::history::{HistoryOp, HistoryStack};
@@ -154,6 +154,7 @@ pub struct CapInkEngine {
     pub cursor_highlight_pos: Option<(f32, f32)>,
     pub keycast_config: KeyCastConfig,
     pub keycast_hud: KeyCastHudState,
+    pub reduced_motion: bool,
     pub camera_config: CameraBubbleConfig,
     pub camera_bubble_active: bool,
     pub timer: PresenterTimer,
@@ -242,6 +243,7 @@ impl CapInkEngine {
             cursor_highlight_pos: None,
             keycast_config: KeyCastConfig::default(),
             keycast_hud: KeyCastHudState::default(),
+            reduced_motion: false,
             camera_config: CameraBubbleConfig::default(),
             camera_bubble_active: false,
             timer: PresenterTimer::default(),
@@ -878,10 +880,12 @@ impl CapInkEngine {
 
     pub fn keycast_hud_aabb(&self) -> Aabb2D {
         match self.keycast_config.position {
-            KeyCastPosition::BottomCenter => Aabb2D::from_points(0.18, 0.72, 0.82, 0.98),
-            KeyCastPosition::BottomLeft => Aabb2D::from_points(0.01, 0.72, 0.45, 0.98),
-            KeyCastPosition::BottomRight => Aabb2D::from_points(0.55, 0.72, 0.99, 0.98),
-            KeyCastPosition::TopRight => Aabb2D::from_points(0.55, 0.02, 0.99, 0.28),
+            KeyCastPosition::BottomCenter => Aabb2D::from_points(0.10, 0.58, 0.90, 0.99),
+            KeyCastPosition::BottomLeft => Aabb2D::from_points(0.01, 0.58, 0.55, 0.99),
+            KeyCastPosition::BottomRight => Aabb2D::from_points(0.45, 0.58, 0.99, 0.99),
+            KeyCastPosition::TopCenter => Aabb2D::from_points(0.10, 0.01, 0.90, 0.42),
+            KeyCastPosition::TopLeft => Aabb2D::from_points(0.01, 0.01, 0.55, 0.42),
+            KeyCastPosition::TopRight => Aabb2D::from_points(0.45, 0.01, 0.99, 0.42),
         }
     }
 
@@ -928,7 +932,7 @@ impl CapInkEngine {
             return;
         }
 
-        let cap = usize::from(self.keycast_config.max_visible.clamp(1, 4));
+        let cap = usize::from(self.keycast_config.max_visible.clamp(1, 5));
         if self.keycast_hud.entries.len() >= cap {
             let remove_n = (self.keycast_hud.entries.len() + 1).saturating_sub(cap);
             self.keycast_hud.entries.drain(0..remove_n);
@@ -964,13 +968,45 @@ impl CapInkEngine {
         self.keycast_config.position = match self.keycast_config.position {
             KeyCastPosition::BottomCenter => KeyCastPosition::BottomLeft,
             KeyCastPosition::BottomLeft => KeyCastPosition::BottomRight,
-            KeyCastPosition::BottomRight => KeyCastPosition::TopRight,
+            KeyCastPosition::BottomRight => KeyCastPosition::TopCenter,
+            KeyCastPosition::TopCenter => KeyCastPosition::TopLeft,
+            KeyCastPosition::TopLeft => KeyCastPosition::TopRight,
             KeyCastPosition::TopRight => KeyCastPosition::BottomCenter,
         };
         if !self.keycast_hud.entries.is_empty() {
             self.mark_norm_aabb_dirty(self.keycast_hud_aabb(), 16.0);
         }
         self.keycast_config.position
+    }
+
+    pub fn cycle_keycast_style(&mut self) -> KeyCastStyle {
+        let next = self.keycast_config.style.next();
+        self.set_keycast_style(next);
+        next
+    }
+
+    pub fn set_keycast_style(&mut self, style: KeyCastStyle) {
+        if self.keycast_config.style != style {
+            self.keycast_config.style = style;
+            if !self.keycast_hud.entries.is_empty() {
+                self.mark_norm_aabb_dirty(self.keycast_hud_aabb(), 16.0);
+            }
+        }
+    }
+
+    pub fn set_keycast_scale_pct(&mut self, pct: u16) {
+        let clamped = pct.clamp(75, 160);
+        if self.keycast_config.scale_pct != clamped {
+            self.keycast_config.scale_pct = clamped;
+            if !self.keycast_hud.entries.is_empty() {
+                self.mark_norm_aabb_dirty(self.keycast_hud_aabb(), 16.0);
+            }
+        }
+    }
+
+    pub fn set_keycast_duration_ms(&mut self, ms: u64) {
+        let clamped = ms.clamp(400, 5_000);
+        self.keycast_config.duration_ms = clamped;
     }
 
     pub fn cursor_halo_aabb(&self, nx: f32, ny: f32) -> Aabb2D {
@@ -5396,7 +5432,7 @@ mod tests {
         assert_eq!(engine.cycle_camera_shape(), CameraShape::Circle);
         assert!(!engine.toggle_camera_mirror());
 
-        // 4. AppConfig serialization roundtrip + NaN/bounds sanitization
+        // 4. AppConfig serialization roundtrip + NaN/bounds sanitization + style/pos cycling
         let mut cfg = AppConfig::default();
         cfg.canvas.cursor_highlight.radius_dip = f32::NAN;
         cfg.canvas.keycast.duration_ms = 99_999;
@@ -5407,9 +5443,28 @@ mod tests {
         cfg.sanitize();
         assert_eq!(cfg.canvas.cursor_highlight.radius_dip, 28.0);
         assert_eq!(cfg.canvas.keycast.duration_ms, 5_000);
-        assert_eq!(cfg.canvas.keycast.max_visible, 4);
+        assert_eq!(cfg.canvas.keycast.max_visible, 5);
         assert_eq!(cfg.camera.size_dip, 440.0);
         assert_eq!(cfg.camera.opacity, 1.0);
         assert_eq!(cfg.camera.target_fps, 60);
+
+        assert_eq!(engine.cycle_keycast_style(), KeyCastStyle::GlassPill);
+        assert_eq!(engine.cycle_keycast_style(), KeyCastStyle::LightCard);
+        engine.set_keycast_scale_pct(145);
+        assert_eq!(engine.keycast_config.scale_pct, 145);
+        engine.set_keycast_duration_ms(2_500);
+        assert_eq!(engine.keycast_config.duration_ms, 2_500);
+        assert_eq!(engine.cycle_keycast_position(), KeyCastPosition::BottomLeft);
+        assert_eq!(
+            engine.cycle_keycast_position(),
+            KeyCastPosition::BottomRight
+        );
+        assert_eq!(engine.cycle_keycast_position(), KeyCastPosition::TopCenter);
+        assert_eq!(engine.cycle_keycast_position(), KeyCastPosition::TopLeft);
+        assert_eq!(engine.cycle_keycast_position(), KeyCastPosition::TopRight);
+        assert_eq!(
+            engine.cycle_keycast_position(),
+            KeyCastPosition::BottomCenter
+        );
     }
 }

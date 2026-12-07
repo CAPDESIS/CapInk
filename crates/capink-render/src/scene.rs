@@ -1,6 +1,7 @@
 //! Shared rendering surface trait, error type, and pure scene policy helpers.
 
 use capink_core::CapInkEngine;
+use capink_core::config::KeyCastStyle;
 use capink_core::model::ColorRgba;
 use thiserror::Error;
 
@@ -64,6 +65,147 @@ pub fn spotlight_alpha(dim_opacity: f32) -> u8 {
     (dim_opacity.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
+/// Visual tokens for each selectable `KeyCastStyle` format, shared across D2D, software, and GDI preview.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct KeyCastPalette {
+    pub outer_bg: ColorRgba,
+    pub outer_border: ColorRgba,
+    pub outer_border_width: f32,
+    pub outer_radius: f32,
+    pub accent_bar: Option<ColorRgba>,
+    pub chip_bg: ColorRgba,
+    pub chip_border: ColorRgba,
+    pub chip_lip: Option<ColorRgba>,
+    pub chip_top_highlight: Option<ColorRgba>,
+    pub chip_text: ColorRgba,
+    pub chip_radius: f32,
+    pub label_text: ColorRgba,
+    pub repeat_bg: ColorRgba,
+    pub repeat_text: ColorRgba,
+    pub row_height_base: f32,
+    pub inline_plus_sep: bool,
+    pub bubble_tail: bool,
+}
+
+pub const fn keycast_palette(style: KeyCastStyle) -> KeyCastPalette {
+    match style {
+        KeyCastStyle::Keycap3D => KeyCastPalette {
+            outer_bg: ColorRgba::new(0x0B, 0x11, 0x20, 232),
+            outer_border: ColorRgba::new(0x33, 0x41, 0x55, 215),
+            outer_border_width: 1.1,
+            outer_radius: 10.0,
+            accent_bar: None,
+            chip_bg: ColorRgba::new(0x1E, 0x29, 0x3B, 252),
+            chip_border: ColorRgba::new(0x64, 0x74, 0x8B, 235),
+            chip_lip: Some(ColorRgba::new(0x07, 0x0B, 0x14, 255)),
+            chip_top_highlight: Some(ColorRgba::new(0x94, 0xA3, 0xB8, 110)),
+            chip_text: ColorRgba::new(0xF8, 0xFA, 0xFC, 255),
+            chip_radius: 6.0,
+            label_text: ColorRgba::new(0xCB, 0xD5, 0xE1, 245),
+            repeat_bg: ColorRgba::new(0x4F, 0x7C, 0xFF, 240),
+            repeat_text: ColorRgba::new(0xFF, 0xFF, 0xFF, 255),
+            row_height_base: 38.0,
+            inline_plus_sep: false,
+            bubble_tail: false,
+        },
+        KeyCastStyle::GlassPill => KeyCastPalette {
+            outer_bg: ColorRgba::new(0x0A, 0x10, 0x22, 210),
+            outer_border: ColorRgba::new(0x60, 0xA5, 0xFA, 140),
+            outer_border_width: 1.1,
+            outer_radius: 18.0,
+            accent_bar: Some(ColorRgba::new(0x4F, 0x7C, 0xFF, 245)),
+            chip_bg: ColorRgba::new(0x17, 0x25, 0x54, 235),
+            chip_border: ColorRgba::new(0x3B, 0x82, 0xF6, 185),
+            chip_lip: None,
+            chip_top_highlight: None,
+            chip_text: ColorRgba::new(0xDB, 0xEA, 0xFE, 255),
+            chip_radius: 11.0,
+            label_text: ColorRgba::new(0xE2, 0xE8, 0xF0, 245),
+            repeat_bg: ColorRgba::new(0x38, 0xBD, 0xF8, 245),
+            repeat_text: ColorRgba::new(0x0B, 0x11, 0x20, 255),
+            row_height_base: 36.0,
+            inline_plus_sep: false,
+            bubble_tail: false,
+        },
+        KeyCastStyle::LightCard => KeyCastPalette {
+            outer_bg: ColorRgba::new(0xFF, 0xFF, 0xFF, 244),
+            outer_border: ColorRgba::new(0xCB, 0xD5, 0xE1, 240),
+            outer_border_width: 1.2,
+            outer_radius: 10.0,
+            accent_bar: None,
+            chip_bg: ColorRgba::new(0xF8, 0xFA, 0xFC, 255),
+            chip_border: ColorRgba::new(0x94, 0xA3, 0xB8, 220),
+            chip_lip: Some(ColorRgba::new(0xCB, 0xD5, 0xE1, 255)),
+            chip_top_highlight: Some(ColorRgba::new(0xFF, 0xFF, 0xFF, 255)),
+            chip_text: ColorRgba::new(0x0F, 0x17, 0x2A, 255),
+            chip_radius: 6.0,
+            label_text: ColorRgba::new(0x33, 0x41, 0x55, 245),
+            repeat_bg: ColorRgba::new(0x25, 0x63, 0xEB, 245),
+            repeat_text: ColorRgba::new(0xFF, 0xFF, 0xFF, 255),
+            row_height_base: 38.0,
+            inline_plus_sep: false,
+            bubble_tail: false,
+        },
+        KeyCastStyle::ChatBubble => KeyCastPalette {
+            outer_bg: ColorRgba::new(0x11, 0x18, 0x27, 238),
+            outer_border: ColorRgba::new(0x4F, 0x7C, 0xFF, 175),
+            outer_border_width: 1.2,
+            outer_radius: 16.0,
+            accent_bar: Some(ColorRgba::new(0x22, 0xC5, 0x5E, 235)),
+            chip_bg: ColorRgba::new(0x1F, 0x29, 0x37, 252),
+            chip_border: ColorRgba::new(0x47, 0x55, 0x69, 220),
+            chip_lip: Some(ColorRgba::new(0x09, 0x0D, 0x16, 240)),
+            chip_top_highlight: None,
+            chip_text: ColorRgba::new(0xF9, 0xFA, 0xFB, 255),
+            chip_radius: 8.0,
+            label_text: ColorRgba::new(0xE5, 0xE7, 0xEB, 245),
+            repeat_bg: ColorRgba::new(0x22, 0xC5, 0x5E, 245),
+            repeat_text: ColorRgba::new(0x05, 0x2E, 0x16, 255),
+            row_height_base: 38.0,
+            inline_plus_sep: false,
+            bubble_tail: true,
+        },
+        KeyCastStyle::MinimalTape => KeyCastPalette {
+            outer_bg: ColorRgba::new(0x0F, 0x17, 0x2A, 196),
+            outer_border: ColorRgba::new(0x47, 0x55, 0x69, 150),
+            outer_border_width: 1.0,
+            outer_radius: 6.0,
+            accent_bar: None,
+            chip_bg: ColorRgba::new(0x1E, 0x29, 0x3B, 220),
+            chip_border: ColorRgba::new(0x33, 0x41, 0x55, 190),
+            chip_lip: None,
+            chip_top_highlight: None,
+            chip_text: ColorRgba::new(0xF8, 0xFA, 0xFC, 255),
+            chip_radius: 4.0,
+            label_text: ColorRgba::new(0x94, 0xA3, 0xB8, 240),
+            repeat_bg: ColorRgba::new(0x63, 0x66, 0xF1, 240),
+            repeat_text: ColorRgba::new(0xFF, 0xFF, 0xFF, 255),
+            row_height_base: 28.0,
+            inline_plus_sep: true,
+            bubble_tail: false,
+        },
+        KeyCastStyle::HighContrast => KeyCastPalette {
+            outer_bg: ColorRgba::new(0x00, 0x00, 0x00, 252),
+            outer_border: ColorRgba::new(0xFA, 0xCC, 0x15, 255),
+            outer_border_width: 2.0,
+            outer_radius: 8.0,
+            accent_bar: None,
+            chip_bg: ColorRgba::new(0xFA, 0xCC, 0x15, 255),
+            chip_border: ColorRgba::new(0xFF, 0xFF, 0xFF, 255),
+            chip_lip: Some(ColorRgba::new(0xA1, 0x62, 0x07, 255)),
+            chip_top_highlight: None,
+            chip_text: ColorRgba::new(0x00, 0x00, 0x00, 255),
+            chip_radius: 5.0,
+            label_text: ColorRgba::new(0xFF, 0xFF, 0xFF, 255),
+            repeat_bg: ColorRgba::new(0xFF, 0xFF, 0xFF, 255),
+            repeat_text: ColorRgba::new(0x00, 0x00, 0x00, 255),
+            row_height_base: 40.0,
+            inline_plus_sep: false,
+            bubble_tail: false,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,5 +256,25 @@ mod tests {
         assert_eq!(spotlight_alpha(2.0), 255);
         assert_eq!(spotlight_alpha(f32::NAN), 0);
         assert_eq!(spotlight_alpha(f32::INFINITY), 0);
+    }
+
+    #[test]
+    fn keycast_palettes_cover_all_styles_with_distinct_signatures() {
+        let mut sigs = Vec::new();
+        for style in KeyCastStyle::ALL {
+            let pal = keycast_palette(style);
+            assert!(pal.row_height_base >= 24.0);
+            assert!(pal.outer_radius >= 4.0);
+            assert!(pal.chip_radius >= 3.0);
+            sigs.push((pal.outer_bg, pal.chip_bg, pal.outer_radius));
+        }
+        for i in 0..sigs.len() {
+            for j in (i + 1)..sigs.len() {
+                assert_ne!(
+                    sigs[i], sigs[j],
+                    "style palettes {i} and {j} must be visually distinct"
+                );
+            }
+        }
     }
 }

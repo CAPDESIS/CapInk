@@ -1,11 +1,12 @@
 use crate::PlatformError;
 use capink_core::config::{
     AccountLicenseBadge, CameraBubbleConfig, CameraShape, CursorHighlightConfig, KeyCastConfig,
-    KeyCastPosition, MonitorTargetMode, ToolbarTheme,
+    KeyCastPosition, KeyCastStyle, MonitorTargetMode, ToolbarTheme,
 };
 use capink_core::hardware::{PerformanceProfile, TARGET_FPS_AUTO, TARGET_FPS_UNCAPPED};
 use capink_core::i18n::{
-    LanguageSetting, Locale, UiKey, format_monitor_label, format_refresh_auto_label, tr,
+    LanguageSetting, Locale, UiKey, format_monitor_label, format_refresh_auto_label,
+    keycast_style_label, tr,
 };
 use capink_core::{
     BoardMode, ColorRgba, PRESET_FONT_FAMILIES, StrokeStyleKind, sanitize_font_family,
@@ -144,6 +145,24 @@ const IDM_KEYCAST_POS_BOTTOM_CENTER: usize = 4312;
 const IDM_KEYCAST_POS_BOTTOM_LEFT: usize = 4313;
 const IDM_KEYCAST_POS_BOTTOM_RIGHT: usize = 4314;
 const IDM_KEYCAST_POS_TOP_RIGHT: usize = 4315;
+const IDM_KEYCAST_POS_TOP_CENTER: usize = 4316;
+const IDM_KEYCAST_POS_TOP_LEFT: usize = 4317;
+const IDM_KEYCAST_ACTION_LABELS: usize = 4318;
+const IDM_KEYCAST_COMPACT_SYMBOLS: usize = 4319;
+const IDM_KEYCAST_STYLE_KEYCAP3D: usize = 4350;
+const IDM_KEYCAST_STYLE_GLASS: usize = 4351;
+const IDM_KEYCAST_STYLE_LIGHT: usize = 4352;
+const IDM_KEYCAST_STYLE_CHAT: usize = 4353;
+const IDM_KEYCAST_STYLE_MINIMAL: usize = 4354;
+const IDM_KEYCAST_STYLE_CONTRAST: usize = 4355;
+const IDM_KEYCAST_SIZE_SMALL: usize = 4356;
+const IDM_KEYCAST_SIZE_MEDIUM: usize = 4357;
+const IDM_KEYCAST_SIZE_LARGE: usize = 4358;
+const IDM_KEYCAST_SIZE_XL: usize = 4359;
+const IDM_KEYCAST_DUR_1000: usize = 4360;
+const IDM_KEYCAST_DUR_1600: usize = 4361;
+const IDM_KEYCAST_DUR_2500: usize = 4362;
+const IDM_KEYCAST_DUR_4000: usize = 4363;
 const IDM_CAMERA_TOGGLE: usize = 4320;
 const IDM_CAMERA_SHAPE_CIRCLE: usize = 4321;
 const IDM_CAMERA_SHAPE_SQUARE: usize = 4322;
@@ -209,6 +228,11 @@ pub enum TrayAction {
     SetCameraDevice(u32),
     ToggleKeyCastHud,
     ToggleKeyCastMouseClicks,
+    ToggleKeyCastActionLabel,
+    ToggleKeyCastCompactSymbols,
+    SetKeyCastStyle(KeyCastStyle),
+    SetKeyCastScalePct(u16),
+    SetKeyCastDurationMs(u64),
     SetKeyCastPosition(KeyCastPosition),
     ToggleAutostart,
     ScreenshotClipboard,
@@ -881,6 +905,18 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
                 let _ = DestroyMenu(hcamera_menu);
             }
         }
+        unsafe fn append_popup_menu(parent: HMENU, sub: HMENU, title: &str) {
+            let w_title = to_wide_z(title);
+            // SAFETY: Appending `sub` popup handle into `parent` menu and freeing `sub` on error.
+            if unsafe {
+                AppendMenuW(parent, MF_POPUP, sub.0 as usize, PCWSTR(w_title.as_ptr())).is_err()
+            } {
+                // SAFETY: Reclaiming unattached popup menu handle.
+                unsafe {
+                    let _ = DestroyMenu(sub);
+                }
+            }
+        }
         if let Ok(hkeycast_menu) = CreatePopupMenu() {
             append_str_item(
                 hkeycast_menu,
@@ -888,48 +924,114 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
                 IDM_KEYCAST_TOGGLE,
                 tr(loc, UiKey::MenuKeyCastToggle),
             );
+            if let Ok(hfmt_menu) = CreatePopupMenu() {
+                for (idx, &style) in KeyCastStyle::ALL.iter().enumerate() {
+                    append_str_item(
+                        hfmt_menu,
+                        state.keycast.style == style,
+                        IDM_KEYCAST_STYLE_KEYCAP3D + idx,
+                        keycast_style_label(loc, style),
+                    );
+                }
+                append_popup_menu(hkeycast_menu, hfmt_menu, tr(loc, UiKey::MenuKeyCastFormat));
+            }
+            if let Ok(hpos_menu) = CreatePopupMenu() {
+                for (id, pos, key) in [
+                    (
+                        IDM_KEYCAST_POS_BOTTOM_CENTER,
+                        KeyCastPosition::BottomCenter,
+                        UiKey::KeyCastPosBottomCenter,
+                    ),
+                    (
+                        IDM_KEYCAST_POS_BOTTOM_LEFT,
+                        KeyCastPosition::BottomLeft,
+                        UiKey::KeyCastPosBottomLeft,
+                    ),
+                    (
+                        IDM_KEYCAST_POS_BOTTOM_RIGHT,
+                        KeyCastPosition::BottomRight,
+                        UiKey::KeyCastPosBottomRight,
+                    ),
+                    (
+                        IDM_KEYCAST_POS_TOP_CENTER,
+                        KeyCastPosition::TopCenter,
+                        UiKey::KeyCastPosTopCenter,
+                    ),
+                    (
+                        IDM_KEYCAST_POS_TOP_LEFT,
+                        KeyCastPosition::TopLeft,
+                        UiKey::KeyCastPosTopLeft,
+                    ),
+                    (
+                        IDM_KEYCAST_POS_TOP_RIGHT,
+                        KeyCastPosition::TopRight,
+                        UiKey::KeyCastPosTopRight,
+                    ),
+                ] {
+                    append_str_item(hpos_menu, state.keycast.position == pos, id, tr(loc, key));
+                }
+                append_popup_menu(
+                    hkeycast_menu,
+                    hpos_menu,
+                    tr(loc, UiKey::MenuKeyCastPosition),
+                );
+            }
+            if let Ok(hsz_menu) = CreatePopupMenu() {
+                let sc = state.keycast.scale_pct;
+                for (checked, id, key) in [
+                    (sc <= 92, IDM_KEYCAST_SIZE_SMALL, UiKey::KeyCastSizeSmall),
+                    (
+                        (93..=112).contains(&sc),
+                        IDM_KEYCAST_SIZE_MEDIUM,
+                        UiKey::KeyCastSizeMedium,
+                    ),
+                    (
+                        (113..=135).contains(&sc),
+                        IDM_KEYCAST_SIZE_LARGE,
+                        UiKey::KeyCastSizeLarge,
+                    ),
+                    (sc > 135, IDM_KEYCAST_SIZE_XL, UiKey::KeyCastSizeXl),
+                ] {
+                    append_str_item(hsz_menu, checked, id, tr(loc, key));
+                }
+                append_popup_menu(hkeycast_menu, hsz_menu, tr(loc, UiKey::MenuKeyCastSize));
+            }
+            if let Ok(hdur_menu) = CreatePopupMenu() {
+                let d = state.keycast.duration_ms;
+                for (checked, id, label) in [
+                    (d <= 1_200, IDM_KEYCAST_DUR_1000, "1.0 s"),
+                    ((1_201..=2_000).contains(&d), IDM_KEYCAST_DUR_1600, "1.6 s"),
+                    ((2_001..=3_200).contains(&d), IDM_KEYCAST_DUR_2500, "2.5 s"),
+                    (d > 3_200, IDM_KEYCAST_DUR_4000, "4.0 s"),
+                ] {
+                    append_str_item(hdur_menu, checked, id, label);
+                }
+                append_popup_menu(
+                    hkeycast_menu,
+                    hdur_menu,
+                    tr(loc, UiKey::MenuKeyCastDuration),
+                );
+            }
+            let _ = AppendMenuW(hkeycast_menu, MF_SEPARATOR, 0, None);
+            append_str_item(
+                hkeycast_menu,
+                state.keycast.show_action_label,
+                IDM_KEYCAST_ACTION_LABELS,
+                tr(loc, UiKey::MenuKeyCastActionLabel),
+            );
+            append_str_item(
+                hkeycast_menu,
+                state.keycast.compact_symbols,
+                IDM_KEYCAST_COMPACT_SYMBOLS,
+                tr(loc, UiKey::MenuKeyCastCompactSymbols),
+            );
             append_str_item(
                 hkeycast_menu,
                 state.keycast.show_mouse_clicks,
                 IDM_KEYCAST_MOUSE_CLICKS,
                 tr(loc, UiKey::MenuKeyCastMouseClicks),
             );
-            let _ = AppendMenuW(hkeycast_menu, MF_SEPARATOR, 0, None);
-            append_str_item(
-                hkeycast_menu,
-                state.keycast.position == KeyCastPosition::BottomCenter,
-                IDM_KEYCAST_POS_BOTTOM_CENTER,
-                tr(loc, UiKey::KeyCastPosBottomCenter),
-            );
-            append_str_item(
-                hkeycast_menu,
-                state.keycast.position == KeyCastPosition::BottomLeft,
-                IDM_KEYCAST_POS_BOTTOM_LEFT,
-                tr(loc, UiKey::KeyCastPosBottomLeft),
-            );
-            append_str_item(
-                hkeycast_menu,
-                state.keycast.position == KeyCastPosition::BottomRight,
-                IDM_KEYCAST_POS_BOTTOM_RIGHT,
-                tr(loc, UiKey::KeyCastPosBottomRight),
-            );
-            append_str_item(
-                hkeycast_menu,
-                state.keycast.position == KeyCastPosition::TopRight,
-                IDM_KEYCAST_POS_TOP_RIGHT,
-                tr(loc, UiKey::KeyCastPosTopRight),
-            );
-            let title = to_wide_z(tr(loc, UiKey::MenuKeyCastHud));
-            if AppendMenuW(
-                hmenu,
-                MF_POPUP,
-                hkeycast_menu.0 as usize,
-                PCWSTR(title.as_ptr()),
-            )
-            .is_err()
-            {
-                let _ = DestroyMenu(hkeycast_menu);
-            }
+            append_popup_menu(hmenu, hkeycast_menu, tr(loc, UiKey::MenuKeyCastHud));
         }
         append_str_item(
             hmenu,
@@ -1175,6 +1277,22 @@ pub(crate) fn map_menu_id_to_action(cmd_id: usize) -> Option<TrayAction> {
         IDM_HALO_SIZE_LARGE => Some(TrayAction::SetCursorHaloRadius(40.0)),
         IDM_KEYCAST_TOGGLE => Some(TrayAction::ToggleKeyCastHud),
         IDM_KEYCAST_MOUSE_CLICKS => Some(TrayAction::ToggleKeyCastMouseClicks),
+        IDM_KEYCAST_ACTION_LABELS => Some(TrayAction::ToggleKeyCastActionLabel),
+        IDM_KEYCAST_COMPACT_SYMBOLS => Some(TrayAction::ToggleKeyCastCompactSymbols),
+        IDM_KEYCAST_STYLE_KEYCAP3D => Some(TrayAction::SetKeyCastStyle(KeyCastStyle::Keycap3D)),
+        IDM_KEYCAST_STYLE_GLASS => Some(TrayAction::SetKeyCastStyle(KeyCastStyle::GlassPill)),
+        IDM_KEYCAST_STYLE_LIGHT => Some(TrayAction::SetKeyCastStyle(KeyCastStyle::LightCard)),
+        IDM_KEYCAST_STYLE_CHAT => Some(TrayAction::SetKeyCastStyle(KeyCastStyle::ChatBubble)),
+        IDM_KEYCAST_STYLE_MINIMAL => Some(TrayAction::SetKeyCastStyle(KeyCastStyle::MinimalTape)),
+        IDM_KEYCAST_STYLE_CONTRAST => Some(TrayAction::SetKeyCastStyle(KeyCastStyle::HighContrast)),
+        IDM_KEYCAST_SIZE_SMALL => Some(TrayAction::SetKeyCastScalePct(85)),
+        IDM_KEYCAST_SIZE_MEDIUM => Some(TrayAction::SetKeyCastScalePct(100)),
+        IDM_KEYCAST_SIZE_LARGE => Some(TrayAction::SetKeyCastScalePct(125)),
+        IDM_KEYCAST_SIZE_XL => Some(TrayAction::SetKeyCastScalePct(145)),
+        IDM_KEYCAST_DUR_1000 => Some(TrayAction::SetKeyCastDurationMs(1_000)),
+        IDM_KEYCAST_DUR_1600 => Some(TrayAction::SetKeyCastDurationMs(1_600)),
+        IDM_KEYCAST_DUR_2500 => Some(TrayAction::SetKeyCastDurationMs(2_500)),
+        IDM_KEYCAST_DUR_4000 => Some(TrayAction::SetKeyCastDurationMs(4_000)),
         IDM_KEYCAST_POS_BOTTOM_CENTER => Some(TrayAction::SetKeyCastPosition(
             KeyCastPosition::BottomCenter,
         )),
@@ -1184,6 +1302,10 @@ pub(crate) fn map_menu_id_to_action(cmd_id: usize) -> Option<TrayAction> {
         IDM_KEYCAST_POS_BOTTOM_RIGHT => {
             Some(TrayAction::SetKeyCastPosition(KeyCastPosition::BottomRight))
         }
+        IDM_KEYCAST_POS_TOP_CENTER => {
+            Some(TrayAction::SetKeyCastPosition(KeyCastPosition::TopCenter))
+        }
+        IDM_KEYCAST_POS_TOP_LEFT => Some(TrayAction::SetKeyCastPosition(KeyCastPosition::TopLeft)),
         IDM_KEYCAST_POS_TOP_RIGHT => {
             Some(TrayAction::SetKeyCastPosition(KeyCastPosition::TopRight))
         }
@@ -1606,6 +1728,22 @@ mod tests {
             assert_eq!(
                 map_menu_id_to_action(IDM_KEYCAST_POS_TOP_RIGHT),
                 Some(TrayAction::SetKeyCastPosition(KeyCastPosition::TopRight))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_KEYCAST_STYLE_CHAT),
+                Some(TrayAction::SetKeyCastStyle(KeyCastStyle::ChatBubble))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_KEYCAST_SIZE_LARGE),
+                Some(TrayAction::SetKeyCastScalePct(125))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_KEYCAST_DUR_2500),
+                Some(TrayAction::SetKeyCastDurationMs(2_500))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_KEYCAST_COMPACT_SYMBOLS),
+                Some(TrayAction::ToggleKeyCastCompactSymbols)
             );
             assert_eq!(
                 map_menu_id_to_action(IDM_CAMERA_DEVICE_BASE),

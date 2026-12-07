@@ -23,10 +23,11 @@ pub mod toolbar;
 pub use config::{
     AccessibilityConfig, AccountLicenseBadge, AccountLicenseConfig, AppConfig, CameraBubbleConfig,
     CameraCorner, CameraShape, CanvasConfig, ConfigError, CursorHighlightConfig, DisplayConfig,
-    FadingInkConfig, HotkeysConfig, InputConfig, KeyCastConfig, KeyCastPosition, MonitorTargetMode,
-    MotionPreference, NetworkControlConfig, PaletteConfig, PerformanceConfig, RendererBackend,
-    SpotlightConfig, SystemConfig, TabletBackend, ToolbarConfig, ToolbarItem, ToolbarOrientation,
-    ToolbarPosition, ToolbarTheme, ToolsConfig, UpdateChannel,
+    FadingInkConfig, HotkeysConfig, InputConfig, KeyCastConfig, KeyCastPosition, KeyCastStyle,
+    MonitorTargetMode, MotionPreference, NetworkControlConfig, PaletteConfig, PerformanceConfig,
+    RendererBackend, SpotlightConfig, SystemConfig, TabletBackend, ToolbarConfig, ToolbarItem,
+    ToolbarOrientation, ToolbarPosition, ToolbarTheme, ToolsConfig, UpdateChannel,
+    format_keycast_token, format_keycast_token_ascii,
 };
 pub use debounce::{ActionDebouncer, DebounceKey};
 pub use engine::{
@@ -52,7 +53,8 @@ pub use hotkeys::{
     Modifiers,
 };
 pub use i18n::{
-    LanguageSetting, Locale, UiKey, format_monitor_label, format_refresh_auto_label, tr,
+    LanguageSetting, Locale, UiKey, format_monitor_label, format_refresh_auto_label,
+    keycast_style_label, tr,
 };
 pub use model::{
     Aabb2D, ActiveTextSession, BoardDeck, BoardDocument, BoardMode, CHUNK_SIZE, ColorRgba,

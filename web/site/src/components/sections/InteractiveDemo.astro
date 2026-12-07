@@ -401,10 +401,59 @@ const en = translations.en;
       </span>
     </button>
 
-    <!-- Presenter Studio Pack: KeyCast Multi-Pill HUD (hook-free) -->
+    <!-- KeyCast Studio (KeyScreen) Compact Format Switcher inside Stage -->
+    <div
+      id="demo-keycast-bar"
+      role="toolbar"
+      aria-label={en.demo_kc_bar_aria}
+      data-i18n-aria-label="demo_kc_bar_aria"
+      class="hidden absolute left-1/2 top-2.5 z-30 flex max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-2 py-1 shadow-lg backdrop-blur"
+    >
+      <button type="button" data-kc-style="keycap3d" data-i18n="demo_kc_style_keycap3d" class="demo-kc-style-btn rounded-md px-2 py-0.5 text-[11px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]">
+        {en.demo_kc_style_keycap3d}
+      </button>
+      <button type="button" data-kc-style="glass" data-i18n="demo_kc_style_glass" class="demo-kc-style-btn rounded-md px-2 py-0.5 text-[11px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]">
+        {en.demo_kc_style_glass}
+      </button>
+      <button type="button" data-kc-style="light" data-i18n="demo_kc_style_light" class="demo-kc-style-btn rounded-md px-2 py-0.5 text-[11px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]">
+        {en.demo_kc_style_light}
+      </button>
+      <button type="button" data-kc-style="chat" data-i18n="demo_kc_style_chat" class="demo-kc-style-btn rounded-md px-2 py-0.5 text-[11px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]">
+        {en.demo_kc_style_chat}
+      </button>
+      <button type="button" data-kc-style="minimal" data-i18n="demo_kc_style_minimal" class="demo-kc-style-btn rounded-md px-2 py-0.5 text-[11px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]">
+        {en.demo_kc_style_minimal}
+      </button>
+      <button type="button" data-kc-style="contrast" data-i18n="demo_kc_style_contrast" class="demo-kc-style-btn rounded-md px-2 py-0.5 text-[11px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]">
+        {en.demo_kc_style_contrast}
+      </button>
+      <span class="h-3.5 w-px bg-[var(--border-subtle)]" aria-hidden="true"></span>
+      <button
+        id="demo-keycast-pos"
+        type="button"
+        title={en.demo_kc_pos_title}
+        data-i18n-title="demo_kc_pos_title"
+        class="rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] transition hover:bg-[var(--surface-control-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+      >
+        <span data-i18n="demo_kc_pos_label">{en.demo_kc_pos_label}</span>{" "}
+        <span id="demo-keycast-pos-val">{en.demo_kc_pos_bottom_center}</span>
+      </button>
+      <button
+        id="demo-keycast-symbols"
+        type="button"
+        aria-pressed="false"
+        title={en.demo_kc_symbols_title}
+        data-i18n-title="demo_kc_symbols_title"
+        class="rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] transition hover:bg-[var(--surface-control-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+      >
+        &#x2303;&#x21E7; <span data-i18n="demo_kc_symbols_label">{en.demo_kc_symbols_label}</span>
+      </button>
+    </div>
+
+    <!-- Presenter Studio Pack: KeyCast Multi-Format HUD (hook-free) -->
     <div
       id="demo-keycast-hud"
-      class="pointer-events-none absolute bottom-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5"
+      class="pointer-events-none absolute bottom-3 left-1/2 z-30 flex -translate-x-1/2 flex-col items-center gap-1.5"
       aria-hidden="true"
     ></div>
   </div>

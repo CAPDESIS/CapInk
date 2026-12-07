@@ -1,7 +1,7 @@
 pub use crate::scene::RenderError;
 use crate::scene::{
     ARROW_HEAD_RATIO, SurfaceRenderer, active_text_pill_colors, contrast_text_color,
-    spotlight_alpha,
+    keycast_palette, spotlight_alpha,
 };
 use capink_core::filter::pressure_radius_dip_with;
 use capink_core::model::{
@@ -9,7 +9,10 @@ use capink_core::model::{
     ShapeItem, ShapeKind, StepBadgeItem, Stroke, StrokeStyleKind, TextItem, ToolKind,
     iter_markdown_lines,
 };
-use capink_core::{CapInkEngine, DirtyRect, DirtyTile, KeyCapEntry, KeyCastPosition, QualityTier};
+use capink_core::{
+    CapInkEngine, DirtyRect, DirtyTile, KeyCapEntry, KeyCastPosition, QualityTier,
+    format_keycast_token_ascii,
+};
 use std::io::{Cursor, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -2420,10 +2423,11 @@ impl<S: PixelSurface> SurfacePainter<S> {
     #[inline(never)]
     fn draw_keycast_hud_clipped(&mut self, engine: &CapInkEngine, clip: DirtyRect, dpi: f32) {
         let now_us = engine.last_seen_us();
-        let mut active: [Option<&KeyCapEntry>; 4] = [None; 4];
+        let max_vis = usize::from(engine.keycast_config.max_visible.clamp(1, 5));
+        let mut active: [Option<&KeyCapEntry>; 5] = [None; 5];
         let mut count = 0usize;
         for entry in engine.active_keycaps(now_us) {
-            if count < 4 {
+            if count < max_vis {
                 active[count] = Some(entry);
                 count += 1;
             }
@@ -2431,17 +2435,31 @@ impl<S: PixelSurface> SurfacePainter<S> {
         if count == 0 {
             return;
         }
-        let d = dpi.max(1.0);
+        let pal = keycast_palette(engine.keycast_config.style);
+        let sc = engine.keycast_config.scale_factor();
+        let base_opacity = engine.keycast_config.opacity_factor();
+        let d = dpi.max(1.0) * sc;
         let sw = self.surface.width().max(1) as f32;
         let sh = self.surface.height().max(1) as f32;
         let gscale = (1.6 * d).round().clamp(1.0, 6.0) as i32;
         let char_adv = gscale * 6;
-        let row_h = (32.0 * d).round();
+        let row_h = ((pal.row_height_base - 2.0).max(26.0) * d).round();
         let row_gap = (6.0 * d).round();
-        let margin_x = (24.0 * d).round();
+        let margin_x = (24.0 * dpi.max(1.0)).round();
         let bottom_margin = match engine.keycast_config.position {
-            KeyCastPosition::BottomCenter => (52.0 * d).round(),
-            _ => (24.0 * d).round(),
+            KeyCastPosition::BottomCenter => (52.0 * dpi.max(1.0)).round(),
+            _ => (24.0 * dpi.max(1.0)).round(),
+        };
+        let top_margin = (24.0 * dpi.max(1.0)).round();
+        let chip_gap = if pal.inline_plus_sep {
+            12.0 * d
+        } else {
+            5.0 * d
+        };
+        let accent_extra = if pal.accent_bar.is_some() {
+            7.0 * d
+        } else {
+            0.0
         };
 
         for (idx, maybe_entry) in active.iter().take(count).enumerate() {
@@ -2449,17 +2467,26 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 continue;
             };
             let rem_us = entry.expires_at_us.saturating_sub(now_us);
-            let fade = (rem_us as f32 / 350_000.0).clamp(0.0, 1.0);
+            let fade = ((rem_us as f32 / 350_000.0).clamp(0.0, 1.0)) * base_opacity;
             if fade <= 0.01 {
                 continue;
             }
+            let enter_offset_y = if engine.reduced_motion {
+                0.0
+            } else {
+                let age_t =
+                    (now_us.saturating_sub(entry.started_us) as f32 / 120_000.0).clamp(0.0, 1.0);
+                let ease = 1.0 - age_t;
+                (ease * ease * 5.0 * d).round()
+            };
             let mut content_w = 0.0f32;
             let mut chip_count = 0usize;
             for tok in entry.keys.split('+').filter(|t| !t.trim().is_empty()) {
-                let n = tok.trim().chars().count().min(16) as i32;
+                let clean = format_keycast_token_ascii(tok, engine.keycast_config.compact_symbols);
+                let n = clean.chars().count().min(16) as i32;
                 let cw = ((n * char_adv) as f32 + 14.0 * d).max(24.0 * d);
                 if chip_count > 0 {
-                    content_w += 5.0 * d;
+                    content_w += chip_gap;
                 }
                 content_w += cw;
                 chip_count += 1;
@@ -2467,26 +2494,37 @@ impl<S: PixelSurface> SurfacePainter<S> {
             if chip_count == 0 {
                 continue;
             }
-            let label_chars = entry.label.chars().count().min(28) as i32;
+            let label_chars = if engine.keycast_config.show_action_label {
+                entry.label.chars().count().min(28) as i32
+            } else {
+                0
+            };
             if label_chars > 0 {
                 content_w += 10.0 * d + (label_chars * char_adv) as f32;
             }
             if entry.repeat_count > 1 {
                 content_w += 28.0 * d;
             }
-            let pill_w = (content_w + 20.0 * d).clamp(64.0 * d, (sw - margin_x * 2.0).max(80.0));
+            let pill_w = (content_w + 22.0 * d + accent_extra)
+                .clamp(68.0 * d, (sw - margin_x * 2.0).max(80.0));
             let rev_slot = (count - 1 - idx) as f32;
             let top = match engine.keycast_config.position {
-                KeyCastPosition::TopRight => 24.0 * d + (idx as f32) * (row_h + row_gap),
+                KeyCastPosition::TopCenter
+                | KeyCastPosition::TopLeft
+                | KeyCastPosition::TopRight => {
+                    top_margin + (idx as f32) * (row_h + row_gap) + enter_offset_y
+                }
                 KeyCastPosition::BottomCenter
                 | KeyCastPosition::BottomLeft
                 | KeyCastPosition::BottomRight => {
-                    sh - bottom_margin - row_h - rev_slot * (row_h + row_gap)
+                    sh - bottom_margin - row_h - rev_slot * (row_h + row_gap) + enter_offset_y
                 }
             };
             let left = match engine.keycast_config.position {
-                KeyCastPosition::BottomCenter => ((sw - pill_w) * 0.5).max(margin_x),
-                KeyCastPosition::BottomLeft => margin_x,
+                KeyCastPosition::BottomCenter | KeyCastPosition::TopCenter => {
+                    ((sw - pill_w) * 0.5).max(margin_x)
+                }
+                KeyCastPosition::BottomLeft | KeyCastPosition::TopLeft => margin_x,
                 KeyCastPosition::BottomRight | KeyCastPosition::TopRight => {
                     (sw - margin_x - pill_w).max(margin_x)
                 }
@@ -2500,62 +2538,95 @@ impl<S: PixelSurface> SurfacePainter<S> {
             {
                 continue;
             }
-            let alpha_outer = ((230.0 * fade).round()).clamp(0.0, 255.0) as u8;
-            let alpha_chip = ((245.0 * fade).round()).clamp(0.0, 255.0) as u8;
-            let alpha_text = ((255.0 * fade).round()).clamp(0.0, 255.0) as u8;
-            self.fill_rect_clipped(
-                left,
-                top,
-                right,
-                bottom,
-                ColorRgba::new(0x0B, 0x11, 0x20, alpha_outer),
-                clip,
-            );
-            self.fill_rect_clipped(
-                left,
-                top,
-                left + (3.0 * d).max(2.0),
-                bottom,
-                ColorRgba::new(0x4F, 0x7C, 0xFF, alpha_outer),
-                clip,
-            );
+            let with_fade = |c: ColorRgba| {
+                ColorRgba::new(
+                    c.r,
+                    c.g,
+                    c.b,
+                    ((f32::from(c.a) * fade).round()).clamp(0.0, 255.0) as u8,
+                )
+            };
+            self.fill_rect_clipped(left, top, right, bottom, with_fade(pal.outer_bg), clip);
+            let border_c = with_fade(pal.outer_border);
+            let bw = pal.outer_border_width.max(1.0);
+            self.fill_rect_clipped(left, top, right, top + bw, border_c, clip);
+            self.fill_rect_clipped(left, bottom - bw, right, bottom, border_c, clip);
+            if let Some(ac) = pal.accent_bar {
+                self.fill_rect_clipped(
+                    left + 4.0 * d,
+                    top + 5.0 * d,
+                    left + 4.0 * d + (3.0 * d).max(2.0),
+                    bottom - 5.0 * d,
+                    with_fade(ac),
+                    clip,
+                );
+            } else {
+                self.fill_rect_clipped(
+                    left,
+                    top,
+                    left + (2.5 * d).max(2.0),
+                    bottom,
+                    border_c,
+                    clip,
+                );
+            }
 
-            let mut cur_x = left + 10.0 * d;
-            let chip_top = top + 5.0 * d;
-            let chip_bot = bottom - 5.0 * d;
-            let text_y = (top + (row_h - (7 * gscale) as f32) * 0.5).round() as i32;
-            for tok in entry.keys.split('+').filter(|t| !t.trim().is_empty()) {
-                let clean = tok.trim();
+            let mut cur_x = left + 10.0 * d + accent_extra;
+            let chip_top = top + 5.0 * d - if pal.chip_lip.is_some() { 1.0 * d } else { 0.0 };
+            let chip_bot = bottom - 5.0 * d - if pal.chip_lip.is_some() { 1.0 * d } else { 0.0 };
+            let text_y =
+                (chip_top + ((chip_bot - chip_top) - (7 * gscale) as f32) * 0.5).round() as i32;
+            for (chip_i, tok) in entry
+                .keys
+                .split('+')
+                .filter(|t| !t.trim().is_empty())
+                .enumerate()
+            {
+                let clean = format_keycast_token_ascii(tok, engine.keycast_config.compact_symbols);
                 let n = clean.chars().count().min(16) as i32;
                 let cw = ((n * char_adv) as f32 + 14.0 * d).max(24.0 * d);
+                if chip_i > 0 && pal.inline_plus_sep {
+                    let plus_x = (cur_x - chip_gap * 0.72).round() as i32;
+                    self.draw_string_5x7(
+                        "+",
+                        plus_x,
+                        text_y,
+                        gscale,
+                        with_fade(pal.label_text),
+                        clip,
+                    );
+                }
+                if let Some(lip) = pal.chip_lip {
+                    self.fill_rect_clipped(
+                        cur_x,
+                        chip_top + 2.0 * d,
+                        cur_x + cw,
+                        chip_bot + 2.0 * d,
+                        with_fade(lip),
+                        clip,
+                    );
+                }
                 self.fill_rect_clipped(
                     cur_x,
                     chip_top,
                     cur_x + cw,
                     chip_bot,
-                    ColorRgba::new(0x1E, 0x29, 0x3B, alpha_chip),
+                    with_fade(pal.chip_bg),
                     clip,
                 );
                 let tx =
                     (cur_x + (cw - (n * char_adv - gscale).max(0) as f32) * 0.5).round() as i32;
-                self.draw_string_5x7(
-                    clean,
-                    tx,
-                    text_y,
-                    gscale,
-                    ColorRgba::new(0xF8, 0xFA, 0xFC, alpha_text),
-                    clip,
-                );
-                cur_x += cw + 5.0 * d;
+                self.draw_string_5x7(clean, tx, text_y, gscale, with_fade(pal.chip_text), clip);
+                cur_x += cw + chip_gap;
             }
-            if !entry.label.is_empty() {
-                cur_x += 5.0 * d;
+            if label_chars > 0 {
+                cur_x += (8.0 * d - chip_gap).max(2.0);
                 self.draw_string_5x7(
                     &entry.label,
                     cur_x.round() as i32,
                     text_y,
                     gscale,
-                    ColorRgba::new(0xCB, 0xD5, 0xE1, alpha_text),
+                    with_fade(pal.label_text),
                     clip,
                 );
             }
@@ -2576,13 +2647,22 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     2
                 };
                 if let Ok(rep_s) = core::str::from_utf8(&buf[..len]) {
-                    let rx = (right - (len as f32 * char_adv as f32) - 8.0 * d).round() as i32;
+                    let rep_w = (len as f32 * char_adv as f32) + 8.0 * d;
+                    let rx_box = right - rep_w - 6.0 * d;
+                    self.fill_rect_clipped(
+                        rx_box,
+                        chip_top + 1.0 * d,
+                        rx_box + rep_w,
+                        chip_bot - 1.0 * d,
+                        with_fade(pal.repeat_bg),
+                        clip,
+                    );
                     self.draw_string_5x7(
                         rep_s,
-                        rx,
+                        (rx_box + 4.0 * d).round() as i32,
                         text_y,
                         gscale,
-                        ColorRgba::new(0x93, 0xB4, 0xFF, alpha_text),
+                        with_fade(pal.repeat_text),
                         clip,
                     );
                 }
@@ -2590,6 +2670,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
         }
     }
 
+    #[inline(never)]
     fn fill_rect_clipped(
         &mut self,
         left: f32,
@@ -2952,6 +3033,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
         self.draw_string_5x7(label, tx, ty, scale, fg, clip);
     }
 
+    #[inline(never)]
     fn draw_string_5x7(
         &mut self,
         text: &str,
@@ -5055,7 +5137,7 @@ mod tests {
         eng.add_text_block(
             (0.58, 0.18),
             18.0,
-            "# Real-Time Telemetry\n- P07 120Hz: 29 us p50\n- P03 10k: 1.22 ms p95\n- Release: 2.34 MiB"
+            "# Real-Time Telemetry\n- 256x256 Dirty Tiles\n- Direct2D 60-480Hz+\n- Release: < 2.5 MiB"
                 .to_owned(),
         );
 
@@ -5116,7 +5198,9 @@ mod tests {
         eng.click_ripples_enabled = true;
         eng.emit_click_ripple(0.49, 0.63, PenButton::Primary, 19_500_000);
         eng.tick(19_620_000);
-        eng.push_action_hud("Privacy Redact + Rainbow + Timer", 19_620_000);
+        eng.keycast_config.enabled = true;
+        eng.set_keycast_style(capink_core::KeyCastStyle::Keycap3D);
+        eng.push_keycap("Ctrl+Alt+D", "Draw Mode", 19_620_000);
 
         let mut r = SoftwareTiledRenderer::new(1440, 810);
         eng.mark_all_dirty();
@@ -5208,9 +5292,23 @@ mod tests {
             &[18, 22, 29, 255]
         );
 
-        // KeyCast pill near bottom center (around y=292, x=320)
-        let kc_center = ((292 * 640 + 320) as usize) * 4;
+        // KeyCast pill near bottom center (around y=298, x=320)
+        let kc_center = ((298 * 640 + 320) as usize) * 4;
         assert_ne!(&r.rgba_buf[kc_center..kc_center + 4], &[18, 22, 29, 255]);
+
+        // Every KeyCastStyle format must produce a distinct rendered frame buffer
+        let mut prev_bufs: Vec<Vec<u8>> = Vec::new();
+        for style in capink_core::KeyCastStyle::ALL {
+            eng.set_keycast_style(style);
+            eng.mark_all_dirty();
+            r.render_incremental(&mut eng);
+            assert_ne!(&r.rgba_buf[kc_center..kc_center + 4], &[18, 22, 29, 255]);
+            assert!(
+                !prev_bufs.contains(&r.rgba_buf),
+                "style {style:?} must differ visually"
+            );
+            prev_bufs.push(r.rgba_buf.clone());
+        }
 
         // After KeyCast expires and Halo disables, blackboard clears back cleanly and goes 0 idle
         assert!(eng.tick(3_000_000));

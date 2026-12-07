@@ -1,13 +1,16 @@
 use super::monitors::work_rect_for_monitor;
 use super::toolbar::{ResolvedTheme, resolve_theme_from_config};
 use crate::PlatformError;
-use capink_core::config::{AppConfig, ToolbarConfig, ToolbarTheme};
+use capink_core::config::{
+    AppConfig, KeyCastPosition, KeyCastStyle, ToolbarConfig, ToolbarTheme, format_keycast_token,
+};
 use capink_core::hardware::{PerformanceProfile, TARGET_FPS_AUTO, TARGET_FPS_UNCAPPED};
 use capink_core::hotkeys::{
     Action, HotkeyBinding, HotkeyError, HotkeyProfile, KeyCode, KeyboardLayout, Modifiers,
 };
-use capink_core::i18n::{LanguageSetting, Locale, UiKey, action_label, tr};
-use capink_core::{MonitorRect, StrokeStyleKind};
+use capink_core::i18n::{LanguageSetting, Locale, UiKey, action_label, keycast_style_label, tr};
+use capink_core::{ColorRgba, MonitorRect, StrokeStyleKind};
+use capink_render::keycast_palette;
 use parking_lot::Mutex;
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -25,7 +28,7 @@ use windows::Win32::Graphics::Gdi::{
     SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED};
+use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED, DRAWITEMSTRUCT};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_F1, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7,
@@ -42,9 +45,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
     SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_COMMAND,
     WM_CREATE, WM_CTLCOLORBTN, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_GETDLGCODE, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_NCDESTROY, WM_PAINT,
-    WM_SETFOCUS, WM_SETFONT, WM_SYSKEYDOWN, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD,
-    WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    WM_DRAWITEM, WM_ERASEBKGND, WM_GETDLGCODE, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN,
+    WM_NCDESTROY, WM_PAINT, WM_SETFOCUS, WM_SETFONT, WM_SYSKEYDOWN, WNDCLASSW, WS_BORDER,
+    WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP,
+    WS_VISIBLE, WS_VSCROLL,
 };
 use windows::core::{PCWSTR, w};
 
@@ -97,6 +101,14 @@ const ID_CHK_TEXT_ITALIC: u16 = 118;
 const ID_CHK_CURSOR_HALO: u16 = 119;
 const ID_CHK_KEYCAST: u16 = 120;
 const ID_CHK_CAMERA_MIRROR: u16 = 121;
+const ID_CMB_KEYCAST_STYLE: u16 = 122;
+const ID_CMB_KEYCAST_POS: u16 = 123;
+const ID_CMB_KEYCAST_SIZE: u16 = 124;
+const ID_CMB_KEYCAST_DURATION: u16 = 125;
+const ID_CHK_KEYCAST_MOUSE: u16 = 126;
+const ID_CHK_KEYCAST_LABELS: u16 = 127;
+const ID_CHK_KEYCAST_SYMBOLS: u16 = 128;
+const ID_KEYCAST_PREVIEW: u16 = 129;
 
 const ID_CMB_LAYOUT: u16 = 201;
 const ID_CHK_GLOBAL_HOTKEYS: u16 = 202;
@@ -246,6 +258,14 @@ struct SettingsControls {
     chk_hud: HWND,
     chk_cursor_halo: HWND,
     chk_keycast: HWND,
+    cmb_keycast_style: HWND,
+    cmb_keycast_pos: HWND,
+    cmb_keycast_size: HWND,
+    cmb_keycast_duration: HWND,
+    chk_keycast_mouse: HWND,
+    chk_keycast_labels: HWND,
+    chk_keycast_symbols: HWND,
+    keycast_preview: HWND,
     chk_camera_mirror: HWND,
     chk_autostart: HWND,
     cmb_layout: HWND,
@@ -298,6 +318,11 @@ struct CaptureBoxState {
     text: String,
     dark_mode: bool,
     font: Option<HFONT>,
+}
+
+#[inline]
+fn to_colorref(c: ColorRgba) -> COLORREF {
+    COLORREF(u32::from(c.r) | (u32::from(c.g) << 8) | (u32::from(c.b) << 16))
 }
 
 #[inline]
@@ -588,6 +613,37 @@ fn populate_controls_from_draft(state: &mut SettingsState) {
         }
     };
 
+    let kc_style_idx = KeyCastStyle::ALL
+        .iter()
+        .position(|&s| s == state.draft_cfg.canvas.keycast.style)
+        .unwrap_or(0);
+    let kc_pos_idx = match state.draft_cfg.canvas.keycast.position {
+        KeyCastPosition::BottomCenter => 0,
+        KeyCastPosition::BottomLeft => 1,
+        KeyCastPosition::BottomRight => 2,
+        KeyCastPosition::TopCenter => 3,
+        KeyCastPosition::TopLeft => 4,
+        KeyCastPosition::TopRight => 5,
+    };
+    let kc_scale_idx = if state.draft_cfg.canvas.keycast.scale_pct <= 92 {
+        0
+    } else if state.draft_cfg.canvas.keycast.scale_pct <= 112 {
+        1
+    } else if state.draft_cfg.canvas.keycast.scale_pct <= 135 {
+        2
+    } else {
+        3
+    };
+    let kc_dur_idx = if state.draft_cfg.canvas.keycast.duration_ms <= 1_200 {
+        0
+    } else if state.draft_cfg.canvas.keycast.duration_ms <= 2_000 {
+        1
+    } else if state.draft_cfg.canvas.keycast.duration_ms <= 3_200 {
+        2
+    } else {
+        3
+    };
+
     // SAFETY: Setting control selections on owned child Win32 controls created during WM_CREATE.
     unsafe {
         let _ = SendMessageW(
@@ -678,6 +734,57 @@ fn populate_controls_from_draft(state: &mut SettingsState) {
             Some(WPARAM(chk(state.draft_cfg.canvas.keycast.enabled))),
             None,
         );
+        let _ = SendMessageW(
+            ctrl.cmb_keycast_style,
+            CB_SETCURSEL,
+            Some(WPARAM(kc_style_idx)),
+            None,
+        );
+        let _ = SendMessageW(
+            ctrl.cmb_keycast_pos,
+            CB_SETCURSEL,
+            Some(WPARAM(kc_pos_idx)),
+            None,
+        );
+        let _ = SendMessageW(
+            ctrl.cmb_keycast_size,
+            CB_SETCURSEL,
+            Some(WPARAM(kc_scale_idx)),
+            None,
+        );
+        let _ = SendMessageW(
+            ctrl.cmb_keycast_duration,
+            CB_SETCURSEL,
+            Some(WPARAM(kc_dur_idx)),
+            None,
+        );
+        let _ = SendMessageW(
+            ctrl.chk_keycast_mouse,
+            BM_SETCHECK,
+            Some(WPARAM(chk(state
+                .draft_cfg
+                .canvas
+                .keycast
+                .show_mouse_clicks))),
+            None,
+        );
+        let _ = SendMessageW(
+            ctrl.chk_keycast_labels,
+            BM_SETCHECK,
+            Some(WPARAM(chk(state
+                .draft_cfg
+                .canvas
+                .keycast
+                .show_action_label))),
+            None,
+        );
+        let _ = SendMessageW(
+            ctrl.chk_keycast_symbols,
+            BM_SETCHECK,
+            Some(WPARAM(chk(state.draft_cfg.canvas.keycast.compact_symbols))),
+            None,
+        );
+        let _ = InvalidateRect(Some(ctrl.keycast_preview), None, false);
         let _ = SendMessageW(
             ctrl.chk_camera_mirror,
             BM_SETCHECK,
@@ -782,6 +889,35 @@ fn sync_draft_from_controls(state: &mut SettingsState) {
         state.draft_cfg.canvas.presenter_hud = is_checked(ctrl.chk_hud);
         state.draft_cfg.canvas.cursor_highlight.enabled = is_checked(ctrl.chk_cursor_halo);
         state.draft_cfg.canvas.keycast.enabled = is_checked(ctrl.chk_keycast);
+        let kc_style_sel = cur_sel(ctrl.cmb_keycast_style);
+        if kc_style_sel >= 0
+            && let Some(&style) = KeyCastStyle::ALL.get(kc_style_sel as usize)
+        {
+            state.draft_cfg.canvas.keycast.style = style;
+        }
+        state.draft_cfg.canvas.keycast.position = match cur_sel(ctrl.cmb_keycast_pos) {
+            1 => KeyCastPosition::BottomLeft,
+            2 => KeyCastPosition::BottomRight,
+            3 => KeyCastPosition::TopCenter,
+            4 => KeyCastPosition::TopLeft,
+            5 => KeyCastPosition::TopRight,
+            _ => KeyCastPosition::BottomCenter,
+        };
+        state.draft_cfg.canvas.keycast.scale_pct = match cur_sel(ctrl.cmb_keycast_size) {
+            0 => 85,
+            2 => 125,
+            3 => 145,
+            _ => 100,
+        };
+        state.draft_cfg.canvas.keycast.duration_ms = match cur_sel(ctrl.cmb_keycast_duration) {
+            0 => 1_000,
+            2 => 2_500,
+            3 => 4_000,
+            _ => 1_600,
+        };
+        state.draft_cfg.canvas.keycast.show_mouse_clicks = is_checked(ctrl.chk_keycast_mouse);
+        state.draft_cfg.canvas.keycast.show_action_label = is_checked(ctrl.chk_keycast_labels);
+        state.draft_cfg.canvas.keycast.compact_symbols = is_checked(ctrl.chk_keycast_symbols);
         state.draft_cfg.camera.mirror = is_checked(ctrl.chk_camera_mirror);
         state.draft_cfg.system.autostart = is_checked(ctrl.chk_autostart);
 
@@ -1400,18 +1536,6 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         ID_CHK_CURSOR_HALO,
         false,
     );
-    let chk_keycast = create_child_dpi(
-        st,
-        hinstance,
-        hwnd,
-        w!("BUTTON"),
-        tr(loc, UiKey::SettingsKeyCastLabel),
-        WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
-        Default::default(),
-        [28, 514, 262, 22],
-        ID_CHK_KEYCAST,
-        false,
-    );
     let chk_camera_mirror = create_child_dpi(
         st,
         hinstance,
@@ -1420,7 +1544,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsCameraMirrorLabel),
         WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
         Default::default(),
-        [28, 538, 262, 22],
+        [28, 514, 262, 22],
         ID_CHK_CAMERA_MIRROR,
         false,
     );
@@ -1432,7 +1556,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::MenuAutostart),
         WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
         Default::default(),
-        [28, 562, 262, 22],
+        [28, 540, 262, 22],
         ID_CHK_AUTOSTART,
         false,
     );
@@ -1449,7 +1573,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         false,
     );
 
-    // Right panel (Shortcuts & Layout)
+    // Right top panel (Shortcuts & Layout)
     let _grp_sc = create_child_dpi(
         st,
         hinstance,
@@ -1458,7 +1582,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsSectionShortcuts),
         WINDOW_STYLE(BS_GROUPBOX as u32),
         Default::default(),
-        [316, 12, 410, 650],
+        [316, 12, 410, 444],
         0,
         true,
     );
@@ -1471,7 +1595,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsLayoutLabel),
         Default::default(),
         Default::default(),
-        [330, 40, 104, 20],
+        [330, 38, 104, 20],
         0,
         false,
     );
@@ -1483,7 +1607,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         "",
         WINDOW_STYLE(CBS_DROPDOWNLIST as u32) | WS_VSCROLL | WS_TABSTOP,
         Default::default(),
-        [438, 36, 274, 100],
+        [438, 34, 274, 100],
         ID_CMB_LAYOUT,
         false,
     );
@@ -1503,7 +1627,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsGlobalHotkeys),
         WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
         Default::default(),
-        [330, 68, 380, 24],
+        [330, 64, 380, 22],
         ID_CHK_GLOBAL_HOTKEYS,
         false,
     );
@@ -1519,7 +1643,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
             | WS_VSCROLL
             | WS_TABSTOP,
         Default::default(),
-        [330, 98, 382, 464],
+        [330, 92, 382, 276],
         ID_LIST_SHORTCUTS,
         false,
     );
@@ -1547,7 +1671,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
             w!(""),
             WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP,
             scale_dpi(330, dpi),
-            scale_dpi(500, dpi),
+            scale_dpi(376, dpi),
             scale_dpi(246, dpi),
             scale_dpi(30, dpi),
             Some(hwnd),
@@ -1559,7 +1683,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
     };
     if !capture_box.is_invalid() {
         st.child_layouts
-            .push((capture_box, [330, 572, 246, 30], false));
+            .push((capture_box, [330, 376, 246, 30], false));
     }
 
     let _btn_capture = create_child_dpi(
@@ -1570,7 +1694,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsCaptureBtn),
         WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
         Default::default(),
-        [584, 572, 128, 30],
+        [584, 376, 128, 30],
         ID_BTN_CAPTURE,
         false,
     );
@@ -1582,7 +1706,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsResetActionBtn),
         WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
         Default::default(),
-        [330, 612, 186, 30],
+        [330, 414, 186, 30],
         ID_BTN_RESET_ACTION,
         false,
     );
@@ -1594,8 +1718,210 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsResetAllShortcutsBtn),
         WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
         Default::default(),
-        [526, 612, 186, 30],
+        [526, 414, 186, 30],
         ID_BTN_RESET_ALL_SHORTCUTS,
+        false,
+    );
+
+    // Right bottom panel (KeyCast Studio / KeyScreen multi-format controls + live swatch)
+    let _grp_keycast = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("BUTTON"),
+        tr(loc, UiKey::SettingsSectionKeyCast),
+        WINDOW_STYLE(BS_GROUPBOX as u32),
+        Default::default(),
+        [316, 464, 410, 198],
+        0,
+        true,
+    );
+    let chk_keycast = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("BUTTON"),
+        tr(loc, UiKey::MenuKeyCastToggle),
+        WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
+        Default::default(),
+        [330, 486, 186, 22],
+        ID_CHK_KEYCAST,
+        false,
+    );
+    let chk_keycast_mouse = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("BUTTON"),
+        tr(loc, UiKey::SettingsKeyCastMouseChk),
+        WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
+        Default::default(),
+        [524, 486, 188, 22],
+        ID_CHK_KEYCAST_MOUSE,
+        false,
+    );
+    let _lbl_kc_style = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("STATIC"),
+        tr(loc, UiKey::SettingsKeyCastStyleLabel),
+        Default::default(),
+        Default::default(),
+        [330, 518, 92, 20],
+        0,
+        false,
+    );
+    let cmb_keycast_style = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("COMBOBOX"),
+        "",
+        WINDOW_STYLE(CBS_DROPDOWNLIST as u32) | WS_VSCROLL | WS_TABSTOP,
+        Default::default(),
+        [424, 514, 288, 180],
+        ID_CMB_KEYCAST_STYLE,
+        false,
+    );
+    add_combo_items(
+        cmb_keycast_style,
+        &[
+            keycast_style_label(loc, KeyCastStyle::Keycap3D),
+            keycast_style_label(loc, KeyCastStyle::GlassPill),
+            keycast_style_label(loc, KeyCastStyle::LightCard),
+            keycast_style_label(loc, KeyCastStyle::ChatBubble),
+            keycast_style_label(loc, KeyCastStyle::MinimalTape),
+            keycast_style_label(loc, KeyCastStyle::HighContrast),
+        ],
+    );
+    let _lbl_kc_pos = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("STATIC"),
+        tr(loc, UiKey::SettingsKeyCastPosLabel),
+        Default::default(),
+        Default::default(),
+        [330, 552, 92, 20],
+        0,
+        false,
+    );
+    let cmb_keycast_pos = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("COMBOBOX"),
+        "",
+        WINDOW_STYLE(CBS_DROPDOWNLIST as u32) | WS_VSCROLL | WS_TABSTOP,
+        Default::default(),
+        [424, 548, 146, 180],
+        ID_CMB_KEYCAST_POS,
+        false,
+    );
+    add_combo_items(
+        cmb_keycast_pos,
+        &[
+            tr(loc, UiKey::KeyCastPosBottomCenter),
+            tr(loc, UiKey::KeyCastPosBottomLeft),
+            tr(loc, UiKey::KeyCastPosBottomRight),
+            tr(loc, UiKey::KeyCastPosTopCenter),
+            tr(loc, UiKey::KeyCastPosTopLeft),
+            tr(loc, UiKey::KeyCastPosTopRight),
+        ],
+    );
+    let _lbl_kc_size = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("STATIC"),
+        tr(loc, UiKey::SettingsKeyCastSizeLabel),
+        Default::default(),
+        Default::default(),
+        [578, 552, 42, 20],
+        0,
+        false,
+    );
+    let cmb_keycast_size = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("COMBOBOX"),
+        "",
+        WINDOW_STYLE(CBS_DROPDOWNLIST as u32) | WS_VSCROLL | WS_TABSTOP,
+        Default::default(),
+        [622, 548, 90, 140],
+        ID_CMB_KEYCAST_SIZE,
+        false,
+    );
+    add_combo_items(
+        cmb_keycast_size,
+        &[
+            tr(loc, UiKey::KeyCastSizeSmall),
+            tr(loc, UiKey::KeyCastSizeMedium),
+            tr(loc, UiKey::KeyCastSizeLarge),
+            tr(loc, UiKey::KeyCastSizeXl),
+        ],
+    );
+    let _lbl_kc_dur = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("STATIC"),
+        tr(loc, UiKey::SettingsKeyCastDurationLabel),
+        Default::default(),
+        Default::default(),
+        [330, 586, 92, 20],
+        0,
+        false,
+    );
+    let cmb_keycast_duration = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("COMBOBOX"),
+        "",
+        WINDOW_STYLE(CBS_DROPDOWNLIST as u32) | WS_VSCROLL | WS_TABSTOP,
+        Default::default(),
+        [424, 582, 146, 140],
+        ID_CMB_KEYCAST_DURATION,
+        false,
+    );
+    add_combo_items(cmb_keycast_duration, &["1.0 s", "1.6 s", "2.5 s", "4.0 s"]);
+    let chk_keycast_symbols = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("BUTTON"),
+        tr(loc, UiKey::SettingsKeyCastSymbolsChk),
+        WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
+        Default::default(),
+        [578, 584, 134, 22],
+        ID_CHK_KEYCAST_SYMBOLS,
+        false,
+    );
+    let chk_keycast_labels = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("BUTTON"),
+        tr(loc, UiKey::SettingsKeyCastLabelsChk),
+        WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
+        Default::default(),
+        [330, 618, 186, 22],
+        ID_CHK_KEYCAST_LABELS,
+        false,
+    );
+    let keycast_preview = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("STATIC"),
+        "",
+        WINDOW_STYLE(0x000D) | WS_BORDER, // SS_OWNERDRAW
+        Default::default(),
+        [524, 612, 188, 38],
+        ID_KEYCAST_PREVIEW,
         false,
     );
 
@@ -1656,6 +1982,14 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         chk_hud,
         chk_cursor_halo,
         chk_keycast,
+        cmb_keycast_style,
+        cmb_keycast_pos,
+        cmb_keycast_size,
+        cmb_keycast_duration,
+        chk_keycast_mouse,
+        chk_keycast_labels,
+        chk_keycast_symbols,
+        keycast_preview,
         chk_camera_mirror,
         chk_autostart,
         cmb_layout,
@@ -2058,6 +2392,101 @@ unsafe fn capture_box_wnd_proc_inner(
     }
 }
 
+/// Paints the owner-drawn miniature KeyCast format preview control inside Settings.
+unsafe fn draw_keycast_preview_item(st: &SettingsState, hdc: HDC, rc: RECT) {
+    let kc = &st.draft_cfg.canvas.keycast;
+    let pal = keycast_palette(kc.style);
+    // SAFETY: Painting owner-drawn STATIC item onto valid Win32 `WM_DRAWITEM` `HDC` and cleaning GDI brushes.
+    unsafe {
+        let outer_br = CreateSolidBrush(to_colorref(pal.outer_bg));
+        let border_br = CreateSolidBrush(to_colorref(pal.outer_border));
+        FillRect(hdc, &rc, outer_br);
+        FrameRect(hdc, &rc, border_br);
+        let _ = DeleteObject(HGDIOBJ(outer_br.0));
+        let _ = DeleteObject(HGDIOBJ(border_br.0));
+
+        let mut cur_x = rc.left + 8;
+        if let Some(ac) = pal.accent_bar {
+            let ac_rc = RECT {
+                left: cur_x,
+                top: rc.top + 6,
+                right: cur_x + 3,
+                bottom: (rc.bottom - 6).max(rc.top + 8),
+            };
+            let ac_br = CreateSolidBrush(to_colorref(ac));
+            FillRect(hdc, &ac_rc, ac_br);
+            let _ = DeleteObject(HGDIOBJ(ac_br.0));
+            cur_x += 7;
+        }
+
+        let prev_f = st.font_regular.map(|f| SelectObject(hdc, HGDIOBJ(f.0)));
+        let _ = SetBkMode(hdc, TRANSPARENT);
+        let chip_br = CreateSolidBrush(to_colorref(pal.chip_bg));
+        let chip_bd_br = CreateSolidBrush(to_colorref(pal.chip_border));
+        let lip_br = pal.chip_lip.map(|lip| CreateSolidBrush(to_colorref(lip)));
+        for raw_tok in ["Ctrl", "Shift", "K"] {
+            let tok = format_keycast_token(raw_tok, kc.compact_symbols);
+            let chip_w = if tok.chars().count() >= 4 {
+                38
+            } else if tok.chars().count() >= 2 {
+                28
+            } else {
+                20
+            };
+            if cur_x + chip_w + 4 > rc.right {
+                break;
+            }
+            let c_top = rc.top + 7;
+            let c_bot = (rc.bottom - 8).max(c_top + 12);
+            if let Some(lb) = lip_br {
+                let lip_rc = RECT {
+                    left: cur_x,
+                    top: c_top + 2,
+                    right: cur_x + chip_w,
+                    bottom: c_bot + 2,
+                };
+                FillRect(hdc, &lip_rc, lb);
+            }
+            let mut c_rc = RECT {
+                left: cur_x,
+                top: c_top,
+                right: cur_x + chip_w,
+                bottom: c_bot,
+            };
+            FillRect(hdc, &c_rc, chip_br);
+            FrameRect(hdc, &c_rc, chip_bd_br);
+            let _ = SetTextColor(hdc, to_colorref(pal.chip_text));
+            let mut w_tok = to_wide_z(tok);
+            let _ = DrawTextW(
+                hdc,
+                &mut w_tok,
+                &mut c_rc,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
+            cur_x += chip_w + 4;
+        }
+        let _ = DeleteObject(HGDIOBJ(chip_br.0));
+        let _ = DeleteObject(HGDIOBJ(chip_bd_br.0));
+        if let Some(lb) = lip_br {
+            let _ = DeleteObject(HGDIOBJ(lb.0));
+        }
+        if kc.show_action_label && cur_x + 28 < rc.right {
+            let _ = SetTextColor(hdc, to_colorref(pal.label_text));
+            let mut lbl_rc = RECT {
+                left: cur_x + 2,
+                top: rc.top + 4,
+                right: rc.right - 4,
+                bottom: rc.bottom - 4,
+            };
+            let mut w_lbl = to_wide_z(keycast_style_label(st.locale, kc.style));
+            let _ = DrawTextW(hdc, &mut w_lbl, &mut lbl_rc, DT_VCENTER | DT_SINGLELINE);
+        }
+        if let Some(prev) = prev_f {
+            let _ = SelectObject(hdc, prev);
+        }
+    }
+}
+
 unsafe extern "system" fn settings_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -2178,6 +2607,21 @@ unsafe fn settings_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 return LRESULT(st.colors.input_brush.0 as isize);
             }
         }
+        WM_DRAWITEM => {
+            if lparam.0 != 0
+                && let Ok(st) = rc.try_borrow()
+            {
+                // SAFETY: Reading `DRAWITEMSTRUCT` pointer provided by Win32 `WM_DRAWITEM`.
+                let dis = unsafe { &*(lparam.0 as *const DRAWITEMSTRUCT) };
+                if dis.CtlID == u32::from(ID_KEYCAST_PREVIEW) {
+                    // SAFETY: `dis.hDC` and `dis.rcItem` belong to the active owner-drawn STATIC item.
+                    unsafe {
+                        draw_keycast_preview_item(&st, dis.hDC, dis.rcItem);
+                    }
+                    return LRESULT(1);
+                }
+            }
+        }
         WM_DPICHANGED => {
             let new_dpi = (wparam.0 & 0xFFFF) as u32;
             if lparam.0 != 0 {
@@ -2234,6 +2678,28 @@ unsafe fn settings_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                             let txt = prof.binding_label(action).unwrap_or_else(|| "-".to_owned());
                             let dark = st.colors.dark_mode;
                             set_capture_box_state(capture_box, false, txt, dark);
+                        }
+                    }
+                }
+                ID_CMB_KEYCAST_STYLE if code == CBN_SELCHANGE => {
+                    if let Ok(mut st) = rc.try_borrow_mut() {
+                        sync_draft_from_controls(&mut st);
+                        if let Some(pv) = st.controls.as_ref().map(|c| c.keycast_preview) {
+                            // SAFETY: Invalidating owner-drawn preview child control.
+                            unsafe {
+                                let _ = InvalidateRect(Some(pv), None, false);
+                            }
+                        }
+                    }
+                }
+                ID_CHK_KEYCAST_SYMBOLS | ID_CHK_KEYCAST_LABELS if code == BN_CLICKED => {
+                    if let Ok(mut st) = rc.try_borrow_mut() {
+                        sync_draft_from_controls(&mut st);
+                        if let Some(pv) = st.controls.as_ref().map(|c| c.keycast_preview) {
+                            // SAFETY: Invalidating owner-drawn preview child control.
+                            unsafe {
+                                let _ = InvalidateRect(Some(pv), None, false);
+                            }
                         }
                     }
                 }
@@ -2475,6 +2941,27 @@ mod tests {
                     None,
                 );
                 let _ = SendMessageW(ctrl.cmb_stroke_style, CB_SETCURSEL, Some(WPARAM(1)), None);
+                let _ = SendMessageW(ctrl.cmb_keycast_style, CB_SETCURSEL, Some(WPARAM(2)), None); // LightCard
+                let _ = SendMessageW(ctrl.cmb_keycast_pos, CB_SETCURSEL, Some(WPARAM(4)), None); // TopLeft
+                let _ = SendMessageW(ctrl.cmb_keycast_size, CB_SETCURSEL, Some(WPARAM(2)), None); // 125%
+                let _ = SendMessageW(
+                    ctrl.cmb_keycast_duration,
+                    CB_SETCURSEL,
+                    Some(WPARAM(2)),
+                    None,
+                ); // 2500ms
+                let _ = SendMessageW(
+                    ctrl.chk_keycast_symbols,
+                    BM_SETCHECK,
+                    Some(WPARAM(BST_CHECKED.0 as usize)),
+                    None,
+                );
+                let _ = SendMessageW(
+                    ctrl.chk_keycast_labels,
+                    BM_SETCHECK,
+                    Some(WPARAM(BST_UNCHECKED.0 as usize)),
+                    None,
+                );
                 let _ = SendMessageW(ctrl.cmb_layout, CB_SETCURSEL, Some(WPARAM(1)), None); // LatamEs
 
                 // Reject duplicate shortcut cleanly
@@ -2542,6 +3029,12 @@ mod tests {
             assert_eq!(reloaded.hotkeys.layout, KeyboardLayout::LatamEs);
             assert!(reloaded.canvas.cursor_highlight.enabled);
             assert!(!reloaded.canvas.keycast.enabled);
+            assert_eq!(reloaded.canvas.keycast.style, KeyCastStyle::LightCard);
+            assert_eq!(reloaded.canvas.keycast.position, KeyCastPosition::TopLeft);
+            assert_eq!(reloaded.canvas.keycast.scale_pct, 125);
+            assert_eq!(reloaded.canvas.keycast.duration_ms, 2_500);
+            assert!(reloaded.canvas.keycast.compact_symbols);
+            assert!(!reloaded.canvas.keycast.show_action_label);
             assert!(!reloaded.camera.mirror);
 
             let _ = DestroyWindow(handle.hwnd);

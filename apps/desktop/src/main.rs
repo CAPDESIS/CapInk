@@ -1505,8 +1505,18 @@ fn run_smoke_and_bench_with_options(
         let halo_init_off = !sup_eng.cursor_highlight.enabled;
         let halo_on =
             sup_eng.toggle_cursor_highlight() && sup_eng.set_cursor_highlight_pos(Some((0.5, 0.5)));
-        sup_eng.push_keycap("Ctrl+Shift+P", "Pen", 500_000);
-        let keycast_pushed = sup_eng.active_keycaps(500_000).count() == 1;
+        let mut kc_styles_ok = true;
+        for &style in &capink_core::KeyCastStyle::ALL {
+            sup_eng.set_keycast_style(style);
+            sup_eng.push_keycap("Ctrl+Shift+P", style.canonical_name(), 500_000);
+            sup_eng.mark_all_dirty();
+            let st_ren = sup_ren.render_incremental(&mut sup_eng);
+            kc_styles_ok &= st_ren.repainted_tiles > 0;
+        }
+        let token_fmt_ok = capink_core::format_keycast_token("Ctrl", true) == "\u{2303}"
+            && capink_core::format_keycast_token_ascii("Ctrl", true) == "^";
+        let keycast_pushed =
+            kc_styles_ok && token_fmt_ok && sup_eng.active_keycaps(500_000).count() >= 1;
         sup_eng.tick(3_000_000);
         let keycast_expired = sup_eng.active_keycaps(3_000_000).count() == 0;
         let cam_privacy_ok = !sup_eng.camera_bubble_active
@@ -2645,6 +2655,28 @@ fn apply_remote_command(
             RemoteCommand::ToggleKeyCastHud => {
                 let on = eng.toggle_keycast_hud();
                 Ok(format!("keycast_hud={on}"))
+            }
+            RemoteCommand::CycleKeyCastStyle => {
+                let style = eng.cycle_keycast_style();
+                if eng.keycast_config.enabled {
+                    eng.push_keycap(
+                        "Ctrl+Shift+Alt+K",
+                        style.canonical_name(),
+                        current_monotonic_us(),
+                    );
+                }
+                Ok(format!("keycast_style={style:?}"))
+            }
+            RemoteCommand::SetKeyCastStyle { style } => {
+                eng.set_keycast_style(style);
+                if eng.keycast_config.enabled {
+                    eng.push_keycap(
+                        "Ctrl+Shift+Alt+K",
+                        style.canonical_name(),
+                        current_monotonic_us(),
+                    );
+                }
+                Ok(format!("keycast_style={style:?}"))
             }
             RemoteCommand::ShowKeyCap { keys, label } => {
                 if keys.trim().is_empty() || keys.len() > 64 {
@@ -4396,6 +4428,20 @@ mod tests {
             apply_remote_command(&studio_eng, RemoteCommand::ToggleKeyCastHud).unwrap(),
             "keycast_hud=true"
         );
+        assert_eq!(
+            apply_remote_command(&studio_eng, RemoteCommand::CycleKeyCastStyle).unwrap(),
+            "keycast_style=GlassPill"
+        );
+        assert_eq!(
+            apply_remote_command(
+                &studio_eng,
+                RemoteCommand::SetKeyCastStyle {
+                    style: capink_core::KeyCastStyle::HighContrast,
+                }
+            )
+            .unwrap(),
+            "keycast_style=HighContrast"
+        );
         let kc_osc = OscMessage {
             address: "/capink/keycast".to_owned(),
             args: vec![
@@ -4405,13 +4451,13 @@ mod tests {
         }
         .encode();
         assert!(handle_osc_datagram(&kc_osc, &studio_eng, &cfg.network));
-        assert_eq!(
-            studio_eng
-                .lock()
-                .active_keycaps(current_monotonic_us())
-                .count(),
-            1
-        );
+        {
+            let guard = studio_eng.lock();
+            let active: Vec<_> = guard.active_keycaps(current_monotonic_us()).collect();
+            assert_eq!(active.len(), 3);
+            assert_eq!(active.last().unwrap().keys, "Ctrl+Shift+Z");
+            assert_eq!(active.last().unwrap().label, "Redo");
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }

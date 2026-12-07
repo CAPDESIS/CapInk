@@ -76,7 +76,7 @@ opt-level = "z"
 strip = "symbols"
 
 [profile.release.package.capink-core]
-opt-level = 3
+opt-level = "s"
 
 [profile.release.package.capink-render]
 opt-level = 3
