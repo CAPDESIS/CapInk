@@ -35,7 +35,7 @@ subtle = "2.6"
 thiserror = "2.0"
 windows-numerics = "0.3"
 zeroize = "1.9"
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct2D_Common",
