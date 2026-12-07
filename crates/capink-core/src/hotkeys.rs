@@ -33,6 +33,9 @@ pub enum Action {
     ResetTimer,
     ToggleLoupe,
     ToggleRainbowInk,
+    ToggleCursorHighlight,
+    ToggleCameraBubble,
+    ToggleKeyCastHud,
     ScreenshotClipboard,
     SaveSnapshotPng,
     ExportPdf,
@@ -51,7 +54,10 @@ impl Action {
             | Self::ToggleToolbarCaptureVisibility
             | Self::ToggleFreezeZoom
             | Self::ToggleTimer
-            | Self::ToggleLoupe => HotkeyScope::WhenOverlayVisible,
+            | Self::ToggleLoupe
+            | Self::ToggleCursorHighlight
+            | Self::ToggleCameraBubble
+            | Self::ToggleKeyCastHud => HotkeyScope::WhenOverlayVisible,
             Self::ClearBoard
             | Self::Undo
             | Self::Redo
@@ -78,7 +84,7 @@ impl Action {
         }
     }
 
-    /// Ordered catalog of all 38 user-configurable hotkey actions across mode, tools, style, presenter, boards, and width.
+    /// Ordered catalog of all 41 user-configurable hotkey actions across mode, tools, style, presenter, studio, boards, and width.
     pub const ALL_CONFIGURABLE: &'static [Action] = &[
         Self::ToggleOverlay,
         Self::ToggleClickThrough,
@@ -105,6 +111,9 @@ impl Action {
         Self::ToggleRainbowInk,
         Self::ToggleLoupe,
         Self::ToggleTimer,
+        Self::ToggleCursorHighlight,
+        Self::ToggleCameraBubble,
+        Self::ToggleKeyCastHud,
         Self::ToggleWhiteboard,
         Self::ToggleBlackboard,
         Self::Undo,
@@ -537,6 +546,18 @@ impl HotkeyProfile {
         bindings.insert(
             Action::ToggleTimer,
             HotkeyBinding::new(Modifiers::CTRL_ALT_SAFE, KeyCode::T),
+        );
+        bindings.insert(
+            Action::ToggleCursorHighlight,
+            HotkeyBinding::new(Modifiers::CTRL_ALT_SAFE, KeyCode::H),
+        );
+        bindings.insert(
+            Action::ToggleCameraBubble,
+            HotkeyBinding::new(Modifiers::CTRL_ALT_SAFE, KeyCode::V),
+        );
+        bindings.insert(
+            Action::ToggleKeyCastHud,
+            HotkeyBinding::new(Modifiers::CTRL_ALT_SAFE, KeyCode::K),
         );
 
         // Boards, history & pages

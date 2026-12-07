@@ -1502,13 +1502,32 @@ fn run_smoke_and_bench_with_options(
             sup_eng.tick(450_000) && sup_eng.click_ripples().iter().all(Option::is_none);
         sup_eng.toggle_timer(450_000); // hide/pause timer
         let timer_idle_ok = !sup_eng.has_active_animations() && !sup_eng.tick(500_000);
-        let sup_ok = rainbow_ok && redact_px_ok && redact_pdf_ok && ripple_exp_ok && timer_idle_ok;
+        let halo_init_off = !sup_eng.cursor_highlight.enabled;
+        let halo_on =
+            sup_eng.toggle_cursor_highlight() && sup_eng.set_cursor_highlight_pos(Some((0.5, 0.5)));
+        sup_eng.push_keycap("Ctrl+Shift+P", "Pen", 500_000);
+        let keycast_pushed = sup_eng.active_keycaps(500_000).count() == 1;
+        sup_eng.tick(3_000_000);
+        let keycast_expired = sup_eng.active_keycaps(3_000_000).count() == 0;
+        let cam_privacy_ok = !sup_eng.camera_bubble_active
+            && sup_eng.cycle_camera_shape() == capink_core::CameraShape::RoundedSquare;
+        let sup_ok = rainbow_ok
+            && redact_px_ok
+            && redact_pdf_ok
+            && ripple_exp_ok
+            && timer_idle_ok
+            && halo_init_off
+            && halo_on
+            && keycast_pushed
+            && keycast_expired
+            && cam_privacy_ok;
         all_ok &= sup_ok;
         checks.push((
             "COMPETITOR_PARITY_FEATURES",
             sup_ok,
             format!(
-                "redact_px={redact_px_ok}, redact_pdf={redact_pdf_ok}, rainbow={rainbow_ok}, ripple_exp={ripple_exp_ok}, timer_idle={timer_idle_ok}"
+                "redact_px={redact_px_ok}, redact_pdf={redact_pdf_ok}, rainbow={rainbow_ok}, ripple_exp={ripple_exp_ok}, timer_idle={timer_idle_ok}, studio_pack={}",
+                halo_init_off && halo_on && keycast_pushed && keycast_expired && cam_privacy_ok
             ),
         ));
     }
@@ -1990,6 +2009,7 @@ fn handle_tcp_connection_with_limiters(
             | RemoteCommand::SaveSnapshotPng
             | RemoteCommand::ToggleFreezeZoom
             | RemoteCommand::ToggleLoupe
+            | RemoteCommand::ToggleCameraBubble
     ) {
         let mut lim = limiters.lock();
         if !lim.side_effect_cooldown.allow(now) {
@@ -2051,6 +2071,7 @@ fn handle_osc_datagram_with_cooldown(
                 | RemoteCommand::ToggleToolbarCapture
                 | RemoteCommand::ToggleFreezeZoom
                 | RemoteCommand::ToggleLoupe
+                | RemoteCommand::ToggleCameraBubble
         )
     {
         return false;
@@ -2063,6 +2084,7 @@ fn handle_osc_datagram_with_cooldown(
                 | RemoteCommand::SaveSnapshotPng
                 | RemoteCommand::ToggleFreezeZoom
                 | RemoteCommand::ToggleLoupe
+                | RemoteCommand::ToggleCameraBubble
         )
         && !lim.allow(Instant::now())
     {
@@ -2598,6 +2620,43 @@ fn apply_remote_command(
                 eng.toggle_rainbow_ink();
                 Ok(format!("rainbow_ink={}", eng.rainbow_ink))
             }
+            RemoteCommand::ToggleCursorHighlight => {
+                let on = eng.toggle_cursor_highlight();
+                Ok(format!("cursor_highlight={on}"))
+            }
+            RemoteCommand::ToggleCameraBubble => {
+                #[cfg(target_os = "windows")]
+                if capink_platform::windows::notify_overlay_exec_action(
+                    capink_platform::windows::EXEC_ACTION_TOGGLE_CAMERA,
+                ) {
+                    return Ok("camera_bubble toggled".to_owned());
+                }
+                let on = eng.toggle_camera_bubble();
+                Ok(format!("camera_bubble={on}"))
+            }
+            RemoteCommand::CycleCameraShape => {
+                let shape = eng.cycle_camera_shape();
+                Ok(format!("camera_shape={shape:?}"))
+            }
+            RemoteCommand::ToggleCameraMirror => {
+                let mirror = eng.toggle_camera_mirror();
+                Ok(format!("camera_mirror={mirror}"))
+            }
+            RemoteCommand::ToggleKeyCastHud => {
+                let on = eng.toggle_keycast_hud();
+                Ok(format!("keycast_hud={on}"))
+            }
+            RemoteCommand::ShowKeyCap { keys, label } => {
+                if keys.trim().is_empty() || keys.len() > 64 {
+                    return Err("keys must be non-empty and <= 64 bytes".to_owned());
+                }
+                eng.push_keycap(
+                    &keys,
+                    label.as_deref().unwrap_or(""),
+                    current_monotonic_us(),
+                );
+                Ok("keycap shown".to_owned())
+            }
             RemoteCommand::ScreenshotClipboard
             | RemoteCommand::SaveSnapshotPng
             | RemoteCommand::ExportPdf => unreachable!(),
@@ -2792,6 +2851,22 @@ fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()>
         loop {
             std::thread::park();
         }
+    }
+}
+
+#[inline]
+fn current_monotonic_us() -> u64 {
+    #[cfg(target_os = "windows")]
+    {
+        capink_platform::windows::qpc_now_us()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        START
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_micros() as u64
     }
 }
 
@@ -4283,15 +4358,60 @@ mod tests {
         assert!(should_attach_cli_console(["capink.exe", "--smoke"]));
         assert!(should_attach_cli_console(["capink.exe", "--help"]));
 
-        // ToggleLoupe is blocked under require_auth OSC just like screenshot/freeze
+        // ToggleLoupe & ToggleCameraBubble are blocked under require_auth OSC (MITRE T1125 / screen privacy)
         let mut loupe_cfg = cfg.network.clone();
         loupe_cfg.require_auth = true;
-        let loupe_osc = OscMessage {
-            address: "/capink/loupe/toggle".to_owned(),
-            args: vec![],
+        for blocked_addr in ["/capink/loupe/toggle", "/capink/camera/toggle"] {
+            let blocked_osc = OscMessage {
+                address: blocked_addr.to_owned(),
+                args: vec![],
+            }
+            .encode();
+            assert!(!handle_osc_datagram(
+                &blocked_osc,
+                &test_engine(),
+                &loupe_cfg
+            ));
+        }
+
+        // Studio Pack remote commands & OSC /capink/keycast work cleanly
+        let studio_eng = test_engine();
+        assert_eq!(
+            apply_remote_command(&studio_eng, RemoteCommand::ToggleCursorHighlight).unwrap(),
+            "cursor_highlight=true"
+        );
+        assert_eq!(
+            apply_remote_command(&studio_eng, RemoteCommand::CycleCameraShape).unwrap(),
+            "camera_shape=RoundedSquare"
+        );
+        assert_eq!(
+            apply_remote_command(&studio_eng, RemoteCommand::ToggleCameraMirror).unwrap(),
+            "camera_mirror=false"
+        );
+        assert_eq!(
+            apply_remote_command(&studio_eng, RemoteCommand::ToggleKeyCastHud).unwrap(),
+            "keycast_hud=false"
+        );
+        assert_eq!(
+            apply_remote_command(&studio_eng, RemoteCommand::ToggleKeyCastHud).unwrap(),
+            "keycast_hud=true"
+        );
+        let kc_osc = OscMessage {
+            address: "/capink/keycast".to_owned(),
+            args: vec![
+                OscArg::String("Ctrl+Shift+Z".to_owned()),
+                OscArg::String("Redo".to_owned()),
+            ],
         }
         .encode();
-        assert!(!handle_osc_datagram(&loupe_osc, &test_engine(), &loupe_cfg));
+        assert!(handle_osc_datagram(&kc_osc, &studio_eng, &cfg.network));
+        assert_eq!(
+            studio_eng
+                .lock()
+                .active_keycaps(current_monotonic_us())
+                .count(),
+            1
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

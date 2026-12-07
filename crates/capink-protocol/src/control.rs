@@ -17,7 +17,9 @@ pub enum RemoteCommand {
     ToggleFadingInk,
     ToggleShapeFilled,
     CycleStrokeStyle,
-    SetTextFont { font_family: String },
+    SetTextFont {
+        font_family: String,
+    },
     CycleTextFont,
     ToggleTextBackdrop,
     ToggleTimer,
@@ -25,6 +27,16 @@ pub enum RemoteCommand {
     ResetTimer,
     ToggleLoupe,
     ToggleRainbowInk,
+    ToggleCursorHighlight,
+    ToggleCameraBubble,
+    CycleCameraShape,
+    ToggleCameraMirror,
+    ToggleKeyCastHud,
+    ShowKeyCap {
+        keys: String,
+        #[serde(default)]
+        label: Option<String>,
+    },
     ScreenshotClipboard,
     SaveSnapshotPng,
     ExportPdf,
@@ -32,7 +44,9 @@ pub enum RemoteCommand {
     SetColor(ColorRgba),
     IncreaseWidth,
     DecreaseWidth,
-    SetWidth { width_dip: f32 },
+    SetWidth {
+        width_dip: f32,
+    },
     Ping,
 }
 

@@ -1,4 +1,7 @@
-use crate::config::AppConfig;
+use crate::config::{
+    AppConfig, CameraBubbleConfig, CameraShape, CursorHighlightConfig, KeyCastConfig,
+    KeyCastPosition,
+};
 use crate::filter::OneEuroFilter2D;
 use crate::history::{HistoryOp, HistoryStack};
 use crate::model::{
@@ -59,6 +62,22 @@ pub struct ClickRipple {
 pub struct ActionHudState {
     pub label: Option<&'static str>,
     pub expires_at_us: u64,
+}
+
+/// KeyScreen-style on-screen keycap pill entry rendered transiently by the overlay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyCapEntry {
+    pub keys: String,
+    pub label: String,
+    pub started_us: u64,
+    pub expires_at_us: u64,
+    pub repeat_count: u16,
+}
+
+/// Rolling multi-pill queue of active keycap overlays (`max_visible <= 4`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct KeyCastHudState {
+    pub entries: Vec<KeyCapEntry>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,6 +150,12 @@ pub struct CapInkEngine {
     pub loupe_pos: (f32, f32),
     pub click_ripples_enabled: bool,
     pub presenter_hud_enabled: bool,
+    pub cursor_highlight: CursorHighlightConfig,
+    pub cursor_highlight_pos: Option<(f32, f32)>,
+    pub keycast_config: KeyCastConfig,
+    pub keycast_hud: KeyCastHudState,
+    pub camera_config: CameraBubbleConfig,
+    pub camera_bubble_active: bool,
     pub timer: PresenterTimer,
     pub action_hud: ActionHudState,
     ripples: [Option<ClickRipple>; 8],
@@ -213,6 +238,12 @@ impl CapInkEngine {
             loupe_pos: (0.5, 0.5),
             click_ripples_enabled: false,
             presenter_hud_enabled: true,
+            cursor_highlight: CursorHighlightConfig::default(),
+            cursor_highlight_pos: None,
+            keycast_config: KeyCastConfig::default(),
+            keycast_hud: KeyCastHudState::default(),
+            camera_config: CameraBubbleConfig::default(),
+            camera_bubble_active: false,
             timer: PresenterTimer::default(),
             action_hud: ActionHudState::default(),
             ripples: [None; 8],
@@ -658,6 +689,7 @@ impl CapInkEngine {
             || (self.timer.visible && self.timer.running && self.timer.remaining_ms > 0)
             || self.active_ripple_count > 0
             || self.action_hud.label.is_some()
+            || !self.keycast_hud.entries.is_empty()
     }
 
     #[inline]
@@ -842,6 +874,190 @@ impl CapInkEngine {
         } else {
             None
         }
+    }
+
+    pub fn keycast_hud_aabb(&self) -> Aabb2D {
+        match self.keycast_config.position {
+            KeyCastPosition::BottomCenter => Aabb2D::from_points(0.18, 0.72, 0.82, 0.98),
+            KeyCastPosition::BottomLeft => Aabb2D::from_points(0.01, 0.72, 0.45, 0.98),
+            KeyCastPosition::BottomRight => Aabb2D::from_points(0.55, 0.72, 0.99, 0.98),
+            KeyCastPosition::TopRight => Aabb2D::from_points(0.55, 0.02, 0.99, 0.28),
+        }
+    }
+
+    fn sanitize_keycap_field(raw: &str, max_chars: usize) -> String {
+        let mut out = String::new();
+        for ch in raw.chars() {
+            if ch.is_control() {
+                continue;
+            }
+            if out.chars().count() >= max_chars {
+                break;
+            }
+            out.push(ch);
+        }
+        out.trim().to_owned()
+    }
+
+    pub fn push_keycap(&mut self, keys: &str, label: &str, now_us: u64) {
+        if !self.keycast_config.enabled {
+            return;
+        }
+        let clean_keys = Self::sanitize_keycap_field(keys, 48);
+        if clean_keys.is_empty() {
+            return;
+        }
+        let clean_label = Self::sanitize_keycap_field(label, 48);
+        self.last_seen_us = self.last_seen_us.max(now_us);
+        let duration_us = self.keycast_config.duration_ms.clamp(400, 5_000) * 1_000;
+        let expires_at_us = now_us.saturating_add(duration_us);
+
+        self.keycast_hud
+            .entries
+            .retain(|entry| now_us < entry.expires_at_us);
+
+        if let Some(last) = self.keycast_hud.entries.last_mut()
+            && last.keys == clean_keys
+            && last.label == clean_label
+            && now_us.saturating_sub(last.started_us) <= 900_000
+        {
+            last.started_us = now_us;
+            last.expires_at_us = expires_at_us;
+            last.repeat_count = last.repeat_count.saturating_add(1);
+            self.mark_norm_aabb_dirty(self.keycast_hud_aabb(), 16.0);
+            return;
+        }
+
+        let cap = usize::from(self.keycast_config.max_visible.clamp(1, 4));
+        if self.keycast_hud.entries.len() >= cap {
+            let remove_n = (self.keycast_hud.entries.len() + 1).saturating_sub(cap);
+            self.keycast_hud.entries.drain(0..remove_n);
+        }
+        self.keycast_hud.entries.push(KeyCapEntry {
+            keys: clean_keys,
+            label: clean_label,
+            started_us: now_us,
+            expires_at_us,
+            repeat_count: 1,
+        });
+        self.mark_norm_aabb_dirty(self.keycast_hud_aabb(), 16.0);
+    }
+
+    pub fn active_keycaps(&self, now_us: u64) -> impl Iterator<Item = &KeyCapEntry> {
+        self.keycast_hud
+            .entries
+            .iter()
+            .filter(move |entry| now_us < entry.expires_at_us)
+    }
+
+    pub fn toggle_keycast_hud(&mut self) -> bool {
+        self.keycast_config.enabled = !self.keycast_config.enabled;
+        if !self.keycast_config.enabled && !self.keycast_hud.entries.is_empty() {
+            self.keycast_hud.entries.clear();
+            self.mark_norm_aabb_dirty(self.keycast_hud_aabb(), 16.0);
+        }
+        self.keycast_config.enabled
+    }
+
+    pub fn cycle_keycast_position(&mut self) -> KeyCastPosition {
+        self.mark_norm_aabb_dirty(self.keycast_hud_aabb(), 16.0);
+        self.keycast_config.position = match self.keycast_config.position {
+            KeyCastPosition::BottomCenter => KeyCastPosition::BottomLeft,
+            KeyCastPosition::BottomLeft => KeyCastPosition::BottomRight,
+            KeyCastPosition::BottomRight => KeyCastPosition::TopRight,
+            KeyCastPosition::TopRight => KeyCastPosition::BottomCenter,
+        };
+        if !self.keycast_hud.entries.is_empty() {
+            self.mark_norm_aabb_dirty(self.keycast_hud_aabb(), 16.0);
+        }
+        self.keycast_config.position
+    }
+
+    pub fn cursor_halo_aabb(&self, nx: f32, ny: f32) -> Aabb2D {
+        let mon_w = (self.doc.monitor.width.max(1) as f32) / self.doc.monitor.dpi_scale.max(1.0);
+        let mon_h = (self.doc.monitor.height.max(1) as f32) / self.doc.monitor.dpi_scale.max(1.0);
+        let pad_dip = self.cursor_highlight.radius_dip + self.cursor_highlight.ring_width_dip + 8.0;
+        let dx = (pad_dip / mon_w).clamp(0.01, 0.25);
+        let dy = (pad_dip / mon_h).clamp(0.01, 0.25);
+        Aabb2D::from_points(
+            (nx - dx).clamp(0.0, 1.0),
+            (ny - dy).clamp(0.0, 1.0),
+            (nx + dx).clamp(0.0, 1.0),
+            (ny + dy).clamp(0.0, 1.0),
+        )
+    }
+
+    pub fn toggle_cursor_highlight(&mut self) -> bool {
+        self.cursor_highlight.enabled = !self.cursor_highlight.enabled;
+        if let Some((x, y)) = self.cursor_highlight_pos {
+            self.mark_norm_aabb_dirty(self.cursor_halo_aabb(x, y), 10.0);
+        } else {
+            self.tiles.mark_all_dirty();
+        }
+        if !self.cursor_highlight.enabled {
+            self.cursor_highlight_pos = None;
+        }
+        self.cursor_highlight.enabled
+    }
+
+    pub fn set_cursor_highlight_pos(&mut self, pos_norm: Option<(f32, f32)>) -> bool {
+        let next = pos_norm.and_then(|(x, y)| {
+            if x.is_finite() && y.is_finite() {
+                Some((x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)))
+            } else {
+                None
+            }
+        });
+        match (self.cursor_highlight_pos, next) {
+            (None, None) => false,
+            (Some((ox, oy)), Some((nx, ny)))
+                if (ox - nx).abs() < 1e-4 && (oy - ny).abs() < 1e-4 =>
+            {
+                false
+            }
+            (old, new_pos) => {
+                if let Some((ox, oy)) = old {
+                    self.mark_norm_aabb_dirty(self.cursor_halo_aabb(ox, oy), 10.0);
+                }
+                if let Some((nx, ny)) = new_pos {
+                    self.mark_norm_aabb_dirty(self.cursor_halo_aabb(nx, ny), 10.0);
+                }
+                self.cursor_highlight_pos = new_pos;
+                true
+            }
+        }
+    }
+
+    pub fn set_cursor_highlight_config(&mut self, mut cfg: CursorHighlightConfig) {
+        cfg.sanitize();
+        if let Some((x, y)) = self.cursor_highlight_pos {
+            self.mark_norm_aabb_dirty(self.cursor_halo_aabb(x, y), 10.0);
+        }
+        self.cursor_highlight = cfg;
+        if !cfg.enabled {
+            self.cursor_highlight_pos = None;
+        } else if let Some((x, y)) = self.cursor_highlight_pos {
+            self.mark_norm_aabb_dirty(self.cursor_halo_aabb(x, y), 10.0);
+        }
+    }
+
+    pub fn toggle_camera_bubble(&mut self) -> bool {
+        self.camera_bubble_active = !self.camera_bubble_active;
+        self.camera_bubble_active
+    }
+
+    pub fn cycle_camera_shape(&mut self) -> CameraShape {
+        self.camera_config.shape = match self.camera_config.shape {
+            CameraShape::Circle => CameraShape::RoundedSquare,
+            CameraShape::RoundedSquare => CameraShape::Wide16x9,
+            CameraShape::Wide16x9 => CameraShape::Circle,
+        };
+        self.camera_config.shape
+    }
+
+    pub fn toggle_camera_mirror(&mut self) -> bool {
+        self.camera_config.mirror = !self.camera_config.mirror;
+        self.camera_config.mirror
     }
 
     pub fn mark_norm_aabb_dirty(&mut self, box_norm: Aabb2D, pad_dip: f32) {
@@ -1112,6 +1328,15 @@ impl CapInkEngine {
         self.eraser_radius_norm = clean.tools.eraser_radius_norm;
         self.click_ripples_enabled = clean.canvas.click_ripples;
         self.presenter_hud_enabled = clean.canvas.presenter_hud;
+        self.cursor_highlight = clean.canvas.cursor_highlight;
+        if !self.cursor_highlight.enabled {
+            self.cursor_highlight_pos = None;
+        }
+        self.keycast_config = clean.canvas.keycast;
+        if !self.keycast_config.enabled {
+            self.keycast_hud.entries.clear();
+        }
+        self.camera_config = clean.camera;
         self.loupe_scale = clean.canvas.loupe_scale;
         self.timer.duration_secs = clean.canvas.timer_default_secs;
         if !self.timer.running {
@@ -2450,6 +2675,18 @@ impl CapInkEngine {
             self.action_hud.label = None;
             self.mark_norm_aabb_dirty(self.action_hud_aabb(), 12.0);
             changed = true;
+        }
+
+        // 3b. KeyCast HUD expiry
+        if !self.keycast_hud.entries.is_empty() {
+            let before = self.keycast_hud.entries.len();
+            self.keycast_hud
+                .entries
+                .retain(|entry| now_us < entry.expires_at_us);
+            if self.keycast_hud.entries.len() != before {
+                self.mark_norm_aabb_dirty(self.keycast_hud_aabb(), 16.0);
+                changed = true;
+            }
         }
 
         // 4. Fading ink / laser strokes
@@ -5115,5 +5352,64 @@ mod tests {
         assert_eq!(engine.doc.texts[0].markdown, "Alpha line\nBeta ");
         assert!(engine.redo());
         assert_eq!(engine.doc.texts[0].markdown, "Alpha line\nBeta v2");
+    }
+
+    #[test]
+    fn studio_pack_cursor_halo_keycast_and_camera_config_work_without_idle_repaints() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+
+        // 1. Cursor Halo follows pointer only on real movement and disables cleanly
+        assert!(!engine.cursor_highlight.enabled);
+        assert!(engine.toggle_cursor_highlight());
+        assert!(engine.set_cursor_highlight_pos(Some((0.4, 0.4))));
+        assert!(engine.tiles.has_dirty());
+        let _ = engine.take_dirty_tiles();
+        assert!(!engine.set_cursor_highlight_pos(Some((0.4, 0.4))));
+        assert!(!engine.tiles.has_dirty());
+        assert!(!engine.toggle_cursor_highlight());
+        assert!(engine.cursor_highlight_pos.is_none());
+
+        // 2. KeyCast HUD strips control chars, coalesces repeats, caps max_visible, and expires to 0 idle
+        engine.push_keycap("Ctrl+Shift+\nP", "Pluma", 100_000);
+        assert_eq!(engine.active_keycaps(100_000).count(), 1);
+        engine.push_keycap("Ctrl+Shift+P", "Pluma", 400_000);
+        assert_eq!(engine.active_keycaps(400_000).count(), 1);
+        assert_eq!(
+            engine.active_keycaps(400_000).next().unwrap().repeat_count,
+            2
+        );
+        for idx in 0..5 {
+            engine.push_keycap(&format!("Ctrl+Shift+{idx}"), "Tool", 500_000 + idx * 10_000);
+        }
+        assert_eq!(engine.active_keycaps(600_000).count(), 4);
+        assert!(engine.has_active_animations());
+        assert!(engine.tick(3_000_000));
+        assert!(!engine.has_active_animations());
+        assert!(!engine.tick(3_050_000));
+
+        // 3. Camera config & privacy default (never starts open by default)
+        assert!(!engine.camera_bubble_active);
+        assert!(engine.toggle_camera_bubble());
+        assert_eq!(engine.cycle_camera_shape(), CameraShape::RoundedSquare);
+        assert_eq!(engine.cycle_camera_shape(), CameraShape::Wide16x9);
+        assert_eq!(engine.cycle_camera_shape(), CameraShape::Circle);
+        assert!(!engine.toggle_camera_mirror());
+
+        // 4. AppConfig serialization roundtrip + NaN/bounds sanitization
+        let mut cfg = AppConfig::default();
+        cfg.canvas.cursor_highlight.radius_dip = f32::NAN;
+        cfg.canvas.keycast.duration_ms = 99_999;
+        cfg.canvas.keycast.max_visible = 99;
+        cfg.camera.size_dip = 9_999.0;
+        cfg.camera.opacity = f32::INFINITY;
+        cfg.camera.target_fps = 999;
+        cfg.sanitize();
+        assert_eq!(cfg.canvas.cursor_highlight.radius_dip, 28.0);
+        assert_eq!(cfg.canvas.keycast.duration_ms, 5_000);
+        assert_eq!(cfg.canvas.keycast.max_visible, 4);
+        assert_eq!(cfg.camera.size_dip, 440.0);
+        assert_eq!(cfg.camera.opacity, 1.0);
+        assert_eq!(cfg.camera.target_fps, 60);
     }
 }

@@ -14,7 +14,7 @@ use capink_core::model::{
     PRESET_FONT_FAMILIES, PointSample, ShapeItem, ShapeKind, StepBadgeItem, Stroke,
     StrokeStyleKind, TextItem, ToolKind, iter_markdown_lines, sanitize_font_family,
 };
-use capink_core::{CapInkEngine, DirtyTile, QualityTier};
+use capink_core::{CapInkEngine, DirtyTile, KeyCapEntry, KeyCastPosition, QualityTier};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HWND};
@@ -1245,7 +1245,11 @@ impl WindowsD2dSurface {
             !cache_hit && (!engine.doc.texts.is_empty() || !engine.doc.steps.is_empty());
         let needs_active_dwrite = engine.active_text_session().is_some()
             || engine.timer.visible
-            || engine.active_action_hud(engine.last_seen_us()).is_some();
+            || engine.active_action_hud(engine.last_seen_us()).is_some()
+            || engine
+                .active_keycaps(engine.last_seen_us())
+                .next()
+                .is_some();
 
         {
             let res = self
@@ -1482,11 +1486,12 @@ impl WindowsD2dSurface {
                     draw_d2d_active_text_session(res, dw, session, surf_w, surf_h, utf16_scratch)?;
                 }
 
-                // Viewport-space Loupe, Click Ripples, Spotlight vignette, Timer HUD, Action HUD & Cursor Ring
+                // Viewport-space Loupe, Cursor Halo, Click Ripples, Spotlight, Timers, KeyCast HUD & Cursor Ring
                 res.d2d_ctx.SetTransform(&Matrix3x2::identity());
                 if engine.loupe_enabled {
                     draw_d2d_loupe(res, engine, surf_w, surf_h)?;
                 }
+                draw_d2d_cursor_halo(res, engine, surf_w, surf_h);
                 draw_d2d_click_ripples(res, engine, surf_w, surf_h);
                 if let Some((sx, sy)) = engine.spotlight_pos {
                     let dim_alpha = spotlight_alpha(engine.spotlight_dim_opacity());
@@ -1509,6 +1514,11 @@ impl WindowsD2dSurface {
                     && let Some(dw) = res.dwrite.as_ref()
                 {
                     draw_d2d_action_hud(res, dw, hud_label, surf_w, surf_h, utf16_scratch)?;
+                }
+                if engine.keycast_config.enabled
+                    && let Some(dw) = res.dwrite.as_ref()
+                {
+                    draw_d2d_keycast_hud(res, dw, engine, surf_w, surf_h, utf16_scratch)?;
                 }
                 if let Some((cx_n, cy_n, rad_dip, col)) = self.cursor_ring {
                     let ring = D2D1_ELLIPSE {
@@ -2453,6 +2463,295 @@ unsafe fn draw_d2d_action_hud(
             &res.solid_brush,
             D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
         );
+    }
+    Ok(())
+}
+
+unsafe fn draw_d2d_cursor_halo(
+    res: &DeviceResources,
+    engine: &CapInkEngine,
+    mon_w: f32,
+    mon_h: f32,
+) {
+    if !engine.cursor_highlight.enabled {
+        return;
+    }
+    let Some((nx, ny)) = engine.cursor_highlight_pos else {
+        return;
+    };
+    if !nx.is_finite() || !ny.is_finite() || !mon_w.is_finite() || !mon_h.is_finite() {
+        return;
+    }
+    let cx = nx.clamp(0.0, 1.0) * mon_w;
+    let cy = ny.clamp(0.0, 1.0) * mon_h;
+    let rad = engine.cursor_highlight.radius_dip.clamp(12.0, 96.0);
+    let ring_w = engine.cursor_highlight.ring_width_dip.clamp(1.0, 6.0);
+    let c = engine.cursor_highlight.color;
+    let fill_alpha = (engine.cursor_highlight.fill_opacity.clamp(0.0, 0.6) * 255.0)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    let halo = D2D1_ELLIPSE {
+        point: Vector2 { X: cx, Y: cy },
+        radiusX: rad,
+        radiusY: rad,
+    };
+    let inner_hair = D2D1_ELLIPSE {
+        point: Vector2 { X: cx, Y: cy },
+        radiusX: (rad - ring_w * 0.65).max(4.0),
+        radiusY: (rad - ring_w * 0.65).max(4.0),
+    };
+    // SAFETY: Drawing valid D2D1 ellipses inside paired BeginDraw/EndDraw.
+    unsafe {
+        if fill_alpha > 0 {
+            res.set_brush_color(ColorRgba::new(c.r, c.g, c.b, fill_alpha));
+            res.d2d_ctx.FillEllipse(&halo, &res.solid_brush);
+        }
+        res.set_brush_color(ColorRgba::new(c.r, c.g, c.b, 236));
+        res.d2d_ctx
+            .DrawEllipse(&halo, &res.solid_brush, ring_w, None);
+        let contrast = contrast_text_color(c);
+        res.set_brush_color(ColorRgba::new(contrast.r, contrast.g, contrast.b, 128));
+        res.d2d_ctx
+            .DrawEllipse(&inner_hair, &res.solid_brush, 1.0, None);
+    }
+}
+
+#[inline]
+fn scale_alpha(a: u8, fade: f32) -> u8 {
+    ((f32::from(a) * fade).round()).clamp(0.0, 255.0) as u8
+}
+
+unsafe fn draw_d2d_keycast_hud(
+    res: &DeviceResources,
+    dw: &DWriteResources,
+    engine: &CapInkEngine,
+    mon_w: f32,
+    mon_h: f32,
+    utf16_scratch: &mut Vec<u16>,
+) -> WinResult<()> {
+    if !engine.keycast_config.enabled {
+        return Ok(());
+    }
+    let now_us = engine.last_seen_us();
+    let mut active: [Option<&KeyCapEntry>; 4] = [None; 4];
+    let mut count = 0usize;
+    for entry in engine.active_keycaps(now_us) {
+        if count < 4 {
+            active[count] = Some(entry);
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return Ok(());
+    }
+
+    let row_h = 34.0f32;
+    let row_gap = 6.0f32;
+    let margin_x = 24.0f32;
+    let bottom_margin = match engine.keycast_config.position {
+        KeyCastPosition::BottomCenter => 52.0,
+        _ => 24.0,
+    };
+
+    for (idx, maybe_entry) in active.iter().take(count).enumerate() {
+        let Some(entry) = maybe_entry else {
+            continue;
+        };
+        let rem_us = entry.expires_at_us.saturating_sub(now_us);
+        let fade = (rem_us as f32 / 350_000.0).clamp(0.0, 1.0);
+        if fade <= 0.01 {
+            continue;
+        }
+
+        // Measure keycap chips first so outer pill hugs tokens cleanly
+        let mut chip_layouts: Vec<(IDWriteTextLayout, f32)> = Vec::new();
+        let mut content_w = 0.0f32;
+        for token in entry.keys.split('+').filter(|t| !t.trim().is_empty()) {
+            let clean = token.trim();
+            let layout = create_text_layout(
+                dw,
+                clean,
+                &dw.text_format_badge,
+                12.5,
+                true,
+                false,
+                220.0,
+                24.0,
+                utf16_scratch,
+            )?;
+            let mut m = DWRITE_TEXT_METRICS::default();
+            // SAFETY: Valid DirectWrite layout initialized above.
+            unsafe {
+                let _ = layout.GetMetrics(&mut m);
+            }
+            let chip_w = (m.widthIncludingTrailingWhitespace + 14.0).clamp(24.0, 180.0);
+            if !chip_layouts.is_empty() {
+                content_w += 5.0;
+            }
+            content_w += chip_w;
+            chip_layouts.push((layout, chip_w));
+        }
+        if chip_layouts.is_empty() {
+            continue;
+        }
+
+        let label_layout = if !entry.label.is_empty() {
+            let layout = create_text_layout(
+                dw,
+                &entry.label,
+                &dw.text_format_sans,
+                12.5,
+                false,
+                false,
+                220.0,
+                24.0,
+                utf16_scratch,
+            )?;
+            let mut m = DWRITE_TEXT_METRICS::default();
+            // SAFETY: Valid DirectWrite layout initialized above.
+            unsafe {
+                let _ = layout.GetMetrics(&mut m);
+            }
+            let lw = m.widthIncludingTrailingWhitespace.clamp(8.0, 210.0);
+            content_w += 10.0 + lw;
+            Some((layout, lw))
+        } else {
+            None
+        };
+
+        let repeat_layout = if entry.repeat_count > 1 {
+            let rep_str = format!("x{}", entry.repeat_count);
+            let layout = create_text_layout(
+                dw,
+                &rep_str,
+                &dw.text_format_badge,
+                11.0,
+                true,
+                false,
+                48.0,
+                20.0,
+                utf16_scratch,
+            )?;
+            let mut m = DWRITE_TEXT_METRICS::default();
+            // SAFETY: Valid DirectWrite layout initialized above.
+            unsafe {
+                let _ = layout.GetMetrics(&mut m);
+            }
+            let rw = (m.widthIncludingTrailingWhitespace + 10.0).clamp(22.0, 52.0);
+            content_w += 8.0 + rw;
+            Some((layout, rw))
+        } else {
+            None
+        };
+
+        let pill_w = (content_w + 20.0).clamp(64.0, (mon_w - margin_x * 2.0).max(80.0));
+        let rev_slot = (count - 1 - idx) as f32;
+        let top = match engine.keycast_config.position {
+            KeyCastPosition::TopRight => 24.0 + (idx as f32) * (row_h + row_gap),
+            KeyCastPosition::BottomCenter
+            | KeyCastPosition::BottomLeft
+            | KeyCastPosition::BottomRight => {
+                mon_h - bottom_margin - row_h - rev_slot * (row_h + row_gap)
+            }
+        };
+        let left = match engine.keycast_config.position {
+            KeyCastPosition::BottomCenter => ((mon_w - pill_w) * 0.5).max(margin_x),
+            KeyCastPosition::BottomLeft => margin_x,
+            KeyCastPosition::BottomRight | KeyCastPosition::TopRight => {
+                (mon_w - margin_x - pill_w).max(margin_x)
+            }
+        };
+
+        let outer = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left,
+                top,
+                right: left + pill_w,
+                bottom: top + row_h,
+            },
+            radiusX: 9.0,
+            radiusY: 9.0,
+        };
+        // SAFETY: Valid Direct2D draw commands inside paired BeginDraw/EndDraw.
+        unsafe {
+            res.set_brush_color(ColorRgba::new(0x0B, 0x11, 0x20, scale_alpha(232, fade)));
+            res.d2d_ctx.FillRoundedRectangle(&outer, &res.solid_brush);
+            res.set_brush_color(ColorRgba::new(0x33, 0x41, 0x55, scale_alpha(220, fade)));
+            res.d2d_ctx
+                .DrawRoundedRectangle(&outer, &res.solid_brush, 1.1, None);
+
+            let mut cur_x = left + 10.0;
+            let chip_top = top + 5.0;
+            let chip_h = row_h - 10.0;
+            for (layout, chip_w) in &chip_layouts {
+                let chip = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: cur_x,
+                        top: chip_top,
+                        right: cur_x + *chip_w,
+                        bottom: chip_top + chip_h,
+                    },
+                    radiusX: 5.5,
+                    radiusY: 5.5,
+                };
+                res.set_brush_color(ColorRgba::new(0x1E, 0x29, 0x3B, scale_alpha(250, fade)));
+                res.d2d_ctx.FillRoundedRectangle(&chip, &res.solid_brush);
+                res.set_brush_color(ColorRgba::new(0x64, 0x74, 0x8B, scale_alpha(230, fade)));
+                res.d2d_ctx
+                    .DrawRoundedRectangle(&chip, &res.solid_brush, 1.0, None);
+                res.set_brush_color(ColorRgba::new(0xF8, 0xFA, 0xFC, scale_alpha(255, fade)));
+                res.d2d_ctx.DrawTextLayout(
+                    Vector2 {
+                        X: cur_x,
+                        Y: chip_top,
+                    },
+                    layout,
+                    &res.solid_brush,
+                    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+                );
+                cur_x += *chip_w + 5.0;
+            }
+            if let Some((layout, lw)) = &label_layout {
+                cur_x += 5.0;
+                res.set_brush_color(ColorRgba::new(0xCB, 0xD5, 0xE1, scale_alpha(240, fade)));
+                res.d2d_ctx.DrawTextLayout(
+                    Vector2 {
+                        X: cur_x,
+                        Y: top + 8.5,
+                    },
+                    layout,
+                    &res.solid_brush,
+                    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+                );
+                cur_x += *lw + 8.0;
+            }
+            if let Some((layout, rw)) = &repeat_layout {
+                let rep_top = top + 7.0;
+                let rep_rect = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: cur_x,
+                        top: rep_top,
+                        right: cur_x + *rw,
+                        bottom: rep_top + 20.0,
+                    },
+                    radiusX: 6.0,
+                    radiusY: 6.0,
+                };
+                res.set_brush_color(ColorRgba::new(0x4F, 0x7C, 0xFF, scale_alpha(235, fade)));
+                res.d2d_ctx
+                    .FillRoundedRectangle(&rep_rect, &res.solid_brush);
+                res.set_brush_color(ColorRgba::new(0xFF, 0xFF, 0xFF, scale_alpha(255, fade)));
+                res.d2d_ctx.DrawTextLayout(
+                    Vector2 {
+                        X: cur_x,
+                        Y: rep_top,
+                    },
+                    layout,
+                    &res.solid_brush,
+                    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -4493,5 +4792,64 @@ mod tests {
                 "runs must share boundary vertex for gap-free geometry"
             );
         }
+    }
+
+    #[test]
+    fn live_warp_cursor_halo_and_keycast_hud_render_and_idle_cleanup() {
+        use capink_core::{EngineConfig, MonitorId, MonitorRect};
+
+        let win = HiddenD2dTestWindow::new(640, 360);
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 360, 1.0).unwrap();
+        let mut eng = CapInkEngine::new(mon, EngineConfig::default());
+        let mut surface = WindowsD2dSurface::new_with_backend(
+            win.hwnd.0 as isize,
+            640,
+            360,
+            1.0,
+            RendererBackend::Software,
+        )
+        .unwrap();
+
+        eng.toggle_cursor_highlight();
+        assert!(eng.set_cursor_highlight_pos(Some((0.5, 0.5))));
+        eng.push_keycap("Ctrl+Shift+P", "Pen - Draw", 100_000);
+        eng.push_keycap("Ctrl+Shift+P", "Pen - Draw", 250_000);
+        assert!(surface.render_if_dirty(&mut eng).unwrap());
+        // Stationary second call returns Ok(false) (zero idle repaints!)
+        assert!(!surface.render_if_dirty(&mut eng).unwrap());
+
+        // Exercise Direct2D Halo + KeyCast HUD helpers directly onto committed_cache for WARP pixel verification
+        {
+            let res = surface.res.as_mut().unwrap();
+            res.ensure_dwrite().unwrap();
+            let cache = res.committed_cache.as_ref().unwrap().clone();
+            let mut utf16 = Vec::new();
+            // SAFETY: Valid WARP D2D device context BeginDraw/SetTarget/EndDraw pixel-readback test.
+            unsafe {
+                res.d2d_ctx.SetTarget(&cache);
+                res.d2d_ctx.BeginDraw();
+                res.d2d_ctx.Clear(None);
+                res.d2d_ctx.SetTransform(&Matrix3x2::identity());
+                draw_d2d_cursor_halo(res, &eng, 640.0, 360.0);
+                if let Some(dw) = res.dwrite.as_ref() {
+                    draw_d2d_keycast_hud(res, dw, &eng, 640.0, 360.0, &mut utf16).unwrap();
+                }
+                res.d2d_ctx.EndDraw(None, None).unwrap();
+            }
+        }
+        let px = read_committed_cache_bgra(&surface).unwrap();
+        let halo_idx = ((180 * 640 + 320) as usize) * 4;
+        assert!(px[halo_idx + 3] > 0, "Cursor Halo must fill center alpha");
+        let kc_non_zero = (260..320)
+            .flat_map(|y| (220..420).map(move |x| (x, y)))
+            .filter(|&(x, y)| px[((y * 640 + x) as usize) * 4 + 3] > 0)
+            .count();
+        assert!(kc_non_zero > 50, "KeyCast HUD must render visible pixels");
+
+        // Expiration returns engine to 0 idle repaints
+        assert!(eng.tick(3_000_000));
+        assert!(surface.render_if_dirty(&mut eng).unwrap());
+        assert!(!eng.tick(3_100_000));
+        assert!(!surface.render_if_dirty(&mut eng).unwrap());
     }
 }

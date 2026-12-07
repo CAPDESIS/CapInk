@@ -131,6 +131,18 @@ pub fn apply_action(eng: &mut CapInkEngine, palette: &[ColorRgba], action: Actio
             eng.toggle_rainbow_ink();
             HostEffect::SyncOverlay
         }
+        Action::ToggleCursorHighlight => {
+            let _ = eng.toggle_cursor_highlight();
+            HostEffect::SyncOverlay
+        }
+        Action::ToggleCameraBubble => {
+            let _ = eng.toggle_camera_bubble();
+            HostEffect::SyncOverlay
+        }
+        Action::ToggleKeyCastHud => {
+            let _ = eng.toggle_keycast_hud();
+            HostEffect::SyncOverlay
+        }
         Action::ScreenshotClipboard => HostEffect::ScreenshotClipboard,
         Action::SaveSnapshotPng => HostEffect::SaveSnapshotPng,
         Action::ExportPdf => HostEffect::ExportPdf,

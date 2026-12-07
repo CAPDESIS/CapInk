@@ -1,3 +1,4 @@
+use super::camera::{CameraWindow, WM_APP_CAMERA_EVENT, enumerate_video_devices};
 use super::capture::{
     BgraScreenSnapshot, ScreenSnapshot, capture_screen_region_bgra, copy_rgba_to_clipboard,
     read_clipboard_unicode_text, save_snapshot_png,
@@ -16,18 +17,19 @@ use super::settings::{
 };
 pub use super::toolbar::{
     EXEC_ACTION_CAPTURE_LOUPE, EXEC_ACTION_EXPORT_PDF, EXEC_ACTION_OPEN_SETTINGS, EXEC_ACTION_QUIT,
-    EXEC_ACTION_SAVE_PNG, EXEC_ACTION_SCREENSHOT, EXEC_ACTION_TOGGLE_FREEZE_ZOOM,
-    EXEC_ACTION_TOGGLE_LOUPE, EXEC_ACTION_TOGGLE_OVERLAY,
+    EXEC_ACTION_SAVE_PNG, EXEC_ACTION_SCREENSHOT, EXEC_ACTION_TOGGLE_CAMERA,
+    EXEC_ACTION_TOGGLE_FREEZE_ZOOM, EXEC_ACTION_TOGGLE_LOUPE, EXEC_ACTION_TOGGLE_OVERLAY,
 };
 use super::toolbar::{ToolbarWindow, resolve_locale_from_setting, resolve_reduced_motion};
 use super::toolbar::{WM_APP_EXEC_ACTION, WM_APP_SYNC_AND_RENDER, toolbar_dimensions_for};
 use super::tray::{TrayAction, TrayIcon, TrayMenuState, WM_APP_TRAY, create_embedded_app_icon};
 use crate::{CaptureVisibility, PlatformError, probe_hardware_spec};
+use capink_core::i18n::action_label;
 use capink_core::session::{HostEffect, apply_action};
 use capink_core::{
-    Aabb2D, Action, ActionDebouncer, AppConfig, BoardMode, CapInkEngine, ColorRgba, DebounceKey,
-    FrozenFrame, HotkeyBinding, HotkeyProfile, HotkeyScope, KeyCode, LanguageSetting, Locale,
-    MonitorRect, MonitorTargetMode, MotionPreference, PRESET_FONT_FAMILIES, PenButton,
+    Aabb2D, Action, ActionDebouncer, AppConfig, BoardMode, CameraCorner, CapInkEngine, ColorRgba,
+    DebounceKey, FrozenFrame, HotkeyBinding, HotkeyProfile, HotkeyScope, KeyCode, LanguageSetting,
+    Locale, MonitorRect, MonitorTargetMode, MotionPreference, PRESET_FONT_FAMILIES, PenButton,
     PerformanceProfile, PointSample, PointerPhase, PointerSource, RendererBackend, StrokeStyleKind,
     TARGET_FPS_UNCAPPED, TabletBackend, ToolKind, ToolbarPosition, ToolbarTheme, UiKey,
     animation_timer_ms_for_fps, compute_toolbar_origin_for_dims, export_deck_to_pdf,
@@ -64,20 +66,20 @@ use windows::Win32::UI::Input::Pointer::GetPointerType;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW,
-    DestroyIcon, DestroyWindow, DispatchMessageW, GWL_EXSTYLE, GWLP_USERDATA, GetMessageExtraInfo,
-    GetMessageW, GetWindowLongPtrW, HICON, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, ICON_BIG,
-    ICON_SMALL, IDC_CROSS, IDC_IBEAM, IsDialogMessageW, IsWindow, KillTimer, LoadCursorW,
-    LoadIconW, MSG, PM_NOREMOVE, PT_PEN, PeekMessageW, PostMessageW, PostQuitMessage,
-    RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, TranslateMessage,
-    WM_CAPTURECHANGED, WM_CHAR, WM_CONTEXTMENU, WM_CREATE, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
-    WM_NCHITTEST, WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERLEAVE,
-    WM_POINTERUP, WM_POINTERUPDATE, WM_RBUTTONUP, WM_SETCURSOR, WM_SETICON, WM_SETTINGCHANGE,
-    WM_SIZE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    DestroyIcon, DestroyWindow, DispatchMessageW, GWL_EXSTYLE, GWLP_USERDATA, GetCursorPos,
+    GetMessageExtraInfo, GetMessageW, GetWindowLongPtrW, HICON, HTCLIENT, HTTRANSPARENT,
+    HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDC_CROSS, IDC_IBEAM, IsDialogMessageW, IsWindow,
+    KillTimer, LoadCursorW, LoadIconW, MSG, PM_NOREMOVE, PT_PEN, PeekMessageW, PostMessageW,
+    PostQuitMessage, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor,
+    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CONTEXTMENU, WM_CREATE, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN,
+    WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_RBUTTONUP, WM_SETCURSOR, WM_SETICON,
+    WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
@@ -96,6 +98,7 @@ const MI_WP_SIGNATURE: usize = 0xFF51_5700;
 const ANIMATION_TIMER_ID: usize = 1;
 const CONFIG_PERSIST_TIMER_ID: usize = 2;
 const PACING_FLUSH_TIMER_ID: usize = 3;
+const CURSOR_HALO_TIMER_ID: usize = 4;
 const CONFIG_PERSIST_DEBOUNCE_MS: u32 = 600;
 
 /// Global active overlay HWND so background OSC/TCP threads can wake up the Win32 UI immediately.
@@ -198,6 +201,8 @@ struct OverlayState {
     settings_pending_apply: Arc<Mutex<Option<PendingSettingsUpdate>>>,
     settings_open: bool,
     suppress_dpi_reentry: bool,
+    camera_window: Option<CameraWindow>,
+    cursor_halo_timer_active: bool,
 }
 
 #[inline]
@@ -512,6 +517,96 @@ fn sync_animation_timer(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, has_animatio
     }
 }
 
+fn sync_cursor_halo_timer(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
+    let action = {
+        let Ok(st) = rc.try_borrow() else {
+            return;
+        };
+        let eng = st.engine.lock();
+        let want = eng.overlay_visible
+            && eng.click_through
+            && eng.cursor_highlight.enabled
+            && eng.cursor_highlight.follow_in_click_through;
+        let ms = if st.perf_profile == PerformanceProfile::Eco {
+            33
+        } else {
+            16
+        };
+        if want && !st.cursor_halo_timer_active {
+            Some(Some(ms))
+        } else if !want && st.cursor_halo_timer_active {
+            Some(None)
+        } else {
+            None
+        }
+    };
+    let Some(ms_opt) = action else {
+        return;
+    };
+    if let Some(ms) = ms_opt {
+        // SAFETY: Arming lightweight GetCursorPos timer solely when click-through cursor halo is enabled.
+        unsafe {
+            let _ = SetTimer(Some(hwnd), CURSOR_HALO_TIMER_ID, ms, None);
+        }
+    } else {
+        // SAFETY: Killing cursor halo timer immediately for 0% idle CPU.
+        unsafe {
+            let _ = KillTimer(Some(hwnd), CURSOR_HALO_TIMER_ID);
+        }
+    }
+    if is_overlay_alive(hwnd)
+        && let Ok(mut st) = rc.try_borrow_mut()
+    {
+        st.cursor_halo_timer_active = ms_opt.is_some();
+    }
+}
+
+fn sync_camera_window(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
+    let plan = {
+        let Ok(mut st) = rc.try_borrow_mut() else {
+            return;
+        };
+        let eng = st.engine.lock();
+        let active = eng.camera_bubble_active;
+        let cfg = eng.camera_config;
+        drop(eng);
+        let mon = st.monitor;
+        let locale = st.locale;
+        if active {
+            if let Some(cam) = st.camera_window.as_mut() {
+                cam.update_config(cfg, locale, true);
+                None
+            } else {
+                Some((true, cfg, mon, locale))
+            }
+        } else {
+            let old = st.camera_window.take();
+            drop(st);
+            drop(old);
+            return;
+        }
+    };
+    if let Some((true, cfg, mon, locale)) = plan {
+        // SAFETY: Querying current module HINSTANCE outside RefCell borrows.
+        let created = unsafe {
+            GetModuleHandleW(None)
+                .map_err(|e| PlatformError::Os(e.to_string()))
+                .and_then(|h| CameraWindow::create(h.into(), hwnd, mon, cfg, locale, true))
+        };
+        if !is_overlay_alive(hwnd) {
+            return;
+        }
+        if let Ok(mut st) = rc.try_borrow_mut() {
+            match created {
+                Ok(cam) => st.camera_window = Some(cam),
+                Err(_) => {
+                    st.engine.lock().camera_bubble_active = false;
+                }
+            }
+        }
+    }
+}
+
 fn sync_overlay_and_toolbar(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
     let (
         click_through,
@@ -572,6 +667,9 @@ fn sync_overlay_and_toolbar(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
             }
             let should_exit_text = (tool_or_mode_invalid && *text_focus_active)
                 || (*text_focus_active && eng.active_text_session().is_none());
+            if !eng.overlay_visible || !eng.cursor_highlight.enabled {
+                let _ = eng.set_cursor_highlight_pos(None);
+            }
             if let Some(surf) = surface.as_mut() {
                 if eng.click_through || !cursor_ring_enabled || !eng.overlay_visible {
                     update_cursor_ring_overlay(surf, &mut eng, last_cursor_ring_norm, false, None);
@@ -745,6 +843,12 @@ fn sync_overlay_and_toolbar(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
     }
 
     sync_animation_timer(hwnd, rc, has_animations);
+    if is_overlay_alive(hwnd) {
+        sync_cursor_halo_timer(hwnd, rc);
+    }
+    if is_overlay_alive(hwnd) {
+        sync_camera_window(hwnd, rc);
+    }
 
     if is_overlay_alive(hwnd)
         && let Some(tb) = tb_opt.as_ref()
@@ -1602,6 +1706,9 @@ fn action_to_debounce_key(action: Action) -> DebounceKey {
         Action::ToggleTimer => DebounceKey::ToggleTimer,
         Action::ToggleLoupe => DebounceKey::ToggleLoupe,
         Action::ToggleRainbowInk => DebounceKey::ToggleRainbowInk,
+        Action::ToggleCursorHighlight => DebounceKey::ToggleCursorHighlight,
+        Action::ToggleCameraBubble => DebounceKey::ToggleCameraBubble,
+        Action::ToggleKeyCastHud => DebounceKey::ToggleKeyCastHud,
         Action::SelectTool(_)
         | Action::CycleColor
         | Action::Undo
@@ -1638,6 +1745,27 @@ fn hud_label_for_action(
         Action::ToggleTimer => UiKey::ToolTimer,
         Action::ToggleLoupe => UiKey::ToolLoupe,
         Action::ToggleRainbowInk => UiKey::ToolRainbowInk,
+        Action::ToggleCursorHighlight => {
+            if eng.cursor_highlight.enabled {
+                UiKey::HudCursorHaloOn
+            } else {
+                UiKey::HudCursorHaloOff
+            }
+        }
+        Action::ToggleCameraBubble => {
+            if eng.camera_bubble_active {
+                UiKey::HudCameraOn
+            } else {
+                UiKey::HudCameraOff
+            }
+        }
+        Action::ToggleKeyCastHud => {
+            if eng.keycast_config.enabled {
+                UiKey::HudKeyCastOn
+            } else {
+                UiKey::HudKeyCastOff
+            }
+        }
         Action::ToggleWhiteboard => UiKey::BoardWhiteboard,
         Action::ToggleBlackboard => UiKey::BoardBlackboard,
         Action::ToggleFreezeZoom => UiKey::ToolFreezeZoom,
@@ -1765,6 +1893,12 @@ fn apply_resolved_monitor(
     if let Some(tb) = tb_opt.as_ref() {
         tb.reposition_to_monitor(updated);
     }
+    if is_overlay_alive(hwnd)
+        && let Ok(mut st) = rc.try_borrow_mut()
+        && let Some(cam) = st.camera_window.as_mut()
+    {
+        cam.reposition_to_monitor(updated);
+    }
     if let Some(mut wt) = wt_opt {
         wt.update_output_rect(updated);
         if is_overlay_alive(hwnd)
@@ -1818,6 +1952,9 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
             eng.loupe_scale,
             eng.shape_filled,
             eng.stroke_style,
+            eng.cursor_highlight,
+            eng.keycast_config,
+            eng.camera_config,
         )
     };
     let (
@@ -1850,6 +1987,9 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
         loupe_s,
         shape_filled,
         stroke_style,
+        cursor_highlight,
+        keycast_cfg,
+        camera_cfg,
     ) = snapshot;
     let mut cfg = AppConfig::load_or_default(&path);
     cfg.display.monitor_target = monitor_target;
@@ -1860,6 +2000,9 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
     cfg.canvas.presenter_hud = presenter_hud;
     cfg.canvas.spotlight.radius_norm = spot_r;
     cfg.canvas.loupe_scale = loupe_s;
+    cfg.canvas.cursor_highlight = cursor_highlight;
+    cfg.canvas.keycast = keycast_cfg;
+    cfg.camera = camera_cfg;
     cfg.tools.base_pen_width_dip = base_pen_w;
     cfg.tools.highlighter_width_dip = hl_w;
     cfg.tools.laser_width_dip = laser_w;
@@ -2095,6 +2238,9 @@ fn apply_settings_update(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
             eng.toolbar_excluded_from_capture = new_cfg.toolbar.excluded_from_capture;
             eng.click_ripples_enabled = new_cfg.canvas.click_ripples;
             eng.presenter_hud_enabled = new_cfg.canvas.presenter_hud;
+            eng.cursor_highlight = new_cfg.canvas.cursor_highlight;
+            eng.keycast_config = new_cfg.canvas.keycast;
+            eng.camera_config = new_cfg.camera;
             eng.apply_hardware_recommendation(&rec);
             eng.set_target_frame_budget_us(budget_us);
             eng.mark_all_dirty();
@@ -2311,6 +2457,13 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
         if let Some(label) = hud_label_for_action(action, &eng, st.locale) {
             eng.push_action_hud(label, now_us);
         }
+    }
+    if matches!(
+        action,
+        Action::ToggleCursorHighlight | Action::ToggleKeyCastHud
+    ) && is_overlay_alive(hwnd)
+    {
+        schedule_persist_overlay_settings(hwnd, rc);
     }
 
     let is_loupe_capture = matches!(action, Action::ToggleLoupe);
@@ -2634,6 +2787,8 @@ pub fn run_overlay_event_loop_with_config_path(
             settings_pending_apply: Arc::new(Mutex::new(None)),
             settings_open: false,
             suppress_dpi_reentry: false,
+            camera_window: None,
+            cursor_halo_timer_active: false,
         })));
 
         let mut ex_style =
@@ -2821,6 +2976,12 @@ fn handle_pen_leave(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
     };
     if is_overlay_alive(hwnd) {
         sync_animation_timer(hwnd, rc, has_animations);
+        if is_overlay_alive(hwnd) {
+            sync_cursor_halo_timer(hwnd, rc);
+        }
+        if is_overlay_alive(hwnd) {
+            sync_camera_window(hwnd, rc);
+        }
     }
 }
 
@@ -3241,6 +3402,132 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
         TrayAction::ToggleTextBackdrop => {
             dispatch_action(hwnd, rc, Action::ToggleTextBackdrop);
         }
+        TrayAction::ToggleCursorHighlight => {
+            dispatch_action(hwnd, rc, Action::ToggleCursorHighlight);
+        }
+        TrayAction::SetCursorHaloColor(color) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.cursor_highlight.color = color;
+                eng.cursor_highlight.enabled = true;
+                eng.cursor_highlight.sanitize();
+                eng.mark_all_dirty();
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::SetCursorHaloRadius(radius_dip) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.cursor_highlight.radius_dip = radius_dip;
+                eng.cursor_highlight.enabled = true;
+                eng.cursor_highlight.sanitize();
+                eng.mark_all_dirty();
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::ToggleCameraBubble => {
+            dispatch_action(hwnd, rc, Action::ToggleCameraBubble);
+        }
+        TrayAction::SetCameraShape(shape) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.camera_config.shape = shape;
+                eng.camera_config.sanitize();
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::ToggleCameraMirror => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                let _ = eng.toggle_camera_mirror();
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::ToggleCameraBorder => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.camera_config.border_enabled = !eng.camera_config.border_enabled;
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::SetCameraSize(size_dip) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.camera_config.size_dip = size_dip;
+                eng.camera_config.sanitize();
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::CycleCameraCorner => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.camera_config.corner = match eng.camera_config.corner {
+                    CameraCorner::BottomRight => CameraCorner::BottomLeft,
+                    CameraCorner::BottomLeft => CameraCorner::TopLeft,
+                    CameraCorner::TopLeft => CameraCorner::TopRight,
+                    CameraCorner::TopRight | CameraCorner::Custom { .. } => {
+                        CameraCorner::BottomRight
+                    }
+                };
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::SetCameraDevice(dev_idx) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.camera_config.device_index = dev_idx;
+                eng.camera_bubble_active = true;
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::ToggleKeyCastHud => {
+            dispatch_action(hwnd, rc, Action::ToggleKeyCastHud);
+        }
+        TrayAction::ToggleKeyCastMouseClicks => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.keycast_config.show_mouse_clicks = !eng.keycast_config.show_mouse_clicks;
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::SetKeyCastPosition(pos) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.keycast_config.position = pos;
+                eng.mark_all_dirty();
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
         TrayAction::OpenSettings => {
             open_settings_window(hwnd, rc);
         }
@@ -3309,10 +3596,18 @@ fn process_decoded_pointers(
                 continue;
             }
             if decoded.is_hover {
+                if eng.cursor_highlight.enabled {
+                    let _ =
+                        eng.set_cursor_highlight_pos(Some((decoded.sample.x, decoded.sample.y)));
+                }
                 if decoded.source == PointerSource::Pen {
                     eng.set_pen_proximity(true, decoded.sample.timestamp_us);
                 }
             } else {
+                if eng.cursor_highlight.enabled {
+                    let _ =
+                        eng.set_cursor_highlight_pos(Some((decoded.sample.x, decoded.sample.y)));
+                }
                 if decoded.source == PointerSource::Pen {
                     if matches!(decoded.phase, PointerPhase::Up) {
                         *active_pen_contact = None;
@@ -3656,6 +3951,9 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 EXEC_ACTION_TOGGLE_LOUPE => {
                     dispatch_action(hwnd, &rc, Action::ToggleLoupe);
                 }
+                EXEC_ACTION_TOGGLE_CAMERA => {
+                    dispatch_action(hwnd, &rc, Action::ToggleCameraBubble);
+                }
                 EXEC_ACTION_OPEN_SETTINGS => {
                     open_settings_window(hwnd, &rc);
                 }
@@ -3666,6 +3964,35 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     }
                 }
                 _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_APP_CAMERA_EVENT => {
+            if wparam.0 != 0 {
+                let old_cam = if let Ok(mut st) = rc.try_borrow_mut() {
+                    let loc = st.locale;
+                    let mut eng = st.engine.lock();
+                    eng.camera_bubble_active = false;
+                    eng.push_action_hud(tr(loc, UiKey::HudCameraOff), qpc_now_us());
+                    drop(eng);
+                    st.camera_window.take()
+                } else {
+                    None
+                };
+                drop(old_cam);
+                if is_overlay_alive(hwnd) {
+                    sync_overlay_and_toolbar(hwnd, &rc);
+                }
+            } else {
+                if let Ok(st) = rc.try_borrow()
+                    && let Some(cam) = st.camera_window.as_ref()
+                {
+                    let cfg = cam.config();
+                    st.engine.lock().camera_config = cfg;
+                }
+                if is_overlay_alive(hwnd) {
+                    schedule_persist_overlay_settings(hwnd, &rc);
+                }
             }
             LRESULT(0)
         }
@@ -3692,7 +4019,9 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     if let Ok(st) = rc.try_borrow() {
                         let mut eng = st.engine.lock();
                         eng.click_through = true;
-                        eng.push_action_hud(tr(st.locale, UiKey::ToolClickThrough), qpc_now_us());
+                        let now_us = qpc_now_us();
+                        eng.push_action_hud(tr(st.locale, UiKey::ToolClickThrough), now_us);
+                        eng.push_keycap("Esc", tr(st.locale, UiKey::ToolClickThrough), now_us);
                     }
                     if is_overlay_alive(hwnd) {
                         sync_overlay_and_toolbar(hwnd, &rc);
@@ -3700,12 +4029,42 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 }
                 return LRESULT(0);
             }
-            let action_opt = rc
-                .try_borrow()
-                .ok()
-                .and_then(|st| st.hotkey_actions.get(&(wparam.0 as i32)).copied());
-            if let Some(action) = action_opt {
+            let action_and_keys = rc.try_borrow().ok().and_then(|st| {
+                st.hotkey_actions
+                    .get(&(wparam.0 as i32))
+                    .copied()
+                    .map(|act| {
+                        let keys = st
+                            .hotkey_profile
+                            .as_ref()
+                            .and_then(|p| p.binding_label(act))
+                            .unwrap_or_default();
+                        let label = action_label(st.locale, act);
+                        (act, keys, label)
+                    })
+            });
+            if let Some((action, keys, label)) = action_and_keys {
                 dispatch_action(hwnd, &rc, action);
+                if !keys.is_empty()
+                    && is_overlay_alive(hwnd)
+                    && let Some(anims) = rc.try_borrow_mut().ok().map(|mut st| {
+                        let OverlayState {
+                            engine,
+                            surface,
+                            telemetry,
+                            ..
+                        } = &mut *st;
+                        let mut eng = engine.lock();
+                        let had_kc = eng.keycast_config.enabled;
+                        eng.push_keycap(&keys, label, qpc_now_us());
+                        if had_kc && let Some(surf) = surface.as_mut() {
+                            render_surface_and_record(surf, &mut eng, telemetry);
+                        }
+                        eng.has_active_animations()
+                    })
+                {
+                    sync_animation_timer(hwnd, &rc, anims);
+                }
             }
             LRESULT(0)
         }
@@ -3715,6 +4074,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 dispatch_action(hwnd, &rc, Action::ToggleOverlay);
             } else if tray_event == WM_RBUTTONUP || tray_event == WM_CONTEXTMENU {
                 let live_mons = enumerate_monitors();
+                let cam_devs = enumerate_video_devices();
                 let menu_state = {
                     let Ok(mut st) = rc.try_borrow_mut() else {
                         return LRESULT(0);
@@ -3758,6 +4118,11 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         text_italic: eng.text_italic(),
                         text_background_pill: eng.text_background_pill(),
                         account_badge: st.account_badge,
+                        cursor_highlight: eng.cursor_highlight,
+                        keycast: eng.keycast_config,
+                        camera_active: eng.camera_bubble_active,
+                        camera: eng.camera_config,
+                        camera_devices: cam_devs,
                         autostart: st.autostart,
                     }
                 };
@@ -3829,6 +4194,42 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     if let Some(surf) = surface.as_mut() {
                         let mut eng = engine.lock();
                         *last_present_qpc_us = qpc_now_us();
+                        render_surface_and_record(surf, &mut eng, telemetry);
+                    }
+                }
+            } else if wparam.0 == CURSOR_HALO_TIMER_ID {
+                let mut pt = POINT::default();
+                // SAFETY: Polling Win32 pointer coordinates for click-through cursor halo highlight.
+                if unsafe { GetCursorPos(&mut pt) }.is_ok()
+                    && let Ok(mut st) = rc.try_borrow_mut()
+                {
+                    let mon = st.monitor;
+                    let mw = mon.physical_width() as i32;
+                    let mh = mon.physical_height() as i32;
+                    let inside = pt.x >= mon.phys_x
+                        && pt.x < mon.phys_x + mw
+                        && pt.y >= mon.phys_y
+                        && pt.y < mon.phys_y + mh;
+                    let pos_opt = if inside {
+                        Some((
+                            ((pt.x - mon.phys_x) as f32 / (mw.max(1) as f32)).clamp(0.0, 1.0),
+                            ((pt.y - mon.phys_y) as f32 / (mh.max(1) as f32)).clamp(0.0, 1.0),
+                        ))
+                    } else {
+                        None
+                    };
+                    let OverlayState {
+                        engine,
+                        surface,
+                        telemetry,
+                        ..
+                    } = &mut *st;
+                    let mut eng = engine.lock();
+                    if eng.overlay_visible
+                        && eng.cursor_highlight.enabled
+                        && eng.set_cursor_highlight_pos(pos_opt)
+                        && let Some(surf) = surface.as_mut()
+                    {
                         render_surface_and_record(surf, &mut eng, telemetry);
                     }
                 }
@@ -4131,10 +4532,21 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     last_cursor_ring_norm,
                     ..
                 } = &mut *st;
-                if *cursor_ring_enabled && let Some(surf) = surface.as_mut() {
+                if let Some(surf) = surface.as_mut() {
                     let mut eng = engine.lock();
-                    update_cursor_ring_overlay(surf, &mut eng, last_cursor_ring_norm, false, None);
-                    render_surface_and_record(surf, &mut eng, telemetry);
+                    let halo_changed = eng.set_cursor_highlight_pos(None);
+                    if *cursor_ring_enabled {
+                        update_cursor_ring_overlay(
+                            surf,
+                            &mut eng,
+                            last_cursor_ring_norm,
+                            false,
+                            None,
+                        );
+                    }
+                    if *cursor_ring_enabled || halo_changed {
+                        render_surface_and_record(surf, &mut eng, telemetry);
+                    }
                 }
             }
             LRESULT(0)
@@ -4194,7 +4606,8 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
 
             if msg == WM_MOUSEMOVE {
                 let need_track = rc.try_borrow().is_ok_and(|st| {
-                    (st.cursor_ring_enabled || st.engine.lock().loupe_enabled())
+                    let eng = st.engine.lock();
+                    (st.cursor_ring_enabled || eng.loupe_enabled() || eng.cursor_highlight.enabled)
                         && !st.tracking_mouse_leave
                 });
                 if need_track {
@@ -4245,8 +4658,11 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         if st.panning {
                             (PointerPhase::Move, MouseCap::None, st.monitor, true)
                         } else if !st.mouse_down {
-                            let loupe_on = st.engine.lock().loupe_enabled();
-                            if st.cursor_ring_enabled || loupe_on {
+                            let (loupe_on, halo_on) = {
+                                let eng = st.engine.lock();
+                                (eng.loupe_enabled(), eng.cursor_highlight.enabled)
+                            };
+                            if st.cursor_ring_enabled || loupe_on || halo_on {
                                 let x = (lparam.0 & 0xFFFF) as i16 as f32;
                                 let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
                                 let nx = (x / st.monitor.physical_width() as f32).clamp(0.0, 1.0);
@@ -4275,6 +4691,9 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                                     let mut eng = engine.lock();
                                     if loupe_on {
                                         eng.set_loupe_pos(nx, ny);
+                                    }
+                                    if halo_on {
+                                        let _ = eng.set_cursor_highlight_pos(Some((nx, ny)));
                                     }
                                     if *cursor_ring_enabled {
                                         update_cursor_ring_overlay(
@@ -4397,6 +4816,12 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     ..
                 } = &mut *st;
                 let mut eng = engine.lock();
+                if eng.cursor_highlight.enabled {
+                    let _ = eng.set_cursor_highlight_pos(Some((nx, ny)));
+                }
+                if matches!(phase, PointerPhase::Down) && eng.keycast_config.show_mouse_clicks {
+                    eng.push_keycap("Click", "", ts);
+                }
                 eng.handle_pointer_with_mods(
                     PointerSource::Mouse,
                     PenButton::Primary,
@@ -4482,6 +4907,10 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         }
                         (true, false)
                     } else if delta != 0 && eng.overlay_visible && !eng.click_through {
+                        if eng.keycast_config.show_mouse_clicks {
+                            let label = if delta > 0 { "Wheel ↑" } else { "Wheel ↓" };
+                            eng.push_keycap(label, "", qpc_now_us());
+                        }
                         if eng.loupe_enabled() {
                             let step = if delta > 0 { 0.25 } else { -0.25 };
                             eng.adjust_loupe_scale(step);
@@ -4557,7 +4986,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             let vk = (wparam.0 & 0xFFFF) as u16;
             let (_shift_held, ctrl_held) = modifier_keys_held();
             if ctrl_held && vk == u16::from(b'V') {
-                if let Some(clip) = read_clipboard_unicode_text()
+                let anims = if let Some(clip) = read_clipboard_unicode_text()
                     && let Ok(mut st) = rc.try_borrow_mut()
                 {
                     let OverlayState {
@@ -4569,14 +4998,21 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     let mut eng = engine.lock();
                     if eng.active_text_session().is_some() {
                         eng.text_insert_str(&clip);
+                        eng.push_keycap("Ctrl+V", "", qpc_now_us());
                         if let Some(surf) = surface.as_mut() {
                             render_surface_and_record(surf, &mut eng, telemetry);
                         }
                     }
+                    eng.has_active_animations()
+                } else {
+                    false
+                };
+                if anims && is_overlay_alive(hwnd) {
+                    sync_animation_timer(hwnd, &rc, true);
                 }
                 return LRESULT(0);
             }
-            let (should_exit_text, should_persist) = {
+            let (should_exit_text, should_persist, has_animations) = {
                 let Ok(mut st) = rc.try_borrow_mut() else {
                     return LRESULT(0);
                 };
@@ -4625,49 +5061,51 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         eng.text_move_end();
                     } else if ctrl_held && vk == u16::from(b'B') {
                         let on = eng.toggle_text_bold();
-                        eng.push_action_hud(
-                            tr(
-                                locale,
-                                if on {
-                                    UiKey::HudTextBoldOn
-                                } else {
-                                    UiKey::HudTextBoldOff
-                                },
-                            ),
-                            qpc_now_us(),
+                        let label = tr(
+                            locale,
+                            if on {
+                                UiKey::HudTextBoldOn
+                            } else {
+                                UiKey::HudTextBoldOff
+                            },
                         );
+                        let now_us = qpc_now_us();
+                        eng.push_action_hud(label, now_us);
+                        eng.push_keycap("Ctrl+B", label, now_us);
                         persist = true;
                     } else if ctrl_held && vk == u16::from(b'I') {
                         let on = eng.toggle_text_italic();
-                        eng.push_action_hud(
-                            tr(
-                                locale,
-                                if on {
-                                    UiKey::HudTextItalicOn
-                                } else {
-                                    UiKey::HudTextItalicOff
-                                },
-                            ),
-                            qpc_now_us(),
+                        let label = tr(
+                            locale,
+                            if on {
+                                UiKey::HudTextItalicOn
+                            } else {
+                                UiKey::HudTextItalicOff
+                            },
                         );
+                        let now_us = qpc_now_us();
+                        eng.push_action_hud(label, now_us);
+                        eng.push_keycap("Ctrl+I", label, now_us);
                         persist = true;
                     } else if ctrl_held && vk == u16::from(b'F') {
                         let font = eng.cycle_text_font();
-                        eng.push_action_hud(font, qpc_now_us());
+                        let now_us = qpc_now_us();
+                        eng.push_action_hud(font, now_us);
+                        eng.push_keycap("Ctrl+F", font, now_us);
                         persist = true;
                     } else if ctrl_held && vk == u16::from(b'K') {
                         let on = eng.toggle_text_background_pill();
-                        eng.push_action_hud(
-                            tr(
-                                locale,
-                                if on {
-                                    UiKey::HudTextBackdropOn
-                                } else {
-                                    UiKey::HudTextBackdropOff
-                                },
-                            ),
-                            qpc_now_us(),
+                        let label = tr(
+                            locale,
+                            if on {
+                                UiKey::HudTextBackdropOn
+                            } else {
+                                UiKey::HudTextBackdropOff
+                            },
                         );
+                        let now_us = qpc_now_us();
+                        eng.push_action_hud(label, now_us);
+                        eng.push_keycap("Ctrl+K", label, now_us);
                         persist = true;
                     } else if vk == VK_RETURN.0 {
                         let (shift_held, ctrl_ret) = modifier_keys_held();
@@ -4679,19 +5117,23 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         }
                     } else if vk == VK_ESCAPE.0 {
                         eng.cancel_text_edit();
+                        eng.push_keycap("Esc", "", qpc_now_us());
                         should_exit = true;
                     }
                     if let Some(surf) = surface.as_mut() {
                         render_surface_and_record(surf, &mut eng, telemetry);
                     }
                 }
-                (should_exit, persist)
+                (should_exit, persist, eng.has_active_animations())
             };
             if should_persist && is_overlay_alive(hwnd) {
                 schedule_persist_overlay_settings(hwnd, &rc);
             }
             if should_exit_text && is_overlay_alive(hwnd) {
                 exit_text_focus_mode_rc(hwnd, &rc);
+            }
+            if is_overlay_alive(hwnd) {
+                sync_animation_timer(hwnd, &rc, has_animations);
             }
             LRESULT(0)
         }
@@ -4929,24 +5371,34 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
         }
         WM_DESTROY => {
             OVERLAY_HWND.store(0, Ordering::Release);
-            let (was_timer, flush_cfg, was_pacing, settings_hwnd_opt) =
-                if let Ok(mut st) = rc.try_borrow_mut() {
-                    unregister_all_hotkeys(hwnd, &mut st.hotkey_actions);
-                    st.visible_hotkeys_registered = false;
-                    st.canvas_hotkeys_registered = false;
-                    st.escape_hotkey_registered = false;
-                    st.settings_open = false;
-                    let sw = st.settings_window.take().map(|h| h.hwnd);
-                    let timer = st.timer_active;
-                    st.timer_active = false;
-                    let pending = st.config_persist_pending;
-                    st.config_persist_pending = false;
-                    let pacing = st.pacing_flush_pending;
-                    st.pacing_flush_pending = false;
-                    (timer, pending, pacing, sw)
-                } else {
-                    (false, false, false, None)
-                };
+            let (
+                was_timer,
+                was_halo_timer,
+                flush_cfg,
+                was_pacing,
+                settings_hwnd_opt,
+                cam_window_opt,
+            ) = if let Ok(mut st) = rc.try_borrow_mut() {
+                unregister_all_hotkeys(hwnd, &mut st.hotkey_actions);
+                st.visible_hotkeys_registered = false;
+                st.canvas_hotkeys_registered = false;
+                st.escape_hotkey_registered = false;
+                st.settings_open = false;
+                let sw = st.settings_window.take().map(|h| h.hwnd);
+                let timer = st.timer_active;
+                st.timer_active = false;
+                let halo_timer = st.cursor_halo_timer_active;
+                st.cursor_halo_timer_active = false;
+                let pending = st.config_persist_pending;
+                st.config_persist_pending = false;
+                let pacing = st.pacing_flush_pending;
+                st.pacing_flush_pending = false;
+                let cam = st.camera_window.take();
+                (timer, halo_timer, pending, pacing, sw, cam)
+            } else {
+                (false, false, false, false, None, None)
+            };
+            drop(cam_window_opt);
             if let Some(sw) = settings_hwnd_opt {
                 // SAFETY: Closing child/owned Settings window on overlay teardown.
                 unsafe {
@@ -4960,6 +5412,9 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 let _ = KillTimer(Some(hwnd), CONFIG_PERSIST_TIMER_ID);
                 if was_pacing {
                     let _ = KillTimer(Some(hwnd), PACING_FLUSH_TIMER_ID);
+                }
+                if was_halo_timer {
+                    let _ = KillTimer(Some(hwnd), CURSOR_HALO_TIMER_ID);
                 }
             }
             if flush_cfg {
@@ -5197,6 +5652,8 @@ mod tests {
             settings_pending_apply: Arc::new(Mutex::new(None)),
             settings_open: false,
             suppress_dpi_reentry: false,
+            camera_window: None,
+            cursor_halo_timer_active: false,
         })));
 
         // SAFETY: Creating hidden WS_EX_NOREDIRECTIONBITMAP overlay HWND without WS_VISIBLE.
@@ -6872,5 +7329,40 @@ mod tests {
         assert_eq!(PathBuf::from(&found), local_pdf);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn cursor_halo_timer_keycast_and_camera_toggle_lifecycle() {
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(None);
+
+        // 1. Enabling Cursor Halo while click-through arms CURSOR_HALO_TIMER_ID
+        dispatch_action(hwnd, &rc, Action::ToggleClickThrough);
+        dispatch_action(hwnd, &rc, Action::ToggleCursorHighlight);
+        assert!(engine.lock().cursor_highlight.enabled);
+        assert!(rc.borrow().cursor_halo_timer_active);
+
+        // Sending WM_TIMER ticks halo cleanly; disabling halo kills timer cleanly
+        // SAFETY: Dispatching test timer tick to hidden overlay HWND on owning UI thread.
+        unsafe {
+            let _ = SendMessageW(hwnd, WM_TIMER, Some(WPARAM(CURSOR_HALO_TIMER_ID)), None);
+        }
+        dispatch_action(hwnd, &rc, Action::ToggleCursorHighlight);
+        assert!(!engine.lock().cursor_highlight.enabled);
+        assert!(!rc.borrow().cursor_halo_timer_active);
+
+        // 2. Tray actions configure KeyCast & camera safely without stealing focus
+        dispatch_tray_action(
+            hwnd,
+            &rc,
+            TrayAction::SetKeyCastPosition(capink_core::KeyCastPosition::TopRight),
+        );
+        assert_eq!(
+            engine.lock().keycast_config.position,
+            capink_core::KeyCastPosition::TopRight
+        );
+        dispatch_tray_action(hwnd, &rc, TrayAction::ToggleCameraMirror);
+        assert!(!engine.lock().camera_config.mirror);
+        dispatch_tray_action(hwnd, &rc, TrayAction::CycleCameraCorner);
+        assert_eq!(engine.lock().camera_config.corner, CameraCorner::BottomLeft);
     }
 }

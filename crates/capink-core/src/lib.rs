@@ -21,16 +21,18 @@ pub mod tiles;
 pub mod toolbar;
 
 pub use config::{
-    AccessibilityConfig, AccountLicenseBadge, AccountLicenseConfig, AppConfig, CanvasConfig,
-    ConfigError, DisplayConfig, FadingInkConfig, HotkeysConfig, InputConfig, MonitorTargetMode,
+    AccessibilityConfig, AccountLicenseBadge, AccountLicenseConfig, AppConfig, CameraBubbleConfig,
+    CameraCorner, CameraShape, CanvasConfig, ConfigError, CursorHighlightConfig, DisplayConfig,
+    FadingInkConfig, HotkeysConfig, InputConfig, KeyCastConfig, KeyCastPosition, MonitorTargetMode,
     MotionPreference, NetworkControlConfig, PaletteConfig, PerformanceConfig, RendererBackend,
     SpotlightConfig, SystemConfig, TabletBackend, ToolbarConfig, ToolbarItem, ToolbarOrientation,
     ToolbarPosition, ToolbarTheme, ToolsConfig, UpdateChannel,
 };
 pub use debounce::{ActionDebouncer, DebounceKey};
 pub use engine::{
-    ActionHudState, BoardPageState, CapInkEngine, ClickRipple, EngineConfig, PointerPhase,
-    PointerResolution, PointerStats, PresenterTimer, RIPPLE_DURATION_US,
+    ActionHudState, BoardPageState, CapInkEngine, ClickRipple, EngineConfig, KeyCapEntry,
+    KeyCastHudState, PointerPhase, PointerResolution, PointerStats, PresenterTimer,
+    RIPPLE_DURATION_US,
 };
 pub use export_pdf::{export_board_to_pdf, export_deck_to_pdf, format_export_pdf_filename};
 pub use filter::{

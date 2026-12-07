@@ -630,6 +630,141 @@ const fn canvas_default_timer_secs() -> u32 {
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct CursorHighlightConfig {
+    pub enabled: bool,
+    pub color: ColorRgba,
+    pub radius_dip: f32,
+    pub fill_opacity: f32,
+    pub ring_width_dip: f32,
+    pub follow_in_click_through: bool,
+}
+
+impl Default for CursorHighlightConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            color: ColorRgba::new(255, 204, 0, 255),
+            radius_dip: 28.0,
+            fill_opacity: 0.24,
+            ring_width_dip: 2.5,
+            follow_in_click_through: true,
+        }
+    }
+}
+
+impl CursorHighlightConfig {
+    pub fn sanitize(&mut self) {
+        self.radius_dip = clamp_finite(self.radius_dip, 28.0, 12.0, 96.0);
+        self.fill_opacity = clamp_finite(self.fill_opacity, 0.24, 0.0, 0.6);
+        self.ring_width_dip = clamp_finite(self.ring_width_dip, 2.5, 1.0, 6.0);
+        self.color.a = 255;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum KeyCastPosition {
+    #[default]
+    BottomCenter,
+    BottomLeft,
+    BottomRight,
+    TopRight,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeyCastConfig {
+    pub enabled: bool,
+    pub position: KeyCastPosition,
+    pub duration_ms: u64,
+    pub show_mouse_clicks: bool,
+    pub max_visible: u8,
+}
+
+impl Default for KeyCastConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            position: KeyCastPosition::BottomCenter,
+            duration_ms: 1_600,
+            show_mouse_clicks: true,
+            max_visible: 4,
+        }
+    }
+}
+
+impl KeyCastConfig {
+    pub fn sanitize(&mut self) {
+        self.duration_ms = self.duration_ms.clamp(400, 5_000);
+        self.max_visible = self.max_visible.clamp(1, 4);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum CameraShape {
+    #[default]
+    Circle,
+    RoundedSquare,
+    Wide16x9,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub enum CameraCorner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    #[default]
+    BottomRight,
+    Custom {
+        x_norm: f32,
+        y_norm: f32,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CameraBubbleConfig {
+    pub shape: CameraShape,
+    pub size_dip: f32,
+    pub mirror: bool,
+    pub border_enabled: bool,
+    pub border_color: ColorRgba,
+    pub opacity: f32,
+    pub corner: CameraCorner,
+    pub device_index: u32,
+    pub target_fps: u16,
+}
+
+impl Default for CameraBubbleConfig {
+    fn default() -> Self {
+        Self {
+            shape: CameraShape::Circle,
+            size_dip: 220.0,
+            mirror: true,
+            border_enabled: true,
+            border_color: ColorRgba::BLUE_ACCENT,
+            opacity: 1.0,
+            corner: CameraCorner::BottomRight,
+            device_index: 0,
+            target_fps: 30,
+        }
+    }
+}
+
+impl CameraBubbleConfig {
+    pub fn sanitize(&mut self) {
+        self.size_dip = clamp_finite(self.size_dip, 220.0, 120.0, 440.0);
+        self.opacity = clamp_finite(self.opacity, 1.0, 0.35, 1.0);
+        self.border_color.a = 255;
+        self.target_fps = self.target_fps.clamp(15, 60);
+        if let CameraCorner::Custom { x_norm, y_norm } = &mut self.corner {
+            *x_norm = clamp_finite(*x_norm, 0.85, 0.0, 1.0);
+            *y_norm = clamp_finite(*y_norm, 0.78, 0.0, 1.0);
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct CanvasConfig {
     pub default_board_mode: BoardMode,
     pub grid_style: GridStyle,
@@ -644,6 +779,10 @@ pub struct CanvasConfig {
     pub timer_default_secs: u32,
     pub spotlight: SpotlightConfig,
     pub fading_ink: FadingInkConfig,
+    #[serde(default)]
+    pub cursor_highlight: CursorHighlightConfig,
+    #[serde(default)]
+    pub keycast: KeyCastConfig,
 }
 
 impl Default for CanvasConfig {
@@ -658,6 +797,8 @@ impl Default for CanvasConfig {
             timer_default_secs: canvas_default_timer_secs(),
             spotlight: SpotlightConfig::default(),
             fading_ink: FadingInkConfig::default(),
+            cursor_highlight: CursorHighlightConfig::default(),
+            keycast: KeyCastConfig::default(),
         }
     }
 }
@@ -669,6 +810,8 @@ impl CanvasConfig {
         self.spotlight.radius_norm = clamp_finite(self.spotlight.radius_norm, 0.14, 0.04, 0.45);
         self.spotlight.dim_opacity = clamp_finite(self.spotlight.dim_opacity, 0.65, 0.1, 0.95);
         self.fading_ink.lifetime_ms = self.fading_ink.lifetime_ms.clamp(250, 30_000);
+        self.cursor_highlight.sanitize();
+        self.keycast.sanitize();
     }
 }
 
@@ -893,6 +1036,8 @@ pub struct AppConfig {
     pub system: SystemConfig,
     pub accessibility: AccessibilityConfig,
     pub display: DisplayConfig,
+    #[serde(default)]
+    pub camera: CameraBubbleConfig,
     pub account: AccountLicenseConfig,
 }
 
@@ -911,6 +1056,7 @@ impl Default for AppConfig {
             system: SystemConfig::default(),
             accessibility: AccessibilityConfig::default(),
             display: DisplayConfig::default(),
+            camera: CameraBubbleConfig::default(),
             account: AccountLicenseConfig::default(),
         }
     }
@@ -975,6 +1121,7 @@ impl AppConfig {
         self.system.sanitize();
         self.accessibility.sanitize();
         self.display.sanitize();
+        self.camera.sanitize();
         self.account.sanitize();
     }
 
@@ -1025,6 +1172,7 @@ impl AppConfig {
         decode_section(&map, "system", &mut cfg.system);
         decode_section(&map, "accessibility", &mut cfg.accessibility);
         decode_section(&map, "display", &mut cfg.display);
+        decode_section(&map, "camera", &mut cfg.camera);
         decode_section(&map, "account", &mut cfg.account);
         cfg
     }

@@ -103,6 +103,39 @@ const en = translations.en;
           <span data-i18n="demo_ripples">{en.demo_ripples}</span>
         </button>
         <button
+          id="demo-halo"
+          type="button"
+          aria-pressed="false"
+          title={en.demo_halo_title}
+          data-i18n-title="demo_halo_title"
+          class="demo-mode-toggle inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          <Icon name="halo" class="h-3.5 w-3.5" />
+          <span data-i18n="demo_halo">{en.demo_halo}</span>
+        </button>
+        <button
+          id="demo-camera"
+          type="button"
+          aria-pressed="false"
+          title={en.demo_camera_title}
+          data-i18n-title="demo_camera_title"
+          class="demo-mode-toggle inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          <Icon name="camera" class="h-3.5 w-3.5" />
+          <span data-i18n="demo_camera">{en.demo_camera}</span>
+        </button>
+        <button
+          id="demo-keycast"
+          type="button"
+          aria-pressed="false"
+          title={en.demo_keycast_title}
+          data-i18n-title="demo_keycast_title"
+          class="demo-mode-toggle inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        >
+          <Icon name="keycast" class="h-3.5 w-3.5" />
+          <span data-i18n="demo_keycast">{en.demo_keycast}</span>
+        </button>
+        <button
           id="demo-timer"
           type="button"
           aria-pressed="false"
@@ -334,6 +367,46 @@ const en = translations.en;
       data-i18n-aria-label="text_input_aria_label"
       class="absolute z-20 hidden rounded border border-[#4F7CFF] bg-slate-900/95 px-2.5 py-1 text-sm font-medium text-white shadow-lg outline-none"
     />
+
+    <!-- Presenter Studio Pack: Cursor Highlight Halo (pure local DOM transform, 0 keyhooks) -->
+    <div
+      id="demo-halo-ring"
+      class="pointer-events-none hidden absolute left-0 top-0 z-20 h-14 w-14 rounded-full border-2 border-amber-400 bg-amber-400/20 shadow-[0_0_24px_rgba(251,191,36,0.45)] will-change-transform"
+      aria-hidden="true"
+    ></div>
+
+    <!-- Presenter Studio Pack: Floating Camera Bubble Preview (static SVG/CSS only, zero browser camera API calls) -->
+    <button
+      id="demo-camera-bubble"
+      type="button"
+      title={en.demo_camera_cycle_title}
+      data-i18n-title="demo_camera_cycle_title"
+      aria-label={en.demo_camera_cycle_title}
+      data-i18n-aria-label="demo_camera_cycle_title"
+      class="hidden absolute bottom-3 right-3 z-30 flex h-24 w-24 items-center justify-center overflow-hidden rounded-full border-2 border-[var(--accent)] bg-slate-900/95 shadow-xl transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+    >
+      <svg viewBox="0 0 96 96" class="h-full w-full" aria-hidden="true">
+        <defs>
+          <linearGradient id="cam-bg" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#1e293b" />
+            <stop offset="100%" stop-color="#0f172a" />
+          </linearGradient>
+        </defs>
+        <rect width="96" height="96" fill="url(#cam-bg)" />
+        <circle cx="48" cy="36" r="15" fill="#94a3b8" />
+        <ellipse cx="48" cy="76" rx="28" ry="20" fill="#64748b" />
+      </svg>
+      <span class="pointer-events-none absolute bottom-1.5 left-1/2 -translate-x-1/2 rounded-full bg-slate-950/80 px-1.5 py-0.5 font-mono text-[9px] font-semibold tracking-wide text-emerald-300">
+        HD
+      </span>
+    </button>
+
+    <!-- Presenter Studio Pack: KeyCast Multi-Pill HUD (hook-free) -->
+    <div
+      id="demo-keycast-hud"
+      class="pointer-events-none absolute bottom-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5"
+      aria-hidden="true"
+    ></div>
   </div>
 
   <!-- Slim Integrated Bottom Telemetry Strip (clean dividers, no nested pill boxes) -->

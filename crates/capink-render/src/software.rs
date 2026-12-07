@@ -9,7 +9,7 @@ use capink_core::model::{
     ShapeItem, ShapeKind, StepBadgeItem, Stroke, StrokeStyleKind, TextItem, ToolKind,
     iter_markdown_lines,
 };
-use capink_core::{CapInkEngine, DirtyRect, DirtyTile, QualityTier};
+use capink_core::{CapInkEngine, DirtyRect, DirtyTile, KeyCapEntry, KeyCastPosition, QualityTier};
 use std::io::{Cursor, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1103,6 +1103,9 @@ impl<S: PixelSurface> SurfacePainter<S> {
         if engine.loupe_enabled {
             self.draw_loupe_clipped(engine, rect, dpi, xform);
         }
+        if engine.cursor_highlight.enabled && engine.cursor_highlight_pos.is_some() {
+            self.draw_cursor_halo_clipped(engine, rect, dpi);
+        }
         if engine.has_active_ripples() {
             self.draw_click_ripples_clipped(engine, rect, dpi);
         }
@@ -1121,6 +1124,9 @@ impl<S: PixelSurface> SurfacePainter<S> {
         }
         if let Some(label) = engine.active_action_hud(engine.last_seen_us()) {
             self.draw_action_hud_clipped(label, rect, dpi);
+        }
+        if engine.keycast_config.enabled && !engine.keycast_hud.entries.is_empty() {
+            self.draw_keycast_hud_clipped(engine, rect, dpi);
         }
     }
 
@@ -2354,6 +2360,234 @@ impl<S: PixelSurface> SurfacePainter<S> {
             .round() as i32;
         let ty = ((top + bottom) * 0.5 - (text_h as f32) * 0.5).round() as i32;
         self.draw_string_5x7(label, tx, ty, scale, ColorRgba::CHALK_WHITE, clip);
+    }
+
+    #[inline(never)]
+    fn draw_cursor_halo_clipped(&mut self, engine: &CapInkEngine, clip: DirtyRect, dpi: f32) {
+        let Some((nx, ny)) = engine.cursor_highlight_pos else {
+            return;
+        };
+        if !nx.is_finite() || !ny.is_finite() {
+            return;
+        }
+        let scale = dpi.max(1.0);
+        let cx = nx.clamp(0.0, 1.0) * (self.surface.width().max(1) as f32);
+        let cy = ny.clamp(0.0, 1.0) * (self.surface.height().max(1) as f32);
+        let radius = engine.cursor_highlight.radius_dip.clamp(12.0, 96.0) * scale;
+        let ring_w = (engine.cursor_highlight.ring_width_dip.clamp(1.0, 6.0) * scale).max(1.5);
+        let outer = radius + ring_w * 0.5;
+        let inner = (radius - ring_w * 0.5).max(2.0);
+        let min_x = (cx - outer - 1.0).floor().max(clip.x as f32) as i32;
+        let max_x = (cx + outer + 1.0)
+            .ceil()
+            .min((clip.x + clip.width).saturating_sub(1) as f32) as i32;
+        let min_y = (cy - outer - 1.0).floor().max(clip.y as f32) as i32;
+        let max_y = (cy + outer + 1.0)
+            .ceil()
+            .min((clip.y + clip.height).saturating_sub(1) as f32) as i32;
+        if min_x > max_x || min_y > max_y {
+            return;
+        }
+        let col = engine.cursor_highlight.color;
+        let fill_alpha = (engine.cursor_highlight.fill_opacity.clamp(0.0, 0.6) * 255.0)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        let fill_col = ColorRgba::new(col.r, col.g, col.b, fill_alpha);
+        let ring_col = ColorRgba::new(col.r, col.g, col.b, 236);
+        let outer_sq = outer * outer;
+        let inner_sq = inner * inner;
+        for py in min_y..=max_y {
+            let dy = (py as f32 + 0.5) - cy;
+            let dy_sq = dy * dy;
+            self.surface
+                .with_row_mut(py as u32, min_x as u32, (max_x + 1) as u32, |row| {
+                    for (k, slot) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                        let dx = (min_x + k as i32) as f32 + 0.5 - cx;
+                        let d2 = dx * dx + dy_sq;
+                        if d2 <= outer_sq {
+                            if d2 >= inner_sq {
+                                blend_over_rgba_bytes(slot, 0, ring_col, 1.0);
+                            } else if fill_alpha > 0 {
+                                blend_over_rgba_bytes(slot, 0, fill_col, 1.0);
+                            }
+                        }
+                    }
+                });
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn draw_keycast_hud_clipped(&mut self, engine: &CapInkEngine, clip: DirtyRect, dpi: f32) {
+        let now_us = engine.last_seen_us();
+        let mut active: [Option<&KeyCapEntry>; 4] = [None; 4];
+        let mut count = 0usize;
+        for entry in engine.active_keycaps(now_us) {
+            if count < 4 {
+                active[count] = Some(entry);
+                count += 1;
+            }
+        }
+        if count == 0 {
+            return;
+        }
+        let d = dpi.max(1.0);
+        let sw = self.surface.width().max(1) as f32;
+        let sh = self.surface.height().max(1) as f32;
+        let gscale = (1.6 * d).round().clamp(1.0, 6.0) as i32;
+        let char_adv = gscale * 6;
+        let row_h = (32.0 * d).round();
+        let row_gap = (6.0 * d).round();
+        let margin_x = (24.0 * d).round();
+        let bottom_margin = match engine.keycast_config.position {
+            KeyCastPosition::BottomCenter => (52.0 * d).round(),
+            _ => (24.0 * d).round(),
+        };
+
+        for (idx, maybe_entry) in active.iter().take(count).enumerate() {
+            let Some(entry) = maybe_entry else {
+                continue;
+            };
+            let rem_us = entry.expires_at_us.saturating_sub(now_us);
+            let fade = (rem_us as f32 / 350_000.0).clamp(0.0, 1.0);
+            if fade <= 0.01 {
+                continue;
+            }
+            let mut content_w = 0.0f32;
+            let mut chip_count = 0usize;
+            for tok in entry.keys.split('+').filter(|t| !t.trim().is_empty()) {
+                let n = tok.trim().chars().count().min(16) as i32;
+                let cw = ((n * char_adv) as f32 + 14.0 * d).max(24.0 * d);
+                if chip_count > 0 {
+                    content_w += 5.0 * d;
+                }
+                content_w += cw;
+                chip_count += 1;
+            }
+            if chip_count == 0 {
+                continue;
+            }
+            let label_chars = entry.label.chars().count().min(28) as i32;
+            if label_chars > 0 {
+                content_w += 10.0 * d + (label_chars * char_adv) as f32;
+            }
+            if entry.repeat_count > 1 {
+                content_w += 28.0 * d;
+            }
+            let pill_w = (content_w + 20.0 * d).clamp(64.0 * d, (sw - margin_x * 2.0).max(80.0));
+            let rev_slot = (count - 1 - idx) as f32;
+            let top = match engine.keycast_config.position {
+                KeyCastPosition::TopRight => 24.0 * d + (idx as f32) * (row_h + row_gap),
+                KeyCastPosition::BottomCenter
+                | KeyCastPosition::BottomLeft
+                | KeyCastPosition::BottomRight => {
+                    sh - bottom_margin - row_h - rev_slot * (row_h + row_gap)
+                }
+            };
+            let left = match engine.keycast_config.position {
+                KeyCastPosition::BottomCenter => ((sw - pill_w) * 0.5).max(margin_x),
+                KeyCastPosition::BottomLeft => margin_x,
+                KeyCastPosition::BottomRight | KeyCastPosition::TopRight => {
+                    (sw - margin_x - pill_w).max(margin_x)
+                }
+            };
+            let right = left + pill_w;
+            let bottom = top + row_h;
+            if right < clip.x as f32
+                || left > (clip.x + clip.width) as f32
+                || bottom < clip.y as f32
+                || top > (clip.y + clip.height) as f32
+            {
+                continue;
+            }
+            let alpha_outer = ((230.0 * fade).round()).clamp(0.0, 255.0) as u8;
+            let alpha_chip = ((245.0 * fade).round()).clamp(0.0, 255.0) as u8;
+            let alpha_text = ((255.0 * fade).round()).clamp(0.0, 255.0) as u8;
+            self.fill_rect_clipped(
+                left,
+                top,
+                right,
+                bottom,
+                ColorRgba::new(0x0B, 0x11, 0x20, alpha_outer),
+                clip,
+            );
+            self.fill_rect_clipped(
+                left,
+                top,
+                left + (3.0 * d).max(2.0),
+                bottom,
+                ColorRgba::new(0x4F, 0x7C, 0xFF, alpha_outer),
+                clip,
+            );
+
+            let mut cur_x = left + 10.0 * d;
+            let chip_top = top + 5.0 * d;
+            let chip_bot = bottom - 5.0 * d;
+            let text_y = (top + (row_h - (7 * gscale) as f32) * 0.5).round() as i32;
+            for tok in entry.keys.split('+').filter(|t| !t.trim().is_empty()) {
+                let clean = tok.trim();
+                let n = clean.chars().count().min(16) as i32;
+                let cw = ((n * char_adv) as f32 + 14.0 * d).max(24.0 * d);
+                self.fill_rect_clipped(
+                    cur_x,
+                    chip_top,
+                    cur_x + cw,
+                    chip_bot,
+                    ColorRgba::new(0x1E, 0x29, 0x3B, alpha_chip),
+                    clip,
+                );
+                let tx =
+                    (cur_x + (cw - (n * char_adv - gscale).max(0) as f32) * 0.5).round() as i32;
+                self.draw_string_5x7(
+                    clean,
+                    tx,
+                    text_y,
+                    gscale,
+                    ColorRgba::new(0xF8, 0xFA, 0xFC, alpha_text),
+                    clip,
+                );
+                cur_x += cw + 5.0 * d;
+            }
+            if !entry.label.is_empty() {
+                cur_x += 5.0 * d;
+                self.draw_string_5x7(
+                    &entry.label,
+                    cur_x.round() as i32,
+                    text_y,
+                    gscale,
+                    ColorRgba::new(0xCB, 0xD5, 0xE1, alpha_text),
+                    clip,
+                );
+            }
+            if entry.repeat_count > 1 {
+                let mut buf = *b"x000";
+                let v = entry.repeat_count.min(999);
+                let len = if v >= 100 {
+                    buf[1] = b'0' + ((v / 100) as u8);
+                    buf[2] = b'0' + (((v / 10) % 10) as u8);
+                    buf[3] = b'0' + ((v % 10) as u8);
+                    4
+                } else if v >= 10 {
+                    buf[1] = b'0' + ((v / 10) as u8);
+                    buf[2] = b'0' + ((v % 10) as u8);
+                    3
+                } else {
+                    buf[1] = b'0' + (v as u8);
+                    2
+                };
+                if let Ok(rep_s) = core::str::from_utf8(&buf[..len]) {
+                    let rx = (right - (len as f32 * char_adv as f32) - 8.0 * d).round() as i32;
+                    self.draw_string_5x7(
+                        rep_s,
+                        rx,
+                        text_y,
+                        gscale,
+                        ColorRgba::new(0x93, 0xB4, 0xFF, alpha_text),
+                        clip,
+                    );
+                }
+            }
+        }
     }
 
     fn fill_rect_clipped(
@@ -4952,5 +5186,36 @@ mod tests {
         r_c.render_incremental(&mut eng_chunked);
         r_s.render_incremental(&mut eng_single);
         assert_eq!(r_c.rgba_buf, r_s.rgba_buf);
+    }
+
+    #[test]
+    fn render_cursor_halo_and_keycast_hud_pixels_and_expiry() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 360, 1.0).unwrap();
+        let mut eng = CapInkEngine::new(mon, EngineConfig::default());
+        eng.set_board_mode(BoardMode::Blackboard);
+        eng.toggle_cursor_highlight();
+        assert!(eng.set_cursor_highlight_pos(Some((0.5, 0.5))));
+        eng.push_keycap("Ctrl+Shift+P", "Pluma", 100_000);
+        eng.push_keycap("Ctrl+Shift+P", "Pluma", 200_000);
+
+        let mut r = SoftwareTiledRenderer::new(640, 360);
+        eng.mark_all_dirty();
+        let stats = r.render_incremental(&mut eng);
+        assert!(stats.repainted_tiles > 0);
+        let halo_center = ((180 * 640 + 320) as usize) * 4;
+        assert_ne!(
+            &r.rgba_buf[halo_center..halo_center + 4],
+            &[18, 22, 29, 255]
+        );
+
+        // KeyCast pill near bottom center (around y=292, x=320)
+        let kc_center = ((292 * 640 + 320) as usize) * 4;
+        assert_ne!(&r.rgba_buf[kc_center..kc_center + 4], &[18, 22, 29, 255]);
+
+        // After KeyCast expires and Halo disables, blackboard clears back cleanly and goes 0 idle
+        assert!(eng.tick(3_000_000));
+        assert!(!eng.toggle_cursor_highlight());
+        assert!(r.render_incremental(&mut eng).repainted_tiles > 0);
+        assert_eq!(r.render_incremental(&mut eng).repainted_tiles, 0);
     }
 }

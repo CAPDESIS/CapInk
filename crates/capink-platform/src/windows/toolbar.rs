@@ -103,6 +103,7 @@ pub const EXEC_ACTION_EXPORT_PDF: usize = 6;
 pub const EXEC_ACTION_CAPTURE_LOUPE: usize = 7;
 pub const EXEC_ACTION_TOGGLE_LOUPE: usize = 8;
 pub const EXEC_ACTION_OPEN_SETTINGS: usize = 9;
+pub const EXEC_ACTION_TOGGLE_CAMERA: usize = 10;
 
 const TIMER_TOOLBAR_ANIM: usize = 1;
 const ANIM_TIMER_MS: u32 = 16;

@@ -92,6 +92,7 @@ Convierte cualquier clase o demo en un pizarrón multi-página sin salir de tu f
 - Múltiples páginas (BoardDeck): crea páginas nuevas (Ctrl+Shift+N) y navega entre ellas (Ctrl+Shift+PgUp / Ctrl+Shift+PgDn) manteniendo su historial independiente.
 - Congelar + Zoom en vivo (Freeze+Zoom): pulsa Ctrl+Shift+Alt+Z para capturar la pantalla actual vía BitBlt GDI, hacer zoom suave y desplazarte arrastrando con el botón central del ratón.
 - Lupa 2.5x y Temporizador de Descanso: activa la Lupa con Ctrl+Shift+M y el Temporizador MM:SS con Ctrl+Shift+Alt+T (0% CPU adicional entre actualizaciones de segundo).
+- Presenter Studio Pack (Halo de Cursor, Cámara Flotante y KeyCast HUD): activa el Halo persistente click-through bajo el puntero (Ctrl+Shift+Alt+H), la Cámara Flotante nativa por Windows Media Foundation con apagado inmediato de LED físico (Ctrl+Shift+Alt+V; Círculo, Cuadrado redondeado y 16:9 con arrastrar, zoom por rueda y espejo) y el HUD KeyCast multi-cápsula 100% libre de keyloggers (Ctrl+Shift+Alt+K).
 - Efectos de presentación y exportación: alterna Tinta Desvaneciente (Ctrl+Shift+Alt+F), Tinta Arcoíris (Ctrl+Shift+Alt+C), Ondas de Clic (Click Ripples) y Action HUD sin keylogging; exporta copia al portapapeles (Ctrl+Shift+Alt+S), PNG (Ctrl+Shift+Alt+P) o PDF multipágina (Ctrl+Shift+Alt+E).
 
 ---
@@ -101,10 +102,10 @@ Convierte cualquier clase o demo en un pizarrón multi-página sin salir de tu f
 CapInk integra una ventana nativa Win32 de Configuración y Atajos (CapInkSettingsWindow) que aplica cambios en vivo sin necesidad de reiniciar la aplicación.
 
 - Cómo abrirla: haz clic en el icono de Ajustes (engranaje) en la barra expandida, haz clic derecho sobre la barra -> Configuración y Atajos..., o abre el menú de bandeja del sistema -> Configuración y Atajos...
-- Opciones generales y figuras: configura en tiempo real Relleno de figuras, Estilo de trazo (Sólido / Guiones / Punteado), Idioma (Sistema / Inglés / Español), Tema visual (Sistema / Claro / Oscuro / Alto Contraste), Ocultar barra de captura (OBS/Zoom/Teams) y Auto-ocultar barra al dibujar.
+- Opciones generales y figuras: configura en tiempo real Relleno de figuras, Estilo de trazo (Sólido / Guiones / Punteado), Idioma (Sistema / Inglés / Español), Tema visual (Sistema / Claro / Oscuro / Alto Contraste), Ocultar barra de captura (OBS/Zoom/Teams), Auto-ocultar barra al dibujar, Halo de Cursor, KeyCast HUD y Espejo de Cámara.
 - Configuración de texto y tipografía: elige cualquier fuente instalada en Windows vía DirectWrite (o entre 10 presets instantáneos como Segoe UI, Consolas, Cascadia Code, Georgia y Calibri), ajusta tamaño en DIP, y activa Negrita, Cursiva o Tarjeta de fondo contrastada en tiempo real.
 - Edición avanzada y re-edición de texto: mientras escribes usa Ctrl+V (pegar), Arriba/Abajo (navegar líneas), Ctrl+Retroceso (borrar palabra), Ctrl+B/I (Negrita/Cursiva), Ctrl+F (ciclar fuente) y Ctrl+K (tarjeta de contraste). Haz doble clic sobre cualquier texto ya fijado para editarlo de nuevo con soporte completo Undo/Redo.
-- Editor visual de atajos: elige tu distribución (US ANSI o LATAM AltGr-Safe), selecciona cualquiera de las 38 acciones configurables, haz clic en el cuadro de captura y presiona la nueva combinación (54 teclas soportadas).
+- Editor visual de atajos: elige tu distribución (US ANSI o LATAM AltGr-Safe), selecciona cualquiera de las 41 acciones configurables, haz clic en el cuadro de captura y presiona la nueva combinación (54 teclas soportadas).
 - Validación en tiempo real: mientras editas atajos en Configuración, los hotkeys globales del overlay se pausan automáticamente y CapInk bloquea colisiones con AltGr (Ctrl+RAlt en LATAM) o duplicados antes de guardar de forma atómica en config.json.
 
 ---
@@ -140,6 +141,9 @@ Todos los atajos por defecto usan Ctrl+Shift (o Ctrl+Shift+Alt para acciones sec
 | Alternar tinta arcoíris | Ctrl+Shift+Alt+C | Estilo / Efectos |
 | Alternar Lupa 2.5x | Ctrl+Shift+M | Estilo / Efectos |
 | Alternar Temporizador | Ctrl+Shift+Alt+T | Estilo / Efectos |
+| Alternar Halo de Cursor | Ctrl+Shift+Alt+H | Presenter Studio |
+| Alternar Cámara Flotante | Ctrl+Shift+Alt+V | Presenter Studio |
+| Alternar Visualizador KeyCast | Ctrl+Shift+Alt+K | Presenter Studio |
 | Alternar Pizarra Blanca | Ctrl+Shift+W | Pizarra y Páginas |
 | Alternar Pizarra Negra | Ctrl+Shift+B | Pizarra y Páginas |
 | Deshacer (Undo) | Ctrl+Shift+Z | Pizarra y Páginas |
@@ -179,7 +183,7 @@ Además de la interfaz gráfica, capink.exe ofrece opciones de línea de comando
 | capink --config <ruta.json> | Especifica una ruta personalizada de config.json para perfiles independientes o portables. |
 | capink --lang es --theme dark --profile auto --max-fps 240 --monitor active | Sobreescribe idioma, tema, perfil de rendimiento, FPS y monitor al arrancar. |
 | capink --diag-zip <ruta.zip> | Exporta diagnóstico comprimido tras limpiar rutas de usuario, correos, auth_token y tokens CAPINK1.*. |
-| OSC 1.0 (127.0.0.1:9001) | Rutas /capink/tool, /capink/shape/filled, /capink/stroke/style, /capink/width/set, /capink/timer/*, /capink/loupe/toggle, etc. |
+| OSC 1.0 (127.0.0.1:9001) | Rutas /capink/tool, /capink/cursor_highlight, /capink/camera/{toggle,shape,mirror}, /capink/keycast/toggle, /capink/keycast, /capink/timer/*, /capink/loupe/toggle, etc. |
 | TCP JSON-RPC (127.0.0.1:9002) | Canal local endurecido (8 KiB/línea, require_auth: true por defecto con SHA-256 en tiempo constante) para Stream Deck. |
 | Plugin Stream Deck SDK v2 (23 acciones) | Paquete com.capdesis.capink.sdPlugin listo para Elgato Stream Deck con soporte Node 20 RFC 6455. |
 
@@ -205,7 +209,8 @@ CapInk opera bajo un modelo open-core honesto: todas las herramientas de dibujo,
 
 Cada cambio en CAPDESIS/CapInk pasa por escaneo de secretos (Gitleaks), auditoría de dependencias sin CVEs (cargo-audit y npm audit), validación de rutas seguras (bloqueo de symlinks y reparse points en config.json) y cumplimiento verificable.
 
-- Cero keyloggers globales (MITRE T1056.001 limpio): CapInk tiene prohibidas a nivel de CI las APIs SetWindowsHookEx, GetAsyncKeyState, GetKeyboardState y RegisterRawInputDevices. Todos los atajos globales usan RegisterHotKey acotado.
+- Cero keyloggers globales (MITRE T1056.001 + T1125 limpio): CapInk tiene prohibidas a nivel de CI las APIs SetWindowsHookEx, GetAsyncKeyState, GetKeyboardState y RegisterRawInputDevices. Todos los atajos globales usan RegisterHotKey acotado; KeyCast HUD muestra solo tus atajos propios de CapInk y rutas explícitas OSC.
+- Cámara Flotante con privacidad estricta (MITRE T1125): la cámara nunca se enciende automáticamente al abrir la app, rechaza comandos OSC /capink/camera/toggle sin token cuando require_auth está activo y cierra la sesión Media Foundation (apagando el LED físico de webcam) antes de destruir la ventana.
 - Scrubber de privacidad en 3 capas: ni Debug logs, ni diag.zip ni la salida de consola exponen rutas de usuario, correos electrónicos, auth_token ni tokens CAPINK1.*.
 - Si una figura tapa el fondo: verifica en Configuración -> Relleno de figuras o pulsa Ctrl+Shift+F para volver al contorno limpio por defecto.
 - Si el ratón queda atrapado dibujando: pulsa Ctrl+Shift+Space (o Esc) para volver al modo clic transparente y operar tus ventanas con normalidad.

@@ -1,10 +1,15 @@
 use crate::PlatformError;
-use capink_core::config::{AccountLicenseBadge, MonitorTargetMode, ToolbarTheme};
+use capink_core::config::{
+    AccountLicenseBadge, CameraBubbleConfig, CameraShape, CursorHighlightConfig, KeyCastConfig,
+    KeyCastPosition, MonitorTargetMode, ToolbarTheme,
+};
 use capink_core::hardware::{PerformanceProfile, TARGET_FPS_AUTO, TARGET_FPS_UNCAPPED};
 use capink_core::i18n::{
     LanguageSetting, Locale, UiKey, format_monitor_label, format_refresh_auto_label, tr,
 };
-use capink_core::{BoardMode, PRESET_FONT_FAMILIES, StrokeStyleKind, sanitize_font_family};
+use capink_core::{
+    BoardMode, ColorRgba, PRESET_FONT_FAMILIES, StrokeStyleKind, sanitize_font_family,
+};
 use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::UI::Shell::{
@@ -125,10 +130,42 @@ const IDM_TEXT_FONT_CUSTOM: usize = 4250;
 const IDM_TOGGLE_TEXT_BACKDROP: usize = 4251;
 const IDM_TOGGLE_TEXT_BOLD: usize = 4252;
 const IDM_TOGGLE_TEXT_ITALIC: usize = 4253;
+const IDM_HALO_TOGGLE: usize = 4300;
+const IDM_HALO_COLOR_AMBER: usize = 4301;
+const IDM_HALO_COLOR_BLUE: usize = 4302;
+const IDM_HALO_COLOR_PINK: usize = 4303;
+const IDM_HALO_COLOR_GREEN: usize = 4304;
+const IDM_HALO_SIZE_SMALL: usize = 4305;
+const IDM_HALO_SIZE_MEDIUM: usize = 4306;
+const IDM_HALO_SIZE_LARGE: usize = 4307;
+const IDM_KEYCAST_TOGGLE: usize = 4310;
+const IDM_KEYCAST_MOUSE_CLICKS: usize = 4311;
+const IDM_KEYCAST_POS_BOTTOM_CENTER: usize = 4312;
+const IDM_KEYCAST_POS_BOTTOM_LEFT: usize = 4313;
+const IDM_KEYCAST_POS_BOTTOM_RIGHT: usize = 4314;
+const IDM_KEYCAST_POS_TOP_RIGHT: usize = 4315;
+const IDM_CAMERA_TOGGLE: usize = 4320;
+const IDM_CAMERA_SHAPE_CIRCLE: usize = 4321;
+const IDM_CAMERA_SHAPE_SQUARE: usize = 4322;
+const IDM_CAMERA_SHAPE_WIDE: usize = 4323;
+const IDM_CAMERA_MIRROR: usize = 4324;
+const IDM_CAMERA_BORDER: usize = 4325;
+const IDM_CAMERA_SIZE_SMALL: usize = 4326;
+const IDM_CAMERA_SIZE_MEDIUM: usize = 4327;
+const IDM_CAMERA_SIZE_LARGE: usize = 4328;
+const IDM_CAMERA_CORNER: usize = 4329;
+const IDM_CAMERA_DEVICE_BASE: usize = 4340;
+const IDM_CAMERA_NO_DEVICE: usize = 4349;
+const MAX_TRAY_CAMERAS: usize = 8;
 const IDM_SWITCH_MONITOR_BASE: usize = 4100;
 const MAX_TRAY_MONITORS: usize = 16;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+const HALO_COLOR_AMBER: ColorRgba = ColorRgba::new(255, 204, 0, 255);
+const HALO_COLOR_BLUE: ColorRgba = ColorRgba::new(56, 189, 248, 255);
+const HALO_COLOR_PINK: ColorRgba = ColorRgba::new(244, 114, 182, 255);
+const HALO_COLOR_GREEN: ColorRgba = ColorRgba::new(74, 222, 128, 255);
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum TrayAction {
     ToggleOverlay,
     ToggleClickThrough,
@@ -160,6 +197,19 @@ pub enum TrayAction {
     TimerReset,
     ToggleLoupe,
     ToggleRainbowInk,
+    ToggleCursorHighlight,
+    SetCursorHaloColor(ColorRgba),
+    SetCursorHaloRadius(f32),
+    ToggleCameraBubble,
+    SetCameraShape(CameraShape),
+    ToggleCameraMirror,
+    ToggleCameraBorder,
+    SetCameraSize(f32),
+    CycleCameraCorner,
+    SetCameraDevice(u32),
+    ToggleKeyCastHud,
+    ToggleKeyCastMouseClicks,
+    SetKeyCastPosition(KeyCastPosition),
     ToggleAutostart,
     ScreenshotClipboard,
     SaveSnapshotPng,
@@ -201,6 +251,11 @@ pub struct TrayMenuState {
     pub text_italic: bool,
     pub text_background_pill: bool,
     pub account_badge: AccountLicenseBadge,
+    pub cursor_highlight: CursorHighlightConfig,
+    pub keycast: KeyCastConfig,
+    pub camera_active: bool,
+    pub camera: CameraBubbleConfig,
+    pub camera_devices: Vec<String>,
     pub autostart: bool,
     pub locale: Locale,
 }
@@ -662,6 +717,220 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
             IDM_TOGGLE_RAINBOW,
             tr(loc, UiKey::MenuRainbowInk),
         );
+        if let Ok(hhalo_menu) = CreatePopupMenu() {
+            append_str_item(
+                hhalo_menu,
+                state.cursor_highlight.enabled,
+                IDM_HALO_TOGGLE,
+                tr(loc, UiKey::MenuCursorHaloToggle),
+            );
+            let _ = AppendMenuW(hhalo_menu, MF_SEPARATOR, 0, None);
+            let hc = state.cursor_highlight.color;
+            append_str_item(
+                hhalo_menu,
+                (hc.r, hc.g, hc.b) == (HALO_COLOR_AMBER.r, HALO_COLOR_AMBER.g, HALO_COLOR_AMBER.b),
+                IDM_HALO_COLOR_AMBER,
+                tr(loc, UiKey::MenuHaloColorAmber),
+            );
+            append_str_item(
+                hhalo_menu,
+                (hc.r, hc.g, hc.b) == (HALO_COLOR_BLUE.r, HALO_COLOR_BLUE.g, HALO_COLOR_BLUE.b),
+                IDM_HALO_COLOR_BLUE,
+                tr(loc, UiKey::MenuHaloColorBlue),
+            );
+            append_str_item(
+                hhalo_menu,
+                (hc.r, hc.g, hc.b) == (HALO_COLOR_PINK.r, HALO_COLOR_PINK.g, HALO_COLOR_PINK.b),
+                IDM_HALO_COLOR_PINK,
+                tr(loc, UiKey::MenuHaloColorPink),
+            );
+            append_str_item(
+                hhalo_menu,
+                (hc.r, hc.g, hc.b) == (HALO_COLOR_GREEN.r, HALO_COLOR_GREEN.g, HALO_COLOR_GREEN.b),
+                IDM_HALO_COLOR_GREEN,
+                tr(loc, UiKey::MenuHaloColorGreen),
+            );
+            let _ = AppendMenuW(hhalo_menu, MF_SEPARATOR, 0, None);
+            let hr = state.cursor_highlight.radius_dip;
+            append_str_item(
+                hhalo_menu,
+                hr < 24.0,
+                IDM_HALO_SIZE_SMALL,
+                tr(loc, UiKey::MenuHaloSizeSmall),
+            );
+            append_str_item(
+                hhalo_menu,
+                (24.0..=34.0).contains(&hr),
+                IDM_HALO_SIZE_MEDIUM,
+                tr(loc, UiKey::MenuHaloSizeMedium),
+            );
+            append_str_item(
+                hhalo_menu,
+                hr > 34.0,
+                IDM_HALO_SIZE_LARGE,
+                tr(loc, UiKey::MenuHaloSizeLarge),
+            );
+            let title = to_wide_z(tr(loc, UiKey::MenuCursorHalo));
+            if AppendMenuW(
+                hmenu,
+                MF_POPUP,
+                hhalo_menu.0 as usize,
+                PCWSTR(title.as_ptr()),
+            )
+            .is_err()
+            {
+                let _ = DestroyMenu(hhalo_menu);
+            }
+        }
+        if let Ok(hcamera_menu) = CreatePopupMenu() {
+            append_str_item(
+                hcamera_menu,
+                state.camera_active,
+                IDM_CAMERA_TOGGLE,
+                tr(loc, UiKey::MenuCameraToggle),
+            );
+            let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
+            append_str_item(
+                hcamera_menu,
+                state.camera.shape == CameraShape::Circle,
+                IDM_CAMERA_SHAPE_CIRCLE,
+                tr(loc, UiKey::MenuCameraShapeCircle),
+            );
+            append_str_item(
+                hcamera_menu,
+                state.camera.shape == CameraShape::RoundedSquare,
+                IDM_CAMERA_SHAPE_SQUARE,
+                tr(loc, UiKey::MenuCameraShapeSquare),
+            );
+            append_str_item(
+                hcamera_menu,
+                state.camera.shape == CameraShape::Wide16x9,
+                IDM_CAMERA_SHAPE_WIDE,
+                tr(loc, UiKey::MenuCameraShapeWide),
+            );
+            let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
+            append_str_item(
+                hcamera_menu,
+                state.camera.mirror,
+                IDM_CAMERA_MIRROR,
+                tr(loc, UiKey::MenuCameraMirror),
+            );
+            append_str_item(
+                hcamera_menu,
+                state.camera.border_enabled,
+                IDM_CAMERA_BORDER,
+                tr(loc, UiKey::MenuCameraBorder),
+            );
+            let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
+            let cs = state.camera.size_dip;
+            append_str_item(
+                hcamera_menu,
+                cs < 190.0,
+                IDM_CAMERA_SIZE_SMALL,
+                tr(loc, UiKey::MenuCameraSizeSmall),
+            );
+            append_str_item(
+                hcamera_menu,
+                (190.0..=260.0).contains(&cs),
+                IDM_CAMERA_SIZE_MEDIUM,
+                tr(loc, UiKey::MenuCameraSizeMedium),
+            );
+            append_str_item(
+                hcamera_menu,
+                cs > 260.0,
+                IDM_CAMERA_SIZE_LARGE,
+                tr(loc, UiKey::MenuCameraSizeLarge),
+            );
+            append_str_item(
+                hcamera_menu,
+                false,
+                IDM_CAMERA_CORNER,
+                tr(loc, UiKey::MenuCameraCorner),
+            );
+            let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
+            if state.camera_devices.is_empty() {
+                append_disabled_item(
+                    hcamera_menu,
+                    IDM_CAMERA_NO_DEVICE,
+                    tr(loc, UiKey::MenuCameraNoDevice),
+                );
+            } else {
+                for (idx, dev_name) in state
+                    .camera_devices
+                    .iter()
+                    .take(MAX_TRAY_CAMERAS)
+                    .enumerate()
+                {
+                    append_str_item(
+                        hcamera_menu,
+                        state.camera.device_index as usize == idx,
+                        IDM_CAMERA_DEVICE_BASE + idx,
+                        dev_name,
+                    );
+                }
+            }
+            let title = to_wide_z(tr(loc, UiKey::MenuCameraBubble));
+            if AppendMenuW(
+                hmenu,
+                MF_POPUP,
+                hcamera_menu.0 as usize,
+                PCWSTR(title.as_ptr()),
+            )
+            .is_err()
+            {
+                let _ = DestroyMenu(hcamera_menu);
+            }
+        }
+        if let Ok(hkeycast_menu) = CreatePopupMenu() {
+            append_str_item(
+                hkeycast_menu,
+                state.keycast.enabled,
+                IDM_KEYCAST_TOGGLE,
+                tr(loc, UiKey::MenuKeyCastToggle),
+            );
+            append_str_item(
+                hkeycast_menu,
+                state.keycast.show_mouse_clicks,
+                IDM_KEYCAST_MOUSE_CLICKS,
+                tr(loc, UiKey::MenuKeyCastMouseClicks),
+            );
+            let _ = AppendMenuW(hkeycast_menu, MF_SEPARATOR, 0, None);
+            append_str_item(
+                hkeycast_menu,
+                state.keycast.position == KeyCastPosition::BottomCenter,
+                IDM_KEYCAST_POS_BOTTOM_CENTER,
+                tr(loc, UiKey::KeyCastPosBottomCenter),
+            );
+            append_str_item(
+                hkeycast_menu,
+                state.keycast.position == KeyCastPosition::BottomLeft,
+                IDM_KEYCAST_POS_BOTTOM_LEFT,
+                tr(loc, UiKey::KeyCastPosBottomLeft),
+            );
+            append_str_item(
+                hkeycast_menu,
+                state.keycast.position == KeyCastPosition::BottomRight,
+                IDM_KEYCAST_POS_BOTTOM_RIGHT,
+                tr(loc, UiKey::KeyCastPosBottomRight),
+            );
+            append_str_item(
+                hkeycast_menu,
+                state.keycast.position == KeyCastPosition::TopRight,
+                IDM_KEYCAST_POS_TOP_RIGHT,
+                tr(loc, UiKey::KeyCastPosTopRight),
+            );
+            let title = to_wide_z(tr(loc, UiKey::MenuKeyCastHud));
+            if AppendMenuW(
+                hmenu,
+                MF_POPUP,
+                hkeycast_menu.0 as usize,
+                PCWSTR(title.as_ptr()),
+            )
+            .is_err()
+            {
+                let _ = DestroyMenu(hkeycast_menu);
+            }
+        }
         append_str_item(
             hmenu,
             state.timer_visible,
@@ -896,6 +1165,43 @@ pub(crate) fn map_menu_id_to_action(cmd_id: usize) -> Option<TrayAction> {
         IDM_TIMER_RESET => Some(TrayAction::TimerReset),
         IDM_TOGGLE_LOUPE => Some(TrayAction::ToggleLoupe),
         IDM_TOGGLE_RAINBOW => Some(TrayAction::ToggleRainbowInk),
+        IDM_HALO_TOGGLE => Some(TrayAction::ToggleCursorHighlight),
+        IDM_HALO_COLOR_AMBER => Some(TrayAction::SetCursorHaloColor(HALO_COLOR_AMBER)),
+        IDM_HALO_COLOR_BLUE => Some(TrayAction::SetCursorHaloColor(HALO_COLOR_BLUE)),
+        IDM_HALO_COLOR_PINK => Some(TrayAction::SetCursorHaloColor(HALO_COLOR_PINK)),
+        IDM_HALO_COLOR_GREEN => Some(TrayAction::SetCursorHaloColor(HALO_COLOR_GREEN)),
+        IDM_HALO_SIZE_SMALL => Some(TrayAction::SetCursorHaloRadius(20.0)),
+        IDM_HALO_SIZE_MEDIUM => Some(TrayAction::SetCursorHaloRadius(28.0)),
+        IDM_HALO_SIZE_LARGE => Some(TrayAction::SetCursorHaloRadius(40.0)),
+        IDM_KEYCAST_TOGGLE => Some(TrayAction::ToggleKeyCastHud),
+        IDM_KEYCAST_MOUSE_CLICKS => Some(TrayAction::ToggleKeyCastMouseClicks),
+        IDM_KEYCAST_POS_BOTTOM_CENTER => Some(TrayAction::SetKeyCastPosition(
+            KeyCastPosition::BottomCenter,
+        )),
+        IDM_KEYCAST_POS_BOTTOM_LEFT => {
+            Some(TrayAction::SetKeyCastPosition(KeyCastPosition::BottomLeft))
+        }
+        IDM_KEYCAST_POS_BOTTOM_RIGHT => {
+            Some(TrayAction::SetKeyCastPosition(KeyCastPosition::BottomRight))
+        }
+        IDM_KEYCAST_POS_TOP_RIGHT => {
+            Some(TrayAction::SetKeyCastPosition(KeyCastPosition::TopRight))
+        }
+        IDM_CAMERA_TOGGLE => Some(TrayAction::ToggleCameraBubble),
+        IDM_CAMERA_SHAPE_CIRCLE => Some(TrayAction::SetCameraShape(CameraShape::Circle)),
+        IDM_CAMERA_SHAPE_SQUARE => Some(TrayAction::SetCameraShape(CameraShape::RoundedSquare)),
+        IDM_CAMERA_SHAPE_WIDE => Some(TrayAction::SetCameraShape(CameraShape::Wide16x9)),
+        IDM_CAMERA_MIRROR => Some(TrayAction::ToggleCameraMirror),
+        IDM_CAMERA_BORDER => Some(TrayAction::ToggleCameraBorder),
+        IDM_CAMERA_SIZE_SMALL => Some(TrayAction::SetCameraSize(160.0)),
+        IDM_CAMERA_SIZE_MEDIUM => Some(TrayAction::SetCameraSize(220.0)),
+        IDM_CAMERA_SIZE_LARGE => Some(TrayAction::SetCameraSize(300.0)),
+        IDM_CAMERA_CORNER => Some(TrayAction::CycleCameraCorner),
+        id if (IDM_CAMERA_DEVICE_BASE..IDM_CAMERA_DEVICE_BASE + MAX_TRAY_CAMERAS).contains(&id) => {
+            Some(TrayAction::SetCameraDevice(
+                (id - IDM_CAMERA_DEVICE_BASE) as u32,
+            ))
+        }
         IDM_TOGGLE_AUTOSTART => Some(TrayAction::ToggleAutostart),
         IDM_SCREENSHOT => Some(TrayAction::ScreenshotClipboard),
         IDM_SAVE_PNG => Some(TrayAction::SaveSnapshotPng),
@@ -1199,13 +1505,18 @@ mod tests {
             text_italic: false,
             text_background_pill: true,
             account_badge: AccountLicenseBadge::ProAutoUpdate,
+            cursor_highlight: CursorHighlightConfig::default(),
+            keycast: KeyCastConfig::default(),
+            camera_active: false,
+            camera: CameraBubbleConfig::default(),
+            camera_devices: vec!["Integrated Camera".to_owned()],
             autostart: true,
             locale: Locale::Es,
         };
         let hmenu1 = build_context_menu(&state1).expect("build_context_menu should succeed");
         // SAFETY: Inspecting localized submenus, check states, and cleaning up HMENU.
         unsafe {
-            assert_eq!(GetMenuItemCount(Some(hmenu1)), 36);
+            assert_eq!(GetMenuItemCount(Some(hmenu1)), 39);
             assert_ne!(
                 GetMenuState(hmenu1, IDM_ACCOUNT_STATUS as u32, MF_BYCOMMAND) & MF_GRAYED.0,
                 0
@@ -1283,6 +1594,22 @@ mod tests {
             assert_eq!(
                 map_menu_id_to_action_with_font(IDM_TOGGLE_TEXT_ITALIC, "Consolas"),
                 Some(TrayAction::ToggleTextItalic)
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_HALO_TOGGLE),
+                Some(TrayAction::ToggleCursorHighlight)
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_CAMERA_SHAPE_WIDE),
+                Some(TrayAction::SetCameraShape(CameraShape::Wide16x9))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_KEYCAST_POS_TOP_RIGHT),
+                Some(TrayAction::SetKeyCastPosition(KeyCastPosition::TopRight))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_CAMERA_DEVICE_BASE),
+                Some(TrayAction::SetCameraDevice(0))
             );
 
             DestroyMenu(hmenu1).expect("DestroyMenu(hmenu1) should succeed");

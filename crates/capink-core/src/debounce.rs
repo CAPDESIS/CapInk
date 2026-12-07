@@ -25,12 +25,15 @@ pub enum DebounceKey {
     ToggleRainbowInk,
     CycleTextFont,
     ToggleTextBackdrop,
+    ToggleCursorHighlight,
+    ToggleCameraBubble,
+    ToggleKeyCastHud,
     /// Undo, Redo, ColorCycle, StrokeWidth, Page navigation, etc. are never debounced.
     Repeatable,
 }
 
 impl DebounceKey {
-    const COUNT: usize = 25;
+    const COUNT: usize = 28;
 
     #[inline]
     const fn index(self) -> usize {
@@ -59,7 +62,10 @@ impl DebounceKey {
             Self::ToggleRainbowInk => 21,
             Self::CycleTextFont => 22,
             Self::ToggleTextBackdrop => 23,
-            Self::Repeatable => 24,
+            Self::ToggleCursorHighlight => 24,
+            Self::ToggleCameraBubble => 25,
+            Self::ToggleKeyCastHud => 26,
+            Self::Repeatable => 27,
         }
     }
 

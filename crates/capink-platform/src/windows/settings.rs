@@ -60,7 +60,7 @@ const ID_DIALOG_OK: u16 = 1;
 const ID_DIALOG_CANCEL: u16 = 2;
 
 const SETTINGS_CLIENT_W_DIP: i32 = 740;
-const SETTINGS_CLIENT_H_DIP: i32 = 648;
+const SETTINGS_CLIENT_H_DIP: i32 = 720;
 
 static LIVE_SETTINGS_HWND: AtomicIsize = AtomicIsize::new(0);
 
@@ -94,6 +94,9 @@ const ID_CMB_TEXT_SIZE: u16 = 115;
 const ID_CHK_TEXT_BACKDROP: u16 = 116;
 const ID_CHK_TEXT_BOLD: u16 = 117;
 const ID_CHK_TEXT_ITALIC: u16 = 118;
+const ID_CHK_CURSOR_HALO: u16 = 119;
+const ID_CHK_KEYCAST: u16 = 120;
+const ID_CHK_CAMERA_MIRROR: u16 = 121;
 
 const ID_CMB_LAYOUT: u16 = 201;
 const ID_CHK_GLOBAL_HOTKEYS: u16 = 202;
@@ -241,6 +244,9 @@ struct SettingsControls {
     chk_cursor_ring: HWND,
     chk_ripples: HWND,
     chk_hud: HWND,
+    chk_cursor_halo: HWND,
+    chk_keycast: HWND,
+    chk_camera_mirror: HWND,
     chk_autostart: HWND,
     cmb_layout: HWND,
     chk_global_hotkeys: HWND,
@@ -661,6 +667,24 @@ fn populate_controls_from_draft(state: &mut SettingsState) {
             None,
         );
         let _ = SendMessageW(
+            ctrl.chk_cursor_halo,
+            BM_SETCHECK,
+            Some(WPARAM(chk(state.draft_cfg.canvas.cursor_highlight.enabled))),
+            None,
+        );
+        let _ = SendMessageW(
+            ctrl.chk_keycast,
+            BM_SETCHECK,
+            Some(WPARAM(chk(state.draft_cfg.canvas.keycast.enabled))),
+            None,
+        );
+        let _ = SendMessageW(
+            ctrl.chk_camera_mirror,
+            BM_SETCHECK,
+            Some(WPARAM(chk(state.draft_cfg.camera.mirror))),
+            None,
+        );
+        let _ = SendMessageW(
             ctrl.chk_autostart,
             BM_SETCHECK,
             Some(WPARAM(chk(state.draft_cfg.system.autostart))),
@@ -756,6 +780,9 @@ fn sync_draft_from_controls(state: &mut SettingsState) {
         state.draft_cfg.canvas.cursor_ring = is_checked(ctrl.chk_cursor_ring);
         state.draft_cfg.canvas.click_ripples = is_checked(ctrl.chk_ripples);
         state.draft_cfg.canvas.presenter_hud = is_checked(ctrl.chk_hud);
+        state.draft_cfg.canvas.cursor_highlight.enabled = is_checked(ctrl.chk_cursor_halo);
+        state.draft_cfg.canvas.keycast.enabled = is_checked(ctrl.chk_keycast);
+        state.draft_cfg.camera.mirror = is_checked(ctrl.chk_camera_mirror);
         state.draft_cfg.system.autostart = is_checked(ctrl.chk_autostart);
 
         state.draft_cfg.hotkeys.layout = match cur_sel(ctrl.cmb_layout) {
@@ -999,7 +1026,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsSectionGeneral),
         WINDOW_STYLE(BS_GROUPBOX as u32),
         Default::default(),
-        [14, 12, 290, 578],
+        [14, 12, 290, 650],
         0,
         true,
     );
@@ -1361,6 +1388,42 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         ID_CHK_HUD,
         false,
     );
+    let chk_cursor_halo = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("BUTTON"),
+        tr(loc, UiKey::SettingsCursorHaloLabel),
+        WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
+        Default::default(),
+        [28, 490, 262, 22],
+        ID_CHK_CURSOR_HALO,
+        false,
+    );
+    let chk_keycast = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("BUTTON"),
+        tr(loc, UiKey::SettingsKeyCastLabel),
+        WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
+        Default::default(),
+        [28, 514, 262, 22],
+        ID_CHK_KEYCAST,
+        false,
+    );
+    let chk_camera_mirror = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("BUTTON"),
+        tr(loc, UiKey::SettingsCameraMirrorLabel),
+        WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
+        Default::default(),
+        [28, 538, 262, 22],
+        ID_CHK_CAMERA_MIRROR,
+        false,
+    );
     let chk_autostart = create_child_dpi(
         st,
         hinstance,
@@ -1369,7 +1432,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::MenuAutostart),
         WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
         Default::default(),
-        [28, 490, 262, 22],
+        [28, 562, 262, 22],
         ID_CHK_AUTOSTART,
         false,
     );
@@ -1381,7 +1444,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsResetToolbarBtn),
         WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
         Default::default(),
-        [28, 540, 262, 30],
+        [28, 612, 262, 30],
         ID_BTN_RESET_TOOLBAR,
         false,
     );
@@ -1395,7 +1458,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsSectionShortcuts),
         WINDOW_STYLE(BS_GROUPBOX as u32),
         Default::default(),
-        [316, 12, 410, 578],
+        [316, 12, 410, 650],
         0,
         true,
     );
@@ -1456,7 +1519,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
             | WS_VSCROLL
             | WS_TABSTOP,
         Default::default(),
-        [330, 98, 382, 392],
+        [330, 98, 382, 464],
         ID_LIST_SHORTCUTS,
         false,
     );
@@ -1496,7 +1559,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
     };
     if !capture_box.is_invalid() {
         st.child_layouts
-            .push((capture_box, [330, 500, 246, 30], false));
+            .push((capture_box, [330, 572, 246, 30], false));
     }
 
     let _btn_capture = create_child_dpi(
@@ -1507,7 +1570,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsCaptureBtn),
         WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
         Default::default(),
-        [584, 500, 128, 30],
+        [584, 572, 128, 30],
         ID_BTN_CAPTURE,
         false,
     );
@@ -1519,7 +1582,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsResetActionBtn),
         WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
         Default::default(),
-        [330, 540, 186, 30],
+        [330, 612, 186, 30],
         ID_BTN_RESET_ACTION,
         false,
     );
@@ -1531,7 +1594,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsResetAllShortcutsBtn),
         WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
         Default::default(),
-        [526, 540, 186, 30],
+        [526, 612, 186, 30],
         ID_BTN_RESET_ALL_SHORTCUTS,
         false,
     );
@@ -1545,7 +1608,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         "",
         Default::default(),
         Default::default(),
-        [16, 606, 452, 24],
+        [16, 678, 452, 24],
         0,
         false,
     );
@@ -1557,7 +1620,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsApplySaveBtn),
         WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
         Default::default(),
-        [478, 600, 134, 32],
+        [478, 672, 134, 32],
         ID_BTN_APPLY_SAVE,
         true,
     );
@@ -1569,7 +1632,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         tr(loc, UiKey::SettingsCloseBtn),
         WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
         Default::default(),
-        [620, 600, 106, 32],
+        [620, 672, 106, 32],
         ID_BTN_CLOSE,
         false,
     );
@@ -1591,6 +1654,9 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         chk_cursor_ring,
         chk_ripples,
         chk_hud,
+        chk_cursor_halo,
+        chk_keycast,
+        chk_camera_mirror,
         chk_autostart,
         cmb_layout,
         chk_global_hotkeys,
@@ -2390,6 +2456,24 @@ mod tests {
                     Some(WPARAM(BST_CHECKED.0 as usize)),
                     None,
                 );
+                let _ = SendMessageW(
+                    ctrl.chk_cursor_halo,
+                    BM_SETCHECK,
+                    Some(WPARAM(BST_CHECKED.0 as usize)),
+                    None,
+                );
+                let _ = SendMessageW(
+                    ctrl.chk_keycast,
+                    BM_SETCHECK,
+                    Some(WPARAM(BST_UNCHECKED.0 as usize)),
+                    None,
+                );
+                let _ = SendMessageW(
+                    ctrl.chk_camera_mirror,
+                    BM_SETCHECK,
+                    Some(WPARAM(BST_UNCHECKED.0 as usize)),
+                    None,
+                );
                 let _ = SendMessageW(ctrl.cmb_stroke_style, CB_SETCURSEL, Some(WPARAM(1)), None);
                 let _ = SendMessageW(ctrl.cmb_layout, CB_SETCURSEL, Some(WPARAM(1)), None); // LatamEs
 
@@ -2456,6 +2540,9 @@ mod tests {
             assert!(reloaded.tools.shape_filled_default);
             assert_eq!(reloaded.tools.default_stroke_style, StrokeStyleKind::Dashed);
             assert_eq!(reloaded.hotkeys.layout, KeyboardLayout::LatamEs);
+            assert!(reloaded.canvas.cursor_highlight.enabled);
+            assert!(!reloaded.canvas.keycast.enabled);
+            assert!(!reloaded.camera.mirror);
 
             let _ = DestroyWindow(handle.hwnd);
             let mut msg = MSG::default();

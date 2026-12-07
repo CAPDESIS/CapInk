@@ -28,6 +28,12 @@ export function initDemoController(deps: DemoControllerDeps) {
   const textBackdropBtn = document.getElementById("demo-text-backdrop") as HTMLButtonElement | null;
   const rainbowBtn = document.getElementById("demo-rainbow") as HTMLButtonElement | null;
   const ripplesBtn = document.getElementById("demo-ripples") as HTMLButtonElement | null;
+  const haloBtn = document.getElementById("demo-halo") as HTMLButtonElement | null;
+  const cameraBtn = document.getElementById("demo-camera") as HTMLButtonElement | null;
+  const keycastBtn = document.getElementById("demo-keycast") as HTMLButtonElement | null;
+  const haloRingEl = document.getElementById("demo-halo-ring");
+  const cameraBubbleEl = document.getElementById("demo-camera-bubble") as HTMLButtonElement | null;
+  const keycastHudEl = document.getElementById("demo-keycast-hud");
   const timerBtn = document.getElementById("demo-timer") as HTMLButtonElement | null;
   const fullscreenBtn = document.getElementById("demo-fullscreen") as HTMLButtonElement | null;
   const fullscreenLabelEl = document.getElementById("demo-fullscreen-label");
@@ -56,6 +62,40 @@ export function initDemoController(deps: DemoControllerDeps) {
   let timerIntervalId: number | null = null;
   let lastTextOpen = { time: 0, x: -999, y: -999 };
   let lastStepPlace = { time: 0, x: -999, y: -999 };
+  let haloEnabled = false;
+  let cameraEnabled = false;
+  let cameraShapeIdx = 0;
+  let keycastEnabled = false;
+
+  const CAMERA_SHAPE_CLASSES = [
+    ["h-24", "w-24", "rounded-full"],
+    ["h-24", "w-24", "rounded-2xl"],
+    ["h-[78px]", "w-[138px]", "rounded-2xl"],
+  ] as const;
+
+  function pushDemoKeyCap(keys: string, label?: string) {
+    if (!keycastEnabled || !keycastHudEl) return;
+    while (keycastHudEl.children.length >= 4) {
+      keycastHudEl.firstElementChild?.remove();
+    }
+    const pill = document.createElement("div");
+    pill.className =
+      "flex items-center gap-1.5 rounded-lg border border-slate-400/35 bg-slate-950/90 px-2.5 py-1 text-xs font-semibold text-white shadow-lg";
+    const keySpan = document.createElement("span");
+    keySpan.className = "font-mono text-[#7aa2ff]";
+    keySpan.textContent = keys;
+    pill.appendChild(keySpan);
+    if (label) {
+      const labelSpan = document.createElement("span");
+      labelSpan.className = "text-[11px] font-medium text-slate-300";
+      labelSpan.textContent = label;
+      pill.appendChild(labelSpan);
+    }
+    keycastHudEl.appendChild(pill);
+    window.setTimeout(() => {
+      pill.remove();
+    }, 1600);
+  }
 
   function announceStatus(message: string) {
     if (!srStatusEl || !message) return;
@@ -352,6 +392,7 @@ export function initDemoController(deps: DemoControllerDeps) {
     updateToolSlider(prefersReducedMotion());
     const labelText = btn.querySelector("span[data-i18n]")?.textContent?.trim() || engine.activeTool;
     announceStatus(`${translations[deps.getLang()].sr_tool_selected}: ${labelText}`);
+    pushDemoKeyCap(labelText);
     btn.scrollIntoView({
       inline: "nearest",
       block: "nearest",
@@ -457,6 +498,46 @@ export function initDemoController(deps: DemoControllerDeps) {
     setToggleVisual(ripplesBtn, engine.ripplesEnabled);
   });
 
+  haloBtn?.addEventListener("click", () => {
+    if (!canTriggerAction("demo-halo")) return;
+    haloEnabled = !haloEnabled;
+    setToggleVisual(haloBtn, haloEnabled);
+    if (!haloEnabled) {
+      haloRingEl?.classList.add("hidden");
+    }
+    pushDemoKeyCap("Ctrl+Shift+Alt+H", translations[deps.getLang()].demo_halo);
+  });
+
+  cameraBtn?.addEventListener("click", () => {
+    if (!canTriggerAction("demo-camera")) return;
+    cameraEnabled = !cameraEnabled;
+    setToggleVisual(cameraBtn, cameraEnabled);
+    cameraBubbleEl?.classList.toggle("hidden", !cameraEnabled);
+    pushDemoKeyCap("Ctrl+Shift+Alt+V", translations[deps.getLang()].demo_camera);
+  });
+
+  cameraBubbleEl?.addEventListener("click", () => {
+    if (!canTriggerAction("demo-camera-bubble")) return;
+    for (const clsGroup of CAMERA_SHAPE_CLASSES) {
+      clsGroup.forEach((cls) => cameraBubbleEl.classList.remove(cls));
+    }
+    cameraShapeIdx = (cameraShapeIdx + 1) % CAMERA_SHAPE_CLASSES.length;
+    CAMERA_SHAPE_CLASSES[cameraShapeIdx].forEach((cls) => cameraBubbleEl.classList.add(cls));
+    const shapeNames = ["Circle", "Square", "16:9"];
+    pushDemoKeyCap(translations[deps.getLang()].demo_camera, shapeNames[cameraShapeIdx]);
+  });
+
+  keycastBtn?.addEventListener("click", () => {
+    if (!canTriggerAction("demo-keycast")) return;
+    keycastEnabled = !keycastEnabled;
+    setToggleVisual(keycastBtn, keycastEnabled);
+    if (keycastEnabled) {
+      pushDemoKeyCap("Ctrl+Shift+Alt+K", translations[deps.getLang()].demo_keycast);
+    } else if (keycastHudEl) {
+      keycastHudEl.replaceChildren();
+    }
+  });
+
   timerBtn?.addEventListener("click", () => {
     if (!canTriggerAction("demo-timer")) return;
     engine.timerActive = !engine.timerActive;
@@ -489,12 +570,14 @@ export function initDemoController(deps: DemoControllerDeps) {
   document.getElementById("demo-undo")?.addEventListener("click", () => {
     if (!canTriggerAction("demo-undo")) return;
     engine.undoLast();
+    pushDemoKeyCap("Ctrl+Z");
     announceStatus(translations[deps.getLang()].sr_undo_done);
   });
 
   document.getElementById("demo-clear")?.addEventListener("click", () => {
     if (!canTriggerAction("demo-clear")) return;
     engine.clearAll();
+    pushDemoKeyCap("Ctrl+Shift+X");
     announceStatus(translations[deps.getLang()].sr_canvas_cleared);
   });
 
@@ -589,6 +672,7 @@ export function initDemoController(deps: DemoControllerDeps) {
       if (document.activeElement === textInput && textInput?.value) return;
       e.preventDefault();
       engine.undoLast();
+      pushDemoKeyCap("Ctrl+Z");
       announceStatus(translations[deps.getLang()].sr_undo_done);
       return;
     }
@@ -603,11 +687,13 @@ export function initDemoController(deps: DemoControllerDeps) {
     if (cleanMods && e.key === "[") {
       e.preventDefault();
       applyStrokeWidth(engine.activeStrokeWidth - 1);
+      pushDemoKeyCap("[");
       return;
     }
     if (cleanMods && e.key === "]") {
       e.preventDefault();
       applyStrokeWidth(engine.activeStrokeWidth + 1);
+      pushDemoKeyCap("]");
       return;
     }
     if (
@@ -616,6 +702,7 @@ export function initDemoController(deps: DemoControllerDeps) {
       document.activeElement !== widthRange
     ) {
       e.preventDefault();
+      pushDemoKeyCap("F");
       toggleDemoFullscreen();
     }
   });
@@ -636,6 +723,7 @@ export function initDemoController(deps: DemoControllerDeps) {
     const now = performance.now();
 
     engine.emitClickRipple(pos);
+    pushDemoKeyCap("Click");
 
     if (engine.activeTool === "text") {
       e.preventDefault();
@@ -675,6 +763,19 @@ export function initDemoController(deps: DemoControllerDeps) {
   canvasEl.addEventListener("pointermove", (e) => {
     if (!e.isPrimary || !engine.drawing) return;
     engine.moveStroke(relPos(e), e.pointerType);
+  });
+
+  stageEl?.addEventListener("pointermove", (e) => {
+    if (!haloEnabled || !haloRingEl) return;
+    const rect = stageEl.getBoundingClientRect();
+    const x = e.clientX - rect.left - 28;
+    const y = e.clientY - rect.top - 28;
+    haloRingEl.classList.remove("hidden");
+    haloRingEl.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+  });
+
+  stageEl?.addEventListener("pointerleave", () => {
+    haloRingEl?.classList.add("hidden");
   });
 
   canvasEl.addEventListener("pointerup", (e) => {

@@ -240,6 +240,26 @@ impl OscMessage {
             "/capink/timer/reset" => Some(RemoteCommand::ResetTimer),
             "/capink/loupe/toggle" => Some(RemoteCommand::ToggleLoupe),
             "/capink/ink/rainbow" => Some(RemoteCommand::ToggleRainbowInk),
+            "/capink/cursor_highlight" => Some(RemoteCommand::ToggleCursorHighlight),
+            "/capink/camera/toggle" => Some(RemoteCommand::ToggleCameraBubble),
+            "/capink/camera/shape" => Some(RemoteCommand::CycleCameraShape),
+            "/capink/camera/mirror" => Some(RemoteCommand::ToggleCameraMirror),
+            "/capink/keycast/toggle" => Some(RemoteCommand::ToggleKeyCastHud),
+            "/capink/keycast" => match self.args.as_slice() {
+                [OscArg::String(keys)] if !keys.trim().is_empty() => {
+                    Some(RemoteCommand::ShowKeyCap {
+                        keys: keys.clone(),
+                        label: None,
+                    })
+                }
+                [OscArg::String(keys), OscArg::String(label), ..] if !keys.trim().is_empty() => {
+                    Some(RemoteCommand::ShowKeyCap {
+                        keys: keys.clone(),
+                        label: Some(label.clone()),
+                    })
+                }
+                _ => None,
+            },
             "/capink/screenshot" => Some(RemoteCommand::ScreenshotClipboard),
             "/capink/snapshot/png" => Some(RemoteCommand::SaveSnapshotPng),
             "/capink/export/pdf" => Some(RemoteCommand::ExportPdf),
@@ -792,5 +812,54 @@ mod tests {
             toggle_backdrop.to_remote_command(),
             Some(RemoteCommand::ToggleTextBackdrop)
         );
+
+        // Presenter Studio Pack OSC routes
+        for (addr, expected) in [
+            (
+                "/capink/cursor_highlight",
+                RemoteCommand::ToggleCursorHighlight,
+            ),
+            ("/capink/camera/toggle", RemoteCommand::ToggleCameraBubble),
+            ("/capink/camera/shape", RemoteCommand::CycleCameraShape),
+            ("/capink/camera/mirror", RemoteCommand::ToggleCameraMirror),
+            ("/capink/keycast/toggle", RemoteCommand::ToggleKeyCastHud),
+        ] {
+            let m = OscMessage {
+                address: addr.to_owned(),
+                args: vec![],
+            };
+            assert_eq!(m.to_remote_command(), Some(expected));
+        }
+
+        let kc_only = OscMessage {
+            address: "/capink/keycast".to_owned(),
+            args: vec![OscArg::String("Ctrl+Z".to_owned())],
+        };
+        assert_eq!(
+            kc_only.to_remote_command(),
+            Some(RemoteCommand::ShowKeyCap {
+                keys: "Ctrl+Z".to_owned(),
+                label: None,
+            })
+        );
+        let kc_labeled = OscMessage {
+            address: "/capink/keycast".to_owned(),
+            args: vec![
+                OscArg::String("Ctrl+S".to_owned()),
+                OscArg::String("Save".to_owned()),
+            ],
+        };
+        assert_eq!(
+            kc_labeled.to_remote_command(),
+            Some(RemoteCommand::ShowKeyCap {
+                keys: "Ctrl+S".to_owned(),
+                label: Some("Save".to_owned()),
+            })
+        );
+        let kc_empty = OscMessage {
+            address: "/capink/keycast".to_owned(),
+            args: vec![OscArg::String("   ".to_owned())],
+        };
+        assert_eq!(kc_empty.to_remote_command(), None);
     }
 }
