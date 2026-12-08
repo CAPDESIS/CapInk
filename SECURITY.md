@@ -6,8 +6,8 @@ Only the current release branch is actively supported with security updates:
 
 | Version | Supported |
 |---|---|
-| `0.1.x` | Yes |
-| `< 0.1.0` | No |
+| `0.2.x` | Yes |
+| `< 0.2.0` | No |
 
 ## Reporting a Vulnerability
 

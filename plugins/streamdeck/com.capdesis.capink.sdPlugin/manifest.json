@@ -9,7 +9,7 @@
   "CategoryIcon": "icons/category",
   "Icon": "icons/capink",
   "URL": "https://capink.pro",
-  "Version": "0.1.0.0",
+  "Version": "0.2.0.0",
   "Nodejs": {
     "Version": "20"
   },

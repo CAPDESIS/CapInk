@@ -1,6 +1,6 @@
-# CapInk (`v0.1.0`) — System Architecture (Architecture v2.1)
+# CapInk (`v0.2.0`) — System Architecture (Architecture v2.1)
 
-**Public Release:** `v0.1.0` · **Internal Architecture Specification:** `v2.1`
+**Public Release:** `v0.2.0` · **Internal Architecture Specification:** `v2.1`
 
 ## 1. Crate Dependency Graph & Safety Boundaries
 
@@ -80,7 +80,7 @@
 
 ## 5. Security, Licensing & Diagnostics Hardening
 
-- **Pure-Rust Constant-Time RFC 8032 Ed25519 (`capink-license`):** Offline-first `CAPINK1.<payload>.<sig>` verifier implemented in pure safe Rust using constant-time curve/scalar primitives (`subtle` / `zeroize`) and explicit **small-order point rejection** to prevent signature malleability/forgeries. *(Commercial billing integrations for Stripe MX, Microsoft Store, Apple App Store, and Google Play are **Planned** for `v0.2+`.)*
+- **Pure-Rust Constant-Time RFC 8032 Ed25519 (`capink-license`):** Offline-first `CAPINK1.<payload>.<sig>` verifier implemented in pure safe Rust using constant-time curve/scalar primitives (`subtle` / `zeroize`) and explicit **small-order point rejection** to prevent signature malleability/forgeries. *(Commercial billing integrations for Stripe MX, Microsoft Store, Apple App Store, and Google Play are **Planned** for `v0.3+`.)*
 - **XML-AST Allowlist SVG Sanitizer (`capink-protocol`):** Parses sticker SVGs through a strict XML-AST allowlist (permitted geometry elements and safe attributes only), rejecting `<script>`, `on*` event handlers, `<foreignObject>`, external entity/URI references, and malformed XML.
 - **Hardened TCP / OSC Control Plane (`capink-protocol` + `apps/desktop`):**
   - Bound-checked OSC 1.0 UDP parser (`127.0.0.1:9001`, disabled by default) and localhost-default TCP JSON-RPC bridge (`127.0.0.1:9002`, disabled by default) for the 23-action Stream Deck SDK v2 plugin (`plugins/streamdeck`) / Bitfocus Companion / Mobile Companion.
@@ -105,13 +105,13 @@
 - **CI & Release Matrix (`.github/workflows/ci.yml`, `release.yml`):**
   - **6 OS × arch targets** (`windows-x86_64` on `windows-latest`, `windows-arm64` on `windows-11-arm`, `linux-x86_64` on `ubuntu-latest`, `linux-arm64` on `ubuntu-24.04-arm`, `macos-arm64` on `macos-latest`, `macos-x86_64` on `macos-latest` via Rosetta) + **`macos-universal`** Mach-O (`lipo` verified under both `arm64` and `arch -x86_64` `P01–P09` smoke/bench runs).
   - **Coverage Job (`cargo-llvm-cov`):** Runs on `ubuntu-latest` and `windows-latest` (`--fail-under-lines 85` on both Linux & Windows; target `>= 90%`), across the workspace unit and integration suites.
-  - **Hard Binary-Size Ceiling:** `< 2.5 MiB` (`2,621,440` bytes) enforced on every single-arch `capink` release binary (`2,487,296` B / `2.37 MiB` Win x64 observed; `~3.4 MB` `macos-universal`).
-  - **Memory & Performance Distinction:** P09 enforces `<= 24 MiB` startup RSS on Windows (`10,676 KiB` startup / `11,340 KiB` post-engine observed) and `<= 16 MiB` on Unix, with `~20–45 MB` active GPU working set during live D2D sessions. `p95 = 824 µs` (`p50 = 209 µs`, `29,153 seg/s` on Zenbook Intel Arc 140V; `17 µs` p50 P07; `< 16 ms` CI gate) reflects the synthetic 10,000-segment incremental CPU `--smoke --bench` workload, whereas `< 10 ms` is the live interactive GPU overlay target (`240Hz+ stylus input · 0 idle repaints`).
+  - **Hard Binary-Size Ceiling:** `< 2.5 MiB` (`2,621,440` bytes) enforced on every single-arch `capink` release binary (`2,488,320` B / `2.37 MiB` Win x64 observed; `~3.4 MB` `macos-universal`).
+  - **Memory & Performance Distinction:** P09 enforces `<= 24 MiB` startup RSS on Windows (`11,204 KiB` startup / `11,892 KiB` post-engine observed) and `<= 16 MiB` on Unix, with `~20–45 MB` active GPU working set during live D2D sessions. `p95 = 638 µs` (`p50 = 192 µs`, `40,352 seg/s` on Zenbook Intel Arc 140V; `16 µs` p50 P07; `< 16 ms` CI gate) reflects the synthetic 10,000-segment incremental CPU `--smoke --bench` workload, whereas `< 10 ms` is the live interactive GPU overlay target (`240Hz+ stylus input · 0 idle repaints`).
   - **Supporting Infrastructure:** `CHANGELOG.md`, [`docs/SECURITY_COMPLIANCE.md`](SECURITY_COMPLIANCE.md), [`docs/MONETIZATION_AND_UPDATES.md`](MONETIZATION_AND_UPDATES.md), `.gitleaks.toml` (CI secret scan), `cargo audit` + `npm audit` zero-CVE gates, `.github/workflows/deploy-site.yml` (`https://capink.pro/`), `assets/icons/` + `scripts/generate-icons.mjs`, `distribution/homebrew/capink.rb` (verified `v0.1.0` `sha256` digests), and `crates/capink-ffi/include/capink.h` (40 C-ABI exports).
 
 ---
 
-## 8. Honest Platform Support Matrix (`v0.1.0`)
+## 8. Honest Platform Support Matrix (`v0.2.0`)
 
 | Target | Core / CLI / Renderer / Tests | Native Overlay & Input Shell |
 |---|---|---|

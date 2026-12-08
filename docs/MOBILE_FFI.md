@@ -11,7 +11,7 @@
 Always include `crates/capink-ffi/include/capink.h` as the canonical header for exact C types, enums (`CapInkPointerSource`, `CapInkPointerPhase`, `CapInkToolId`, `CapInkStrokeStyle`, `CapInkBoardMode`, `CapInkGridStyle`), and parameter signatures. All **40** exported C-ABI functions are listed below:
 
 - **Version & Lifecycle (5):**
-  - `const char *capink_version(void)` — static NUL-terminated crate SemVer string (`"0.1.0"`).
+  - `const char *capink_version(void)` — static NUL-terminated crate SemVer string (`"0.2.0"`).
   - `CapInkHandle *capink_engine_new(uint32_t width_dip, uint32_t height_dip, float dpi_scale)` — allocate an opaque thread-safe `CapInkHandle` (`Mutex<CapInkEngine>`) for logical DIP dimensions (`1..=16384`) and DPI scale (`0.25..=8.0`). Returns `NULL` on invalid arguments.
   - `void capink_engine_free(CapInkHandle *handle)` — free a `CapInkHandle` (safe to pass `NULL`).
   - `int32_t capink_engine_resize(CapInkHandle *handle, uint32_t width_dip, uint32_t height_dip, float dpi_scale)` — update logical DIP dimensions and DPI scale when rotating or moving across displays.
@@ -67,7 +67,7 @@ Always include `crates/capink-ffi/include/capink.h` as the canonical header for 
   ```
 - **System Overlay Permission:** Request `Settings.ACTION_MANAGE_OVERLAY_PERMISSION` and attach a `WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY` surface (`FLAG_NOT_FOCUSABLE`, toggling `FLAG_NOT_TOUCHABLE` via `capink_engine_set_click_through`).
 - **Stylus & Palm Rejection:** Inspect `MotionEvent.getToolType(i) == MotionEvent.TOOL_TYPE_STYLUS` (map `TOOL_TYPE_ERASER` to `is_eraser_tip = 1`), forward `pressure`, `AXIS_TILT`, and **`eventTimeNanos / 1000`** (converting nanoseconds to `timestamp_us` microseconds) into `capink_engine_pointer_event(...)`. Also forward hover enter/exit events to `capink_engine_set_pen_proximity`.
-- **Billing (`Planned` for `v0.2+`):** Google Play Billing Library in the downstream Android shell exchanging purchase tokens for signed `CAPINK1.*` Ed25519 offline tokens verified via `capink_verify_license`.
+- **Billing (`Planned` for `v0.3+`):** Google Play Billing Library in the downstream Android shell exchanging purchase tokens for signed `CAPINK1.*` Ed25519 offline tokens verified via `capink_verify_license`.
 
 ---
 
@@ -86,4 +86,4 @@ iPadOS does not provide a public third-party system-wide overlay API over other 
     -library target/aarch64-apple-ios-sim/release/libcapink_ffi.a -headers crates/capink-ffi/include \
     -output CapInkFFI.xcframework
   ```
-- **Billing (`Planned` for `v0.2+`):** StoreKit 2 IAP verified via CAPDESIS billing backend and cached locally as an offline-first `CAPINK1.*` token verified via `capink_verify_license`.
+- **Billing (`Planned` for `v0.3+`):** StoreKit 2 IAP verified via CAPDESIS billing backend and cached locally as an offline-first `CAPINK1.*` token verified via `capink_verify_license`.

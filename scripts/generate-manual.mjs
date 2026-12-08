@@ -22,9 +22,9 @@ const MD_PATH = path.join(ROOT, "docs", "USER_MANUAL.md");
 const DOCS_PDF_PATH = path.join(ROOT, "docs", "CapInk-User-Manual.pdf");
 const SITE_PDF_PATH = path.join(ROOT, "web", "site", "public", "CapInk-User-Manual.pdf");
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 const ARCH_VERSION = "2.1";
-const DOC_TITLE = "CapInk v0.1.0 - Manual Oficial de Usuario";
+const DOC_TITLE = "CapInk v0.2.0 - Manual Oficial de Usuario";
 const DOC_SUBTITLE =
   "Anotación en pantalla en tiempo real sobre Rust nativo · Windows Direct2D GPU · macOS / Linux Core & CLI · FFI Móvil · Stream Deck SDK v2";
 
@@ -37,7 +37,7 @@ const SECTIONS = [
       "En Windows 10 y Windows 11 (x86_64 y arm64), CapInk utiliza Direct2D 1.1, DirectWrite y DirectComposition con respaldo de renderizador tiled multi-núcleo en CPU (hasta 64 hilos lógicos) para garantizar trazos fluidos desde 60 Hz hasta 480 Hz+.",
     ],
     table: {
-      headers: ["Plataforma / Módulo", "Estado actual (v0.1.0)", "Capacidades principales"],
+      headers: ["Plataforma / Módulo", "Estado actual (v0.2.0)", "Capacidades principales"],
       rows: [
         [
           "Windows 10/11 (x64 & ARM64)",
@@ -47,12 +47,12 @@ const SECTIONS = [
         [
           "macOS (Universal / ARM64 / x64)",
           "Core / CLI / Bridge listos",
-          "Motor vectorial, exportador PDF/PNG, OSC/TCP Stream Deck, licencia Ed25519 y suite P01-P09. Overlay Cocoa/Metal en v0.2+.",
+          "Motor vectorial, exportador PDF/PNG, OSC/TCP Stream Deck, licencia Ed25519 y suite P01-P09. Overlay Cocoa/Metal en v0.3+.",
         ],
         [
           "Linux (x86_64 & ARM64)",
           "Core / CLI / Bridge listos",
-          "Mismas capacidades Core/CLI/OSC/PDF/PNG compiladas con Full RELRO. Overlay nativo Wayland/XShape en v0.2+.",
+          "Mismas capacidades Core/CLI/OSC/PDF/PNG compiladas con Full RELRO. Overlay nativo Wayland/XShape en v0.3+.",
         ],
         [
           "Android & iOS / iPadOS",
@@ -62,7 +62,7 @@ const SECTIONS = [
       ],
     },
     callout:
-      "En v0.1.0, el overlay interactivo de pantalla completa se ejecuta de forma nativa en Windows 10/11; macOS y Linux ejecutan el motor Core, exportación PDF/PNG, puente remoto Stream Deck y benchmark P01-P09 mientras los shells nativos de ventana completan su desarrollo para v0.2+.",
+      "En v0.2.0, el overlay interactivo de pantalla completa se ejecuta de forma nativa en Windows 10/11; macOS y Linux ejecutan el motor Core, exportación PDF/PNG, puente remoto Stream Deck y benchmark P01-P09 mientras los shells nativos de ventana completan su desarrollo para v0.3+.",
   },
   {
     id: "02",
@@ -263,7 +263,7 @@ const SECTIONS = [
       "Activar licencia Pro en el equipo: capink --activate <TOKEN_CAPINK1> --pubkey-hex <CLAVE_PUBLICA_64HEX> [--email tu@correo.com].",
       "Consultar estado sin exponer tu token: capink --account-status --json (nunca imprime el token completo).",
       "Verificar manifiesto de actualización firmado: capink --verify-update-manifest manifest.json --pubkey-hex <CLAVE_64HEX> --artifact paquete.zip.",
-      "Hoja de ruta v0.2+: Portal web en capink.pro con Checkout de Stripe, inicio de sesión en Cloudflare y distribución en Microsoft Store (MSIX), Apple App Store y Google Play entregando el mismo paquete App + Manual PDF.",
+      "Hoja de ruta v0.3+: Portal web en capink.pro con Checkout de Stripe, inicio de sesión en Cloudflare y distribución en Microsoft Store (MSIX), Apple App Store y Google Play entregando el mismo paquete App + Manual PDF.",
     ],
   },
   {

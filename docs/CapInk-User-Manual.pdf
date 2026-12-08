@@ -29,7 +29,7 @@ BT
 /F2 20.0 Tf
 1 1 1 rg
 1 0 0 1 66.00 722.00 Tm
-(CapInk v0.1.0 - Manual Oficial de Usuario) Tj
+(CapInk v0.2.0 - Manual Oficial de Usuario) Tj
 ET
 BT
 /F1 9.5 Tf
@@ -41,7 +41,7 @@ BT
 /F3 8.5 Tf
 0.65 0.77 1 rg
 1 0 0 1 66.00 682.00 Tm
-(Versión 0.1.0 \(Arquitectura v2.1\) · https://capink.pro · CAPDESIS S.A. de C.V.) Tj
+(Versión 0.2.0 \(Arquitectura v2.1\) · https://capink.pro · CAPDESIS S.A. de C.V.) Tj
 ET
 0.94 0.96 1 rg
 46.00 606.00 520.00 44.00 re f
@@ -122,7 +122,7 @@ BT
 /F2 8.8 Tf
 1 1 1 rg
 1 0 0 1 208.00 452.50 Tm
-(Estado actual \(v0.1.0\)) Tj
+(Estado actual \(v0.2.0\)) Tj
 ET
 BT
 /F2 8.8 Tf
@@ -196,7 +196,7 @@ BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 327.60 367.00 Tm
-(Cocoa/Metal en v0.2+.) Tj
+(Cocoa/Metal en v0.3+.) Tj
 ET
 0.40 w
 0.85 0.88 0.93 RG
@@ -223,7 +223,7 @@ BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 327.60 337.00 Tm
-(con Full RELRO. Overlay nativo Wayland/XShape en v0.2+.) Tj
+(con Full RELRO. Overlay nativo Wayland/XShape en v0.3+.) Tj
 ET
 0.97 0.98 0.995 rg
 46.00 299.50 520.00 30.00 re f
@@ -268,7 +268,7 @@ BT
 /F1 9.1 Tf
 0.09 0.12 0.18 rg
 1 0 0 1 57.00 276.50 Tm
-(En v0.1.0, el overlay interactivo de pantalla completa se ejecuta de forma nativa en Windows 10/11; macOS y Linux) Tj
+(En v0.2.0, el overlay interactivo de pantalla completa se ejecuta de forma nativa en Windows 10/11; macOS y Linux) Tj
 ET
 BT
 /F1 9.1 Tf
@@ -280,7 +280,7 @@ BT
 /F1 9.1 Tf
 0.09 0.12 0.18 rg
 1 0 0 1 57.00 251.50 Tm
-(nativos de ventana completan su desarrollo para v0.2+.) Tj
+(nativos de ventana completan su desarrollo para v0.3+.) Tj
 ET
 BT
 /F2 13.0 Tf
@@ -374,7 +374,7 @@ endobj
 << /Length 9232 >>
 stream
 0.85 0.88 0.93 RG 0.5 w 46 756.00 m 566.00 756.00 l S
-BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.1.0 - Manual Oficial de Usuario) Tj ET
+BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.2.0 - Manual Oficial de Usuario) Tj ET
 BT /F3 8.0 Tf 0.31 0.49 1.00 rg 1 0 0 1 476.00 763.00 Tm (https://capink.pro) Tj ET
 BT
 /F1 9.5 Tf
@@ -889,7 +889,7 @@ endobj
 << /Length 8837 >>
 stream
 0.85 0.88 0.93 RG 0.5 w 46 756.00 m 566.00 756.00 l S
-BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.1.0 - Manual Oficial de Usuario) Tj ET
+BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.2.0 - Manual Oficial de Usuario) Tj ET
 BT /F3 8.0 Tf 0.31 0.49 1.00 rg 1 0 0 1 476.00 763.00 Tm (https://capink.pro) Tj ET
 BT
 /F2 9.5 Tf
@@ -1261,7 +1261,7 @@ endobj
 << /Length 10664 >>
 stream
 0.85 0.88 0.93 RG 0.5 w 46 756.00 m 566.00 756.00 l S
-BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.1.0 - Manual Oficial de Usuario) Tj ET
+BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.2.0 - Manual Oficial de Usuario) Tj ET
 BT /F3 8.0 Tf 0.31 0.49 1.00 rg 1 0 0 1 476.00 763.00 Tm (https://capink.pro) Tj ET
 BT
 /F2 9.5 Tf
@@ -1916,7 +1916,7 @@ endobj
 << /Length 9650 >>
 stream
 0.85 0.88 0.93 RG 0.5 w 46 756.00 m 566.00 756.00 l S
-BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.1.0 - Manual Oficial de Usuario) Tj ET
+BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.2.0 - Manual Oficial de Usuario) Tj ET
 BT /F3 8.0 Tf 0.31 0.49 1.00 rg 1 0 0 1 476.00 763.00 Tm (https://capink.pro) Tj ET
 0.06 0.09 0.16 rg
 46.00 731.00 520.00 20.00 re f
@@ -2488,7 +2488,7 @@ endobj
 << /Length 8593 >>
 stream
 0.85 0.88 0.93 RG 0.5 w 46 756.00 m 566.00 756.00 l S
-BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.1.0 - Manual Oficial de Usuario) Tj ET
+BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.2.0 - Manual Oficial de Usuario) Tj ET
 BT /F3 8.0 Tf 0.31 0.49 1.00 rg 1 0 0 1 476.00 763.00 Tm (https://capink.pro) Tj ET
 0.06 0.09 0.16 rg
 46.00 731.00 520.00 20.00 re f
@@ -2788,7 +2788,7 @@ BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 61.00 288.00 Tm
-(Hoja de ruta v0.2+: Portal web en capink.pro con Checkout de Stripe, inicio de sesión en Cloudflare y distribución) Tj
+(Hoja de ruta v0.3+: Portal web en capink.pro con Checkout de Stripe, inicio de sesión en Cloudflare y distribución) Tj
 ET
 BT
 /F1 9.5 Tf
@@ -2956,7 +2956,7 @@ endobj
 << /Length 3738 >>
 stream
 0.85 0.88 0.93 RG 0.5 w 46 756.00 m 566.00 756.00 l S
-BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.1.0 - Manual Oficial de Usuario) Tj ET
+BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.2.0 - Manual Oficial de Usuario) Tj ET
 BT /F3 8.0 Tf 0.31 0.49 1.00 rg 1 0 0 1 476.00 763.00 Tm (https://capink.pro) Tj ET
 BT
 /F2 13.0 Tf
@@ -3116,7 +3116,7 @@ BT /F2 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 508.00 26.00 Tm (Página 7 / 7) Tj ET
 endstream
 endobj
 20 0 obj
-<< /Title (CapInk v0.1.0 - Manual Oficial de Usuario) /Author (CAPDESIS S.A. de C.V.) /Creator (CapInk Manual Generator) /Producer (CapInk Deterministic PDF 1.4) >>
+<< /Title (CapInk v0.2.0 - Manual Oficial de Usuario) /Author (CAPDESIS S.A. de C.V.) /Creator (CapInk Manual Generator) /Producer (CapInk Deterministic PDF 1.4) >>
 endobj
 xref
 0 21

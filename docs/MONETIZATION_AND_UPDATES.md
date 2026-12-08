@@ -57,9 +57,9 @@ Implemented in [`apps/desktop/src/main.rs`](../apps/desktop/src/main.rs):
 
 ---
 
-## Planned Roadmap (`v0.2+` Cloud Checkout & Background Updater Service)
+## Planned Roadmap (`v0.3+` Cloud Checkout & Background Updater Service)
 
-To preserve CapInk's `< 2.5 MiB` static binary ceiling and avoid shipping an unverified stub endpoint, the online hosted control plane is **intentionally scoped for `v0.2+`** rather than hardcoded into `v0.1`:
-1. **Stripe Checkout & Customer Portal (`v0.2+`):** Stripe Checkout Session webhook signing `CAPINK1` entitlements upon subscription payment/renewal and serving the unified download bundle (**native binary + `CapInk-User-Manual.pdf` + `USER_MANUAL.md`**).
-2. **Cloudflare Workers + D1 Account Portal (`v0.2+`):** Hosted behind `capink.pro` (on Cloudflare Pages/Workers) to exchange login magic links / Stripe customer sessions for refreshed `CAPINK1` tokens and serve signed `CAPINK-UPDATE-V1` release feeds (`stable` / `beta`).
-3. **Background Delta Fetch & Staged Swap (`v0.2+`):** OS-native background fetcher (WinHTTP / `NSURLSession` / helper) feeding downloaded installers straight into `capink_license::update::verify_manifest` + `verify_artifact_bytes` before replacing the executable.
+To preserve CapInk's `< 2.5 MiB` static binary ceiling and avoid shipping an unverified stub endpoint, the online hosted control plane is **intentionally scoped for `v0.3+`** rather than hardcoded into `v0.2`:
+1. **Stripe Checkout & Customer Portal (`v0.3+`):** Stripe Checkout Session webhook signing `CAPINK1` entitlements upon subscription payment/renewal and serving the unified download bundle (**native binary + `CapInk-User-Manual.pdf` + `USER_MANUAL.md`**).
+2. **Cloudflare Workers + D1 Account Portal (`v0.3+`):** Hosted behind `capink.pro` (on Cloudflare Pages/Workers) to exchange login magic links / Stripe customer sessions for refreshed `CAPINK1` tokens and serve signed `CAPINK-UPDATE-V1` release feeds (`stable` / `beta`).
+3. **Background Delta Fetch & Staged Swap (`v0.3+`):** OS-native background fetcher (WinHTTP / `NSURLSession` / helper) feeding downloaded installers straight into `capink_license::update::verify_manifest` + `verify_artifact_bytes` before replacing the executable.

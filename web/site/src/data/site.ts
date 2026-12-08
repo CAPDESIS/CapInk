@@ -8,7 +8,7 @@ export const SITE = {
   manualMdUrl: "https://github.com/CAPDESIS/CapInk/blob/main/docs/USER_MANUAL.md",
   company: "CAPDESIS S.A. de C.V.",
   year: "2026",
-  version: "0.1.0",
+  version: "0.2.0",
 } as const;
 
 export const SOFTWARE_SCHEMA = JSON.stringify({
