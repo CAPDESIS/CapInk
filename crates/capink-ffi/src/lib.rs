@@ -549,6 +549,7 @@ pub unsafe extern "C" fn capink_engine_set_board_mode(handle: *mut CapInkHandle,
             1 => BoardMode::Whiteboard,
             2 => BoardMode::Blackboard,
             3 => BoardMode::FrozenScreen,
+            4 => BoardMode::CustomColor,
             _ => return -2,
         };
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
@@ -1601,11 +1602,12 @@ mod tests {
                 (1u8, BoardMode::Whiteboard),
                 (2u8, BoardMode::Blackboard),
                 (3u8, BoardMode::FrozenScreen),
+                (4u8, BoardMode::CustomColor),
             ] {
                 assert_eq!(capink_engine_set_board_mode(h, m_id), 0);
                 assert_eq!((*h).engine.lock().doc.mode, expected_mode);
             }
-            assert_eq!(capink_engine_set_board_mode(h, 4), -2);
+            assert_eq!(capink_engine_set_board_mode(h, 5), -2);
 
             for (g_id, expected_grid) in [
                 (0u8, GridStyle::Blank),

@@ -117,7 +117,7 @@ impl HistoryStack {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Aabb2D, ColorRgba, PointSample, StrokeStyleKind, ToolKind};
+    use crate::model::{ColorRgba, PointSample, StrokeStyleKind, ToolKind};
 
     fn dummy_stroke_op(id: u64) -> HistoryOp {
         HistoryOp::AddStroke(Stroke {
@@ -130,8 +130,7 @@ mod tests {
             opacity: 1.0,
             created_at_us: id * 1_000,
             style: StrokeStyleKind::Solid,
-            bounds: Aabb2D::EMPTY,
-            chunks: Vec::new(),
+            ..Default::default()
         })
     }
 

@@ -1,7 +1,7 @@
 export const en = {
   page_title: "CapInk | Draw, Highlight, and Explain Over Any Screen",
   meta_description:
-    "Free lightweight Windows app to draw over any window, blur private info, show keys in 6 styles, float a webcam bubble, hide the bar on Zoom or OBS, and save whiteboard notes as PDF.",
+    "Free lightweight Windows app to draw over any window, blur private info, show CapInk keys in 6 styles without keylogging, float a webcam with filters & ring light, hide the bar on Zoom or OBS, and export PDF.",
   skip_to_content: "Skip to content",
   logo_alt: "CapInk Logo",
   brand_badge: "Free · Windows",
@@ -100,7 +100,7 @@ export const en = {
   demo_halo: "Cursor Glow",
   demo_halo_title: "Keep a soft glowing ring around your mouse (Ctrl+Shift+Alt+H in app)",
   demo_camera: "Webcam",
-  demo_camera_title: "Preview Floating Webcam Bubble (Circle, Square, or Wide 16:9)",
+  demo_camera_title: "Preview Floating Webcam Bubble (6 shapes, 1x-3x zoom, filters & ring light)",
   demo_camera_cycle_title: "Click to switch webcam frame shape (Circle / Square / Wide 16:9)",
   demo_keycast: "Show Keys",
   demo_keycast_title: "Show pressed shortcuts on screen in 6 visual styles (KeyCast Studio)",
@@ -193,24 +193,24 @@ export const en = {
   feat1_title: "All your essential drawing tools",
   feat1_desc:
     "Smooth pen, highlighter, eraser, arrows, rectangles, circles, fill toggle, dashed lines, numbered 1-2-3 badges, and adjustable line size with the mouse wheel or [ / ] keys.",
-  feat2_title: "On-screen keys in 6 formats",
+  feat2_title: "On-screen keys in 6 formats (hook-free)",
   feat2_desc:
-    "Show pressed shortcuts during tutorials with KeyCast Studio in 3D Keys, Glass, Light Card, Chat Bubble, Minimal, or High Contrast across 6 screen corners.",
-  feat3_title: "Webcam bubble, cursor halo & click rings",
+    "Display CapInk shortcuts, active-canvas keys, LMB/RMB/MMB clicks & Stream Deck triggers in 3D Keys, Glass, Light Card, Chat Bubble, Minimal, or High Contrast without logging passwords in other apps.",
+  feat3_title: "Pro webcam bubble, halo & click rings",
   feat3_desc:
-    "Float a Circle, Square, or 16:9 webcam bubble over your slides (camera light turns off immediately when closed), plus cursor glow and gentle click ripples.",
-  feat4_title: "One-drag privacy blur",
+    "Float a webcam in 6 shapes (Circle, Squircle, Oval, 3:4 Portrait, Square, 16:9) with 1x-3x zoom, 5 color looks, 4 virtual ring lights, name tag & instant camera LED off, plus dashed squircle halo.",
+  feat4_title: "Instant one-drag privacy blur",
   feat4_desc:
-    "Cover passwords, API keys, inbox rows, or billing figures live on screen before you share. Hidden boxes stay permanently blurred in exported PDFs and images.",
-  feat5_title: "Freeze screen, zoom, magnifier & laser",
+    "Cover passwords, API keys, inbox rows, or billing figures live on screen in one drag without freezing first. Hidden boxes stay permanently blurred in exported PDFs and PNGs.",
+  feat5_title: "Freeze screen, 2.5x zoom, follow-spotlight & auto-erase",
   feat5_desc:
-    "Pause a busy screen to zoom and pan calmly, hold a 2.5x magnifying glass over small details, dim the rest with Spotlight, or use a self-fading laser pointer.",
+    "Pause any screen to zoom calmly, hold a 2.5x magnifier, let Spotlight follow your cursor with adjustable dimming, use a laser, or vaporize strokes/shapes/text automatically (1.5s-8s).",
   feat6_title: "Clear text with any font on your PC",
   feat6_desc:
     "Type notes directly over apps using any font installed on Windows, switch Bold or Italic, toggle a high-contrast background card, paste text, or double-click any note to edit.",
-  feat7_title: "Whiteboards, grids & multi-page PDFs",
+  feat7_title: "Custom boards, grids & auto-saved PNG/PDF",
   feat7_desc:
-    "Switch anytime to Whiteboard, Blackboard, Blank, Ruled, or Dot Grid pages. Organize multiple boards in one session and save everything as a multi-page PDF or crisp PNG.",
+    "Switch anytime to Whiteboard, Blackboard, Custom Color, Blank, Ruled, or Dot Grid pages. Organize multiple boards, auto-save PNGs on clear/hide, and export multi-page PDFs.",
   feat8_title: "Invisible toolbar, timer, themes & shortcuts",
   feat8_desc:
     "Hide the toolbar from OBS/Zoom capture, run a 15-minute break timer on screen, choose English or Spanish, pick Light/Dark/High Contrast themes, and customize any shortcut.",
@@ -241,7 +241,7 @@ export const en = {
   cmp_ppink_license: "Free · Open Source",
   cmp_flameshot_license: "Free · Open Source",
   cmp_gromit_license: "Free · Open Source",
-  cmp_capink_hw: "Tiny (~2.24 MB app) · ~10 MB memory",
+  cmp_capink_hw: "Tiny (~2.37 MB app) · ~10.4 MB memory",
   cmp_epic_hw: "Heavy (~100 to 250+ MB memory)",
   cmp_zoomit_hw: "Lightweight · Windows only",
   cmp_presentify_hw: "Mac only",
@@ -259,7 +259,7 @@ export const en = {
   cmp_ppink_tiles: "Full screen image buffer",
   cmp_flameshot_tiles: "Screenshot editor only",
   cmp_gromit_tiles: "Partial CPU redraw",
-  cmp_capink_superset: "All 4 built in + PDF blur",
+  cmp_capink_superset: "All 4 + universal fade + follow spotlight + PDF",
   cmp_epic_superset: "Highlighter only",
   cmp_zoomit_superset: "Zoom + Timer only",
   cmp_presentify_superset: "Gradient pen + Timer",
@@ -268,7 +268,7 @@ export const en = {
   cmp_ppink_superset: "Numbers + snapshot zoom",
   cmp_flameshot_superset: "Blur only on screenshots",
   cmp_gromit_superset: "Pen & eraser only",
-  cmp_capink_ripples: "All 3 included (never logs passwords)",
+  cmp_capink_ripples: "6-shape/filter cam + halo + privacy-safe keys",
   cmp_epic_ripples: "Click ring (paid tier)",
   cmp_zoomit_ripples: "Basic cursor circle",
   cmp_presentify_ripples: "Click & key display",
@@ -332,12 +332,12 @@ export const en = {
   eng_skip_note:
     "Not a developer? You can skip this section and download CapInk right above. Everything below is technical proof of speed, low memory, and security audits for IT teams and engineers.",
   eng_tablist_label: "Technical specifications",
-  eng_stat1_val: "2.24 MiB (2,345,472 B)",
+  eng_stat1_val: "2.37 MiB (2,482,688 B)",
   eng_stat1_lbl: "Release Windows binary (< 2.5 MiB cap)",
-  eng_stat2_val: "18 µs P07 · 194 µs P03",
-  eng_stat2_lbl: "Adaptive 60-480Hz+ & 10k-seg bench (26,046 seg/s)",
+  eng_stat2_val: "15 µs P07 · 181 µs P03",
+  eng_stat2_lbl: "Adaptive 60-480Hz+ & 10k-seg bench (38,955 seg/s)",
   eng_stat3_val: "92.80% Linux · 90.82% Win",
-  eng_stat3_lbl: "CI line coverage (cargo-llvm-cov, 334 Win tests)",
+  eng_stat3_lbl: "CI >= 85% coverage gate (340 Win tests)",
   eng_stat4_val: "0 Keylogger Hooks",
   eng_stat4_lbl: "MITRE T1056.001 clean + NIST SSDF / OWASP",
 
@@ -358,13 +358,13 @@ export const en = {
 
   eng_bench_1_t: "Reproducible CLI Benchmark (capink --smoke --bench --json)",
   eng_bench_1_d:
-    "Auto-detects monitor Hz (60 to 480Hz+) or uses any custom Tray/--max-fps limit (Auto, 60, 120, 144, 240, 360, Uncapped). Zenbook Intel Arc 140V release baseline: P03 10,000-seg 194 µs p50 / 758 µs p95 / 2,907 µs p99 (26,046 seg/s); P07 incremental frame 18 µs p50 / 110 µs p95.",
+    "Auto-detects monitor Hz (60 to 480Hz+) or uses any custom Tray/--max-fps limit (Auto, 60, 120, 144, 240, 360, Uncapped). Release baseline: P03 10,000-seg 181 µs p50 / 673 µs p95 / 1,570 µs p99 (38,955 seg/s); P07 incremental frame 15 µs p50 / 73 µs p95.",
   eng_bench_2_t: "Memory Footprint & Binary Ceiling (P09)",
   eng_bench_2_d:
-    "Measured startup resident memory: 10,620 KiB (11,308 KiB post-engine, +688 KiB delta vs <= 24 MiB ceiling). Single-arch release capink.exe is 2,345,472 B (2.24 MiB, enforced < 2.5 MiB).",
+    "Measured startup resident memory: 10,664 KiB (11,324 KiB post-engine, +660 KiB delta vs <= 24 MiB ceiling). Single-arch release capink.exe is 2,482,688 B (2.37 MiB, enforced < 2.5 MiB).",
   eng_bench_3_t: "13-Job CI Matrix & Line Coverage",
   eng_bench_3_d:
-    "Every push runs fmt, clippy (-D warnings), Gitleaks, cargo-audit, MITRE T1056.001 + T1125 checks, 334 Windows + 200+ Unix tests, and cargo-llvm-cov (>= 85% gate: 92.80% Linux, 90.82% Windows).",
+    "Every push runs fmt, clippy (-D warnings), Gitleaks, cargo-audit, MITRE T1056.001 + T1125 checks, 340 Windows + 200+ Unix tests, and cargo-llvm-cov (>= 85% gate).",
 
   eng_sec_1_t: "Zero Keylogger Hooks (MITRE T1056.001 Clean)",
   eng_sec_1_d:

@@ -1,6 +1,6 @@
 use crate::config::{
-    AppConfig, CameraBubbleConfig, CameraShape, CursorHighlightConfig, KeyCastConfig,
-    KeyCastPosition, KeyCastStyle,
+    AppConfig, CameraBubbleConfig, CameraFilter, CameraRingLight, CameraShape,
+    CursorHighlightConfig, CursorHighlightShape, KeyCastConfig, KeyCastPosition, KeyCastStyle,
 };
 use crate::filter::OneEuroFilter2D;
 use crate::history::{HistoryOp, HistoryStack};
@@ -150,6 +150,9 @@ pub struct CapInkEngine {
     pub loupe_pos: (f32, f32),
     pub click_ripples_enabled: bool,
     pub presenter_hud_enabled: bool,
+    pub spotlight_follow_cursor: bool,
+    pub auto_save_sessions: bool,
+    pub custom_board_color: ColorRgba,
     pub cursor_highlight: CursorHighlightConfig,
     pub cursor_highlight_pos: Option<(f32, f32)>,
     pub keycast_config: KeyCastConfig,
@@ -174,6 +177,7 @@ pub struct CapInkEngine {
     append_only_revision: u64,
     frozen_frame_generation: u64,
     fading_stroke_count: usize,
+    fading_item_count: usize,
     smoothing_enabled: bool,
     pressure_gamma: f32,
     pressure_min_width_ratio: f32,
@@ -239,6 +243,9 @@ impl CapInkEngine {
             loupe_pos: (0.5, 0.5),
             click_ripples_enabled: false,
             presenter_hud_enabled: true,
+            spotlight_follow_cursor: false,
+            auto_save_sessions: false,
+            custom_board_color: ColorRgba::new(22, 48, 38, 255),
             cursor_highlight: CursorHighlightConfig::default(),
             cursor_highlight_pos: None,
             keycast_config: KeyCastConfig::default(),
@@ -263,6 +270,7 @@ impl CapInkEngine {
             append_only_revision: 0,
             frozen_frame_generation: 0,
             fading_stroke_count: 0,
+            fading_item_count: 0,
             smoothing_enabled: true,
             pressure_gamma: 1.0,
             pressure_min_width_ratio: 0.25,
@@ -688,10 +696,27 @@ impl CapInkEngine {
 
     pub fn has_active_animations(&self) -> bool {
         self.fading_stroke_count > 0
+            || self.fading_item_count > 0
             || (self.timer.visible && self.timer.running && self.timer.remaining_ms > 0)
             || self.active_ripple_count > 0
             || self.action_hud.label.is_some()
             || !self.keycast_hud.entries.is_empty()
+    }
+
+    #[inline]
+    pub fn has_any_annotations(&self) -> bool {
+        !self.doc.strokes.is_empty()
+            || !self.doc.shapes.is_empty()
+            || !self.doc.texts.is_empty()
+            || !self.doc.steps.is_empty()
+    }
+
+    #[inline]
+    fn recount_fading(&mut self) {
+        self.fading_stroke_count = self.doc.strokes.iter().filter(|s| s.fading).count();
+        self.fading_item_count = self.doc.shapes.iter().filter(|s| s.fading).count()
+            + self.doc.texts.iter().filter(|t| t.fading).count()
+            + self.doc.steps.iter().filter(|b| b.fading).count();
     }
 
     #[inline]
@@ -1083,17 +1108,118 @@ impl CapInkEngine {
     }
 
     pub fn cycle_camera_shape(&mut self) -> CameraShape {
-        self.camera_config.shape = match self.camera_config.shape {
-            CameraShape::Circle => CameraShape::RoundedSquare,
-            CameraShape::RoundedSquare => CameraShape::Wide16x9,
-            CameraShape::Wide16x9 => CameraShape::Circle,
-        };
+        self.camera_config.shape = self.camera_config.shape.next();
         self.camera_config.shape
     }
 
     pub fn toggle_camera_mirror(&mut self) -> bool {
         self.camera_config.mirror = !self.camera_config.mirror;
         self.camera_config.mirror
+    }
+
+    pub fn set_camera_zoom(&mut self, zoom: f32) -> f32 {
+        if zoom.is_finite() {
+            self.camera_config.zoom = zoom.clamp(1.0, 3.0);
+        }
+        self.camera_config.zoom
+    }
+
+    pub fn cycle_camera_filter(&mut self) -> CameraFilter {
+        self.camera_config.filter = self.camera_config.filter.next();
+        self.camera_config.filter
+    }
+
+    pub fn set_camera_filter(&mut self, filter: CameraFilter) {
+        self.camera_config.filter = filter;
+    }
+
+    pub fn cycle_camera_ring_light(&mut self) -> CameraRingLight {
+        self.camera_config.ring_light = self.camera_config.ring_light.next();
+        self.camera_config.ring_light
+    }
+
+    pub fn toggle_cursor_halo_dashed(&mut self) -> bool {
+        self.cursor_highlight.dashed = !self.cursor_highlight.dashed;
+        if let Some((x, y)) = self.cursor_highlight_pos {
+            self.mark_norm_aabb_dirty(self.cursor_halo_aabb(x, y), 10.0);
+        }
+        self.cursor_highlight.dashed
+    }
+
+    pub fn toggle_cursor_halo_shape(&mut self) -> CursorHighlightShape {
+        self.cursor_highlight.shape = match self.cursor_highlight.shape {
+            CursorHighlightShape::Circle => CursorHighlightShape::Squircle,
+            CursorHighlightShape::Squircle => CursorHighlightShape::Circle,
+        };
+        if let Some((x, y)) = self.cursor_highlight_pos {
+            self.mark_norm_aabb_dirty(self.cursor_halo_aabb(x, y), 10.0);
+        }
+        self.cursor_highlight.shape
+    }
+
+    pub fn set_custom_board_color(&mut self, mut color: ColorRgba) {
+        color.a = 255;
+        self.custom_board_color = color;
+        self.doc.custom_board_color = color;
+        for page in &mut self.pages {
+            page.doc.custom_board_color = color;
+        }
+        if self.doc.mode == BoardMode::CustomColor {
+            self.tiles.mark_all_dirty();
+        }
+    }
+
+    pub fn set_spotlight_dim_opacity(&mut self, dim_opacity: f32) {
+        if dim_opacity.is_finite() {
+            self.spotlight_dim_opacity = dim_opacity.clamp(0.15, 0.92);
+            if self.spotlight_pos.is_some() {
+                self.tiles.mark_all_dirty();
+            }
+        }
+    }
+
+    pub fn set_spotlight_follow_cursor(&mut self, follow: bool) {
+        self.spotlight_follow_cursor = follow;
+        if !follow && self.active_tool != ToolKind::Spotlight && self.spotlight_pos.take().is_some()
+        {
+            self.tiles.mark_all_dirty();
+        }
+    }
+
+    pub fn set_spotlight_pos(&mut self, pos_norm: Option<(f32, f32)>) -> bool {
+        let next = pos_norm.and_then(|(x, y)| {
+            if x.is_finite() && y.is_finite() {
+                Some((x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)))
+            } else {
+                None
+            }
+        });
+        match (self.spotlight_pos, next) {
+            (None, None) => false,
+            (Some((ox, oy)), Some((nx, ny)))
+                if (ox - nx).abs() < 1e-4 && (oy - ny).abs() < 1e-4 =>
+            {
+                false
+            }
+            (old, new_pos) => {
+                if old.is_none() || new_pos.is_none() {
+                    self.tiles.mark_all_dirty();
+                } else {
+                    if let Some(o) = old {
+                        self.mark_spotlight_dirty(o);
+                    }
+                    if let Some(n) = new_pos {
+                        self.mark_spotlight_dirty(n);
+                    }
+                }
+                self.spotlight_pos = new_pos;
+                true
+            }
+        }
+    }
+
+    pub fn set_fading_lifetime_ms(&mut self, ms: u64) {
+        self.config.fading_lifetime_ms = ms.clamp(250, 30_000);
     }
 
     pub fn mark_norm_aabb_dirty(&mut self, box_norm: Aabb2D, pad_dip: f32) {
@@ -1342,6 +1468,7 @@ impl CapInkEngine {
         self.fading_ink_enabled = clean.canvas.fading_ink.enabled;
         self.shape_filled = clean.tools.shape_filled_default;
         self.stroke_style = clean.tools.default_stroke_style;
+        self.rainbow_ink = clean.tools.rainbow_ink;
         self.laser_width_dip = clean.tools.laser_width_dip;
         self.shape_width_dip = clean.tools.shape_width_dip;
         self.highlighter_opacity = clean.tools.highlighter_opacity;
@@ -1356,6 +1483,7 @@ impl CapInkEngine {
         self.step_badge_radius_dip = clean.tools.step_badge_radius_dip;
         self.spotlight_radius_norm = clean.canvas.spotlight.radius_norm;
         self.spotlight_dim_opacity = clean.canvas.spotlight.dim_opacity;
+        self.spotlight_follow_cursor = clean.canvas.spotlight.follow_cursor;
         self.spotlight_pos = if clean.canvas.spotlight.enabled {
             Some((0.5, 0.5))
         } else {
@@ -1364,6 +1492,12 @@ impl CapInkEngine {
         self.eraser_radius_norm = clean.tools.eraser_radius_norm;
         self.click_ripples_enabled = clean.canvas.click_ripples;
         self.presenter_hud_enabled = clean.canvas.presenter_hud;
+        self.auto_save_sessions = clean.canvas.auto_save_sessions;
+        self.custom_board_color = clean.canvas.custom_board_color;
+        self.doc.custom_board_color = clean.canvas.custom_board_color;
+        for page in &mut self.pages {
+            page.doc.custom_board_color = clean.canvas.custom_board_color;
+        }
         self.cursor_highlight = clean.canvas.cursor_highlight;
         if !self.cursor_highlight.enabled {
             self.cursor_highlight_pos = None;
@@ -1383,6 +1517,7 @@ impl CapInkEngine {
         }
         self.doc.grid = clean.canvas.grid_style;
         self.active_color = clean.palette.colors[clean.palette.active_index];
+        self.recount_fading();
 
         self.committed_revision = self.committed_revision.wrapping_add(1);
         self.tiles.mark_all_dirty();
@@ -1424,6 +1559,7 @@ impl CapInkEngine {
         }
         let mut new_doc = BoardDocument::new(self.doc.monitor);
         new_doc.mode = self.doc.mode;
+        new_doc.custom_board_color = self.custom_board_color;
         new_doc.grid = self.doc.grid;
         let new_idx = self.pages.len();
         self.pages.push(BoardPageState {
@@ -1467,7 +1603,7 @@ impl CapInkEngine {
             &mut self.pages[idx].next_step_number,
         );
 
-        self.fading_stroke_count = self.doc.strokes.iter().filter(|s| s.fading).count();
+        self.recount_fading();
         self.committed_revision += 1;
         self.tiles.mark_all_dirty();
         true
@@ -1520,8 +1656,25 @@ impl CapInkEngine {
         self.handle_pointer_with_mods(source, button, phase, sample, false, false)
     }
 
-    /// Processes a pointer event with keyboard modifier state (`shift_held` constrains shapes).
+    /// Processes a pointer event with keyboard modifier state (`shift_held` constrains shapes/lines).
     pub fn handle_pointer_with_mods(
+        &mut self,
+        source: PointerSource,
+        button: PenButton,
+        phase: PointerPhase,
+        sample: PointSample,
+        shift_held: bool,
+        ctrl_held: bool,
+    ) -> PointerResolution {
+        self.handle_pointer_with_all_mods(
+            source, button, phase, sample, shift_held, ctrl_held, false,
+        )
+    }
+
+    /// Processes a pointer event with full modifier state (`shift_held` constrains shapes/freehand,
+    /// `alt_held` inverts filled/outline mode on rectangles and ellipses).
+    #[allow(clippy::too_many_arguments)]
+    pub fn handle_pointer_with_all_mods(
         &mut self,
         source: PointerSource,
         button: PenButton,
@@ -1529,6 +1682,7 @@ impl CapInkEngine {
         mut sample: PointSample,
         shift_held: bool,
         _ctrl_held: bool,
+        alt_held: bool,
     ) -> PointerResolution {
         if self.click_through {
             return PointerResolution::IgnoredClickThrough;
@@ -1576,7 +1730,7 @@ impl CapInkEngine {
 
         match effective_tool {
             ToolKind::Pen | ToolKind::Highlighter | ToolKind::Laser => {
-                self.handle_freehand(effective_tool, phase, sample);
+                self.handle_freehand(effective_tool, phase, sample, shift_held);
             }
             ToolKind::EraserStroke | ToolKind::EraserArea => {
                 self.handle_eraser(effective_tool, phase, sample);
@@ -1586,7 +1740,7 @@ impl CapInkEngine {
             | ToolKind::Rect
             | ToolKind::Ellipse
             | ToolKind::Redact => {
-                self.handle_shape(effective_tool, phase, sample, shift_held);
+                self.handle_shape(effective_tool, phase, sample, shift_held, alt_held);
             }
             ToolKind::Spotlight => {
                 self.handle_spotlight(phase, sample);
@@ -1598,7 +1752,7 @@ impl CapInkEngine {
             }
             ToolKind::StepBadge => {
                 if matches!(phase, PointerPhase::Down) {
-                    self.place_step_badge((sample.x, sample.y));
+                    self.place_step_badge((sample.x, sample.y), sample.timestamp_us);
                 }
             }
         }
@@ -1689,7 +1843,13 @@ impl CapInkEngine {
         }
     }
 
-    fn handle_freehand(&mut self, tool: ToolKind, phase: PointerPhase, sample: PointSample) {
+    fn handle_freehand(
+        &mut self,
+        tool: ToolKind,
+        phase: PointerPhase,
+        sample: PointSample,
+        shift_held: bool,
+    ) {
         if !sample.x.is_finite() || !sample.y.is_finite() {
             if matches!(phase, PointerPhase::Up) {
                 self.active_stroke = None;
@@ -1734,6 +1894,8 @@ impl CapInkEngine {
                         _ => self.active_color,
                     }
                 };
+                let rainbow = self.rainbow_ink && tool != ToolKind::Laser;
+                let rainbow_seed_deg = self.rainbow_hue_deg;
                 let color = if tool == ToolKind::Laser {
                     base_color
                 } else {
@@ -1769,6 +1931,8 @@ impl CapInkEngine {
                     opacity: 1.0,
                     created_at_us: sample.timestamp_us,
                     style: self.stroke_style,
+                    rainbow,
+                    rainbow_seed_deg,
                     bounds,
                     chunks: vec![SegmentChunk {
                         start_idx: 0,
@@ -1778,34 +1942,84 @@ impl CapInkEngine {
                 });
             }
             PointerPhase::Move => {
-                let (fx, fy) = self.filter_or_raw(sample.x, sample.y, sample.timestamp_us);
+                let (fx, fy) = if shift_held {
+                    (sample.x, sample.y)
+                } else {
+                    self.filter_or_raw(sample.x, sample.y, sample.timestamp_us)
+                };
+                let mut dirty_prev = false;
                 if let Some(stroke) = self.active_stroke.as_mut() {
                     let radius_px =
                         (stroke.base_width_dip * 0.5 * self.doc.monitor.dpi_scale).max(2.0);
                     let pad_px = radius_px * tilt_mult * pad_mult;
-                    if let Some(prev) = stroke.points.last() {
-                        let (sx0, sy0) =
-                            doc_norm_to_screen(self.zoom_scale, self.zoom_center, prev.x, prev.y);
+                    if shift_held && !stroke.points.is_empty() {
+                        dirty_prev = true;
+                        let anchor = stroke.points[0];
+                        let (sx0, sy0) = doc_norm_to_screen(
+                            self.zoom_scale,
+                            self.zoom_center,
+                            anchor.x,
+                            anchor.y,
+                        );
                         let (sx1, sy1) =
                             doc_norm_to_screen(self.zoom_scale, self.zoom_center, fx, fy);
                         let (x0, y0) = self.doc.monitor.normalized_to_physical(sx0, sy0);
                         let (x1, y1) = self.doc.monitor.normalized_to_physical(sx1, sy1);
-                        let dx = x1 - x0;
-                        let dy = y1 - y0;
-                        // Sub-pixel decimation (< 0.35 px) avoids redundant dense vertices
-                        if dx * dx + dy * dy < 0.35 * 0.35 {
-                            return;
+                        if let Some(old_prev) = stroke.points.last() {
+                            let (ox, oy) = doc_norm_to_screen(
+                                self.zoom_scale,
+                                self.zoom_center,
+                                old_prev.x,
+                                old_prev.y,
+                            );
+                            let (px_old, py_old) = self.doc.monitor.normalized_to_physical(ox, oy);
+                            self.tiles.mark_segment_px(
+                                x0,
+                                y0,
+                                px_old,
+                                py_old,
+                                pad_px * self.zoom_scale,
+                            );
                         }
                         self.tiles
                             .mark_segment_px(x0, y0, x1, y1, pad_px * self.zoom_scale);
+                        stroke.points.truncate(1);
+                        stroke.points.push(PointSample {
+                            x: fx,
+                            y: fy,
+                            ..sample
+                        });
+                        stroke.recompute_bounds();
+                    } else {
+                        if let Some(prev) = stroke.points.last() {
+                            let (sx0, sy0) = doc_norm_to_screen(
+                                self.zoom_scale,
+                                self.zoom_center,
+                                prev.x,
+                                prev.y,
+                            );
+                            let (sx1, sy1) =
+                                doc_norm_to_screen(self.zoom_scale, self.zoom_center, fx, fy);
+                            let (x0, y0) = self.doc.monitor.normalized_to_physical(sx0, sy0);
+                            let (x1, y1) = self.doc.monitor.normalized_to_physical(sx1, sy1);
+                            let dx = x1 - x0;
+                            let dy = y1 - y0;
+                            // Sub-pixel decimation (< 0.35 px) avoids redundant dense vertices
+                            if dx * dx + dy * dy < 0.35 * 0.35 {
+                                return;
+                            }
+                            self.tiles
+                                .mark_segment_px(x0, y0, x1, y1, pad_px * self.zoom_scale);
+                        }
+                        let filtered = PointSample {
+                            x: fx,
+                            y: fy,
+                            ..sample
+                        };
+                        push_stroke_point_incremental(stroke, filtered);
                     }
-                    let filtered = PointSample {
-                        x: fx,
-                        y: fy,
-                        ..sample
-                    };
-                    push_stroke_point_incremental(stroke, filtered);
                 }
+                let _ = dirty_prev;
             }
             PointerPhase::Up => {
                 // Terminate freehand strokes on the exact release coordinate so strokes never trail behind lift.
@@ -1820,18 +2034,44 @@ impl CapInkEngine {
                         y: fy,
                         ..sample
                     };
-                    if let Some(prev) = stroke.points.last() {
-                        let (sx0, sy0) =
-                            doc_norm_to_screen(self.zoom_scale, self.zoom_center, prev.x, prev.y);
-                        let (sx1, sy1) =
-                            doc_norm_to_screen(self.zoom_scale, self.zoom_center, fx, fy);
-                        let (x0, y0) = self.doc.monitor.normalized_to_physical(sx0, sy0);
-                        let (x1, y1) = self.doc.monitor.normalized_to_physical(sx1, sy1);
-                        self.tiles
-                            .mark_segment_px(x0, y0, x1, y1, pad_px * self.zoom_scale);
+                    if shift_held && !stroke.points.is_empty() {
+                        mark_stroke_dirty_zoomed(
+                            &self.doc.monitor,
+                            &mut self.tiles,
+                            &stroke,
+                            tilt_mult,
+                            self.zoom_scale,
+                            self.zoom_center,
+                        );
+                        stroke.points.truncate(1);
+                        stroke.points.push(filtered);
+                        stroke.recompute_bounds();
+                        mark_stroke_dirty_zoomed(
+                            &self.doc.monitor,
+                            &mut self.tiles,
+                            &stroke,
+                            tilt_mult,
+                            self.zoom_scale,
+                            self.zoom_center,
+                        );
+                    } else {
+                        if let Some(prev) = stroke.points.last() {
+                            let (sx0, sy0) = doc_norm_to_screen(
+                                self.zoom_scale,
+                                self.zoom_center,
+                                prev.x,
+                                prev.y,
+                            );
+                            let (sx1, sy1) =
+                                doc_norm_to_screen(self.zoom_scale, self.zoom_center, fx, fy);
+                            let (x0, y0) = self.doc.monitor.normalized_to_physical(sx0, sy0);
+                            let (x1, y1) = self.doc.monitor.normalized_to_physical(sx1, sy1);
+                            self.tiles
+                                .mark_segment_px(x0, y0, x1, y1, pad_px * self.zoom_scale);
+                        }
+                        push_stroke_point_incremental(&mut stroke, filtered);
                     }
                     stroke.created_at_us = sample.timestamp_us;
-                    push_stroke_point_incremental(&mut stroke, filtered);
                     if stroke.fading {
                         self.fading_stroke_count += 1;
                     } else {
@@ -1904,6 +2144,9 @@ impl CapInkEngine {
                 h_dip,
             ) {
                 let removed = self.doc.shapes.remove(s_idx);
+                if removed.fading {
+                    self.fading_item_count = self.fading_item_count.saturating_sub(1);
+                }
                 mark_shape_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
                 self.history.push(HistoryOp::RemoveShape {
                     index: s_idx,
@@ -1931,6 +2174,9 @@ impl CapInkEngine {
             };
             if bounds.contains_point(sample.x, sample.y, threshold_norm) {
                 let removed = self.doc.texts.remove(t_idx);
+                if removed.fading {
+                    self.fading_item_count = self.fading_item_count.saturating_sub(1);
+                }
                 mark_text_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
                 self.history.push(HistoryOp::RemoveText {
                     index: t_idx,
@@ -1952,6 +2198,9 @@ impl CapInkEngine {
             let hit_r = step.radius_dip + threshold_dip;
             if dx_dip * dx_dip + dy_dip * dy_dip <= hit_r * hit_r {
                 let removed = self.doc.steps.remove(b_idx);
+                if removed.fading {
+                    self.fading_item_count = self.fading_item_count.saturating_sub(1);
+                }
                 mark_step_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
                 self.history.push(HistoryOp::RemoveStep {
                     index: b_idx,
@@ -2015,6 +2264,7 @@ impl CapInkEngine {
         phase: PointerPhase,
         sample: PointSample,
         shift_held: bool,
+        alt_held: bool,
     ) {
         if !sample.x.is_finite() || !sample.y.is_finite() {
             if matches!(phase, PointerPhase::Up) {
@@ -2058,6 +2308,7 @@ impl CapInkEngine {
         } else {
             self.next_ink_color(base_color)
         };
+        let effective_filled = (self.shape_filled ^ alt_held) || matches!(kind, ShapeKind::Redact);
 
         match phase {
             PointerPhase::Down => {
@@ -2071,8 +2322,11 @@ impl CapInkEngine {
                     width_dip,
                     start: (sample.x, sample.y),
                     end: (sample.x, sample.y),
-                    filled: self.shape_filled || matches!(kind, ShapeKind::Redact),
+                    filled: effective_filled,
                     style: self.stroke_style,
+                    fading: self.fading_ink_enabled && kind != ShapeKind::Redact,
+                    opacity: 1.0,
+                    created_at_us: sample.timestamp_us,
                     bounds: Aabb2D::EMPTY,
                 };
                 shape.recompute_bounds();
@@ -2085,6 +2339,7 @@ impl CapInkEngine {
             PointerPhase::Move => {
                 if let Some(mut preview) = self.active_shape_preview.take() {
                     mark_shape_dirty_in(&self.doc.monitor, &mut self.tiles, &preview);
+                    preview.filled = effective_filled;
                     preview.end = self.constrain_shape_end(
                         preview.kind,
                         preview.start,
@@ -2109,6 +2364,8 @@ impl CapInkEngine {
                         self.zoom_scale,
                         self.zoom_center,
                     );
+                    shape.filled = effective_filled;
+                    shape.created_at_us = sample.timestamp_us;
                     shape.end = self.constrain_shape_end(
                         shape.kind,
                         shape.start,
@@ -2123,10 +2380,14 @@ impl CapInkEngine {
                         self.zoom_scale,
                         self.zoom_center,
                     );
-                    self.history.push(HistoryOp::AddShape(shape.clone()));
+                    if shape.fading {
+                        self.fading_item_count += 1;
+                    } else {
+                        self.history.push(HistoryOp::AddShape(shape.clone()));
+                        self.append_only_revision += 1;
+                    }
                     self.doc.shapes.push(shape);
                     self.committed_revision += 1;
-                    self.append_only_revision += 1;
                 }
             }
         }
@@ -2150,9 +2411,11 @@ impl CapInkEngine {
                 }
             }
             PointerPhase::Up => {
-                self.spotlight_pos = None;
-                if prev.is_some() {
-                    self.tiles.mark_all_dirty();
+                if !self.spotlight_follow_cursor {
+                    self.spotlight_pos = None;
+                    if prev.is_some() {
+                        self.tiles.mark_all_dirty();
+                    }
                 }
             }
         }
@@ -2174,7 +2437,7 @@ impl CapInkEngine {
         self.tiles.mark_rect_f32(cx, cy, cx, cy, pad_px);
     }
 
-    fn place_step_badge(&mut self, pos_norm: (f32, f32)) {
+    fn place_step_badge(&mut self, pos_norm: (f32, f32), timestamp_us: u64) {
         if !pos_norm.0.is_finite() || !pos_norm.1.is_finite() {
             return;
         }
@@ -2182,12 +2445,16 @@ impl CapInkEngine {
         let number = self.next_step_number;
         self.next_step_number = self.next_step_number.saturating_add(1);
         let color = self.next_ink_color(self.active_color);
+        let fading = self.fading_ink_enabled;
         let item = StepBadgeItem {
             id,
             number,
             pos: (pos_norm.0.clamp(0.0, 1.0), pos_norm.1.clamp(0.0, 1.0)),
             color,
             radius_dip: self.step_badge_radius_dip,
+            fading,
+            opacity: 1.0,
+            created_at_us: timestamp_us,
         };
         mark_step_dirty_zoomed(
             &self.doc.monitor,
@@ -2196,10 +2463,14 @@ impl CapInkEngine {
             self.zoom_scale,
             self.zoom_center,
         );
-        self.history.push(HistoryOp::AddStep(item.clone()));
+        if item.fading {
+            self.fading_item_count += 1;
+        } else {
+            self.history.push(HistoryOp::AddStep(item.clone()));
+            self.append_only_revision += 1;
+        }
         self.doc.steps.push(item);
         self.committed_revision += 1;
-        self.append_only_revision += 1;
     }
 
     // --- Interactive text session ---
@@ -2556,6 +2827,7 @@ impl CapInkEngine {
             .as_ref()
             .map(|(_, prev)| prev.id)
             .unwrap_or_else(|| self.alloc_id());
+        let is_new = editing_original.is_none();
         let mut item = TextItem {
             id: preserved_id,
             color: session.color,
@@ -2566,6 +2838,9 @@ impl CapInkEngine {
             italic: session.italic,
             background_pill: session.background_pill,
             markdown: session.buffer,
+            fading: is_new && self.fading_ink_enabled,
+            opacity: 1.0,
+            created_at_us: self.last_seen_us,
             bounds: Aabb2D::EMPTY,
         };
         item.recompute_bounds(
@@ -2588,9 +2863,13 @@ impl CapInkEngine {
             });
             self.doc.texts.insert(insert_idx, item);
         } else {
-            self.history.push(HistoryOp::AddText(item.clone()));
+            if item.fading {
+                self.fading_item_count += 1;
+            } else {
+                self.history.push(HistoryOp::AddText(item.clone()));
+                self.append_only_revision += 1;
+            }
             self.doc.texts.push(item);
-            self.append_only_revision += 1;
         }
         self.committed_revision += 1;
         true
@@ -2644,6 +2923,9 @@ impl CapInkEngine {
             italic: self.text_italic,
             background_pill: self.text_background_pill,
             markdown,
+            fading: self.fading_ink_enabled,
+            opacity: 1.0,
+            created_at_us: self.last_seen_us,
             bounds: Aabb2D::EMPTY,
         };
         item.recompute_bounds(
@@ -2657,10 +2939,14 @@ impl CapInkEngine {
             self.zoom_scale,
             self.zoom_center,
         );
-        self.history.push(HistoryOp::AddText(item.clone()));
+        if item.fading {
+            self.fading_item_count += 1;
+        } else {
+            self.history.push(HistoryOp::AddText(item.clone()));
+            self.append_only_revision += 1;
+        }
         self.doc.texts.push(item);
         self.committed_revision += 1;
-        self.append_only_revision += 1;
     }
 
     /// Advances fading ink, presenter timer, click ripples, and action HUD.
@@ -2713,13 +2999,20 @@ impl CapInkEngine {
             changed = true;
         }
 
-        // 3b. KeyCast HUD expiry
+        // 3b. KeyCast HUD enter/fade/expiry animations (0 repaints during steady middle plateau)
         if !self.keycast_hud.entries.is_empty() {
             let before = self.keycast_hud.entries.len();
             self.keycast_hud
                 .entries
                 .retain(|entry| now_us < entry.expires_at_us);
-            if self.keycast_hud.entries.len() != before {
+            let removed = self.keycast_hud.entries.len() != before;
+            let animating = self.keycast_hud.entries.iter().any(|entry| {
+                let in_enter =
+                    !self.reduced_motion && now_us.saturating_sub(entry.started_us) <= 130_000;
+                let in_fade = entry.expires_at_us.saturating_sub(now_us) <= 360_000;
+                in_enter || in_fade
+            });
+            if removed || animating {
                 self.mark_norm_aabb_dirty(self.keycast_hud_aabb(), 16.0);
                 changed = true;
             }
@@ -2727,8 +3020,8 @@ impl CapInkEngine {
 
         // 4. Fading ink / laser strokes
         let tilt_mult = self.stroke_dirty_tilt_mult();
+        let lifetime_us = self.config.fading_lifetime_ms.saturating_mul(1_000).max(1);
         if self.fading_stroke_count > 0 {
-            let lifetime_us = self.config.fading_lifetime_ms.saturating_mul(1_000).max(1);
             let mut i = 0;
             while i < self.doc.strokes.len() {
                 if self.doc.strokes[i].fading {
@@ -2761,6 +3054,87 @@ impl CapInkEngine {
                 i += 1;
             }
         }
+
+        // 4b. Universal auto-erase for shapes, text blocks, and step badges
+        if self.fading_item_count > 0 {
+            let mut si = 0;
+            while si < self.doc.shapes.len() {
+                if self.doc.shapes[si].fading {
+                    let age = now_us.saturating_sub(self.doc.shapes[si].created_at_us);
+                    if age >= lifetime_us {
+                        let removed = self.doc.shapes.remove(si);
+                        self.fading_item_count = self.fading_item_count.saturating_sub(1);
+                        mark_shape_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
+                        changed = true;
+                        continue;
+                    } else {
+                        let next_op = 1.0 - (age as f32 / lifetime_us as f32);
+                        if (self.doc.shapes[si].opacity - next_op).abs() > 0.02 {
+                            self.doc.shapes[si].opacity = next_op;
+                            mark_shape_dirty_in(
+                                &self.doc.monitor,
+                                &mut self.tiles,
+                                &self.doc.shapes[si],
+                            );
+                            changed = true;
+                        }
+                    }
+                }
+                si += 1;
+            }
+
+            let mut ti = 0;
+            while ti < self.doc.texts.len() {
+                if self.doc.texts[ti].fading {
+                    let age = now_us.saturating_sub(self.doc.texts[ti].created_at_us);
+                    if age >= lifetime_us {
+                        let removed = self.doc.texts.remove(ti);
+                        self.fading_item_count = self.fading_item_count.saturating_sub(1);
+                        mark_text_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
+                        changed = true;
+                        continue;
+                    } else {
+                        let next_op = 1.0 - (age as f32 / lifetime_us as f32);
+                        if (self.doc.texts[ti].opacity - next_op).abs() > 0.02 {
+                            self.doc.texts[ti].opacity = next_op;
+                            mark_text_dirty_in(
+                                &self.doc.monitor,
+                                &mut self.tiles,
+                                &self.doc.texts[ti],
+                            );
+                            changed = true;
+                        }
+                    }
+                }
+                ti += 1;
+            }
+
+            let mut bi = 0;
+            while bi < self.doc.steps.len() {
+                if self.doc.steps[bi].fading {
+                    let age = now_us.saturating_sub(self.doc.steps[bi].created_at_us);
+                    if age >= lifetime_us {
+                        let removed = self.doc.steps.remove(bi);
+                        self.fading_item_count = self.fading_item_count.saturating_sub(1);
+                        mark_step_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
+                        changed = true;
+                        continue;
+                    } else {
+                        let next_op = 1.0 - (age as f32 / lifetime_us as f32);
+                        if (self.doc.steps[bi].opacity - next_op).abs() > 0.02 {
+                            self.doc.steps[bi].opacity = next_op;
+                            mark_step_dirty_in(
+                                &self.doc.monitor,
+                                &mut self.tiles,
+                                &self.doc.steps[bi],
+                            );
+                            changed = true;
+                        }
+                    }
+                }
+                bi += 1;
+            }
+        }
         if changed && self.zoom_scale > 1.001 {
             self.tiles.mark_all_dirty();
         }
@@ -2783,6 +3157,7 @@ impl CapInkEngine {
             steps: std::mem::take(&mut self.doc.steps),
         };
         self.fading_stroke_count = 0;
+        self.fading_item_count = 0;
         self.history.push(op);
         self.committed_revision += 1;
         self.tiles.mark_all_dirty();
@@ -2880,6 +3255,7 @@ impl CapInkEngine {
             }
         }
         self.history.push_redo(op);
+        self.recount_fading();
         if self.zoom_scale > 1.001 {
             self.tiles.mark_all_dirty();
         }
@@ -2970,6 +3346,7 @@ impl CapInkEngine {
             }
         }
         self.history.push_undo_direct(op);
+        self.recount_fading();
         if self.zoom_scale > 1.001 {
             self.tiles.mark_all_dirty();
         }
@@ -3006,7 +3383,7 @@ impl CapInkEngine {
             .max()
             .unwrap_or(0)
             .saturating_add(1);
-        self.fading_stroke_count = doc.strokes.iter().filter(|s| s.fading).count();
+        self.recount_fading();
 
         self.doc = doc;
         self.history.clear();
@@ -3765,6 +4142,7 @@ mod tests {
         // New page must inherit configured max_undo_depth = 20
         let page_idx = engine.add_page();
         assert_eq!(page_idx, 1);
+        engine.fading_ink_enabled = false;
         engine.active_tool = ToolKind::StepBadge;
         for i in 0..22u64 {
             engine.handle_pointer(
@@ -5428,6 +5806,9 @@ mod tests {
         assert!(!engine.camera_bubble_active);
         assert!(engine.toggle_camera_bubble());
         assert_eq!(engine.cycle_camera_shape(), CameraShape::RoundedSquare);
+        assert_eq!(engine.cycle_camera_shape(), CameraShape::Squircle);
+        assert_eq!(engine.cycle_camera_shape(), CameraShape::Oval);
+        assert_eq!(engine.cycle_camera_shape(), CameraShape::Portrait);
         assert_eq!(engine.cycle_camera_shape(), CameraShape::Wide16x9);
         assert_eq!(engine.cycle_camera_shape(), CameraShape::Circle);
         assert!(!engine.toggle_camera_mirror());
@@ -5466,5 +5847,120 @@ mod tests {
             engine.cycle_keycast_position(),
             KeyCastPosition::BottomCenter
         );
+    }
+
+    #[test]
+    fn three_app_parity_features_keycast_tick_rainbow_mods_fade_and_spotlight() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+
+        // 1. KeyCast tick() animates enter window (<= 130ms), stays idle in plateau, animates fade (<= 360ms), then expires
+        engine.keycast_config.duration_ms = 1_200;
+        engine.push_keycap("Ctrl+S", "Save", 1_000_000);
+        let _ = engine.take_dirty_tiles();
+        assert!(engine.tick(1_050_000), "enter window must tick");
+        assert!(
+            !engine.tick(1_500_000),
+            "middle plateau must trigger 0 repaints"
+        );
+        assert!(engine.tick(2_000_000), "fade-out window must tick");
+        assert!(engine.tick(2_300_000), "expiry removal must tick");
+        assert!(!engine.has_active_animations());
+
+        // 2. Rainbow stroke stamps rainbow flag + Shift constrains freehand to 2-point straight line
+        engine.rainbow_ink = true;
+        engine.active_tool = ToolKind::Pen;
+        engine.handle_pointer_with_all_mods(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.1, 0.2, 0.5, 100),
+            true,
+            false,
+            false,
+        );
+        for step in 1..=5 {
+            engine.handle_pointer_with_all_mods(
+                PointerSource::Mouse,
+                PenButton::Primary,
+                PointerPhase::Move,
+                PointSample::new(0.1 + step as f32 * 0.05, 0.3, 0.5, 100 + step * 10),
+                true,
+                false,
+                false,
+            );
+        }
+        engine.handle_pointer_with_all_mods(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.6, 0.7, 0.5, 200),
+            true,
+            false,
+            false,
+        );
+        assert_eq!(engine.doc.strokes.len(), 1);
+        assert!(engine.doc.strokes[0].rainbow);
+        assert_eq!(engine.doc.strokes[0].points.len(), 2);
+
+        // 3. Alt inverts shape fill & universal fading erases shapes/steps/texts after lifetime
+        engine.shape_filled = false;
+        engine.fading_ink_enabled = true;
+        engine.set_fading_lifetime_ms(1_000);
+        engine.active_tool = ToolKind::Rect;
+        engine.handle_pointer_with_all_mods(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 1.0, 10_000),
+            false,
+            false,
+            true,
+        );
+        engine.handle_pointer_with_all_mods(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.4, 0.4, 1.0, 11_000),
+            false,
+            false,
+            true,
+        );
+        assert_eq!(engine.doc.shapes.len(), 1);
+        assert!(
+            engine.doc.shapes[0].filled,
+            "Alt must temporarily fill rect"
+        );
+        assert!(engine.doc.shapes[0].fading);
+
+        engine.active_tool = ToolKind::StepBadge;
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.5, 0.5, 1.0, 11_000),
+        );
+        assert_eq!(engine.doc.steps.len(), 1);
+        assert!(engine.doc.steps[0].fading);
+
+        assert!(engine.tick(511_000)); // mid fade (0.5s of 1.0s)
+        assert!(engine.doc.shapes[0].opacity < 0.7);
+        assert!(engine.tick(1_200_000)); // expired (> 1.0s)!
+        assert!(engine.doc.shapes.is_empty());
+        assert!(engine.doc.steps.is_empty());
+
+        // 4. Follow-cursor spotlight stays visible on pointer up until switching tools
+        engine.active_tool = ToolKind::Spotlight;
+        engine.set_spotlight_follow_cursor(true);
+        assert!(engine.set_spotlight_pos(Some((0.35, 0.45))));
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.35, 0.45, 0.0, 20_000),
+        );
+        assert!(engine.spotlight_pos.is_some());
+        engine.set_active_tool(ToolKind::Pen);
+        assert!(engine.spotlight_pos.is_none());
     }
 }

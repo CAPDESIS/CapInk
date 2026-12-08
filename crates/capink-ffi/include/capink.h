@@ -56,6 +56,7 @@ typedef enum CapInkBoardMode {
     CAPINK_BOARD_WHITEBOARD = 1,
     CAPINK_BOARD_BLACKBOARD = 2,
     CAPINK_BOARD_FROZEN_SCREEN = 3,
+    CAPINK_BOARD_CUSTOM_COLOR = 4,
 } CapInkBoardMode;
 
 /** Grid styles accepted by capink_engine_set_grid_style(). */

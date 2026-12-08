@@ -3,11 +3,12 @@ use crate::scene::{
     ARROW_HEAD_RATIO, SurfaceRenderer, active_text_pill_colors, contrast_text_color,
     keycast_palette, spotlight_alpha,
 };
+use capink_core::config::CursorHighlightShape;
 use capink_core::filter::pressure_radius_dip_with;
 use capink_core::model::{
     Aabb2D, ActiveTextSession, BoardMode, ColorRgba, FrozenFrame, GridStyle, MarkdownLineRef,
     ShapeItem, ShapeKind, StepBadgeItem, Stroke, StrokeStyleKind, TextItem, ToolKind,
-    iter_markdown_lines,
+    iter_markdown_lines, rainbow_color_at_arc,
 };
 use capink_core::{
     CapInkEngine, DirtyRect, DirtyTile, KeyCapEntry, KeyCastPosition, QualityTier,
@@ -1065,8 +1066,21 @@ impl<S: PixelSurface> SurfacePainter<S> {
     ) {
         let doc_clip = xform.rect_to_doc_aabb(rect);
 
-        self.clear_rect_for_mode(rect, engine.doc.mode, engine.frozen_frame.as_ref(), xform);
-        self.draw_grid_clipped(rect, engine.doc.grid, engine.doc.mode, dpi, xform);
+        self.clear_rect_for_mode(
+            rect,
+            engine.doc.mode,
+            engine.doc.custom_board_color,
+            engine.frozen_frame.as_ref(),
+            xform,
+        );
+        self.draw_grid_clipped(
+            rect,
+            engine.doc.grid,
+            engine.doc.mode,
+            engine.doc.custom_board_color,
+            dpi,
+            xform,
+        );
 
         for stroke in &engine.doc.strokes {
             self.draw_stroke_clipped(stroke, rect, doc_clip, dpi, tier, pressure_params, xform);
@@ -1137,6 +1151,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
         &mut self,
         rect: DirtyRect,
         mode: BoardMode,
+        custom: ColorRgba,
         frozen: Option<&FrozenFrame>,
         xform: ZoomXform,
     ) {
@@ -1164,6 +1179,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
         let bg: [u8; 4] = match mode {
             BoardMode::Whiteboard => [250, 251, 254, 255],
             BoardMode::Blackboard => [18, 22, 29, 255],
+            BoardMode::CustomColor => [custom.r, custom.g, custom.b, 255],
             BoardMode::Transparent | BoardMode::FrozenScreen => [0, 0, 0, 0],
         };
         self.surface.fill_rect_solid(rect, bg);
@@ -1242,6 +1258,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
         clip: DirtyRect,
         grid: GridStyle,
         mode: BoardMode,
+        custom: ColorRgba,
         dpi: f32,
         xform: ZoomXform,
     ) {
@@ -1253,11 +1270,18 @@ impl<S: PixelSurface> SurfacePainter<S> {
             return;
         }
         let (ox_px, oy_px) = xform.map_norm_to_px(0.0, 0.0);
-        let color = match mode {
-            BoardMode::Blackboard => ColorRgba::new(255, 255, 255, 34),
-            BoardMode::Whiteboard | BoardMode::Transparent | BoardMode::FrozenScreen => {
-                ColorRgba::new(100, 116, 139, 44)
+        let is_dark_bg = match mode {
+            BoardMode::Blackboard => true,
+            BoardMode::CustomColor => {
+                u32::from(custom.r) * 299 + u32::from(custom.g) * 587 + u32::from(custom.b) * 114
+                    < 128_000
             }
+            BoardMode::Whiteboard | BoardMode::Transparent | BoardMode::FrozenScreen => false,
+        };
+        let color = if is_dark_bg {
+            ColorRgba::new(255, 255, 255, 34)
+        } else {
+            ColorRgba::new(100, 116, 139, 44)
         };
 
         let clip_x0 = clip.x as f32;
@@ -1399,7 +1423,12 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 let halo = ColorRgba::new(255, 160, 180, (f32::from(color.a) * 0.35) as u8);
                 self.draw_capsule_clipped(px, py, px, py, r * 1.9, halo, clip, false);
             }
-            self.draw_capsule_clipped(px, py, px, py, r, color, clip, aa);
+            let dot_color = if stroke.rainbow {
+                rainbow_color_at_arc(stroke.rainbow_seed_deg, 0.0, color.a)
+            } else {
+                color
+            };
+            self.draw_capsule_clipped(px, py, px, py, r, dot_color, clip, aa);
             return;
         }
 
@@ -1407,9 +1436,11 @@ impl<S: PixelSurface> SurfacePainter<S> {
             && matches!(tier, QualityTier::Q3Ultra | QualityTier::Q2High);
 
         let is_highlighter = stroke.tool == ToolKind::Highlighter;
+        let px_per_dip = (dpi * xform.scale).max(1.0);
         if !stroke.chunks.is_empty() {
             let mut halo_dist = 0.0f32;
             let mut main_dist = 0.0f32;
+            let mut rainbow_arc_dip = 0.0f32;
             for chunk in &stroke.chunks {
                 let start = chunk.start_idx as usize;
                 let end = (chunk.end_idx as usize).min(stroke.points.len());
@@ -1418,13 +1449,18 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 }
                 let slice = &stroke.points[start..end];
                 if !aabb_intersects_padded(chunk.bounds, doc_clip, pad_nx, pad_ny) {
-                    if stroke.style != StrokeStyleKind::Solid {
+                    if stroke.style != StrokeStyleKind::Solid || stroke.rainbow {
                         let chunk_len = polyline_arc_len_px(slice, xform);
                         if chunk_len.is_finite() {
                             if draw_laser_halo {
                                 halo_dist += chunk_len;
                             }
-                            main_dist += chunk_len;
+                            if stroke.style != StrokeStyleKind::Solid {
+                                main_dist += chunk_len;
+                            }
+                            if stroke.rainbow {
+                                rainbow_arc_dip += chunk_len / px_per_dip;
+                            }
                         }
                     }
                     continue;
@@ -1444,6 +1480,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                         pressure_params,
                         xform,
                         &mut halo_dist,
+                        None,
                     );
                 }
                 self.draw_polyline_slice(
@@ -1459,6 +1496,11 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     pressure_params,
                     xform,
                     &mut main_dist,
+                    if stroke.rainbow {
+                        Some((stroke.rainbow_seed_deg, &mut rainbow_arc_dip))
+                    } else {
+                        None
+                    },
                 );
             }
         } else {
@@ -1478,9 +1520,11 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     pressure_params,
                     xform,
                     &mut halo_dist,
+                    None,
                 );
             }
             let mut main_dist = 0.0f32;
+            let mut rainbow_arc_dip = 0.0f32;
             self.draw_polyline_slice(
                 &stroke.points,
                 stroke.base_width_dip,
@@ -1494,6 +1538,11 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 pressure_params,
                 xform,
                 &mut main_dist,
+                if stroke.rainbow {
+                    Some((stroke.rainbow_seed_deg, &mut rainbow_arc_dip))
+                } else {
+                    None
+                },
             );
         }
     }
@@ -1513,6 +1562,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
         pressure_params: (f32, f32, f32),
         xform: ZoomXform,
         dist_acc: &mut f32,
+        mut rainbow_state: Option<(f32, &mut f32)>,
     ) {
         if points.len() < 2 {
             return;
@@ -1579,6 +1629,21 @@ impl<S: PixelSurface> SurfacePainter<S> {
             if !r.is_finite() {
                 continue;
             }
+            let seg_len_px = if rainbow_state.is_some() {
+                let dx = x1 - x0;
+                let dy = y1 - y0;
+                let l = (dx * dx + dy * dy).sqrt();
+                if l.is_finite() { l } else { 0.0 }
+            } else {
+                0.0
+            };
+            let seg_col = if let Some((seed, ref mut arc_dip)) = rainbow_state {
+                let px_per_dip = (dpi * xform.scale).max(1.0);
+                **arc_dip += seg_len_px / px_per_dip;
+                rainbow_color_at_arc(seed, **arc_dip, color.a)
+            } else {
+                color
+            };
             let pad = r + 1.5;
             if x0.max(x1) + pad < clip_x0
                 || x0.min(x1) - pad > clip_x1
@@ -1599,10 +1664,10 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 continue;
             }
             if is_solid {
-                self.draw_capsule_clipped(x0, y0, x1, y1, r, color, clip, aa);
+                self.draw_capsule_clipped(x0, y0, x1, y1, r, seg_col, clip, aa);
             } else {
                 self.draw_styled_segment_clipped(
-                    x0, y0, x1, y1, r, color, style, dist_acc, clip, aa,
+                    x0, y0, x1, y1, r, seg_col, style, dist_acc, clip, aa,
                 );
             }
         }
@@ -1770,6 +1835,8 @@ impl<S: PixelSurface> SurfacePainter<S> {
         xform: ZoomXform,
     ) {
         if shape.color.a == 0
+            || !shape.opacity.is_finite()
+            || shape.opacity <= 0.01
             || !shape.start.0.is_finite()
             || !shape.start.1.is_finite()
             || !shape.end.0.is_finite()
@@ -1778,6 +1845,14 @@ impl<S: PixelSurface> SurfacePainter<S> {
             || !dpi.is_finite()
             || dpi <= 0.0
         {
+            return;
+        }
+        let op = shape.opacity.clamp(0.0, 1.0);
+        let eff_col = ColorRgba {
+            a: ((f32::from(shape.color.a) * op).round()).clamp(0.0, 255.0) as u8,
+            ..shape.color
+        };
+        if eff_col.a == 0 {
             return;
         }
         let bounds = if shape.bounds.is_valid() {
@@ -1817,7 +1892,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     x1,
                     y1,
                     r,
-                    shape.color,
+                    eff_col,
                     shape.style,
                     &mut dist_acc,
                     clip,
@@ -1831,7 +1906,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     x1,
                     y1,
                     r,
-                    shape.color,
+                    eff_col,
                     shape.style,
                     &mut dist_acc,
                     clip,
@@ -1858,7 +1933,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     x1 - ux * head + px * (head * 0.45),
                     y1 - uy * head + py * (head * 0.45),
                     r,
-                    shape.color,
+                    eff_col,
                     clip,
                     true,
                 );
@@ -1868,7 +1943,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     x1 - ux * head - px * (head * 0.45),
                     y1 - uy * head - py * (head * 0.45),
                     r,
-                    shape.color,
+                    eff_col,
                     clip,
                     true,
                 );
@@ -1878,8 +1953,22 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 let right = x0.max(x1);
                 let top = y0.min(y1);
                 let bottom = y0.max(y1);
+                let corner_r = 4.0 * dpi * xform.scale;
                 if shape.filled {
-                    self.fill_rect_clipped(left, top, right, bottom, shape.color, clip);
+                    self.fill_rounded_rect_clipped(
+                        left, top, right, bottom, corner_r, eff_col, clip,
+                    );
+                } else if shape.style == StrokeStyleKind::Solid {
+                    self.stroke_rounded_rect_clipped(
+                        left,
+                        top,
+                        right,
+                        bottom,
+                        corner_r,
+                        r * 2.0,
+                        eff_col,
+                        clip,
+                    );
                 } else {
                     self.draw_styled_segment_clipped(
                         left,
@@ -1887,7 +1976,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                         right,
                         top,
                         r,
-                        shape.color,
+                        eff_col,
                         shape.style,
                         &mut dist_acc,
                         clip,
@@ -1899,7 +1988,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                         right,
                         bottom,
                         r,
-                        shape.color,
+                        eff_col,
                         shape.style,
                         &mut dist_acc,
                         clip,
@@ -1911,7 +2000,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                         left,
                         bottom,
                         r,
-                        shape.color,
+                        eff_col,
                         shape.style,
                         &mut dist_acc,
                         clip,
@@ -1923,7 +2012,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                         left,
                         top,
                         r,
-                        shape.color,
+                        eff_col,
                         shape.style,
                         &mut dist_acc,
                         clip,
@@ -1937,7 +2026,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 let rx = (x1 - x0).abs() * 0.5;
                 let ry = (y1 - y0).abs() * 0.5;
                 if shape.filled {
-                    self.fill_ellipse_clipped(cx, cy, rx, ry, shape.color, clip);
+                    self.fill_ellipse_clipped(cx, cy, rx, ry, eff_col, clip);
                 } else {
                     let steps = 48usize;
                     for i in 0..steps {
@@ -1949,7 +2038,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                             cx + a1.cos() * rx,
                             cy + a1.sin() * ry,
                             r,
-                            shape.color,
+                            eff_col,
                             shape.style,
                             &mut dist_acc,
                             clip,
@@ -1969,6 +2058,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     right,
                     bottom,
                     shape.width_dip,
+                    eff_col.a,
                     frozen,
                     clip,
                     dpi,
@@ -1988,6 +2078,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
         right: f32,
         bottom: f32,
         block_dip: f32,
+        opacity_alpha: u8,
         frozen: Option<&FrozenFrame>,
         clip: DirtyRect,
         dpi: f32,
@@ -2060,14 +2151,14 @@ impl<S: PixelSurface> SurfacePainter<S> {
                                 frame.rgba[off],
                                 frame.rgba[off + 1],
                                 frame.rgba[off + 2],
-                                255,
+                                opacity_alpha,
                             )
                         } else {
                             let checker = ((bx.div_euclid(block)) + (by.div_euclid(block))) & 1;
                             if checker == 0 {
-                                ColorRgba::new(0x1E, 0x29, 0x3B, 0xFF)
+                                ColorRgba::new(0x1E, 0x29, 0x3B, opacity_alpha)
                             } else {
-                                ColorRgba::new(0x33, 0x41, 0x55, 0xFF)
+                                ColorRgba::new(0x33, 0x41, 0x55, opacity_alpha)
                             }
                         };
                         for py in cy0..cy1 {
@@ -2084,7 +2175,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
         }
         // Crisp border when screen ratio is valid
         let _ = (sw_f, sh_f);
-        let border = ColorRgba::new(0x0F, 0x17, 0x2A, 0xFF);
+        let border = ColorRgba::new(0x0F, 0x17, 0x2A, opacity_alpha);
         let mut d = 0.0f32;
         self.draw_styled_segment_clipped(
             left,
@@ -2378,14 +2469,14 @@ impl<S: PixelSurface> SurfacePainter<S> {
         let cy = ny.clamp(0.0, 1.0) * (self.surface.height().max(1) as f32);
         let radius = engine.cursor_highlight.radius_dip.clamp(12.0, 96.0) * scale;
         let ring_w = (engine.cursor_highlight.ring_width_dip.clamp(1.0, 6.0) * scale).max(1.5);
-        let outer = radius + ring_w * 0.5;
-        let inner = (radius - ring_w * 0.5).max(2.0);
-        let min_x = (cx - outer - 1.0).floor().max(clip.x as f32) as i32;
-        let max_x = (cx + outer + 1.0)
+        let ring_half = ring_w * 0.5;
+        let outer = radius + ring_half;
+        let min_x = (cx - outer - 1.5).floor().max(clip.x as f32) as i32;
+        let max_x = (cx + outer + 1.5)
             .ceil()
             .min((clip.x + clip.width).saturating_sub(1) as f32) as i32;
-        let min_y = (cy - outer - 1.0).floor().max(clip.y as f32) as i32;
-        let max_y = (cy + outer + 1.0)
+        let min_y = (cy - outer - 1.5).floor().max(clip.y as f32) as i32;
+        let max_y = (cy + outer + 1.5)
             .ceil()
             .min((clip.y + clip.height).saturating_sub(1) as f32) as i32;
         if min_x > max_x || min_y > max_y {
@@ -2397,21 +2488,50 @@ impl<S: PixelSurface> SurfacePainter<S> {
             .clamp(0.0, 255.0) as u8;
         let fill_col = ColorRgba::new(col.r, col.g, col.b, fill_alpha);
         let ring_col = ColorRgba::new(col.r, col.g, col.b, 236);
-        let outer_sq = outer * outer;
-        let inner_sq = inner * inner;
+        let contrast = contrast_text_color(col);
+        let hair_col = ColorRgba::new(contrast.r, contrast.g, contrast.b, 128);
+        let squircle = engine.cursor_highlight.shape == CursorHighlightShape::Squircle;
+        let corner_r = (radius * 0.42).max(4.0);
+        let dashed = engine.cursor_highlight.dashed;
+        let inner_hair_r = -(ring_w * 0.65);
+
         for py in min_y..=max_y {
-            let dy = (py as f32 + 0.5) - cy;
-            let dy_sq = dy * dy;
+            let py_c = py as f32 + 0.5;
+            let dy = py_c - cy;
             self.surface
                 .with_row_mut(py as u32, min_x as u32, (max_x + 1) as u32, |row| {
                     for (k, slot) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                        let dx = (min_x + k as i32) as f32 + 0.5 - cx;
-                        let d2 = dx * dx + dy_sq;
-                        if d2 <= outer_sq {
-                            if d2 >= inner_sq {
-                                blend_over_rgba_bytes(slot, 0, ring_col, 1.0);
-                            } else if fill_alpha > 0 {
-                                blend_over_rgba_bytes(slot, 0, fill_col, 1.0);
+                        let px_c = (min_x + k as i32) as f32 + 0.5;
+                        let dx = px_c - cx;
+                        let dist = if squircle {
+                            rounded_rect_sdf(dx, dy, 0.0, 0.0, radius, radius, corner_r)
+                        } else {
+                            (dx * dx + dy * dy).sqrt() - radius
+                        };
+                        if dist > ring_half + 0.5 {
+                            continue;
+                        }
+                        if fill_alpha > 0 && dist < 0.0 {
+                            let cov = (-dist).clamp(0.0, 1.0);
+                            if cov > 0.01 {
+                                blend_over_rgba_bytes(slot, 0, fill_col, cov);
+                            }
+                        }
+                        let dash_on = if dashed {
+                            let theta = dy.atan2(dx) + std::f32::consts::PI;
+                            let phase = (theta / (std::f32::consts::TAU / 12.0)).rem_euclid(1.0);
+                            phase < 0.62
+                        } else {
+                            true
+                        };
+                        if dash_on {
+                            let ring_cov = ((ring_half + 0.5) - dist.abs()).clamp(0.0, 1.0);
+                            if ring_cov > 0.01 {
+                                blend_over_rgba_bytes(slot, 0, ring_col, ring_cov);
+                            }
+                            let hair_cov = (1.0 - (dist - inner_hair_r).abs()).clamp(0.0, 1.0);
+                            if hair_cov > 0.01 {
+                                blend_over_rgba_bytes(slot, 0, hair_col, hair_cov);
                             }
                         }
                     }
@@ -2502,9 +2622,28 @@ impl<S: PixelSurface> SurfacePainter<S> {
             if label_chars > 0 {
                 content_w += 10.0 * d + (label_chars * char_adv) as f32;
             }
-            if entry.repeat_count > 1 {
-                content_w += 28.0 * d;
-            }
+            let repeat_meta = if entry.repeat_count > 1 {
+                let mut buf = *b"x000";
+                let v = entry.repeat_count.min(999);
+                let len = if v >= 100 {
+                    buf[1] = b'0' + ((v / 100) as u8);
+                    buf[2] = b'0' + (((v / 10) % 10) as u8);
+                    buf[3] = b'0' + ((v % 10) as u8);
+                    4usize
+                } else if v >= 10 {
+                    buf[1] = b'0' + ((v / 10) as u8);
+                    buf[2] = b'0' + ((v % 10) as u8);
+                    3usize
+                } else {
+                    buf[1] = b'0' + (v as u8);
+                    2usize
+                };
+                let rep_w = (len as f32 * char_adv as f32) + 10.0 * d;
+                content_w += 8.0 * d + rep_w;
+                Some((buf, len, rep_w))
+            } else {
+                None
+            };
             let pill_w = (content_w + 22.0 * d + accent_extra)
                 .clamp(68.0 * d, (sw - margin_x * 2.0).max(80.0));
             let rev_slot = (count - 1 - idx) as f32;
@@ -2531,10 +2670,10 @@ impl<S: PixelSurface> SurfacePainter<S> {
             };
             let right = left + pill_w;
             let bottom = top + row_h;
-            if right < clip.x as f32
-                || left > (clip.x + clip.width) as f32
-                || bottom < clip.y as f32
-                || top > (clip.y + clip.height) as f32
+            if right < clip.x as f32 - 6.0 * d
+                || left > (clip.x + clip.width) as f32 + 6.0 * d
+                || bottom < clip.y as f32 - 6.0 * d
+                || top > (clip.y + clip.height) as f32 + 6.0 * d
             {
                 continue;
             }
@@ -2546,34 +2685,57 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     ((f32::from(c.a) * fade).round()).clamp(0.0, 255.0) as u8,
                 )
             };
-            self.fill_rect_clipped(left, top, right, bottom, with_fade(pal.outer_bg), clip);
+            let outer_r = pal.outer_radius * d;
+            self.fill_rounded_rect_clipped(
+                left,
+                top,
+                right,
+                bottom,
+                outer_r,
+                with_fade(pal.outer_bg),
+                clip,
+            );
             let border_c = with_fade(pal.outer_border);
             let bw = pal.outer_border_width.max(1.0);
-            self.fill_rect_clipped(left, top, right, top + bw, border_c, clip);
-            self.fill_rect_clipped(left, bottom - bw, right, bottom, border_c, clip);
+            self.stroke_rounded_rect_clipped(left, top, right, bottom, outer_r, bw, border_c, clip);
             if let Some(ac) = pal.accent_bar {
-                self.fill_rect_clipped(
-                    left + 4.0 * d,
+                self.fill_rounded_rect_clipped(
+                    left + 5.0 * d,
                     top + 5.0 * d,
-                    left + 4.0 * d + (3.0 * d).max(2.0),
+                    left + 5.0 * d + (3.2 * d).max(2.0),
                     bottom - 5.0 * d,
+                    1.6 * d,
                     with_fade(ac),
                     clip,
                 );
-            } else {
-                self.fill_rect_clipped(
-                    left,
-                    top,
-                    left + (2.5 * d).max(2.0),
-                    bottom,
+            }
+            if pal.bubble_tail && idx + 1 == count {
+                let pip_x = match engine.keycast_config.position {
+                    KeyCastPosition::BottomRight | KeyCastPosition::TopRight => right - 14.0 * d,
+                    _ => left + 14.0 * d,
+                };
+                let pip_y = match engine.keycast_config.position {
+                    KeyCastPosition::TopCenter
+                    | KeyCastPosition::TopLeft
+                    | KeyCastPosition::TopRight => top - 3.0 * d,
+                    _ => bottom + 3.0 * d,
+                };
+                self.draw_capsule_clipped(
+                    pip_x,
+                    pip_y,
+                    pip_x,
+                    pip_y,
+                    3.2 * d,
                     border_c,
                     clip,
+                    true,
                 );
             }
 
             let mut cur_x = left + 10.0 * d + accent_extra;
             let chip_top = top + 5.0 * d - if pal.chip_lip.is_some() { 1.0 * d } else { 0.0 };
             let chip_bot = bottom - 5.0 * d - if pal.chip_lip.is_some() { 1.0 * d } else { 0.0 };
+            let chip_r = pal.chip_radius * d;
             let text_y =
                 (chip_top + ((chip_bot - chip_top) - (7 * gscale) as f32) * 0.5).round() as i32;
             for (chip_i, tok) in entry
@@ -2586,7 +2748,8 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 let n = clean.chars().count().min(16) as i32;
                 let cw = ((n * char_adv) as f32 + 14.0 * d).max(24.0 * d);
                 if chip_i > 0 && pal.inline_plus_sep {
-                    let plus_x = (cur_x - chip_gap * 0.72).round() as i32;
+                    let plus_x =
+                        (cur_x - chip_gap * 0.5 - (5 * gscale) as f32 * 0.5).round() as i32;
                     self.draw_string_5x7(
                         "+",
                         plus_x,
@@ -2597,21 +2760,43 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     );
                 }
                 if let Some(lip) = pal.chip_lip {
-                    self.fill_rect_clipped(
+                    self.fill_rounded_rect_clipped(
                         cur_x,
                         chip_top + 2.0 * d,
                         cur_x + cw,
                         chip_bot + 2.0 * d,
+                        chip_r,
                         with_fade(lip),
                         clip,
                     );
                 }
-                self.fill_rect_clipped(
+                self.fill_rounded_rect_clipped(
                     cur_x,
                     chip_top,
                     cur_x + cw,
                     chip_bot,
+                    chip_r,
                     with_fade(pal.chip_bg),
+                    clip,
+                );
+                if let Some(hi) = pal.chip_top_highlight {
+                    self.fill_rect_clipped(
+                        cur_x + 3.0 * d,
+                        chip_top + 0.8 * d,
+                        cur_x + cw - 3.0 * d,
+                        chip_top + 1.8 * d,
+                        with_fade(hi),
+                        clip,
+                    );
+                }
+                self.stroke_rounded_rect_clipped(
+                    cur_x,
+                    chip_top,
+                    cur_x + cw,
+                    chip_bot,
+                    chip_r,
+                    1.0 * dpi.max(1.0),
+                    with_fade(pal.chip_border),
                     clip,
                 );
                 let tx =
@@ -2619,8 +2804,9 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 self.draw_string_5x7(clean, tx, text_y, gscale, with_fade(pal.chip_text), clip);
                 cur_x += cw + chip_gap;
             }
+            cur_x -= chip_gap;
             if label_chars > 0 {
-                cur_x += (8.0 * d - chip_gap).max(2.0);
+                cur_x += 10.0 * d;
                 self.draw_string_5x7(
                     &entry.label,
                     cur_x.round() as i32,
@@ -2629,43 +2815,29 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     with_fade(pal.label_text),
                     clip,
                 );
+                cur_x += (label_chars * char_adv) as f32;
             }
-            if entry.repeat_count > 1 {
-                let mut buf = *b"x000";
-                let v = entry.repeat_count.min(999);
-                let len = if v >= 100 {
-                    buf[1] = b'0' + ((v / 100) as u8);
-                    buf[2] = b'0' + (((v / 10) % 10) as u8);
-                    buf[3] = b'0' + ((v % 10) as u8);
-                    4
-                } else if v >= 10 {
-                    buf[1] = b'0' + ((v / 10) as u8);
-                    buf[2] = b'0' + ((v % 10) as u8);
-                    3
-                } else {
-                    buf[1] = b'0' + (v as u8);
-                    2
-                };
-                if let Ok(rep_s) = core::str::from_utf8(&buf[..len]) {
-                    let rep_w = (len as f32 * char_adv as f32) + 8.0 * d;
-                    let rx_box = right - rep_w - 6.0 * d;
-                    self.fill_rect_clipped(
-                        rx_box,
-                        chip_top + 1.0 * d,
-                        rx_box + rep_w,
-                        chip_bot - 1.0 * d,
-                        with_fade(pal.repeat_bg),
-                        clip,
-                    );
-                    self.draw_string_5x7(
-                        rep_s,
-                        (rx_box + 4.0 * d).round() as i32,
-                        text_y,
-                        gscale,
-                        with_fade(pal.repeat_text),
-                        clip,
-                    );
-                }
+            if let Some((ref buf, len, rep_w)) = repeat_meta
+                && let Ok(rep_s) = core::str::from_utf8(&buf[..len])
+            {
+                let rx_box = (cur_x + 8.0 * d).min(right - rep_w - 6.0 * d);
+                self.fill_rounded_rect_clipped(
+                    rx_box,
+                    chip_top + 1.0 * d,
+                    rx_box + rep_w,
+                    chip_bot - 1.0 * d,
+                    5.0 * d,
+                    with_fade(pal.repeat_bg),
+                    clip,
+                );
+                self.draw_string_5x7(
+                    rep_s,
+                    (rx_box + 5.0 * d).round() as i32,
+                    text_y,
+                    gscale,
+                    with_fade(pal.repeat_text),
+                    clip,
+                );
             }
         }
     }
@@ -2699,6 +2871,113 @@ impl<S: PixelSurface> SurfacePainter<S> {
         for py in min_y..=max_y {
             self.surface
                 .with_row_mut(py as u32, ux0, ux1, |row| blend_span_uniform(row, color));
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fill_rounded_rect_clipped(
+        &mut self,
+        left: f32,
+        top: f32,
+        right: f32,
+        bottom: f32,
+        radius: f32,
+        color: ColorRgba,
+        clip: DirtyRect,
+    ) {
+        if !left.is_finite()
+            || !top.is_finite()
+            || !right.is_finite()
+            || !bottom.is_finite()
+            || color.a == 0
+        {
+            return;
+        }
+        let min_x = (left - 0.5).floor().max(clip.x as f32) as i32;
+        let min_y = (top - 0.5).floor().max(clip.y as f32) as i32;
+        let max_x = (right + 0.5)
+            .ceil()
+            .min((clip.x + clip.width).saturating_sub(1) as f32) as i32;
+        let max_y = (bottom + 0.5)
+            .ceil()
+            .min((clip.y + clip.height).saturating_sub(1) as f32) as i32;
+        if min_x > max_x || min_y > max_y {
+            return;
+        }
+        let cx = (left + right) * 0.5;
+        let cy = (top + bottom) * 0.5;
+        let hx = ((right - left) * 0.5).max(0.5);
+        let hy = ((bottom - top) * 0.5).max(0.5);
+        let r = radius.clamp(0.0, hx.min(hy));
+        let ux0 = min_x as u32;
+        let ux1 = (max_x + 1) as u32;
+        for py in min_y..=max_y {
+            let py_c = py as f32 + 0.5;
+            self.surface.with_row_mut(py as u32, ux0, ux1, |row| {
+                for (k, slot) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let px_c = (min_x + k as i32) as f32 + 0.5;
+                    let sdf = rounded_rect_sdf(px_c, py_c, cx, cy, hx, hy, r);
+                    let cov = (0.5 - sdf).clamp(0.0, 1.0);
+                    if cov > 0.01 {
+                        blend_over_rgba_bytes(slot, 0, color, cov);
+                    }
+                }
+            });
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn stroke_rounded_rect_clipped(
+        &mut self,
+        left: f32,
+        top: f32,
+        right: f32,
+        bottom: f32,
+        radius: f32,
+        stroke_width: f32,
+        color: ColorRgba,
+        clip: DirtyRect,
+    ) {
+        if !left.is_finite()
+            || !top.is_finite()
+            || !right.is_finite()
+            || !bottom.is_finite()
+            || !stroke_width.is_finite()
+            || color.a == 0
+        {
+            return;
+        }
+        let half_w = (stroke_width.max(1.0)) * 0.5;
+        let min_x = (left - half_w - 0.5).floor().max(clip.x as f32) as i32;
+        let min_y = (top - half_w - 0.5).floor().max(clip.y as f32) as i32;
+        let max_x = (right + half_w + 0.5)
+            .ceil()
+            .min((clip.x + clip.width).saturating_sub(1) as f32) as i32;
+        let max_y = (bottom + half_w + 0.5)
+            .ceil()
+            .min((clip.y + clip.height).saturating_sub(1) as f32) as i32;
+        if min_x > max_x || min_y > max_y {
+            return;
+        }
+        let cx = (left + right) * 0.5;
+        let cy = (top + bottom) * 0.5;
+        let hx = ((right - left) * 0.5).max(0.5);
+        let hy = ((bottom - top) * 0.5).max(0.5);
+        let r = radius.clamp(0.0, hx.min(hy));
+        let ux0 = min_x as u32;
+        let ux1 = (max_x + 1) as u32;
+        for py in min_y..=max_y {
+            let py_c = py as f32 + 0.5;
+            self.surface.with_row_mut(py as u32, ux0, ux1, |row| {
+                for (k, slot) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let px_c = (min_x + k as i32) as f32 + 0.5;
+                    let d = rounded_rect_sdf(px_c, py_c, cx, cy, hx, hy, r).abs();
+                    let cov = ((half_w + 0.5) - d).clamp(0.0, 1.0);
+                    if cov > 0.01 {
+                        blend_over_rgba_bytes(slot, 0, color, cov);
+                    }
+                }
+            });
         }
     }
 
@@ -2765,6 +3044,8 @@ impl<S: PixelSurface> SurfacePainter<S> {
         xform: ZoomXform,
     ) {
         if text.color.a == 0
+            || !text.opacity.is_finite()
+            || text.opacity <= 0.01
             || text.markdown.is_empty()
             || !text.pos.0.is_finite()
             || !text.pos.1.is_finite()
@@ -2772,6 +3053,14 @@ impl<S: PixelSurface> SurfacePainter<S> {
             || !dpi.is_finite()
             || dpi <= 0.0
         {
+            return;
+        }
+        let op = text.opacity.clamp(0.0, 1.0);
+        let eff_text_color = ColorRgba {
+            a: ((f32::from(text.color.a) * op).round()).clamp(0.0, 255.0) as u8,
+            ..text.color
+        };
+        if eff_text_color.a == 0 {
             return;
         }
         let safe_font_dip = text.font_size_dip.clamp(1.0, 4096.0);
@@ -2808,9 +3097,10 @@ impl<S: PixelSurface> SurfacePainter<S> {
             22,
             27,
             34,
-            ((f32::from(text.color.a) * 0.90) as u8).max(180),
+            ((f32::from(((f32::from(text.color.a) * 0.90) as u8).max(180)) * op).round())
+                .clamp(0.0, 255.0) as u8,
         );
-        let code_fg = ColorRgba::new(230, 237, 243, text.color.a);
+        let code_fg = ColorRgba::new(230, 237, 243, eff_text_color.a);
 
         if text.background_pill {
             let line_cnt = iter_markdown_lines(&text.markdown).count().max(1) as i32;
@@ -2828,7 +3118,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
             let card_w =
                 (max_chars.saturating_mul(base_scale).saturating_mul(6)) as f32 + pad * 2.0;
             let card_h = (line_cnt.saturating_mul(base_scale).saturating_mul(9)) as f32 + pad * 2.0;
-            let (pill_fill, _) = active_text_pill_colors(text.color);
+            let (pill_fill, _) = active_text_pill_colors(eff_text_color);
             self.fill_rect_clipped(
                 (base_x as f32) - pad,
                 (cur_y as f32) - pad,
@@ -2851,30 +3141,30 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     let sc = (((safe_font_dip * mul * dpi * xform.scale) / 7.0)
                         .round()
                         .clamp(1.0, 64.0)) as i32;
-                    self.draw_string_5x7(body, base_x, cur_y, sc, text.color, clip);
+                    self.draw_string_5x7(body, base_x, cur_y, sc, eff_text_color, clip);
                     if bold_dx > 0 {
                         self.draw_string_5x7(
                             body,
                             base_x.saturating_add(bold_dx),
                             cur_y,
                             sc,
-                            text.color,
+                            eff_text_color,
                             clip,
                         );
                     }
                     cur_y = cur_y.saturating_add(sc.saturating_mul(9));
                 }
                 MarkdownLineRef::Bullet { text: body } => {
-                    self.draw_glyph_5x7('*', base_x, cur_y, base_scale, text.color, clip);
+                    self.draw_glyph_5x7('*', base_x, cur_y, base_scale, eff_text_color, clip);
                     let bx_text = base_x.saturating_add(base_scale.saturating_mul(10));
-                    self.draw_string_5x7(body, bx_text, cur_y, base_scale, text.color, clip);
+                    self.draw_string_5x7(body, bx_text, cur_y, base_scale, eff_text_color, clip);
                     if bold_dx > 0 {
                         self.draw_string_5x7(
                             body,
                             bx_text.saturating_add(bold_dx),
                             cur_y,
                             base_scale,
-                            text.color,
+                            eff_text_color,
                             clip,
                         );
                     }
@@ -2899,14 +3189,14 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     cur_y = cur_y.saturating_add(base_scale.saturating_mul(9));
                 }
                 MarkdownLineRef::Paragraph { text: ref body } => {
-                    self.draw_string_5x7(body, base_x, cur_y, base_scale, text.color, clip);
+                    self.draw_string_5x7(body, base_x, cur_y, base_scale, eff_text_color, clip);
                     if bold_dx > 0 {
                         self.draw_string_5x7(
                             body,
                             base_x.saturating_add(bold_dx),
                             cur_y,
                             base_scale,
-                            text.color,
+                            eff_text_color,
                             clip,
                         );
                     }
@@ -2992,12 +3282,22 @@ impl<S: PixelSurface> SurfacePainter<S> {
         xform: ZoomXform,
     ) {
         if step.color.a == 0
+            || !step.opacity.is_finite()
+            || step.opacity <= 0.01
             || !step.pos.0.is_finite()
             || !step.pos.1.is_finite()
             || !step.radius_dip.is_finite()
             || !dpi.is_finite()
             || dpi <= 0.0
         {
+            return;
+        }
+        let eff_fill = ColorRgba {
+            a: ((f32::from(step.color.a) * step.opacity.clamp(0.0, 1.0)).round()).clamp(0.0, 255.0)
+                as u8,
+            ..step.color
+        };
+        if eff_fill.a == 0 {
             return;
         }
         let r = (step.radius_dip.max(0.0) * dpi * xform.scale).clamp(4.0, 2048.0);
@@ -3011,7 +3311,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
         if !cx.is_finite() || !cy.is_finite() {
             return;
         }
-        self.draw_capsule_clipped(cx, cy, cx, cy, r, step.color, clip, true);
+        self.draw_capsule_clipped(cx, cy, cx, cy, r, eff_fill, clip, true);
 
         let mut num_buf = [0u8; 12];
         let label = format_u32_stack(step.number, &mut num_buf);
@@ -3028,8 +3328,8 @@ impl<S: PixelSurface> SurfacePainter<S> {
         let text_h = scale.saturating_mul(7);
         let tx = (cx - (text_w as f32) * 0.5).round() as i32;
         let ty = (cy - (text_h as f32) * 0.5).round() as i32;
-        let mut fg = contrast_text_color(step.color);
-        fg.a = step.color.a;
+        let mut fg = contrast_text_color(eff_fill);
+        fg.a = eff_fill.a;
         self.draw_string_5x7(label, tx, ty, scale, fg, clip);
     }
 
@@ -3169,6 +3469,35 @@ impl<S: PixelSurface> SurfacePainter<S> {
                         blend_span_uniform(row, vignette)
                     });
                 }
+            }
+        }
+
+        // Spotlight border ring (#4F7CFFCC, 3.5 DIP) matching D2D
+        let ring_half = 1.75 * dpi.max(1.0);
+        let ring_col = ColorRgba::new(0x4F, 0x7C, 0xFF, 0xCC);
+        let r_min_x = (cx - radius - ring_half - 1.0).floor().max(x_start as f32) as i32;
+        let r_max_x = (cx + radius + ring_half + 1.0)
+            .ceil()
+            .min(x_end.saturating_sub(1) as f32) as i32;
+        let r_min_y = (cy - radius - ring_half - 1.0).floor().max(clip.y as f32) as i32;
+        let r_max_y = (cy + radius + ring_half + 1.0)
+            .ceil()
+            .min((clip.y + clip.height).saturating_sub(1) as f32) as i32;
+        if r_min_x <= r_max_x && r_min_y <= r_max_y {
+            for py in r_min_y..=r_max_y {
+                let dy = (py as f32 + 0.5) - cy;
+                let dy_sq = dy * dy;
+                self.surface
+                    .with_row_mut(py as u32, r_min_x as u32, (r_max_x + 1) as u32, |row| {
+                        for (k, slot) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                            let dx = (r_min_x + k as i32) as f32 + 0.5 - cx;
+                            let d = (dx * dx + dy_sq).sqrt();
+                            let cov = ((ring_half + 0.5) - (d - radius).abs()).clamp(0.0, 1.0);
+                            if cov > 0.01 {
+                                blend_over_rgba_bytes(slot, 0, ring_col, cov);
+                            }
+                        }
+                    });
             }
         }
     }
@@ -3481,6 +3810,16 @@ impl SurfaceRenderer for SoftwareTiledRenderer {
     fn render_if_dirty(&mut self, engine: &mut CapInkEngine) -> Result<bool, RenderError> {
         Ok(self.render_incremental(engine).repainted_tiles > 0)
     }
+}
+
+#[inline]
+fn rounded_rect_sdf(px: f32, py: f32, cx: f32, cy: f32, hx: f32, hy: f32, r: f32) -> f32 {
+    let eff_r = r.clamp(0.0, hx.min(hy).max(0.0));
+    let qx = (px - cx).abs() - (hx - eff_r);
+    let qy = (py - cy).abs() - (hy - eff_r);
+    let out_x = qx.max(0.0);
+    let out_y = qy.max(0.0);
+    (out_x * out_x + out_y * out_y).sqrt() + qx.max(qy).min(0.0) - eff_r
 }
 
 #[inline]
@@ -4303,6 +4642,7 @@ mod tests {
             filled: false,
             style: StrokeStyleKind::Dashed,
             bounds: Aabb2D::from_points(0.1, 0.15, 0.8, 0.15),
+            ..Default::default()
         });
         // Dotted Line at y=0.30 (py=108)
         engine.doc.shapes.push(ShapeItem {
@@ -4315,6 +4655,7 @@ mod tests {
             filled: false,
             style: StrokeStyleKind::Dotted,
             bounds: Aabb2D::from_points(0.1, 0.30, 0.8, 0.30),
+            ..Default::default()
         });
         // Arrow from (0.1, 0.5) to (0.4, 0.5) -> (64, 180) to (256, 180)
         engine.doc.shapes.push(ShapeItem {
@@ -4327,6 +4668,7 @@ mod tests {
             filled: false,
             style: StrokeStyleKind::Solid,
             bounds: Aabb2D::from_points(0.1, 0.5, 0.4, 0.5),
+            ..Default::default()
         });
         // Unfilled Rect (0.55, 0.45) to (0.75, 0.70)
         engine.doc.shapes.push(ShapeItem {
@@ -4339,6 +4681,7 @@ mod tests {
             filled: false,
             style: StrokeStyleKind::Solid,
             bounds: Aabb2D::from_points(0.55, 0.45, 0.75, 0.70),
+            ..Default::default()
         });
         // Unfilled Ellipse (0.78, 0.45) to (0.95, 0.70)
         engine.doc.shapes.push(ShapeItem {
@@ -4351,6 +4694,7 @@ mod tests {
             filled: false,
             style: StrokeStyleKind::Solid,
             bounds: Aabb2D::from_points(0.78, 0.45, 0.95, 0.70),
+            ..Default::default()
         });
 
         engine.mark_all_dirty();
@@ -4448,6 +4792,7 @@ mod tests {
             style: StrokeStyleKind::Solid,
             bounds: Aabb2D::from_points(0.2, 0.5, 0.8, 0.5),
             chunks: Vec::new(),
+            ..Default::default()
         });
         let mut hl_renderer = SoftwareTiledRenderer::new(256, 256);
         hl_engine.mark_all_dirty();
@@ -4777,6 +5122,7 @@ mod tests {
             style: StrokeStyleKind::Dashed,
             bounds: Aabb2D::EMPTY,
             chunks: Vec::new(),
+            ..Default::default()
         });
         engine.doc.shapes.push(ShapeItem {
             id: 11,
@@ -4788,6 +5134,7 @@ mod tests {
             filled: true,
             style: StrokeStyleKind::Dotted,
             bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
         engine.doc.texts.push(TextItem {
             id: 12,
@@ -4822,6 +5169,7 @@ mod tests {
             pos: (0.5, 0.5),
             radius_dip: 1e30,
             color: ColorRgba::BLUE_ACCENT,
+            ..Default::default()
         });
         engine.doc.steps.push(StepBadgeItem {
             id: 16,
@@ -4829,6 +5177,7 @@ mod tests {
             pos: (f32::NAN, 0.5),
             radius_dip: f32::NAN,
             color: ColorRgba::BLUE_ACCENT,
+            ..Default::default()
         });
         engine.mark_all_dirty();
         let _ = renderer.render_incremental(&mut engine);
@@ -4889,6 +5238,7 @@ mod tests {
                 filled: false,
                 style: StrokeStyleKind::Solid,
                 bounds: Aabb2D::from_points(0.2, 0.2, 0.75, 0.8),
+                ..Default::default()
             });
             eng.doc.texts.push(TextItem {
                 id: 91,
@@ -4905,6 +5255,7 @@ mod tests {
                 pos: (0.5, 0.5),
                 radius_dip: 16.0,
                 color: ColorRgba::BLUE_ACCENT,
+                ..Default::default()
             });
             eng.spotlight_pos = Some((0.5, 0.5));
             eng.mark_all_dirty();
@@ -5255,6 +5606,7 @@ mod tests {
                     bounds: Aabb2D::from_points(pts[39].x, 0.49, 0.95, 0.51),
                 },
             ],
+            ..Default::default()
         };
         let s_single = Stroke {
             chunks: Vec::new(),

@@ -252,6 +252,10 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
             stream.push_str("0.070 0.085 0.115 rg\n");
             let _ = writeln!(stream, "0 0 {w:.2} {h:.2} re f");
         }
+        BoardMode::CustomColor => {
+            push_rgb_fill(&mut stream, doc.custom_board_color);
+            let _ = writeln!(stream, "0 0 {w:.2} {h:.2} re f");
+        }
         BoardMode::Transparent | BoardMode::FrozenScreen => {}
     }
 
@@ -360,6 +364,9 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
 
     // Vector shapes
     for shape in &doc.shapes {
+        if !shape.opacity.is_finite() || shape.opacity <= 0.01 {
+            continue;
+        }
         if !shape.width_dip.is_finite()
             || !shape.start.0.is_finite()
             || !shape.start.1.is_finite()
@@ -460,7 +467,12 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
 
     // Step badges (numbered filled circles)
     for step in &doc.steps {
-        if !step.pos.0.is_finite() || !step.pos.1.is_finite() || !step.radius_dip.is_finite() {
+        if !step.pos.0.is_finite()
+            || !step.pos.1.is_finite()
+            || !step.radius_dip.is_finite()
+            || !step.opacity.is_finite()
+            || step.opacity <= 0.01
+        {
             continue;
         }
         let cx = step.pos.0 * w;
@@ -495,7 +507,12 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
 
     // Text blocks (Markdown headings, bullets, fenced code blocks, and paragraphs)
     for text in &doc.texts {
-        if !text.pos.0.is_finite() || !text.pos.1.is_finite() || !text.font_size_dip.is_finite() {
+        if !text.pos.0.is_finite()
+            || !text.pos.1.is_finite()
+            || !text.font_size_dip.is_finite()
+            || !text.opacity.is_finite()
+            || text.opacity <= 0.01
+        {
             continue;
         }
         let size = text.font_size_dip.clamp(8.0, 1024.0);
@@ -507,7 +524,7 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
         if push_alpha_state(
             &mut stream,
             text.color,
-            1.0,
+            text.opacity,
             &mut alpha_levels,
             &mut last_alpha,
         )
@@ -762,12 +779,8 @@ mod tests {
                 PointSample::new(0.1, 0.2, 0.6, 0),
                 PointSample::new(0.8, 0.7, 0.9, 10_000),
             ],
-            fading: false,
-            opacity: 1.0,
-            created_at_us: 0,
             style: StrokeStyleKind::Dashed,
-            bounds: Aabb2D::EMPTY,
-            chunks: Vec::new(),
+            ..Default::default()
         });
         doc.shapes.push(ShapeItem {
             id: 2,
@@ -778,7 +791,7 @@ mod tests {
             end: (0.7, 0.3),
             filled: false,
             style: StrokeStyleKind::Solid,
-            bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
         doc.shapes.push(ShapeItem {
             id: 3,
@@ -789,7 +802,7 @@ mod tests {
             end: (0.2, 0.2),
             filled: true,
             style: StrokeStyleKind::Dotted,
-            bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
         doc.steps.push(StepBadgeItem {
             id: 4,
@@ -797,6 +810,7 @@ mod tests {
             pos: (0.5, 0.5),
             color: ColorRgba::AMBER,
             radius_dip: 14.0,
+            ..Default::default()
         });
         doc.texts.push(TextItem {
             id: 5,
@@ -851,12 +865,7 @@ mod tests {
                 PointSample::new(0.1, 0.1, 0.5, 0),
                 PointSample::new(0.5, 0.5, 0.8, 1_000),
             ],
-            fading: false,
-            opacity: 1.0,
-            created_at_us: 0,
-            style: StrokeStyleKind::Solid,
-            bounds: Aabb2D::EMPTY,
-            chunks: Vec::new(),
+            ..Default::default()
         });
         let mut p2 = BoardDocument::new(mon);
         p2.texts.push(TextItem {
@@ -955,29 +964,14 @@ mod tests {
         // 0-point stroke (skipped) & 1-point stroke
         doc.strokes.push(Stroke {
             id: 1,
-            tool: ToolKind::Pen,
-            color: ColorRgba::BLUE_ACCENT,
-            base_width_dip: 4.0,
-            points: Vec::new(),
-            fading: false,
-            opacity: 1.0,
-            created_at_us: 0,
-            style: StrokeStyleKind::Solid,
-            bounds: Aabb2D::EMPTY,
-            chunks: Vec::new(),
+            ..Default::default()
         });
         doc.strokes.push(Stroke {
             id: 2,
-            tool: ToolKind::Pen,
             color: ColorRgba::CORAL_RED,
             base_width_dip: 6.0,
             points: vec![PointSample::new(0.25, 0.5, 0.8, 1_000)],
-            fading: false,
-            opacity: 1.0,
-            created_at_us: 0,
-            style: StrokeStyleKind::Solid,
-            bounds: Aabb2D::EMPTY,
-            chunks: Vec::new(),
+            ..Default::default()
         });
 
         // Line, unfilled Rect, filled Ellipse, unfilled Ellipse
@@ -988,9 +982,7 @@ mod tests {
             width_dip: 2.0,
             start: (0.1, 0.1),
             end: (0.4, 0.2),
-            filled: false,
-            style: StrokeStyleKind::Solid,
-            bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
         doc.shapes.push(ShapeItem {
             id: 4,
@@ -999,9 +991,7 @@ mod tests {
             width_dip: 2.0,
             start: (0.2, 0.2),
             end: (0.5, 0.4),
-            filled: false,
-            style: StrokeStyleKind::Solid,
-            bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
         doc.shapes.push(ShapeItem {
             id: 5,
@@ -1011,8 +1001,7 @@ mod tests {
             start: (0.3, 0.3),
             end: (0.5, 0.5),
             filled: true,
-            style: StrokeStyleKind::Solid,
-            bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
         doc.shapes.push(ShapeItem {
             id: 6,
@@ -1021,9 +1010,8 @@ mod tests {
             width_dip: 2.0,
             start: (0.6, 0.6),
             end: (0.8, 0.8),
-            filled: false,
             style: StrokeStyleKind::Dashed,
-            bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
 
         // Dark step badge (luma <= 160 -> CHALK_WHITE text) vs Light step badge (luma > 160 -> INK_BLACK text)
@@ -1032,14 +1020,14 @@ mod tests {
             number: 1,
             pos: (0.1, 0.8),
             color: ColorRgba::INK_BLACK,
-            radius_dip: 14.0,
+            ..Default::default()
         });
         doc.steps.push(StepBadgeItem {
             id: 8,
             number: 2,
             pos: (0.2, 0.8),
             color: ColorRgba::AMBER,
-            radius_dip: 14.0,
+            ..Default::default()
         });
 
         // Escaping + multiline Y decrement
@@ -1138,25 +1126,15 @@ mod tests {
         // Non-finite stroke, shape, step, and text items are skipped without emitting inf/NaN
         blank_doc.strokes.push(Stroke {
             id: 1,
-            tool: ToolKind::Pen,
-            color: ColorRgba::BLUE_ACCENT,
             base_width_dip: f32::NAN,
             points: vec![
                 PointSample::new(0.1, 0.1, 0.5, 0),
                 PointSample::new(0.2, 0.2, 0.5, 1_000),
             ],
-            fading: false,
-            opacity: 1.0,
-            created_at_us: 0,
-            style: StrokeStyleKind::Solid,
-            bounds: Aabb2D::EMPTY,
-            chunks: Vec::new(),
+            ..Default::default()
         });
         blank_doc.strokes.push(Stroke {
             id: 2,
-            tool: ToolKind::Pen,
-            color: ColorRgba::BLUE_ACCENT,
-            base_width_dip: 4.0,
             points: vec![PointSample {
                 x: f32::INFINITY,
                 y: 0.5,
@@ -1165,12 +1143,7 @@ mod tests {
                 tilt_y: 0.0,
                 timestamp_us: 0,
             }],
-            fading: false,
-            opacity: 1.0,
-            created_at_us: 0,
-            style: StrokeStyleKind::Solid,
-            bounds: Aabb2D::EMPTY,
-            chunks: Vec::new(),
+            ..Default::default()
         });
         blank_doc.shapes.push(ShapeItem {
             id: 3,
@@ -1179,9 +1152,7 @@ mod tests {
             width_dip: 2.0,
             start: (f32::NAN, 0.1),
             end: (0.5, 0.5),
-            filled: false,
-            style: StrokeStyleKind::Solid,
-            bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
         blank_doc.steps.push(StepBadgeItem {
             id: 4,
@@ -1189,6 +1160,7 @@ mod tests {
             pos: (0.5, 0.5),
             color: ColorRgba::AMBER,
             radius_dip: f32::INFINITY,
+            ..Default::default()
         });
         blank_doc.texts.push(TextItem {
             id: 5,
@@ -1196,31 +1168,22 @@ mod tests {
             pos: (0.2, f32::NEG_INFINITY),
             font_size_dip: 16.0,
             markdown: "SkippedText".to_owned(),
-            bounds: Aabb2D::EMPTY,
             ..Default::default()
         });
 
         // 3-vertex Dashed & Dotted strokes emit continuous multi-vertex subpaths
         blank_doc.strokes.push(Stroke {
             id: 6,
-            tool: ToolKind::Pen,
-            color: ColorRgba::BLUE_ACCENT,
-            base_width_dip: 4.0,
             points: vec![
                 PointSample::new(0.1, 0.5, 0.5, 0),
                 PointSample::new(0.3, 0.5, 0.5, 1_000),
                 PointSample::new(0.5, 0.5, 0.5, 2_000),
             ],
-            fading: false,
-            opacity: 1.0,
-            created_at_us: 0,
             style: StrokeStyleKind::Dashed,
-            bounds: Aabb2D::EMPTY,
-            chunks: Vec::new(),
+            ..Default::default()
         });
         blank_doc.strokes.push(Stroke {
             id: 7,
-            tool: ToolKind::Pen,
             color: ColorRgba::EMERALD,
             base_width_dip: 3.0,
             points: vec![
@@ -1228,12 +1191,8 @@ mod tests {
                 PointSample::new(0.4, 0.2, 0.5, 1_000),
                 PointSample::new(0.6, 0.2, 0.5, 2_000),
             ],
-            fading: false,
-            opacity: 1.0,
-            created_at_us: 0,
             style: StrokeStyleKind::Dotted,
-            bounds: Aabb2D::EMPTY,
-            chunks: Vec::new(),
+            ..Default::default()
         });
 
         let pdf_clean = export_board_to_pdf(&blank_doc, 1000.0, 500.0);
@@ -1255,16 +1214,10 @@ mod tests {
                 PointSample::new(0.1, 0.2, 0.1, 0),
                 PointSample::new(0.8, 0.2, 0.1, 1000),
             ],
-            fading: false,
-            opacity: 1.0,
-            created_at_us: 0,
-            style: StrokeStyleKind::Solid,
-            bounds: Aabb2D::EMPTY,
-            chunks: Vec::new(),
+            ..Default::default()
         });
         alpha_doc.strokes.push(Stroke {
             id: 11,
-            tool: ToolKind::Pen,
             color: ColorRgba::INK_BLACK,
             base_width_dip: 5.0,
             points: vec![
@@ -1273,10 +1226,7 @@ mod tests {
             ],
             fading: true,
             opacity: 0.0,
-            created_at_us: 0,
-            style: StrokeStyleKind::Solid,
-            bounds: Aabb2D::EMPTY,
-            chunks: Vec::new(),
+            ..Default::default()
         });
         let alpha_pdf = export_board_to_pdf(&alpha_doc, 1000.0, 500.0);
         let alpha_text = String::from_utf8_lossy(&alpha_pdf);
@@ -1297,9 +1247,7 @@ mod tests {
             width_dip: 4.0,
             start: (0.1, 0.2),
             end: (0.4, 0.2),
-            filled: false,
-            style: StrokeStyleKind::Solid,
-            bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
         doc.shapes.push(ShapeItem {
             id: 2,
@@ -1309,8 +1257,7 @@ mod tests {
             start: (0.5, 0.3),
             end: (0.8, 0.6),
             filled: true,
-            style: StrokeStyleKind::Solid,
-            bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
         let pdf = export_board_to_pdf(&doc, 1000.0, 500.0);
         let text = String::from_utf8_lossy(&pdf);
@@ -1350,7 +1297,7 @@ mod tests {
             italic: true,
             background_pill: true,
             markdown: "Serif Bold Italic".to_owned(),
-            bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
         doc.texts.push(TextItem {
             id: 2,
@@ -1362,7 +1309,7 @@ mod tests {
             italic: true,
             background_pill: false,
             markdown: "Mono Italic".to_owned(),
-            bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
         let pdf = export_board_to_pdf(&doc, 960.0, 540.0);
         let text = String::from_utf8_lossy(&pdf);

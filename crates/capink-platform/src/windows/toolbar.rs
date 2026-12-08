@@ -1489,6 +1489,9 @@ fn debounce_key_for_slot(slot: ToolbarSlot) -> DebounceKey {
         ToolbarSlot::Item(ToolbarItem::BoardMode) => DebounceKey::CycleBoardMode,
         ToolbarSlot::Item(ToolbarItem::GridStyle) => DebounceKey::CycleGridStyle,
         ToolbarSlot::Item(ToolbarItem::ClearBoard) => DebounceKey::ClearBoard,
+        ToolbarSlot::Item(ToolbarItem::Rainbow) => DebounceKey::ToggleRainbowInk,
+        ToolbarSlot::Item(ToolbarItem::CursorHalo) => DebounceKey::ToggleCursorHighlight,
+        ToolbarSlot::Item(ToolbarItem::Camera) => DebounceKey::ToggleCameraBubble,
         ToolbarSlot::Item(ToolbarItem::StealthCapture) => DebounceKey::ToggleStealthCapture,
         ToolbarSlot::Item(ToolbarItem::ClickThrough) => DebounceKey::ToggleClickThrough,
         ToolbarSlot::Item(ToolbarItem::HideOrQuit) => DebounceKey::HideOrQuit,
@@ -1653,10 +1656,20 @@ fn execute_slot_action(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>, idx: usize) {
                 );
             }
             HostEffect::SyncOverlay => {
+                let persist = matches!(
+                    item,
+                    ToolbarItem::Rainbow
+                        | ToolbarItem::CursorHalo
+                        | ToolbarItem::Camera
+                        | ToolbarItem::BoardMode
+                        | ToolbarItem::GridStyle
+                        | ToolbarItem::ToggleFill
+                        | ToolbarItem::StrokeStyle
+                );
                 let _ = PostMessageW(
                     Some(overlay_hwnd),
                     WM_APP_SYNC_AND_RENDER,
-                    WPARAM(0),
+                    WPARAM(usize::from(persist)),
                     LPARAM(0),
                 );
             }
@@ -2922,11 +2935,15 @@ struct ToolbarPaintSnapshot {
     active_tool: ToolKind,
     active_color: ColorRgba,
     board_mode: BoardMode,
+    custom_board_color: ColorRgba,
     click_through: bool,
     frozen: bool,
     excluded: bool,
     compact: bool,
     shape_filled: bool,
+    rainbow_ink: bool,
+    cursor_halo: bool,
+    camera_visible: bool,
     stroke_style: StrokeStyleKind,
 }
 
@@ -3020,11 +3037,15 @@ fn paint_toolbar(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
                         active_tool: eng.active_tool,
                         active_color: eng.active_color,
                         board_mode: eng.doc.mode,
+                        custom_board_color: eng.doc.custom_board_color,
                         click_through: eng.click_through,
                         frozen: eng.frozen_frame.is_some() || eng.zoom_scale > 1.05,
                         excluded,
                         compact: st_ref.config.compact,
                         shape_filled: eng.shape_filled,
+                        rainbow_ink: eng.rainbow_ink,
+                        cursor_halo: eng.cursor_highlight.enabled,
+                        camera_visible: eng.camera_bubble_active,
                         stroke_style: eng.stroke_style,
                     };
                     (excluded, s)
@@ -3210,6 +3231,24 @@ fn paint_toolbar_d2d(st: &mut ToolbarState, snap: ToolbarPaintSnapshot) -> (bool
                     brush.SetColor(&d2d_color(pal.active_accent, 0.25));
                     rt.FillRoundedRectangle(&cell, &brush);
                     brush.SetColor(&d2d_color(pal.active_accent, 0.90));
+                    rt.DrawRoundedRectangle(&cell, &brush, 1.2 * s, None);
+                }
+                ToolbarSlot::Item(ToolbarItem::Rainbow) if snap.rainbow_ink => {
+                    brush.SetColor(&d2d_color(ColorRgba::AMBER, 0.22));
+                    rt.FillRoundedRectangle(&cell, &brush);
+                    brush.SetColor(&d2d_color(ColorRgba::AMBER, 0.90));
+                    rt.DrawRoundedRectangle(&cell, &brush, 1.2 * s, None);
+                }
+                ToolbarSlot::Item(ToolbarItem::CursorHalo) if snap.cursor_halo => {
+                    brush.SetColor(&d2d_color(pal.active_accent, 0.22));
+                    rt.FillRoundedRectangle(&cell, &brush);
+                    brush.SetColor(&d2d_color(pal.active_accent, 0.90));
+                    rt.DrawRoundedRectangle(&cell, &brush, 1.2 * s, None);
+                }
+                ToolbarSlot::Item(ToolbarItem::Camera) if snap.camera_visible => {
+                    brush.SetColor(&d2d_color(pal.stealth_emerald, 0.22));
+                    rt.FillRoundedRectangle(&cell, &brush);
+                    brush.SetColor(&d2d_color(pal.stealth_emerald, 0.90));
                     rt.DrawRoundedRectangle(&cell, &brush, 1.2 * s, None);
                 }
                 _ => {}
@@ -3557,6 +3596,71 @@ unsafe fn draw_slot_icon_d2d(
                     rt.DrawLine(pt(0.0, 0.5), pt(0.0, -3.2), brush, 1.6, stroke_style);
                     rt.DrawLine(pt(0.0, 0.5), pt(3.2, 2.0), brush, 1.6, stroke_style);
                 }
+                ToolbarItem::Rainbow => {
+                    for (dy, col) in [
+                        (-3.6f32, ColorRgba::CORAL_RED),
+                        (0.0, ColorRgba::AMBER),
+                        (3.6, ColorRgba::new(56, 189, 248, 255)),
+                    ] {
+                        brush.SetColor(&d2d_color(col, if snap.rainbow_ink { 1.0 } else { 0.85 }));
+                        rt.DrawLine(pt(-5.8, dy), pt(5.8, dy), brush, 2.1, stroke_style);
+                    }
+                }
+                ToolbarItem::CursorHalo => {
+                    let halo_col = if snap.cursor_halo {
+                        ColorRgba::AMBER
+                    } else {
+                        fg
+                    };
+                    brush.SetColor(&d2d_color(halo_col, 0.95));
+                    rt.DrawEllipse(
+                        &D2D1_ELLIPSE {
+                            point: pt(0.0, 0.0),
+                            radiusX: 6.2,
+                            radiusY: 6.2,
+                        },
+                        brush,
+                        1.6,
+                        stroke_style,
+                    );
+                    rt.FillEllipse(
+                        &D2D1_ELLIPSE {
+                            point: pt(0.0, 0.0),
+                            radiusX: 2.3,
+                            radiusY: 2.3,
+                        },
+                        brush,
+                    );
+                }
+                ToolbarItem::Camera => {
+                    let cam_col = if snap.camera_visible {
+                        pal.stealth_emerald
+                    } else {
+                        fg
+                    };
+                    brush.SetColor(&d2d_color(cam_col, 1.0));
+                    let body = D2D1_ROUNDED_RECT {
+                        rect: D2D_RECT_F {
+                            left: -6.5,
+                            top: -4.5,
+                            right: 6.5,
+                            bottom: 4.5,
+                        },
+                        radiusX: 2.2,
+                        radiusY: 2.2,
+                    };
+                    rt.DrawRoundedRectangle(&body, brush, 1.6, stroke_style);
+                    rt.DrawEllipse(
+                        &D2D1_ELLIPSE {
+                            point: pt(0.0, 0.0),
+                            radiusX: 2.5,
+                            radiusY: 2.5,
+                        },
+                        brush,
+                        1.5,
+                        stroke_style,
+                    );
+                }
                 ToolbarItem::BoardMode => {
                     let back_rr = D2D1_ROUNDED_RECT {
                         rect: D2D_RECT_F {
@@ -3597,6 +3701,12 @@ unsafe fn draw_slot_icon_d2d(
                             rt.DrawRoundedRectangle(&front_rr, brush, 1.4, stroke_style);
                             brush.SetColor(&d2d_color(COL_WHITE, 0.95));
                             rt.DrawLine(pt(-4.5, 1.7), pt(2.0, 1.7), brush, 1.4, stroke_style);
+                        }
+                        BoardMode::CustomColor => {
+                            brush.SetColor(&d2d_color(snap.custom_board_color, 1.0));
+                            rt.FillRoundedRectangle(&front_rr, brush);
+                            brush.SetColor(&d2d_color(pal.active_accent, 0.95));
+                            rt.DrawRoundedRectangle(&front_rr, brush, 1.4, stroke_style);
                         }
                         BoardMode::Transparent | BoardMode::FrozenScreen => {
                             brush.SetColor(&d2d_color(pal.bg, 0.9));
@@ -3976,10 +4086,13 @@ fn slot_gdi_label(slot: ToolbarSlot, snap: ToolbarPaintSnapshot, locale: Locale)
             ToolbarItem::Redact => UiKey::GdiRedact,
             ToolbarItem::Loupe => UiKey::GdiLoupe,
             ToolbarItem::Timer => UiKey::GdiTimer,
+            ToolbarItem::Rainbow => UiKey::GdiRainbow,
+            ToolbarItem::CursorHalo => UiKey::GdiCursorHalo,
+            ToolbarItem::Camera => UiKey::GdiCamera,
             ToolbarItem::BoardMode => match snap.board_mode {
                 BoardMode::Transparent | BoardMode::FrozenScreen => UiKey::GdiBoardClear,
                 BoardMode::Whiteboard => UiKey::GdiBoardWhite,
-                BoardMode::Blackboard => UiKey::GdiBoardBlack,
+                BoardMode::Blackboard | BoardMode::CustomColor => UiKey::GdiBoardBlack,
             },
             ToolbarItem::GridStyle => UiKey::GdiGrid,
             ToolbarItem::FreezeZoom => UiKey::GdiFreeze,
@@ -4094,6 +4207,12 @@ fn paint_toolbar_gdi_double_buffered(
             {
                 FillRect(mem_dc, &cell, active_brush);
                 text_color = color_to_colorref(pal.fg_on_active);
+            } else if (matches!(slot, ToolbarSlot::Item(ToolbarItem::Rainbow)) && snap.rainbow_ink)
+                || (matches!(slot, ToolbarSlot::Item(ToolbarItem::CursorHalo)) && snap.cursor_halo)
+                || (matches!(slot, ToolbarSlot::Item(ToolbarItem::Camera)) && snap.camera_visible)
+            {
+                FillRect(mem_dc, &cell, stealth_brush);
+                text_color = color_to_colorref(pal.fg_on_active);
             } else if matches!(slot, ToolbarSlot::Item(ToolbarItem::HideOrQuit)) {
                 FillRect(mem_dc, &cell, danger_brush);
                 text_color = color_to_colorref(pal.fg_on_active);
@@ -4197,9 +4316,9 @@ mod tests {
 
         cfg.compact = false;
         let full_slots = build_slots(&cfg);
-        assert_eq!(full_slots.len(), 33);
+        assert_eq!(full_slots.len(), 36);
         let (_, _, full_h, full_w) = toolbar_dimensions_for(full_slots.len(), 96);
-        assert_eq!((full_w, full_h), (24 + 32 * 38, 36));
+        assert_eq!((full_w, full_h), (24 + 35 * 38, 36));
     }
 
     #[test]
@@ -4820,12 +4939,16 @@ mod tests {
             assert!(rc.borrow().d2d_target.is_none());
         }
 
-        // Verify slot_gdi_label across all 25 slots and compact/board variants
+        // Verify slot_gdi_label across all slots and compact/board variants
         let snap_white = ToolbarPaintSnapshot {
             active_tool: ToolKind::Pen,
             active_color: ColorRgba::BLUE_ACCENT,
             board_mode: BoardMode::Whiteboard,
+            custom_board_color: ColorRgba::new(22, 48, 38, 255),
             shape_filled: false,
+            rainbow_ink: false,
+            cursor_halo: false,
+            camera_visible: false,
             stroke_style: capink_core::StrokeStyleKind::Solid,
             click_through: false,
             frozen: false,
@@ -5054,6 +5177,9 @@ mod tests {
             pos: (0.5, 0.5),
             color: ColorRgba::new(239, 68, 68, 255),
             radius_dip: 14.0,
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
         });
 
         click_slot(

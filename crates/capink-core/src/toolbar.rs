@@ -227,6 +227,9 @@ pub fn is_divider_before(slots: &[ToolbarSlot], idx: usize) -> bool {
                     | ToolbarItem::FreezeZoom
                     | ToolbarItem::Loupe
                     | ToolbarItem::Timer
+                    | ToolbarItem::Rainbow
+                    | ToolbarItem::CursorHalo
+                    | ToolbarItem::Camera
                     | ToolbarItem::ColorCycle
                     | ToolbarItem::ToggleFill
                     | ToolbarItem::StrokeStyle
@@ -1060,6 +1063,9 @@ fn toolbar_item_action(item: ToolbarItem) -> Option<Action> {
         ToolbarItem::Redact => Some(Action::SelectTool(ToolKind::Redact)),
         ToolbarItem::Loupe => Some(Action::ToggleLoupe),
         ToolbarItem::Timer => Some(Action::ToggleTimer),
+        ToolbarItem::Rainbow => Some(Action::ToggleRainbowInk),
+        ToolbarItem::CursorHalo => Some(Action::ToggleCursorHighlight),
+        ToolbarItem::Camera => Some(Action::ToggleCameraBubble),
         ToolbarItem::BoardMode
         | ToolbarItem::GridStyle
         | ToolbarItem::Settings
@@ -1113,6 +1119,9 @@ pub fn button_tooltip_for_slot_localized(
                 ToolbarItem::Redact => UiKey::ToolRedact,
                 ToolbarItem::Loupe => UiKey::ToolLoupe,
                 ToolbarItem::Timer => UiKey::ToolTimer,
+                ToolbarItem::Rainbow => UiKey::ToolRainbowInk,
+                ToolbarItem::CursorHalo => UiKey::ToolCursorHalo,
+                ToolbarItem::Camera => UiKey::ToolFloatingCamera,
                 ToolbarItem::BoardMode => UiKey::ToolBoardMode,
                 ToolbarItem::GridStyle => UiKey::ToolCycleGrid,
                 ToolbarItem::FreezeZoom => UiKey::ToolFreezeZoom,

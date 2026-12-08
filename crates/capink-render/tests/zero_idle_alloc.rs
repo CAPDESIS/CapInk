@@ -208,6 +208,7 @@ fn idle_render_with_text_shape_step_badge_allocates_zero_bytes() {
         filled: false,
         style: StrokeStyleKind::Solid,
         bounds: Aabb2D::from_points(0.35, 0.35, 0.55, 0.45),
+        ..Default::default()
     });
 
     // 3. Committed TextItem (Markdown)
@@ -230,6 +231,7 @@ fn idle_render_with_text_shape_step_badge_allocates_zero_bytes() {
         pos: (0.75, 0.70),
         color: ColorRgba::AMBER,
         radius_dip: 18.0,
+        ..Default::default()
     });
 
     assert_eq!(engine.doc.strokes.len(), 1);

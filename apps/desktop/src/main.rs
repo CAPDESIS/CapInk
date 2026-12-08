@@ -2381,7 +2381,7 @@ fn apply_remote_command(
     engine: &Arc<Mutex<CapInkEngine>>,
     cmd: RemoteCommand,
 ) -> Result<String, String> {
-    let result = if matches!(cmd, RemoteCommand::ScreenshotClipboard) {
+    if matches!(cmd, RemoteCommand::ScreenshotClipboard) {
         #[cfg(target_os = "windows")]
         {
             let mon = engine.lock().doc.monitor;
@@ -2501,8 +2501,34 @@ fn apply_remote_command(
             })
             .map_err(|e| format!("PDF export failed: {e}"))
     } else {
+        #[cfg(target_os = "windows")]
+        let persists = matches!(
+            &cmd,
+            RemoteCommand::ToggleFadingInk
+                | RemoteCommand::ToggleShapeFilled
+                | RemoteCommand::CycleStrokeStyle
+                | RemoteCommand::SetTextFont { .. }
+                | RemoteCommand::CycleTextFont
+                | RemoteCommand::ToggleTextBackdrop
+                | RemoteCommand::ToggleRainbowInk
+                | RemoteCommand::ToggleCursorHighlight
+                | RemoteCommand::CycleCameraShape
+                | RemoteCommand::ToggleCameraMirror
+                | RemoteCommand::SetCameraZoom { .. }
+                | RemoteCommand::CycleCameraFilter
+                | RemoteCommand::SetCameraFilter { .. }
+                | RemoteCommand::CycleCameraRingLight
+                | RemoteCommand::ToggleCursorHaloStyle
+                | RemoteCommand::ToggleCursorHaloShape
+                | RemoteCommand::ToggleKeyCastHud
+                | RemoteCommand::CycleKeyCastStyle
+                | RemoteCommand::SetKeyCastStyle { .. }
+                | RemoteCommand::IncreaseWidth
+                | RemoteCommand::DecreaseWidth
+                | RemoteCommand::SetWidth { .. }
+        );
         let mut eng = engine.lock();
-        match cmd {
+        let res = match cmd {
             RemoteCommand::ClearBoard => {
                 eng.clear();
                 Ok("cleared".to_owned())
@@ -2652,6 +2678,33 @@ fn apply_remote_command(
                 let mirror = eng.toggle_camera_mirror();
                 Ok(format!("camera_mirror={mirror}"))
             }
+            RemoteCommand::SetCameraZoom { zoom } => {
+                if !zoom.is_finite() {
+                    return Err("zoom must be finite".to_owned());
+                }
+                let next = eng.set_camera_zoom(zoom);
+                Ok(format!("camera_zoom={next:.2}"))
+            }
+            RemoteCommand::CycleCameraFilter => {
+                let filter = eng.cycle_camera_filter();
+                Ok(format!("camera_filter={filter:?}"))
+            }
+            RemoteCommand::SetCameraFilter { filter } => {
+                eng.set_camera_filter(filter);
+                Ok(format!("camera_filter={filter:?}"))
+            }
+            RemoteCommand::CycleCameraRingLight => {
+                let rl = eng.cycle_camera_ring_light();
+                Ok(format!("camera_ring_light={rl:?}"))
+            }
+            RemoteCommand::ToggleCursorHaloStyle => {
+                let dashed = eng.toggle_cursor_halo_dashed();
+                Ok(format!("cursor_halo_dashed={dashed}"))
+            }
+            RemoteCommand::ToggleCursorHaloShape => {
+                let shape = eng.toggle_cursor_halo_shape();
+                Ok(format!("cursor_halo_shape={shape:?}"))
+            }
             RemoteCommand::ToggleKeyCastHud => {
                 let on = eng.toggle_keycast_hud();
                 Ok(format!("keycast_hud={on}"))
@@ -2718,15 +2771,18 @@ fn apply_remote_command(
                 Ok(format!("width={:.1}", eng.active_tool_width_dip()))
             }
             RemoteCommand::Ping => Ok("pong".to_owned()),
+        };
+        drop(eng);
+        #[cfg(target_os = "windows")]
+        if res.is_ok() {
+            if persists {
+                capink_platform::windows::overlay::notify_overlay_wakeup_persist();
+            } else {
+                capink_platform::windows::overlay::notify_overlay_wakeup();
+            }
         }
-    };
-
-    #[cfg(target_os = "windows")]
-    if result.is_ok() {
-        capink_platform::windows::overlay::notify_overlay_wakeup();
+        res
     }
-
-    result
 }
 
 fn init_interactive_session(

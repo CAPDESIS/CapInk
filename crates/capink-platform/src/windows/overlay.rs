@@ -1,4 +1,6 @@
-use super::camera::{CameraWindow, WM_APP_CAMERA_EVENT, enumerate_video_devices};
+use super::camera::{
+    CameraWindow, WM_APP_CAMERA_EVENT, enumerate_video_devices_cached, warm_video_devices_async,
+};
 use super::capture::{
     BgraScreenSnapshot, ScreenSnapshot, capture_screen_region_bgra, copy_rgba_to_clipboard,
     read_clipboard_unicode_text, save_snapshot_png,
@@ -56,11 +58,13 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
-    RegisterHotKey, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT,
-    TrackMouseEvent, UnregisterHotKey, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
-    VK_F1, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7, VK_F8, VK_F9, VK_F10, VK_F11, VK_F12, VK_HOME,
-    VK_LEFT, VK_NEXT, VK_OEM_4, VK_OEM_6, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_UP,
+    GetKeyNameTextW, GetKeyState, GetKeyboardLayout, HOT_KEY_MODIFIERS, MAPVK_VK_TO_VSC, MOD_ALT,
+    MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, MapVirtualKeyExW, RegisterHotKey,
+    ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    UnregisterHotKey, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_F2,
+    VK_F3, VK_F4, VK_F5, VK_F6, VK_F7, VK_F8, VK_F9, VK_F10, VK_F11, VK_F12, VK_HOME, VK_LEFT,
+    VK_LWIN, VK_MENU, VK_NEXT, VK_OEM_4, VK_OEM_6, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_RWIN,
+    VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Input::Pointer::GetPointerType;
 use windows::Win32::UI::Shell::ShellExecuteW;
@@ -112,6 +116,18 @@ pub fn notify_overlay_wakeup() {
         // SAFETY: Posting a lightweight app message to a live overlay HWND tracked by `OVERLAY_HWND`.
         unsafe {
             let _ = PostMessageW(Some(hwnd), WM_APP_SYNC_AND_RENDER, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// Wakes up the active Win32 overlay UI thread and schedules persistent settings save.
+pub fn notify_overlay_wakeup_persist() {
+    let raw = OVERLAY_HWND.load(Ordering::Acquire);
+    if raw != 0 {
+        let hwnd = HWND(raw as *mut c_void);
+        // SAFETY: Posting a lightweight app message with persist flag to a live overlay HWND.
+        unsafe {
+            let _ = PostMessageW(Some(hwnd), WM_APP_SYNC_AND_RENDER, WPARAM(1), LPARAM(0));
         }
     }
 }
@@ -568,7 +584,7 @@ fn sync_camera_window(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
         };
         let eng = st.engine.lock();
         let active = eng.camera_bubble_active;
-        let cfg = eng.camera_config;
+        let cfg = eng.camera_config.clone();
         drop(eng);
         let mon = st.monitor;
         let locale = st.locale;
@@ -1745,6 +1761,13 @@ fn hud_label_for_action(
         Action::ToggleTimer => UiKey::ToolTimer,
         Action::ToggleLoupe => UiKey::ToolLoupe,
         Action::ToggleRainbowInk => UiKey::ToolRainbowInk,
+        Action::ToggleFadingInk => {
+            if eng.fading_ink_enabled {
+                UiKey::HudFadingInkOn
+            } else {
+                UiKey::HudFadingInkOff
+            }
+        }
         Action::ToggleCursorHighlight => {
             if eng.cursor_highlight.enabled {
                 UiKey::HudCursorHaloOn
@@ -1952,9 +1975,17 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
             eng.loupe_scale,
             eng.shape_filled,
             eng.stroke_style,
+            eng.rainbow_ink,
+            eng.fading_ink_enabled,
+            eng.config.fading_lifetime_ms,
+            eng.spotlight_follow_cursor,
+            eng.spotlight_dim_opacity(),
+            eng.auto_save_sessions,
+            eng.custom_board_color,
+            eng.doc.grid,
             eng.cursor_highlight,
             eng.keycast_config,
-            eng.camera_config,
+            eng.camera_config.clone(),
         )
     };
     let (
@@ -1987,6 +2018,14 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
         loupe_s,
         shape_filled,
         stroke_style,
+        rainbow_ink,
+        fading_enabled,
+        fading_ms,
+        spot_follow,
+        spot_dim,
+        auto_save_sessions,
+        custom_board_color,
+        grid_style,
         cursor_highlight,
         keycast_cfg,
         camera_cfg,
@@ -1998,7 +2037,14 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
     cfg.canvas.cursor_ring = cursor_ring;
     cfg.canvas.click_ripples = click_ripples;
     cfg.canvas.presenter_hud = presenter_hud;
+    cfg.canvas.grid_style = grid_style;
     cfg.canvas.spotlight.radius_norm = spot_r;
+    cfg.canvas.spotlight.follow_cursor = spot_follow;
+    cfg.canvas.spotlight.dim_opacity = spot_dim;
+    cfg.canvas.fading_ink.enabled = fading_enabled;
+    cfg.canvas.fading_ink.lifetime_ms = fading_ms;
+    cfg.canvas.auto_save_sessions = auto_save_sessions;
+    cfg.canvas.custom_board_color = custom_board_color;
     cfg.canvas.loupe_scale = loupe_s;
     cfg.canvas.cursor_highlight = cursor_highlight;
     cfg.canvas.keycast = keycast_cfg;
@@ -2009,6 +2055,7 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
     cfg.tools.shape_width_dip = shape_w;
     cfg.tools.shape_filled_default = shape_filled;
     cfg.tools.default_stroke_style = stroke_style;
+    cfg.tools.rainbow_ink = rainbow_ink;
     cfg.tools.eraser_radius_norm = eraser_r;
     cfg.tools.text_font_size_dip = text_fs;
     cfg.tools.text_font_family = text_font;
@@ -2081,12 +2128,37 @@ fn build_live_app_config_snapshot(st: &OverlayState) -> (AppConfig, bool, Stroke
     let stroke_style = eng.stroke_style;
     cfg.tools.shape_filled_default = shape_filled;
     cfg.tools.default_stroke_style = stroke_style;
+    cfg.tools.rainbow_ink = eng.rainbow_ink;
+    cfg.tools.base_pen_width_dip = eng.config.base_pen_width_dip;
+    cfg.tools.highlighter_width_dip = eng.config.highlighter_width_dip;
+    cfg.tools.laser_width_dip = eng.laser_width_dip();
+    cfg.tools.shape_width_dip = eng.shape_width_dip();
+    cfg.tools.eraser_radius_norm = eng.eraser_radius_norm();
+    cfg.tools.text_font_size_dip = eng.text_font_size_dip();
+    cfg.tools.text_font_family = eng.text_font_family().to_owned();
+    cfg.tools.text_bold = eng.text_bold();
+    cfg.tools.text_italic = eng.text_italic();
+    cfg.tools.text_background_pill = eng.text_background_pill();
+    cfg.tools.step_badge_radius_dip = eng.step_badge_radius_dip();
+    cfg.tools.per_tool_widths = eng.per_tool_widths().clone();
     cfg.toolbar.theme = st.theme;
     cfg.toolbar.excluded_from_capture = eng.toolbar_excluded_from_capture;
     cfg.toolbar.auto_hide_while_drawing = st.auto_hide_while_drawing;
     cfg.canvas.cursor_ring = st.cursor_ring_enabled;
     cfg.canvas.click_ripples = st.click_ripples_enabled;
     cfg.canvas.presenter_hud = st.presenter_hud_enabled;
+    cfg.canvas.grid_style = eng.doc.grid;
+    cfg.canvas.spotlight.radius_norm = eng.spotlight_radius_norm();
+    cfg.canvas.spotlight.follow_cursor = eng.spotlight_follow_cursor;
+    cfg.canvas.spotlight.dim_opacity = eng.spotlight_dim_opacity();
+    cfg.canvas.fading_ink.enabled = eng.fading_ink_enabled;
+    cfg.canvas.fading_ink.lifetime_ms = eng.config.fading_lifetime_ms;
+    cfg.canvas.loupe_scale = eng.loupe_scale;
+    cfg.canvas.auto_save_sessions = eng.auto_save_sessions;
+    cfg.canvas.custom_board_color = eng.custom_board_color;
+    cfg.canvas.cursor_highlight = eng.cursor_highlight;
+    cfg.canvas.keycast = eng.keycast_config;
+    cfg.camera = eng.camera_config.clone();
     cfg.system.language = st.language.canonical_tag().to_owned();
     cfg.system.autostart = st.autostart;
     cfg.accessibility.reduced_motion = st.motion_pref;
@@ -2230,6 +2302,14 @@ fn apply_settings_update(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
             let mut eng = engine.lock();
             eng.shape_filled = update.shape_filled;
             eng.stroke_style = update.stroke_style;
+            eng.rainbow_ink = new_cfg.tools.rainbow_ink;
+            eng.fading_ink_enabled = new_cfg.canvas.fading_ink.enabled;
+            eng.set_fading_lifetime_ms(new_cfg.canvas.fading_ink.lifetime_ms);
+            eng.set_spotlight_follow_cursor(new_cfg.canvas.spotlight.follow_cursor);
+            eng.set_spotlight_dim_opacity(new_cfg.canvas.spotlight.dim_opacity);
+            eng.auto_save_sessions = new_cfg.canvas.auto_save_sessions;
+            eng.set_custom_board_color(new_cfg.canvas.custom_board_color);
+            eng.set_grid_style(new_cfg.canvas.grid_style);
             eng.set_text_font_size_dip(new_cfg.tools.text_font_size_dip);
             eng.set_text_font_family(&new_cfg.tools.text_font_family);
             eng.set_text_bold(new_cfg.tools.text_bold);
@@ -2341,12 +2421,23 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
 
     let effect = match action {
         Action::ToggleOverlay => {
+            let need_auto_save = rc.try_borrow().is_ok_and(|st| {
+                let eng = st.engine.lock();
+                eng.overlay_visible && eng.auto_save_sessions && eng.has_any_annotations()
+            });
+            if need_auto_save {
+                maybe_auto_save_session_png(hwnd, rc);
+            }
             let reveal_active_rect = if let Ok(st) = rc.try_borrow() {
                 let mut eng = st.engine.lock();
                 eng.overlay_visible = !eng.overlay_visible;
                 let now_visible = eng.overlay_visible;
+                let has_annotations = eng.has_any_annotations();
                 drop(eng);
-                if now_visible && st.monitor_target == MonitorTargetMode::ActiveMonitor {
+                if now_visible
+                    && !has_annotations
+                    && st.monitor_target == MonitorTargetMode::ActiveMonitor
+                {
                     let mons = enumerate_monitors();
                     let list = if mons.is_empty() { &st.monitors } else { &mons };
                     let (idx, target) =
@@ -2442,6 +2533,15 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
             }
         }
         other => {
+            if matches!(other, Action::ClearBoard) {
+                let need_auto_save = rc.try_borrow().is_ok_and(|st| {
+                    let eng = st.engine.lock();
+                    eng.auto_save_sessions && eng.has_any_annotations()
+                });
+                if need_auto_save {
+                    maybe_auto_save_session_png(hwnd, rc);
+                }
+            }
             if let Ok(st) = rc.try_borrow() {
                 let mut eng = st.engine.lock();
                 apply_action(&mut eng, &st.palette, other)
@@ -2460,7 +2560,11 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
     }
     if matches!(
         action,
-        Action::ToggleCursorHighlight | Action::ToggleKeyCastHud
+        Action::ToggleCursorHighlight
+            | Action::ToggleKeyCastHud
+            | Action::ToggleCameraBubble
+            | Action::ToggleRainbowInk
+            | Action::ToggleFadingInk
     ) && is_overlay_alive(hwnd)
     {
         schedule_persist_overlay_settings(hwnd, rc);
@@ -2629,6 +2733,107 @@ fn modifier_keys_held() -> (bool, bool) {
     }
 }
 
+#[inline]
+fn modifier_keys_with_alt() -> (bool, bool, bool) {
+    // SAFETY: Querying instantaneous Shift, Ctrl, and Alt key states for pointer gestures & KeyCast.
+    unsafe {
+        let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
+        let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
+        let alt = GetKeyState(VK_MENU.0 as i32) < 0;
+        (shift, ctrl, alt)
+    }
+}
+
+#[inline]
+fn is_modifier_vk_u16(vk: u16) -> bool {
+    matches!(
+        vk,
+        x if x == VK_SHIFT.0
+            || x == VK_CONTROL.0
+            || x == VK_MENU.0
+            || x == VK_LWIN.0
+            || x == VK_RWIN.0
+    )
+}
+
+fn format_wm_keydown_keycast(vk: u16, lparam: LPARAM) -> Option<String> {
+    if is_modifier_vk_u16(vk) {
+        return None;
+    }
+    let (shift, ctrl, alt) = modifier_keys_with_alt();
+    let named = if vk == VK_RETURN.0 {
+        Some("Enter".to_owned())
+    } else if vk == VK_ESCAPE.0 {
+        Some("Esc".to_owned())
+    } else if vk == VK_BACK.0 {
+        Some("Backspace".to_owned())
+    } else if vk == VK_DELETE.0 {
+        Some("Del".to_owned())
+    } else if vk == VK_TAB.0 {
+        Some("Tab".to_owned())
+    } else if vk == VK_SPACE.0 {
+        Some("Space".to_owned())
+    } else if vk == VK_LEFT.0 {
+        Some("Left".to_owned())
+    } else if vk == VK_RIGHT.0 {
+        Some("Right".to_owned())
+    } else if vk == VK_UP.0 {
+        Some("Up".to_owned())
+    } else if vk == VK_DOWN.0 {
+        Some("Down".to_owned())
+    } else if vk == VK_HOME.0 {
+        Some("Home".to_owned())
+    } else if vk == VK_END.0 {
+        Some("End".to_owned())
+    } else if (VK_F1.0..=VK_F12.0).contains(&vk) {
+        Some(format!("F{}", vk - VK_F1.0 + 1))
+    } else if (u16::from(b'A')..=u16::from(b'Z')).contains(&vk) {
+        if ctrl || alt {
+            Some(char::from(vk as u8).to_string())
+        } else {
+            None
+        }
+    } else {
+        // SAFETY: Querying Win32 key name for active keyboard layout inside WM_KEYDOWN handler.
+        unsafe {
+            let hkl = GetKeyboardLayout(0);
+            let scancode = MapVirtualKeyExW(u32::from(vk), MAPVK_VK_TO_VSC, Some(hkl));
+            let ext = if ((lparam.0 >> 24) & 1) != 0 {
+                1u32 << 24
+            } else {
+                0
+            };
+            let mut buf = [0u16; 32];
+            let len = GetKeyNameTextW(((scancode & 0xFF) << 16 | ext) as i32, &mut buf);
+            if len > 0 {
+                let s = String::from_utf16_lossy(&buf[..len as usize])
+                    .trim()
+                    .to_owned();
+                if s.is_empty() || !(ctrl || alt) && s.chars().count() == 1 {
+                    None
+                } else {
+                    Some(s)
+                }
+            } else {
+                None
+            }
+        }
+    }?;
+
+    let mut out = String::new();
+    if ctrl {
+        out.push_str("Ctrl+");
+    }
+    if alt {
+        out.push_str("Alt+");
+    }
+    if shift {
+        out.push_str("Shift+");
+    }
+    out.push_str(&named);
+    Some(out)
+}
+
 /// Launches the native Win32 GPU overlay + independent stealth Mini-Toolbar using default `AppConfig`.
 pub fn run_overlay_event_loop(engine: Arc<Mutex<CapInkEngine>>) -> Result<(), PlatformError> {
     let cfg = AppConfig::default();
@@ -2651,6 +2856,7 @@ pub fn run_overlay_event_loop_with_config_path(
     config_path: Option<PathBuf>,
 ) -> Result<(), PlatformError> {
     let _ = enable_per_monitor_dpi_v2();
+    warm_video_devices_async();
     let mut clean_cfg = config.clone();
     clean_cfg.sanitize();
 
@@ -2952,7 +3158,7 @@ pub(crate) fn decode_utf16_wm_char(
 
 fn handle_pen_leave(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
     let ts = qpc_now_us();
-    let (shift_held, ctrl_held) = modifier_keys_held();
+    let (shift_held, ctrl_held, alt_held) = modifier_keys_with_alt();
     let has_animations = {
         let Ok(mut st) = rc.try_borrow_mut() else {
             return;
@@ -2970,7 +3176,15 @@ fn handle_pen_leave(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
         let mut eng = engine.lock();
         if let Some((src, btn, mut sample)) = pending_pen {
             sample.timestamp_us = ts;
-            eng.handle_pointer_with_mods(src, btn, PointerPhase::Up, sample, shift_held, ctrl_held);
+            eng.handle_pointer_with_all_mods(
+                src,
+                btn,
+                PointerPhase::Up,
+                sample,
+                shift_held,
+                ctrl_held,
+                alt_held,
+            );
         }
         eng.set_pen_proximity(false, ts);
         if let Some(surf) = surface.as_mut() {
@@ -2985,6 +3199,66 @@ fn handle_pen_leave(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
         }
         if is_overlay_alive(hwnd) {
             sync_camera_window(hwnd, rc);
+        }
+    }
+}
+
+fn maybe_auto_save_session_png(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
+    let (mon, dir_override, inflight) = match rc.try_borrow() {
+        Ok(st) => {
+            #[cfg(test)]
+            let dir_override = st.export_dir_override.clone();
+            #[cfg(not(test))]
+            let dir_override: Option<PathBuf> = None;
+            (st.monitor, dir_override, Arc::clone(&st.inflight_export))
+        }
+        Err(_) => return,
+    };
+    if let Some(mut bgra_snap) = capture_desktop_with_stealth_toolbar(hwnd, rc, mon, false) {
+        dispatch_export_task(&inflight, move || {
+            for px in bgra_snap.bgra.as_chunks_mut::<4>().0 {
+                px.swap(0, 2);
+            }
+            let snap = ScreenSnapshot {
+                width: bgra_snap.width,
+                height: bgra_snap.height,
+                rgba: bgra_snap.bgra,
+            };
+            let out_path = resolve_export_snapshot_png_path(dir_override.as_deref());
+            let _ = save_snapshot_png(&snap, &out_path);
+        });
+    }
+}
+
+fn capture_frozen_background_only(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
+    let monitor = match rc.try_borrow() {
+        Ok(st) => st.monitor,
+        Err(_) => return,
+    };
+    if let Some(bgra_snap) = capture_desktop_with_stealth_toolbar(hwnd, rc, monitor, true)
+        && let Ok(mut st) = rc.try_borrow_mut()
+    {
+        let mut rgba = bgra_snap.bgra.clone();
+        for px in rgba.as_chunks_mut::<4>().0 {
+            px.swap(0, 2);
+        }
+        let OverlayState {
+            engine, surface, ..
+        } = &mut *st;
+        let mut eng = engine.lock();
+        eng.set_frozen_frame(Some(FrozenFrame {
+            width: bgra_snap.width,
+            height: bgra_snap.height,
+            rgba,
+        }));
+        let frozen_gen = eng.frozen_frame_generation();
+        if let Some(surf) = surface.as_mut() {
+            let _ = surf.sync_frozen_premul_bgra(
+                bgra_snap.width,
+                bgra_snap.height,
+                &bgra_snap.bgra,
+                frozen_gen,
+            );
         }
     }
 }
@@ -3606,6 +3880,186 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
                 sync_overlay_and_toolbar(hwnd, rc);
             }
         }
+        TrayAction::SetCustomBoardColor(col) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.set_custom_board_color(col);
+                eng.set_board_mode(BoardMode::CustomColor);
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::SetGridStyle(grid) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.set_grid_style(grid);
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::ToggleFadingInk => {
+            dispatch_action(hwnd, rc, Action::ToggleFadingInk);
+        }
+        TrayAction::SetFadingLifetimeMs(ms) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.set_fading_lifetime_ms(ms);
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::ToggleAutoSaveSessions => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.auto_save_sessions = !eng.auto_save_sessions;
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::ToggleSpotlightFollowCursor => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                let next = !eng.spotlight_follow_cursor;
+                eng.set_spotlight_follow_cursor(next);
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::SetSpotlightDimOpacity(dim) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.set_spotlight_dim_opacity(dim);
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::ToggleCursorHaloShape => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                let _ = eng.toggle_cursor_halo_shape();
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::ToggleCursorHaloStyle => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                let _ = eng.toggle_cursor_halo_dashed();
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::SetCameraZoom(zoom) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                let _ = eng.set_camera_zoom(zoom);
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::SetCameraFilter(filter) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.set_camera_filter(filter);
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::SetCameraRingLight(rl) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.camera_config.ring_light = rl;
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::ToggleCameraShadow => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.camera_config.shadow_enabled = !eng.camera_config.shadow_enabled;
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::ToggleCameraLabel => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.camera_config.label_enabled = !eng.camera_config.label_enabled;
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::ToggleCameraExcludeCapture => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.camera_config.excluded_from_capture = !eng.camera_config.excluded_from_capture;
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::SetCameraOpacity(op) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.camera_config.opacity = op;
+                eng.camera_config.sanitize();
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::SetKeyCastOpacityPct(pct) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.keycast_config.opacity_pct = pct;
+                eng.keycast_config.sanitize();
+                eng.mark_all_dirty();
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
+        TrayAction::SetKeyCastMaxVisible(mv) => {
+            if let Ok(st) = rc.try_borrow() {
+                let mut eng = st.engine.lock();
+                eng.keycast_config.max_visible = mv;
+                eng.keycast_config.sanitize();
+                eng.mark_all_dirty();
+            }
+            persist_overlay_settings(rc);
+            if is_overlay_alive(hwnd) {
+                sync_overlay_and_toolbar(hwnd, rc);
+            }
+        }
         TrayAction::OpenSettings => {
             open_settings_window(hwnd, rc);
         }
@@ -3632,6 +4086,7 @@ fn process_decoded_pointers(
     ts: u64,
     shift: bool,
     ctrl: bool,
+    alt: bool,
 ) {
     if decoded_list.is_empty() {
         return;
@@ -3702,13 +4157,14 @@ fn process_decoded_pointers(
                 } else if matches!(decoded.phase, PointerPhase::Up) {
                     show_tb = true;
                 }
-                eng.handle_pointer_with_mods(
+                eng.handle_pointer_with_all_mods(
                     decoded.source,
                     decoded.button,
                     decoded.phase,
                     decoded.sample,
                     shift,
                     ctrl,
+                    alt,
                 );
                 if eng.active_text_session().is_some() {
                     enter_text = true;
@@ -4001,6 +4457,9 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
         }
         WM_APP_SYNC_AND_RENDER => {
             sync_overlay_and_toolbar(hwnd, &rc);
+            if wparam.0 != 0 && is_overlay_alive(hwnd) {
+                schedule_persist_overlay_settings(hwnd, &rc);
+            }
             LRESULT(0)
         }
         WM_APP_EXEC_ACTION => {
@@ -4152,7 +4611,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 dispatch_action(hwnd, &rc, Action::ToggleOverlay);
             } else if tray_event == WM_RBUTTONUP || tray_event == WM_CONTEXTMENU {
                 let live_mons = enumerate_monitors();
-                let cam_devs = enumerate_video_devices();
+                let cam_devs = enumerate_video_devices_cached();
                 let menu_state = {
                     let Ok(mut st) = rc.try_borrow_mut() else {
                         return LRESULT(0);
@@ -4170,6 +4629,8 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         toolbar_excluded_from_capture: eng.toolbar_excluded_from_capture,
                         frozen: eng.frozen_frame.is_some() || eng.zoom_scale > 1.05,
                         board_mode: eng.doc.mode,
+                        custom_board_color: eng.custom_board_color,
+                        grid_style: eng.doc.grid,
                         monitor_count: st.monitors.len(),
                         active_monitor_idx: st.active_monitor_idx,
                         monitor_target: st.monitor_target,
@@ -4188,6 +4649,11 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         timer_visible: eng.timer.visible,
                         loupe_enabled: eng.loupe_enabled(),
                         rainbow_ink: eng.rainbow_ink,
+                        fading_ink: eng.fading_ink_enabled,
+                        fading_lifetime_ms: eng.config.fading_lifetime_ms,
+                        auto_save_sessions: eng.auto_save_sessions,
+                        spotlight_follow_cursor: eng.spotlight_follow_cursor,
+                        spotlight_dim_opacity: eng.spotlight_dim_opacity(),
                         active_pen_width_dip: eng.config.base_pen_width_dip,
                         shape_filled: eng.shape_filled,
                         stroke_style: eng.stroke_style,
@@ -4199,7 +4665,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         cursor_highlight: eng.cursor_highlight,
                         keycast: eng.keycast_config,
                         camera_active: eng.camera_bubble_active,
-                        camera: eng.camera_config,
+                        camera: eng.camera_config.clone(),
                         camera_devices: cam_devs,
                         autostart: st.autostart,
                     }
@@ -4341,7 +4807,16 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 return LRESULT(0);
             }
             if let Some(decoded) = decoded_opt {
-                let (shift_held, ctrl_held) = modifier_keys_held();
+                let (shift_held, ctrl_held, alt_held) = modifier_keys_with_alt();
+                if matches!(decoded.phase, PointerPhase::Down) {
+                    let need_redact_bg = rc.try_borrow().is_ok_and(|st| {
+                        let eng = st.engine.lock();
+                        eng.active_tool == ToolKind::Redact && eng.frozen_frame.is_none()
+                    });
+                    if need_redact_bg {
+                        capture_frozen_background_only(hwnd, &rc);
+                    }
+                }
                 let (enter_text, has_animations) = {
                     let Ok(mut st) = rc.try_borrow_mut() else {
                         return LRESULT(0);
@@ -4376,13 +4851,14 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                             *active_pen_contact =
                                 Some((decoded.source, decoded.button, decoded.sample));
                         }
-                        eng.handle_pointer_with_mods(
+                        eng.handle_pointer_with_all_mods(
                             decoded.source,
                             decoded.button,
                             decoded.phase,
                             decoded.sample,
                             shift_held,
                             ctrl_held,
+                            alt_held,
                         );
                         enter_text = eng.active_text_session().is_some();
                     }
@@ -4461,12 +4937,30 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 return LRESULT(0);
             }
 
-            let (shift_held, ctrl_held) = modifier_keys_held();
+            let (shift_held, ctrl_held, alt_held) = modifier_keys_with_alt();
             if let Ok(mut st) = rc.try_borrow_mut() {
                 st.hist_scratch = hist_scratch;
             }
             if !decoded_list.is_empty() {
-                process_decoded_pointers(hwnd, &rc, &decoded_list, ts, shift_held, ctrl_held);
+                let need_redact_bg = decoded_list
+                    .iter()
+                    .any(|d| !d.is_hover && matches!(d.phase, PointerPhase::Down))
+                    && rc.try_borrow().is_ok_and(|st| {
+                        let eng = st.engine.lock();
+                        eng.active_tool == ToolKind::Redact && eng.frozen_frame.is_none()
+                    });
+                if need_redact_bg {
+                    capture_frozen_background_only(hwnd, &rc);
+                }
+                process_decoded_pointers(
+                    hwnd,
+                    &rc,
+                    &decoded_list,
+                    ts,
+                    shift_held,
+                    ctrl_held,
+                    alt_held,
+                );
             }
             if is_overlay_alive(hwnd)
                 && let Ok(mut st) = rc.try_borrow_mut()
@@ -4486,7 +4980,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
         }
         WM_POINTERCAPTURECHANGED | WM_CAPTURECHANGED => {
             let ts = qpc_now_us();
-            let (shift_held, ctrl_held) = modifier_keys_held();
+            let (shift_held, ctrl_held, alt_held) = modifier_keys_with_alt();
             let has_animations = {
                 let Ok(mut st) = rc.try_borrow_mut() else {
                     return LRESULT(0);
@@ -4514,23 +5008,25 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     let mut eng = engine.lock();
                     if let Some((src, btn, mut last_sample)) = pending_pen {
                         last_sample.timestamp_us = ts;
-                        eng.handle_pointer_with_mods(
+                        eng.handle_pointer_with_all_mods(
                             src,
                             btn,
                             PointerPhase::Up,
                             last_sample,
                             shift_held,
                             ctrl_held,
+                            alt_held,
                         );
                     }
                     if let Some((nx, ny)) = pending_mouse {
-                        eng.handle_pointer_with_mods(
+                        eng.handle_pointer_with_all_mods(
                             PointerSource::Mouse,
                             PenButton::Primary,
                             PointerPhase::Up,
                             PointSample::new(nx, ny, 0.5, ts),
                             shift_held,
                             ctrl_held,
+                            alt_held,
                         );
                     }
                     *panning = false;
@@ -4554,10 +5050,14 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             LRESULT(0)
         }
         WM_RBUTTONDOWN => {
+            let x = (lparam.0 & 0xFFFF) as i16 as f32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
             let has_anim = {
                 let Ok(mut st) = rc.try_borrow_mut() else {
                     return LRESULT(0);
                 };
+                let nx = (x / st.monitor.physical_width() as f32).clamp(0.0, 1.0);
+                let ny = (y / st.monitor.physical_height() as f32).clamp(0.0, 1.0);
                 let OverlayState {
                     engine,
                     surface,
@@ -4565,13 +5065,18 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     ..
                 } = &mut *st;
                 let mut eng = engine.lock();
-                if eng.overlay_visible
-                    && !eng.click_through
-                    && eng.keycast_config.enabled
-                    && eng.keycast_config.show_mouse_clicks
-                {
-                    eng.push_keycap("Right Click", "", qpc_now_us());
-                    if let Some(surf) = surface.as_mut() {
+                if eng.overlay_visible && !eng.click_through {
+                    let now_us = qpc_now_us();
+                    let mut dirty = false;
+                    if eng.click_ripples_enabled {
+                        eng.emit_click_ripple(nx, ny, PenButton::Barrel, now_us);
+                        dirty = true;
+                    }
+                    if eng.keycast_config.enabled && eng.keycast_config.show_mouse_clicks {
+                        eng.push_keycap("Right Click", "", now_us);
+                        dirty = true;
+                    }
+                    if dirty && let Some(surf) = surface.as_mut() {
                         render_surface_and_record(surf, &mut eng, telemetry);
                     }
                     eng.has_active_animations()
@@ -4607,13 +5112,18 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                             ..
                         } = &mut *st;
                         let mut eng = engine.lock();
-                        if eng.overlay_visible
-                            && !eng.click_through
-                            && eng.keycast_config.enabled
-                            && eng.keycast_config.show_mouse_clicks
-                        {
-                            eng.push_keycap("Middle Click", "", qpc_now_us());
-                            if let Some(surf) = surface.as_mut() {
+                        if eng.overlay_visible && !eng.click_through {
+                            let now_us = qpc_now_us();
+                            let mut dirty = false;
+                            if eng.click_ripples_enabled {
+                                eng.emit_click_ripple(nx, ny, PenButton::EraserTip, now_us);
+                                dirty = true;
+                            }
+                            if eng.keycast_config.enabled && eng.keycast_config.show_mouse_clicks {
+                                eng.push_keycap("Middle Click", "", now_us);
+                                dirty = true;
+                            }
+                            if dirty && let Some(surf) = surface.as_mut() {
                                 render_surface_and_record(surf, &mut eng, telemetry);
                             }
                         }
@@ -4789,11 +5299,16 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         if st.panning {
                             (PointerPhase::Move, MouseCap::None, st.monitor, true)
                         } else if !st.mouse_down {
-                            let (loupe_on, halo_on) = {
+                            let (loupe_on, halo_on, spot_follow) = {
                                 let eng = st.engine.lock();
-                                (eng.loupe_enabled(), eng.cursor_highlight.enabled)
+                                (
+                                    eng.loupe_enabled(),
+                                    eng.cursor_highlight.enabled,
+                                    eng.spotlight_follow_cursor
+                                        && eng.active_tool == ToolKind::Spotlight,
+                                )
                             };
-                            if st.cursor_ring_enabled || loupe_on || halo_on {
+                            if st.cursor_ring_enabled || loupe_on || halo_on || spot_follow {
                                 let x = (lparam.0 & 0xFFFF) as i16 as f32;
                                 let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
                                 let nx = (x / st.monitor.physical_width() as f32).clamp(0.0, 1.0);
@@ -4825,6 +5340,9 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                                     }
                                     if halo_on {
                                         let _ = eng.set_cursor_highlight_pos(Some((nx, ny)));
+                                    }
+                                    if spot_follow {
+                                        let _ = eng.set_spotlight_pos(Some((nx, ny)));
                                     }
                                     if *cursor_ring_enabled {
                                         update_cursor_ring_overlay(
@@ -4897,6 +5415,13 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
 
             if matches!(phase, PointerPhase::Down) {
                 set_toolbar_hidden_for_draw(hwnd, &rc, true);
+                let need_redact_bg = rc.try_borrow().is_ok_and(|st| {
+                    let eng = st.engine.lock();
+                    eng.active_tool == ToolKind::Redact && eng.frozen_frame.is_none()
+                });
+                if need_redact_bg {
+                    capture_frozen_background_only(hwnd, &rc);
+                }
             } else if matches!(phase, PointerPhase::Up) {
                 set_toolbar_hidden_for_draw(hwnd, &rc, false);
             }
@@ -4906,7 +5431,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             let nx = (x / monitor.physical_width() as f32).clamp(0.0, 1.0);
             let ny = (y / monitor.physical_height() as f32).clamp(0.0, 1.0);
             let ts = qpc_now_us();
-            let (shift_held, ctrl_held) = modifier_keys_held();
+            let (shift_held, ctrl_held, alt_held) = modifier_keys_with_alt();
             let coalesce_move = if matches!(phase, PointerPhase::Move) {
                 let mut next_msg = MSG::default();
                 // SAFETY: Coalescing queued WM_MOUSEMOVE repaints without dropping stroke points.
@@ -4953,13 +5478,14 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 if matches!(phase, PointerPhase::Down) && eng.keycast_config.show_mouse_clicks {
                     eng.push_keycap("Click", "", ts);
                 }
-                eng.handle_pointer_with_mods(
+                eng.handle_pointer_with_all_mods(
                     PointerSource::Mouse,
                     PenButton::Primary,
                     phase,
                     PointSample::new(nx, ny, 0.5, ts),
                     shift_held,
                     ctrl_held,
+                    alt_held,
                 );
                 if let Some(surf) = surface.as_mut() {
                     if ring_enabled {
@@ -5158,38 +5684,50 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 let mut persist = false;
                 let mut eng = engine.lock();
                 if eng.active_text_session().is_some() {
+                    let key_now_us = qpc_now_us();
                     if vk == VK_BACK.0 {
                         if ctrl_held {
                             eng.text_delete_word_backward();
+                            eng.push_keycap("Ctrl+Backspace", "", key_now_us);
                         } else {
                             eng.text_backspace();
+                            eng.push_keycap("Backspace", "", key_now_us);
                         }
                     } else if vk == VK_DELETE.0 {
                         eng.text_delete_forward();
+                        eng.push_keycap("Del", "", key_now_us);
                     } else if vk == VK_LEFT.0 {
                         eng.text_move_left();
+                        eng.push_keycap("Left", "", key_now_us);
                     } else if vk == VK_RIGHT.0 {
                         eng.text_move_right();
+                        eng.push_keycap("Right", "", key_now_us);
                     } else if vk == VK_UP.0 {
                         if ctrl_held {
                             let next = (eng.text_font_size_dip() + 2.0).clamp(8.0, 128.0);
                             eng.set_text_font_size_dip(next);
+                            eng.push_keycap("Ctrl+Up", "", key_now_us);
                             persist = true;
                         } else {
                             eng.text_move_up();
+                            eng.push_keycap("Up", "", key_now_us);
                         }
                     } else if vk == VK_DOWN.0 {
                         if ctrl_held {
                             let next = (eng.text_font_size_dip() - 2.0).clamp(8.0, 128.0);
                             eng.set_text_font_size_dip(next);
+                            eng.push_keycap("Ctrl+Down", "", key_now_us);
                             persist = true;
                         } else {
                             eng.text_move_down();
+                            eng.push_keycap("Down", "", key_now_us);
                         }
                     } else if vk == VK_HOME.0 {
                         eng.text_move_home();
+                        eng.push_keycap("Home", "", key_now_us);
                     } else if vk == VK_END.0 {
                         eng.text_move_end();
+                        eng.push_keycap("End", "", key_now_us);
                     } else if ctrl_held && vk == u16::from(b'B') {
                         let on = eng.toggle_text_bold();
                         let label = tr(
@@ -5242,15 +5780,34 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         let (shift_held, ctrl_ret) = modifier_keys_held();
                         if shift_held || ctrl_ret {
                             eng.text_newline();
+                            eng.push_keycap(
+                                if ctrl_ret {
+                                    "Ctrl+Enter"
+                                } else {
+                                    "Shift+Enter"
+                                },
+                                "",
+                                key_now_us,
+                            );
                         } else {
                             let _ = eng.commit_text_edit();
+                            eng.push_keycap("Enter", "", key_now_us);
                             should_exit = true;
                         }
                     } else if vk == VK_ESCAPE.0 {
                         eng.cancel_text_edit();
-                        eng.push_keycap("Esc", "", qpc_now_us());
+                        eng.push_keycap("Esc", "", key_now_us);
                         should_exit = true;
                     }
+                    if let Some(surf) = surface.as_mut() {
+                        render_surface_and_record(surf, &mut eng, telemetry);
+                    }
+                } else if eng.overlay_visible
+                    && !eng.click_through
+                    && eng.keycast_config.enabled
+                    && let Some(keys) = format_wm_keydown_keycast(vk, lparam)
+                {
+                    eng.push_keycap(&keys, "", qpc_now_us());
                     if let Some(surf) = surface.as_mut() {
                         render_surface_and_record(surf, &mut eng, telemetry);
                     }
@@ -5406,6 +5963,12 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 {
                     tb.reposition_to_monitor(updated);
                 }
+                if is_overlay_alive(hwnd)
+                    && let Ok(mut st) = rc.try_borrow_mut()
+                    && let Some(cam) = st.camera_window.as_mut()
+                {
+                    cam.reposition_to_monitor(updated);
+                }
             }
             if is_overlay_alive(hwnd) {
                 // SAFETY: Repositions overlay window without activation or holding any borrow.
@@ -5483,6 +6046,12 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             }
             if let Some(tb) = tb_opt.as_ref() {
                 tb.reposition_to_monitor(updated);
+            }
+            if is_overlay_alive(hwnd)
+                && let Ok(mut st) = rc.try_borrow_mut()
+                && let Some(cam) = st.camera_window.as_mut()
+            {
+                cam.reposition_to_monitor(updated);
             }
             let phys_w = updated.physical_width();
             let phys_h = updated.physical_height();
@@ -6624,6 +7193,7 @@ mod tests {
             3_000,
             false,
             false,
+            false,
         );
         assert!(engine.lock().has_active_animations());
         assert!(rc.borrow().timer_active);
@@ -6666,6 +7236,7 @@ mod tests {
             10_000,
             false,
             false,
+            false,
         );
         assert!(rc.borrow().active_pen_contact.is_some());
         // SAFETY: Sending WM_POINTERCAPTURECHANGED to hidden overlay HWND.
@@ -6681,7 +7252,7 @@ mod tests {
         assert_eq!(engine.lock().doc.strokes.len(), 1);
 
         // 3. Active pen contact finished via WT_PROXIMITY leave (LOWORD(lParam) == 0)
-        process_decoded_pointers(hwnd, &rc, &[ptr_down], 20_000, false, false);
+        process_decoded_pointers(hwnd, &rc, &[ptr_down], 20_000, false, false, false);
         assert!(rc.borrow().active_pen_contact.is_some());
         // SAFETY: Sending WT_PROXIMITY enter (ignored for leave) then WT_PROXIMITY leave (lParam=0).
         unsafe {

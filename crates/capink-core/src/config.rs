@@ -79,6 +79,8 @@ pub struct ToolsConfig {
     pub highlighter_opacity: f32,
     pub shape_filled_default: bool,
     pub default_stroke_style: StrokeStyleKind,
+    #[serde(default)]
+    pub rainbow_ink: bool,
     pub snap_angle_deg: f32,
     pub text_font_size_dip: f32,
     #[serde(default = "default_text_font_family")]
@@ -105,6 +107,7 @@ impl Default for ToolsConfig {
             highlighter_opacity: 0.533,
             shape_filled_default: false,
             default_stroke_style: StrokeStyleKind::Solid,
+            rainbow_ink: false,
             snap_angle_deg: 15.0,
             text_font_size_dip: 18.0,
             text_font_family: default_text_font_family(),
@@ -432,6 +435,9 @@ pub enum ToolbarItem {
     DecreaseWidth,
     IncreaseWidth,
     WidthCycle,
+    Camera,
+    Rainbow,
+    CursorHalo,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -514,6 +520,9 @@ impl ToolbarConfig {
             ToolbarItem::FreezeZoom,
             ToolbarItem::Loupe,
             ToolbarItem::Timer,
+            ToolbarItem::Rainbow,
+            ToolbarItem::CursorHalo,
+            ToolbarItem::Camera,
             ToolbarItem::ColorCycle,
             ToolbarItem::ToggleFill,
             ToolbarItem::StrokeStyle,
@@ -575,7 +584,7 @@ impl ToolbarConfig {
         if self.full_items.len() < 4 {
             self.full_items = Self::default_full_items();
         }
-        self.full_items.truncate(32);
+        self.full_items.truncate(36);
     }
 }
 
@@ -585,6 +594,8 @@ pub struct SpotlightConfig {
     pub enabled: bool,
     pub radius_norm: f32,
     pub dim_opacity: f32,
+    #[serde(default)]
+    pub follow_cursor: bool,
 }
 
 impl Default for SpotlightConfig {
@@ -593,6 +604,7 @@ impl Default for SpotlightConfig {
             enabled: false,
             radius_norm: 0.14,
             dim_opacity: 0.65,
+            follow_cursor: false,
         }
     }
 }
@@ -628,6 +640,13 @@ const fn canvas_default_timer_secs() -> u32 {
     300
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum CursorHighlightShape {
+    #[default]
+    Circle,
+    Squircle,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CursorHighlightConfig {
@@ -637,6 +656,10 @@ pub struct CursorHighlightConfig {
     pub fill_opacity: f32,
     pub ring_width_dip: f32,
     pub follow_in_click_through: bool,
+    #[serde(default)]
+    pub shape: CursorHighlightShape,
+    #[serde(default)]
+    pub dashed: bool,
 }
 
 impl Default for CursorHighlightConfig {
@@ -648,6 +671,8 @@ impl Default for CursorHighlightConfig {
             fill_opacity: 0.24,
             ring_width_dip: 2.5,
             follow_in_click_through: true,
+            shape: CursorHighlightShape::Circle,
+            dashed: false,
         }
     }
 }
@@ -884,7 +909,183 @@ pub enum CameraShape {
     #[default]
     Circle,
     RoundedSquare,
+    Squircle,
+    Oval,
+    Portrait,
     Wide16x9,
+}
+
+impl CameraShape {
+    pub const ALL: [Self; 6] = [
+        Self::Circle,
+        Self::RoundedSquare,
+        Self::Squircle,
+        Self::Oval,
+        Self::Portrait,
+        Self::Wide16x9,
+    ];
+
+    #[inline]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Circle => Self::RoundedSquare,
+            Self::RoundedSquare => Self::Squircle,
+            Self::Squircle => Self::Oval,
+            Self::Oval => Self::Portrait,
+            Self::Portrait => Self::Wide16x9,
+            Self::Wide16x9 => Self::Circle,
+        }
+    }
+
+    #[inline]
+    pub const fn canonical_name(self) -> &'static str {
+        match self {
+            Self::Circle => "circle",
+            Self::RoundedSquare => "square",
+            Self::Squircle => "squircle",
+            Self::Oval => "oval",
+            Self::Portrait => "portrait",
+            Self::Wide16x9 => "wide",
+        }
+    }
+
+    pub fn parse_name(raw: &str) -> Option<Self> {
+        let t = raw.trim();
+        for &variant in &Self::ALL {
+            if t.eq_ignore_ascii_case(variant.canonical_name()) {
+                return Some(variant);
+            }
+        }
+        if t.eq_ignore_ascii_case("rounded_square") || t.eq_ignore_ascii_case("roundedsquare") {
+            return Some(Self::RoundedSquare);
+        }
+        if t.eq_ignore_ascii_case("wide16x9") || t.eq_ignore_ascii_case("16x9") {
+            return Some(Self::Wide16x9);
+        }
+        None
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum CameraFilter {
+    #[default]
+    None,
+    Warm,
+    Cool,
+    StudioContrast,
+    BlackAndWhite,
+}
+
+impl CameraFilter {
+    pub const ALL: [Self; 5] = [
+        Self::None,
+        Self::Warm,
+        Self::Cool,
+        Self::StudioContrast,
+        Self::BlackAndWhite,
+    ];
+
+    #[inline]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::None => Self::Warm,
+            Self::Warm => Self::Cool,
+            Self::Cool => Self::StudioContrast,
+            Self::StudioContrast => Self::BlackAndWhite,
+            Self::BlackAndWhite => Self::None,
+        }
+    }
+
+    #[inline]
+    pub const fn canonical_name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Warm => "warm",
+            Self::Cool => "cool",
+            Self::StudioContrast => "studio",
+            Self::BlackAndWhite => "bw",
+        }
+    }
+
+    pub fn parse_name(raw: &str) -> Option<Self> {
+        let t = raw.trim();
+        for &variant in &Self::ALL {
+            if t.eq_ignore_ascii_case(variant.canonical_name()) {
+                return Some(variant);
+            }
+        }
+        if t.eq_ignore_ascii_case("studiocontrast")
+            || t.eq_ignore_ascii_case("studio_contrast")
+            || t.eq_ignore_ascii_case("contrast")
+        {
+            return Some(Self::StudioContrast);
+        }
+        if t.eq_ignore_ascii_case("blackandwhite") || t.eq_ignore_ascii_case("mono") {
+            return Some(Self::BlackAndWhite);
+        }
+        None
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum CameraRingLight {
+    #[default]
+    Off,
+    Daylight,
+    Warm,
+    SoftGlow,
+}
+
+impl CameraRingLight {
+    pub const ALL: [Self; 4] = [Self::Off, Self::Daylight, Self::Warm, Self::SoftGlow];
+
+    #[inline]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Daylight,
+            Self::Daylight => Self::Warm,
+            Self::Warm => Self::SoftGlow,
+            Self::SoftGlow => Self::Off,
+        }
+    }
+
+    #[inline]
+    pub const fn canonical_name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Daylight => "daylight",
+            Self::Warm => "warm",
+            Self::SoftGlow => "soft",
+        }
+    }
+
+    pub fn parse_name(raw: &str) -> Option<Self> {
+        let t = raw.trim();
+        for &variant in &Self::ALL {
+            if t.eq_ignore_ascii_case(variant.canonical_name()) {
+                return Some(variant);
+            }
+        }
+        if t.eq_ignore_ascii_case("softglow") || t.eq_ignore_ascii_case("soft_glow") {
+            return Some(Self::SoftGlow);
+        }
+        None
+    }
+}
+
+#[inline]
+const fn cam_default_border_width() -> f32 {
+    3.5
+}
+
+#[inline]
+const fn cam_default_zoom() -> f32 {
+    1.0
+}
+
+#[inline]
+const fn default_custom_board_color() -> ColorRgba {
+    ColorRgba::new(22, 48, 38, 255)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
@@ -900,7 +1101,7 @@ pub enum CameraCorner {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CameraBubbleConfig {
     pub shape: CameraShape,
@@ -908,10 +1109,26 @@ pub struct CameraBubbleConfig {
     pub mirror: bool,
     pub border_enabled: bool,
     pub border_color: ColorRgba,
+    #[serde(default = "cam_default_border_width")]
+    pub border_width_dip: f32,
     pub opacity: f32,
     pub corner: CameraCorner,
     pub device_index: u32,
     pub target_fps: u16,
+    #[serde(default = "cam_default_zoom")]
+    pub zoom: f32,
+    #[serde(default)]
+    pub filter: CameraFilter,
+    #[serde(default)]
+    pub ring_light: CameraRingLight,
+    #[serde(default = "canvas_default_true")]
+    pub shadow_enabled: bool,
+    #[serde(default)]
+    pub label_enabled: bool,
+    #[serde(default)]
+    pub label_text: String,
+    #[serde(default)]
+    pub excluded_from_capture: bool,
 }
 
 impl Default for CameraBubbleConfig {
@@ -922,10 +1139,18 @@ impl Default for CameraBubbleConfig {
             mirror: true,
             border_enabled: true,
             border_color: ColorRgba::BLUE_ACCENT,
+            border_width_dip: cam_default_border_width(),
             opacity: 1.0,
             corner: CameraCorner::BottomRight,
             device_index: 0,
             target_fps: 30,
+            zoom: cam_default_zoom(),
+            filter: CameraFilter::None,
+            ring_light: CameraRingLight::Off,
+            shadow_enabled: true,
+            label_enabled: false,
+            label_text: String::new(),
+            excluded_from_capture: false,
         }
     }
 }
@@ -933,9 +1158,19 @@ impl Default for CameraBubbleConfig {
 impl CameraBubbleConfig {
     pub fn sanitize(&mut self) {
         self.size_dip = clamp_finite(self.size_dip, 220.0, 120.0, 440.0);
+        self.border_width_dip = clamp_finite(self.border_width_dip, 3.5, 1.5, 8.0);
         self.opacity = clamp_finite(self.opacity, 1.0, 0.35, 1.0);
         self.border_color.a = 255;
         self.target_fps = self.target_fps.clamp(15, 60);
+        self.zoom = clamp_finite(self.zoom, 1.0, 1.0, 3.0);
+        let cleaned: String = self
+            .label_text
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(48)
+            .collect();
+        self.label_text = cleaned;
         if let CameraCorner::Custom { x_norm, y_norm } = &mut self.corner {
             *x_norm = clamp_finite(*x_norm, 0.85, 0.0, 1.0);
             *y_norm = clamp_finite(*y_norm, 0.78, 0.0, 1.0);
@@ -963,6 +1198,10 @@ pub struct CanvasConfig {
     pub cursor_highlight: CursorHighlightConfig,
     #[serde(default)]
     pub keycast: KeyCastConfig,
+    #[serde(default)]
+    pub auto_save_sessions: bool,
+    #[serde(default = "default_custom_board_color")]
+    pub custom_board_color: ColorRgba,
 }
 
 impl Default for CanvasConfig {
@@ -979,6 +1218,8 @@ impl Default for CanvasConfig {
             fading_ink: FadingInkConfig::default(),
             cursor_highlight: CursorHighlightConfig::default(),
             keycast: KeyCastConfig::default(),
+            auto_save_sessions: false,
+            custom_board_color: default_custom_board_color(),
         }
     }
 }
@@ -988,10 +1229,11 @@ impl CanvasConfig {
         self.loupe_scale = clamp_finite(self.loupe_scale, 2.5, 1.5, 6.0);
         self.timer_default_secs = self.timer_default_secs.clamp(10, 5_999);
         self.spotlight.radius_norm = clamp_finite(self.spotlight.radius_norm, 0.14, 0.04, 0.45);
-        self.spotlight.dim_opacity = clamp_finite(self.spotlight.dim_opacity, 0.65, 0.1, 0.95);
+        self.spotlight.dim_opacity = clamp_finite(self.spotlight.dim_opacity, 0.65, 0.15, 0.92);
         self.fading_ink.lifetime_ms = self.fading_ink.lifetime_ms.clamp(250, 30_000);
         self.cursor_highlight.sanitize();
         self.keycast.sanitize();
+        self.custom_board_color.a = 255;
     }
 }
 
@@ -1981,5 +2223,58 @@ mod tests {
         assert_eq!(format_keycast_token_ascii("Ctrl", true), "^");
         assert_eq!(format_keycast_token_ascii("Wheel \u{2191}", false), "Wh+");
         assert_eq!(format_keycast_token_ascii("Wheel \u{2193}", true), "Wh-");
+    }
+
+    #[test]
+    fn camera_halo_and_canvas_upgrades_sanitize_and_roundtrip() {
+        let mut cam = CameraBubbleConfig {
+            shape: CameraShape::Squircle,
+            zoom: 9.0,
+            border_width_dip: 20.0,
+            filter: CameraFilter::StudioContrast,
+            ring_light: CameraRingLight::Warm,
+            label_enabled: true,
+            label_text: format!("  Ana\n\tPerez {} ", "X".repeat(80)),
+            shadow_enabled: true,
+            excluded_from_capture: true,
+            ..Default::default()
+        };
+        cam.sanitize();
+        assert!((cam.zoom - 3.0).abs() < 1e-6);
+        assert!((cam.border_width_dip - 8.0).abs() < 1e-6);
+        assert_eq!(cam.label_text.chars().count(), 48);
+        assert!(!cam.label_text.contains('\n'));
+
+        let mut shape = CameraShape::Circle;
+        for _ in 0..CameraShape::ALL.len() {
+            assert_eq!(CameraShape::parse_name(shape.canonical_name()), Some(shape));
+            shape = shape.next();
+        }
+        assert_eq!(shape, CameraShape::Circle);
+
+        let mut filter = CameraFilter::None;
+        for _ in 0..CameraFilter::ALL.len() {
+            assert_eq!(
+                CameraFilter::parse_name(filter.canonical_name()),
+                Some(filter)
+            );
+            filter = filter.next();
+        }
+        assert_eq!(filter, CameraFilter::None);
+
+        let mut rl = CameraRingLight::Off;
+        for _ in 0..CameraRingLight::ALL.len() {
+            assert_eq!(CameraRingLight::parse_name(rl.canonical_name()), Some(rl));
+            rl = rl.next();
+        }
+        assert_eq!(rl, CameraRingLight::Off);
+
+        let mut cfg = AppConfig::default();
+        cfg.canvas.spotlight.dim_opacity = 0.01;
+        cfg.canvas.custom_board_color = ColorRgba::new(10, 20, 30, 50);
+        cfg.sanitize();
+        assert!((cfg.canvas.spotlight.dim_opacity - 0.15).abs() < 1e-6);
+        assert_eq!(cfg.canvas.custom_board_color.a, 255);
+        assert!(!cfg.canvas.spotlight.follow_cursor);
     }
 }

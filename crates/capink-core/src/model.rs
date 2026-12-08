@@ -539,6 +539,28 @@ pub fn hsv_to_rgba(hue_deg: f32, alpha: u8) -> ColorRgba {
     ColorRgba::new(r.round() as u8, g.round() as u8, b.round() as u8, alpha)
 }
 
+#[inline]
+const fn default_opacity_one() -> f32 {
+    1.0
+}
+
+#[inline]
+const fn default_custom_board_color_model() -> ColorRgba {
+    ColorRgba::new(22, 48, 38, 255)
+}
+
+/// Evaluates a continuous rainbow gradient ink color at `arc_len_dip` along a stroke seeded at `seed_deg`.
+#[inline]
+pub fn rainbow_color_at_arc(seed_deg: f32, arc_len_dip: f32, alpha: u8) -> ColorRgba {
+    let seed = if seed_deg.is_finite() { seed_deg } else { 0.0 };
+    let arc = if arc_len_dip.is_finite() {
+        arc_len_dip.max(0.0)
+    } else {
+        0.0
+    };
+    hsv_to_rgba(seed + arc * 0.45, alpha)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ToolKind {
     Pen,
@@ -563,6 +585,7 @@ pub enum BoardMode {
     Whiteboard,
     Blackboard,
     FrozenScreen,
+    CustomColor,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -596,10 +619,34 @@ pub struct Stroke {
     pub created_at_us: u64,
     #[serde(default)]
     pub style: StrokeStyleKind,
+    #[serde(default)]
+    pub rainbow: bool,
+    #[serde(default)]
+    pub rainbow_seed_deg: f32,
     #[serde(skip)]
     pub bounds: Aabb2D,
     #[serde(skip)]
     pub chunks: Vec<SegmentChunk>,
+}
+
+impl Default for Stroke {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            tool: ToolKind::Pen,
+            color: ColorRgba::BLUE_ACCENT,
+            base_width_dip: 4.0,
+            points: Vec::new(),
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
+            style: StrokeStyleKind::Solid,
+            rainbow: false,
+            rainbow_seed_deg: 0.0,
+            bounds: Aabb2D::EMPTY,
+            chunks: Vec::new(),
+        }
+    }
 }
 
 impl Stroke {
@@ -667,7 +714,32 @@ pub struct ShapeItem {
     #[serde(default)]
     pub style: StrokeStyleKind,
     #[serde(default)]
+    pub fading: bool,
+    #[serde(default = "default_opacity_one")]
+    pub opacity: f32,
+    #[serde(default)]
+    pub created_at_us: u64,
+    #[serde(default)]
     pub bounds: Aabb2D,
+}
+
+impl Default for ShapeItem {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            kind: ShapeKind::Rect,
+            color: ColorRgba::BLUE_ACCENT,
+            width_dip: 4.0,
+            start: (0.0, 0.0),
+            end: (0.0, 0.0),
+            filled: false,
+            style: StrokeStyleKind::Solid,
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
+            bounds: Aabb2D::EMPTY,
+        }
+    }
 }
 
 impl ShapeItem {
@@ -895,6 +967,12 @@ pub struct TextItem {
     pub background_pill: bool,
     pub markdown: String,
     #[serde(default)]
+    pub fading: bool,
+    #[serde(default = "default_opacity_one")]
+    pub opacity: f32,
+    #[serde(default)]
+    pub created_at_us: u64,
+    #[serde(default)]
     pub bounds: Aabb2D,
 }
 
@@ -910,6 +988,9 @@ impl Default for TextItem {
             italic: false,
             background_pill: false,
             markdown: String::new(),
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
             bounds: Aabb2D::EMPTY,
         }
     }
@@ -964,6 +1045,27 @@ pub struct StepBadgeItem {
     pub pos: (f32, f32),
     pub color: ColorRgba,
     pub radius_dip: f32,
+    #[serde(default)]
+    pub fading: bool,
+    #[serde(default = "default_opacity_one")]
+    pub opacity: f32,
+    #[serde(default)]
+    pub created_at_us: u64,
+}
+
+impl Default for StepBadgeItem {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            number: 1,
+            pos: (0.0, 0.0),
+            color: ColorRgba::BLUE_ACCENT,
+            radius_dip: 14.0,
+            fading: false,
+            opacity: 1.0,
+            created_at_us: 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1016,6 +1118,8 @@ pub struct BoardDocument {
     pub monitor: MonitorRect,
     #[serde(default)]
     pub mode: BoardMode,
+    #[serde(default = "default_custom_board_color_model")]
+    pub custom_board_color: ColorRgba,
     #[serde(default)]
     pub grid: GridStyle,
     #[serde(default)]
@@ -1040,6 +1144,7 @@ impl BoardDocument {
             schema_version: Self::CURRENT_SCHEMA_VERSION,
             monitor,
             mode: BoardMode::Transparent,
+            custom_board_color: default_custom_board_color_model(),
             grid: GridStyle::Blank,
             strokes: Vec::new(),
             shapes: Vec::new(),
@@ -1213,12 +1318,7 @@ mod tests {
             color: ColorRgba::BLUE_ACCENT,
             base_width_dip: 4.0,
             points: pts,
-            fading: false,
-            opacity: 1.0,
-            created_at_us: 0,
-            style: StrokeStyleKind::Solid,
-            bounds: Aabb2D::EMPTY,
-            chunks: Vec::new(),
+            ..Default::default()
         };
         s.recompute_bounds();
         assert!(s.bounds.is_valid());
@@ -1300,12 +1400,7 @@ mod tests {
                 color: ColorRgba::BLUE_ACCENT,
                 base_width_dip: 4.0,
                 points: pts,
-                fading: false,
-                opacity: 1.0,
-                created_at_us: 0,
-                style: StrokeStyleKind::Solid,
-                bounds: Aabb2D::EMPTY,
-                chunks: Vec::new(),
+                ..Default::default()
             };
             s.recompute_bounds();
             s
@@ -1385,7 +1480,7 @@ mod tests {
             end: (0.4, 0.5),
             filled: false,
             style: StrokeStyleKind::Solid,
-            bounds: Aabb2D::EMPTY,
+            ..Default::default()
         });
         doc.texts.push(TextItem {
             id: 2,
@@ -1519,5 +1614,27 @@ mod tests {
             FontGenericCategory::Handwritten
         );
         assert_eq!(classify_font_family("Segoe UI"), FontGenericCategory::Sans);
+    }
+
+    #[test]
+    fn rainbow_color_at_arc_and_legacy_defaults_work_cleanly() {
+        let c0 = rainbow_color_at_arc(0.0, 0.0, 255);
+        let c1 = rainbow_color_at_arc(0.0, 400.0, 255);
+        let c_nan = rainbow_color_at_arc(f32::NAN, -50.0, 200);
+        assert_ne!(c0, c1);
+        assert_eq!(c_nan, hsv_to_rgba(0.0, 200));
+
+        // Legacy ShapeItem JSON omitting fading/opacity/created_at_us must default opacity to 1.0.
+        let legacy_shape: ShapeItem = serde_json::from_str(
+            r#"{"id":1,"kind":"Rect","color":{"r":79,"g":124,"b":255,"a":255},"width_dip":4.0,"start":[0.1,0.1],"end":[0.3,0.3],"filled":false}"#,
+        )
+        .unwrap();
+        assert!(!legacy_shape.fading);
+        assert!((legacy_shape.opacity - 1.0).abs() < 1e-6);
+        assert_eq!(legacy_shape.created_at_us, 0);
+
+        let step = StepBadgeItem::default();
+        assert!((step.opacity - 1.0).abs() < 1e-6);
+        assert_ne!(BoardMode::CustomColor, BoardMode::Transparent);
     }
 }

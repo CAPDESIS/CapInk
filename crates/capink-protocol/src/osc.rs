@@ -244,6 +244,22 @@ impl OscMessage {
             "/capink/camera/toggle" => Some(RemoteCommand::ToggleCameraBubble),
             "/capink/camera/shape" => Some(RemoteCommand::CycleCameraShape),
             "/capink/camera/mirror" => Some(RemoteCommand::ToggleCameraMirror),
+            "/capink/camera/zoom" => match self.args.first() {
+                Some(OscArg::Float(z)) if z.is_finite() => {
+                    Some(RemoteCommand::SetCameraZoom { zoom: *z })
+                }
+                Some(OscArg::Int(z)) => Some(RemoteCommand::SetCameraZoom { zoom: *z as f32 }),
+                _ => None,
+            },
+            "/capink/camera/filter" => match self.args.first() {
+                None => Some(RemoteCommand::CycleCameraFilter),
+                Some(OscArg::String(name)) => capink_core::CameraFilter::parse_name(name)
+                    .map(|filter| RemoteCommand::SetCameraFilter { filter }),
+                _ => None,
+            },
+            "/capink/camera/ringlight" => Some(RemoteCommand::CycleCameraRingLight),
+            "/capink/cursor_halo/style" => Some(RemoteCommand::ToggleCursorHaloStyle),
+            "/capink/cursor_halo/shape" => Some(RemoteCommand::ToggleCursorHaloShape),
             "/capink/keycast/toggle" => Some(RemoteCommand::ToggleKeyCastHud),
             "/capink/keycast/style" => match self.args.first() {
                 None => Some(RemoteCommand::CycleKeyCastStyle),
@@ -825,9 +841,22 @@ mod tests {
                 "/capink/cursor_highlight",
                 RemoteCommand::ToggleCursorHighlight,
             ),
+            (
+                "/capink/cursor_halo/style",
+                RemoteCommand::ToggleCursorHaloStyle,
+            ),
+            (
+                "/capink/cursor_halo/shape",
+                RemoteCommand::ToggleCursorHaloShape,
+            ),
             ("/capink/camera/toggle", RemoteCommand::ToggleCameraBubble),
             ("/capink/camera/shape", RemoteCommand::CycleCameraShape),
             ("/capink/camera/mirror", RemoteCommand::ToggleCameraMirror),
+            ("/capink/camera/filter", RemoteCommand::CycleCameraFilter),
+            (
+                "/capink/camera/ringlight",
+                RemoteCommand::CycleCameraRingLight,
+            ),
             ("/capink/keycast/toggle", RemoteCommand::ToggleKeyCastHud),
         ] {
             let m = OscMessage {

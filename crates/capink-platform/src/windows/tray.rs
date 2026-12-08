@@ -1,13 +1,15 @@
 use crate::PlatformError;
 use capink_core::config::{
-    AccountLicenseBadge, CameraBubbleConfig, CameraShape, CursorHighlightConfig, KeyCastConfig,
-    KeyCastPosition, KeyCastStyle, MonitorTargetMode, ToolbarTheme,
+    AccountLicenseBadge, CameraBubbleConfig, CameraFilter, CameraRingLight, CameraShape,
+    CursorHighlightConfig, CursorHighlightShape, KeyCastConfig, KeyCastPosition, KeyCastStyle,
+    MonitorTargetMode, ToolbarTheme,
 };
 use capink_core::hardware::{PerformanceProfile, TARGET_FPS_AUTO, TARGET_FPS_UNCAPPED};
 use capink_core::i18n::{
     LanguageSetting, Locale, UiKey, format_monitor_label, format_refresh_auto_label,
     keycast_style_label, tr,
 };
+use capink_core::model::GridStyle;
 use capink_core::{
     BoardMode, ColorRgba, PRESET_FONT_FAMILIES, StrokeStyleKind, sanitize_font_family,
 };
@@ -179,6 +181,74 @@ const MAX_TRAY_CAMERAS: usize = 8;
 const IDM_SWITCH_MONITOR_BASE: usize = 4100;
 const MAX_TRAY_MONITORS: usize = 16;
 
+const IDM_BOARD_CUSTOM_COLOR: usize = 4370;
+const IDM_BOARD_COLOR_SLATE: usize = 4371;
+const IDM_BOARD_COLOR_NAVY: usize = 4372;
+const IDM_BOARD_COLOR_FOREST: usize = 4373;
+const IDM_BOARD_COLOR_WARM: usize = 4374;
+const IDM_BOARD_COLOR_PAPER: usize = 4375;
+
+const IDM_GRID_NONE: usize = 4376;
+const IDM_GRID_DOTS: usize = 4377;
+const IDM_GRID_LINED: usize = 4378;
+const IDM_GRID_GRID: usize = 4379;
+
+const IDM_FADING_TOGGLE: usize = 4380;
+const IDM_FADING_DUR_1500: usize = 4381;
+const IDM_FADING_DUR_3000: usize = 4382;
+const IDM_FADING_DUR_5000: usize = 4383;
+const IDM_FADING_DUR_8000: usize = 4384;
+const IDM_AUTO_SAVE_SESSIONS: usize = 4385;
+
+const IDM_SPOTLIGHT_FOLLOW: usize = 4386;
+const IDM_SPOTLIGHT_DIM_LIGHT: usize = 4387;
+const IDM_SPOTLIGHT_DIM_BALANCED: usize = 4388;
+const IDM_SPOTLIGHT_DIM_DEEP: usize = 4389;
+const IDM_SPOTLIGHT_DIM_CINEMA: usize = 4390;
+
+const IDM_HALO_SHAPE_CIRCLE: usize = 4391;
+const IDM_HALO_SHAPE_SQUIRCLE: usize = 4392;
+const IDM_HALO_STYLE_SOLID: usize = 4393;
+const IDM_HALO_STYLE_DASHED: usize = 4394;
+
+const IDM_CAMERA_SHAPE_SQUIRCLE: usize = 4400;
+const IDM_CAMERA_SHAPE_OVAL: usize = 4401;
+const IDM_CAMERA_SHAPE_PORTRAIT: usize = 4402;
+const IDM_CAMERA_ZOOM_100: usize = 4403;
+const IDM_CAMERA_ZOOM_150: usize = 4404;
+const IDM_CAMERA_ZOOM_200: usize = 4405;
+const IDM_CAMERA_ZOOM_250: usize = 4406;
+const IDM_CAMERA_FILTER_NONE: usize = 4407;
+const IDM_CAMERA_FILTER_WARM: usize = 4408;
+const IDM_CAMERA_FILTER_COOL: usize = 4409;
+const IDM_CAMERA_FILTER_STUDIO: usize = 4410;
+const IDM_CAMERA_FILTER_BW: usize = 4411;
+const IDM_CAMERA_RING_OFF: usize = 4412;
+const IDM_CAMERA_RING_DAYLIGHT: usize = 4413;
+const IDM_CAMERA_RING_WARM: usize = 4414;
+const IDM_CAMERA_RING_SOFT: usize = 4415;
+const IDM_CAMERA_SHADOW: usize = 4416;
+const IDM_CAMERA_LABEL: usize = 4417;
+const IDM_CAMERA_EXCLUDE_CAPTURE: usize = 4418;
+const IDM_CAMERA_OPACITY_100: usize = 4419;
+const IDM_CAMERA_OPACITY_85: usize = 4420;
+const IDM_CAMERA_OPACITY_70: usize = 4421;
+const IDM_CAMERA_OPACITY_50: usize = 4422;
+
+const IDM_KEYCAST_OPACITY_100: usize = 4430;
+const IDM_KEYCAST_OPACITY_85: usize = 4431;
+const IDM_KEYCAST_OPACITY_70: usize = 4432;
+const IDM_KEYCAST_ROWS_2: usize = 4433;
+const IDM_KEYCAST_ROWS_3: usize = 4434;
+const IDM_KEYCAST_ROWS_4: usize = 4435;
+const IDM_KEYCAST_ROWS_5: usize = 4436;
+
+const BOARD_COLOR_SLATE: ColorRgba = ColorRgba::new(0x1E, 0x29, 0x3B, 0xFF);
+const BOARD_COLOR_NAVY: ColorRgba = ColorRgba::new(0x0F, 0x17, 0x2A, 0xFF);
+const BOARD_COLOR_FOREST: ColorRgba = ColorRgba::new(0x0B, 0x2E, 0x24, 0xFF);
+const BOARD_COLOR_WARM: ColorRgba = ColorRgba::new(0x1F, 0x17, 0x14, 0xFF);
+const BOARD_COLOR_PAPER: ColorRgba = ColorRgba::new(0xFA, 0xF7, 0xF2, 0xFF);
+
 const HALO_COLOR_AMBER: ColorRgba = ColorRgba::new(255, 204, 0, 255);
 const HALO_COLOR_BLUE: ColorRgba = ColorRgba::new(56, 189, 248, 255);
 const HALO_COLOR_PINK: ColorRgba = ColorRgba::new(244, 114, 182, 255);
@@ -191,6 +261,8 @@ pub enum TrayAction {
     ToggleToolbarCaptureVisibility,
     ToggleFreezeZoom,
     SetBoardMode(BoardMode),
+    SetCustomBoardColor(ColorRgba),
+    SetGridStyle(GridStyle),
     SetMonitorTarget(MonitorTargetMode),
     SwitchMonitor(usize),
     SetTheme(ToolbarTheme),
@@ -216,13 +288,27 @@ pub enum TrayAction {
     TimerReset,
     ToggleLoupe,
     ToggleRainbowInk,
+    ToggleFadingInk,
+    SetFadingLifetimeMs(u64),
+    ToggleAutoSaveSessions,
+    ToggleSpotlightFollowCursor,
+    SetSpotlightDimOpacity(f32),
     ToggleCursorHighlight,
+    ToggleCursorHaloShape,
+    ToggleCursorHaloStyle,
     SetCursorHaloColor(ColorRgba),
     SetCursorHaloRadius(f32),
     ToggleCameraBubble,
     SetCameraShape(CameraShape),
+    SetCameraZoom(f32),
+    SetCameraFilter(CameraFilter),
+    SetCameraRingLight(CameraRingLight),
     ToggleCameraMirror,
     ToggleCameraBorder,
+    ToggleCameraShadow,
+    ToggleCameraLabel,
+    ToggleCameraExcludeCapture,
+    SetCameraOpacity(f32),
     SetCameraSize(f32),
     CycleCameraCorner,
     SetCameraDevice(u32),
@@ -232,6 +318,8 @@ pub enum TrayAction {
     ToggleKeyCastCompactSymbols,
     SetKeyCastStyle(KeyCastStyle),
     SetKeyCastScalePct(u16),
+    SetKeyCastOpacityPct(u8),
+    SetKeyCastMaxVisible(u8),
     SetKeyCastDurationMs(u64),
     SetKeyCastPosition(KeyCastPosition),
     ToggleAutostart,
@@ -250,6 +338,8 @@ pub struct TrayMenuState {
     pub toolbar_excluded_from_capture: bool,
     pub frozen: bool,
     pub board_mode: BoardMode,
+    pub custom_board_color: ColorRgba,
+    pub grid_style: GridStyle,
     pub monitor_count: usize,
     pub active_monitor_idx: usize,
     pub monitor_target: MonitorTargetMode,
@@ -267,6 +357,11 @@ pub struct TrayMenuState {
     pub timer_visible: bool,
     pub loupe_enabled: bool,
     pub rainbow_ink: bool,
+    pub fading_ink: bool,
+    pub fading_lifetime_ms: u64,
+    pub auto_save_sessions: bool,
+    pub spotlight_follow_cursor: bool,
+    pub spotlight_dim_opacity: f32,
     pub active_pen_width_dip: f32,
     pub shape_filled: bool,
     pub stroke_style: StrokeStyleKind,
@@ -394,6 +489,49 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
                 IDM_BOARD_BLACKBOARD,
                 tr(loc, UiKey::BoardBlackboard),
             );
+            append_str_item(
+                hboard_menu,
+                state.board_mode == BoardMode::CustomColor,
+                IDM_BOARD_CUSTOM_COLOR,
+                tr(loc, UiKey::BoardCustomColor),
+            );
+            let _ = AppendMenuW(hboard_menu, MF_SEPARATOR, 0, None);
+            let cbc = state.custom_board_color;
+            for (id, col, label) in [
+                (IDM_BOARD_COLOR_SLATE, BOARD_COLOR_SLATE, "#1E293B Slate"),
+                (IDM_BOARD_COLOR_NAVY, BOARD_COLOR_NAVY, "#0F172A Navy"),
+                (IDM_BOARD_COLOR_FOREST, BOARD_COLOR_FOREST, "#0B2E24 Forest"),
+                (IDM_BOARD_COLOR_WARM, BOARD_COLOR_WARM, "#1F1714 Studio"),
+                (IDM_BOARD_COLOR_PAPER, BOARD_COLOR_PAPER, "#FAF7F2 Paper"),
+            ] {
+                append_str_item(
+                    hboard_menu,
+                    (cbc.r, cbc.g, cbc.b) == (col.r, col.g, col.b),
+                    id,
+                    label,
+                );
+            }
+            if let Ok(hgrid_menu) = CreatePopupMenu() {
+                for (id, grid, key) in [
+                    (IDM_GRID_NONE, GridStyle::Blank, UiKey::GridBlank),
+                    (IDM_GRID_DOTS, GridStyle::Dots, UiKey::GridDots),
+                    (IDM_GRID_LINED, GridStyle::Ruled, UiKey::GridRuled),
+                    (IDM_GRID_GRID, GridStyle::Grid, UiKey::GridSquare),
+                ] {
+                    append_str_item(hgrid_menu, state.grid_style == grid, id, tr(loc, key));
+                }
+                let g_title = to_wide_z(tr(loc, UiKey::MenuGridStyle));
+                if AppendMenuW(
+                    hboard_menu,
+                    MF_POPUP,
+                    hgrid_menu.0 as usize,
+                    PCWSTR(g_title.as_ptr()),
+                )
+                .is_err()
+                {
+                    let _ = DestroyMenu(hgrid_menu);
+                }
+            }
             let title = to_wide_z(tr(loc, UiKey::MenuBoardMode));
             if AppendMenuW(
                 hmenu,
@@ -741,6 +879,54 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
             IDM_TOGGLE_RAINBOW,
             tr(loc, UiKey::MenuRainbowInk),
         );
+        if let Ok(hfading_menu) = CreatePopupMenu() {
+            append_str_item(
+                hfading_menu,
+                state.fading_ink,
+                IDM_FADING_TOGGLE,
+                tr(loc, UiKey::MenuFadingToggle),
+            );
+            if let Ok(hdur) = CreatePopupMenu() {
+                let fms = state.fading_lifetime_ms;
+                for (checked, id, lbl) in [
+                    (fms <= 2_000, IDM_FADING_DUR_1500, "1.5 s"),
+                    ((2_001..=4_000).contains(&fms), IDM_FADING_DUR_3000, "3.0 s"),
+                    ((4_001..=6_500).contains(&fms), IDM_FADING_DUR_5000, "5.0 s"),
+                    (fms > 6_500, IDM_FADING_DUR_8000, "8.0 s"),
+                ] {
+                    append_str_item(hdur, checked, id, lbl);
+                }
+                let dtitle = to_wide_z(tr(loc, UiKey::MenuFadingDuration));
+                if AppendMenuW(
+                    hfading_menu,
+                    MF_POPUP,
+                    hdur.0 as usize,
+                    PCWSTR(dtitle.as_ptr()),
+                )
+                .is_err()
+                {
+                    let _ = DestroyMenu(hdur);
+                }
+            }
+            let _ = AppendMenuW(hfading_menu, MF_SEPARATOR, 0, None);
+            append_str_item(
+                hfading_menu,
+                state.auto_save_sessions,
+                IDM_AUTO_SAVE_SESSIONS,
+                tr(loc, UiKey::MenuAutoSaveSessions),
+            );
+            let ftitle = to_wide_z(tr(loc, UiKey::MenuFadingInk));
+            if AppendMenuW(
+                hmenu,
+                MF_POPUP,
+                hfading_menu.0 as usize,
+                PCWSTR(ftitle.as_ptr()),
+            )
+            .is_err()
+            {
+                let _ = DestroyMenu(hfading_menu);
+            }
+        }
         if let Ok(hhalo_menu) = CreatePopupMenu() {
             append_str_item(
                 hhalo_menu,
@@ -748,6 +934,64 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
                 IDM_HALO_TOGGLE,
                 tr(loc, UiKey::MenuCursorHaloToggle),
             );
+            let _ = AppendMenuW(hhalo_menu, MF_SEPARATOR, 0, None);
+            append_str_item(
+                hhalo_menu,
+                state.cursor_highlight.shape == CursorHighlightShape::Circle,
+                IDM_HALO_SHAPE_CIRCLE,
+                tr(loc, UiKey::MenuHaloShapeCircle),
+            );
+            append_str_item(
+                hhalo_menu,
+                state.cursor_highlight.shape == CursorHighlightShape::Squircle,
+                IDM_HALO_SHAPE_SQUIRCLE,
+                tr(loc, UiKey::MenuHaloShapeSquircle),
+            );
+            append_str_item(
+                hhalo_menu,
+                !state.cursor_highlight.dashed,
+                IDM_HALO_STYLE_SOLID,
+                tr(loc, UiKey::MenuHaloStyleSolid),
+            );
+            append_str_item(
+                hhalo_menu,
+                state.cursor_highlight.dashed,
+                IDM_HALO_STYLE_DASHED,
+                tr(loc, UiKey::MenuHaloStyleDashed),
+            );
+            let _ = AppendMenuW(hhalo_menu, MF_SEPARATOR, 0, None);
+            append_str_item(
+                hhalo_menu,
+                state.spotlight_follow_cursor,
+                IDM_SPOTLIGHT_FOLLOW,
+                tr(loc, UiKey::MenuSpotlightFollow),
+            );
+            if let Ok(hdim_menu) = CreatePopupMenu() {
+                let dim = state.spotlight_dim_opacity;
+                for (checked, id, lbl) in [
+                    (dim < 0.45, IDM_SPOTLIGHT_DIM_LIGHT, "35%"),
+                    (
+                        (0.45..0.63).contains(&dim),
+                        IDM_SPOTLIGHT_DIM_BALANCED,
+                        "55%",
+                    ),
+                    ((0.63..0.78).contains(&dim), IDM_SPOTLIGHT_DIM_DEEP, "72%"),
+                    (dim >= 0.78, IDM_SPOTLIGHT_DIM_CINEMA, "85%"),
+                ] {
+                    append_str_item(hdim_menu, checked, id, lbl);
+                }
+                let dim_title = to_wide_z(tr(loc, UiKey::MenuSpotlightDim));
+                if AppendMenuW(
+                    hhalo_menu,
+                    MF_POPUP,
+                    hdim_menu.0 as usize,
+                    PCWSTR(dim_title.as_ptr()),
+                )
+                .is_err()
+                {
+                    let _ = DestroyMenu(hdim_menu);
+                }
+            }
             let _ = AppendMenuW(hhalo_menu, MF_SEPARATOR, 0, None);
             let hc = state.cursor_highlight.color;
             append_str_item(
@@ -828,10 +1072,116 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
             );
             append_str_item(
                 hcamera_menu,
+                state.camera.shape == CameraShape::Squircle,
+                IDM_CAMERA_SHAPE_SQUIRCLE,
+                tr(loc, UiKey::MenuCameraShapeSquircle),
+            );
+            append_str_item(
+                hcamera_menu,
+                state.camera.shape == CameraShape::Oval,
+                IDM_CAMERA_SHAPE_OVAL,
+                tr(loc, UiKey::MenuCameraShapeOval),
+            );
+            append_str_item(
+                hcamera_menu,
+                state.camera.shape == CameraShape::Portrait,
+                IDM_CAMERA_SHAPE_PORTRAIT,
+                tr(loc, UiKey::MenuCameraShapePortrait),
+            );
+            append_str_item(
+                hcamera_menu,
                 state.camera.shape == CameraShape::Wide16x9,
                 IDM_CAMERA_SHAPE_WIDE,
                 tr(loc, UiKey::MenuCameraShapeWide),
             );
+            let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
+            if let Ok(hzoom_menu) = CreatePopupMenu() {
+                let z = state.camera.zoom;
+                for (checked, id, lbl) in [
+                    (z < 1.25, IDM_CAMERA_ZOOM_100, "1.0x"),
+                    ((1.25..1.75).contains(&z), IDM_CAMERA_ZOOM_150, "1.5x"),
+                    ((1.75..2.25).contains(&z), IDM_CAMERA_ZOOM_200, "2.0x"),
+                    (z >= 2.25, IDM_CAMERA_ZOOM_250, "2.5x"),
+                ] {
+                    append_str_item(hzoom_menu, checked, id, lbl);
+                }
+                append_popup_menu(hcamera_menu, hzoom_menu, tr(loc, UiKey::MenuCameraZoom));
+            }
+            if let Ok(hflt_menu) = CreatePopupMenu() {
+                for (id, flt, key) in [
+                    (
+                        IDM_CAMERA_FILTER_NONE,
+                        CameraFilter::None,
+                        UiKey::CameraFilterNone,
+                    ),
+                    (
+                        IDM_CAMERA_FILTER_WARM,
+                        CameraFilter::Warm,
+                        UiKey::CameraFilterWarm,
+                    ),
+                    (
+                        IDM_CAMERA_FILTER_COOL,
+                        CameraFilter::Cool,
+                        UiKey::CameraFilterCool,
+                    ),
+                    (
+                        IDM_CAMERA_FILTER_STUDIO,
+                        CameraFilter::StudioContrast,
+                        UiKey::CameraFilterStudio,
+                    ),
+                    (
+                        IDM_CAMERA_FILTER_BW,
+                        CameraFilter::BlackAndWhite,
+                        UiKey::CameraFilterBw,
+                    ),
+                ] {
+                    append_str_item(hflt_menu, state.camera.filter == flt, id, tr(loc, key));
+                }
+                append_popup_menu(hcamera_menu, hflt_menu, tr(loc, UiKey::MenuCameraFilter));
+            }
+            if let Ok(hring_menu) = CreatePopupMenu() {
+                for (id, rl, key) in [
+                    (
+                        IDM_CAMERA_RING_OFF,
+                        CameraRingLight::Off,
+                        UiKey::CameraRingOff,
+                    ),
+                    (
+                        IDM_CAMERA_RING_DAYLIGHT,
+                        CameraRingLight::Daylight,
+                        UiKey::CameraRingDaylight,
+                    ),
+                    (
+                        IDM_CAMERA_RING_WARM,
+                        CameraRingLight::Warm,
+                        UiKey::CameraRingWarm,
+                    ),
+                    (
+                        IDM_CAMERA_RING_SOFT,
+                        CameraRingLight::SoftGlow,
+                        UiKey::CameraRingSoft,
+                    ),
+                ] {
+                    append_str_item(hring_menu, state.camera.ring_light == rl, id, tr(loc, key));
+                }
+                append_popup_menu(
+                    hcamera_menu,
+                    hring_menu,
+                    tr(loc, UiKey::MenuCameraRingLight),
+                );
+            }
+            if let Ok(hop_menu) = CreatePopupMenu() {
+                let op = state.camera.opacity;
+                for (checked, id, lbl) in [
+                    (op >= 0.92, IDM_CAMERA_OPACITY_100, "100%"),
+                    ((0.77..0.92).contains(&op), IDM_CAMERA_OPACITY_85, "85%"),
+                    ((0.60..0.77).contains(&op), IDM_CAMERA_OPACITY_70, "70%"),
+                    (op < 0.60, IDM_CAMERA_OPACITY_50, "50%"),
+                ] {
+                    append_str_item(hop_menu, checked, id, lbl);
+                }
+                append_popup_menu(hcamera_menu, hop_menu, tr(loc, UiKey::MenuCameraOpacity));
+            }
             let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
             append_str_item(
                 hcamera_menu,
@@ -844,6 +1194,24 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
                 state.camera.border_enabled,
                 IDM_CAMERA_BORDER,
                 tr(loc, UiKey::MenuCameraBorder),
+            );
+            append_str_item(
+                hcamera_menu,
+                state.camera.shadow_enabled,
+                IDM_CAMERA_SHADOW,
+                tr(loc, UiKey::MenuCameraShadow),
+            );
+            append_str_item(
+                hcamera_menu,
+                state.camera.label_enabled,
+                IDM_CAMERA_LABEL,
+                tr(loc, UiKey::MenuCameraLabel),
+            );
+            append_str_item(
+                hcamera_menu,
+                state.camera.excluded_from_capture,
+                IDM_CAMERA_EXCLUDE_CAPTURE,
+                tr(loc, UiKey::MenuCameraExcludeCapture),
             );
             let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
             let cs = state.camera.size_dip;
@@ -1010,6 +1378,33 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
                     hkeycast_menu,
                     hdur_menu,
                     tr(loc, UiKey::MenuKeyCastDuration),
+                );
+            }
+            if let Ok(hkop_menu) = CreatePopupMenu() {
+                let op = state.keycast.opacity_pct;
+                for (checked, id, label) in [
+                    (op >= 92, IDM_KEYCAST_OPACITY_100, "100%"),
+                    ((78..92).contains(&op), IDM_KEYCAST_OPACITY_85, "85%"),
+                    (op < 78, IDM_KEYCAST_OPACITY_70, "70%"),
+                ] {
+                    append_str_item(hkop_menu, checked, id, label);
+                }
+                append_popup_menu(hkeycast_menu, hkop_menu, tr(loc, UiKey::MenuKeyCastOpacity));
+            }
+            if let Ok(hrows_menu) = CreatePopupMenu() {
+                let mv = state.keycast.max_visible;
+                for (checked, id, label) in [
+                    (mv <= 2, IDM_KEYCAST_ROWS_2, "2"),
+                    (mv == 3, IDM_KEYCAST_ROWS_3, "3"),
+                    (mv == 4, IDM_KEYCAST_ROWS_4, "4"),
+                    (mv >= 5, IDM_KEYCAST_ROWS_5, "5"),
+                ] {
+                    append_str_item(hrows_menu, checked, id, label);
+                }
+                append_popup_menu(
+                    hkeycast_menu,
+                    hrows_menu,
+                    tr(loc, UiKey::MenuKeyCastMaxVisible),
                 );
             }
             let _ = AppendMenuW(hkeycast_menu, MF_SEPARATOR, 0, None);
@@ -1223,6 +1618,29 @@ pub(crate) fn map_menu_id_to_action(cmd_id: usize) -> Option<TrayAction> {
         IDM_BOARD_TRANSPARENT => Some(TrayAction::SetBoardMode(BoardMode::Transparent)),
         IDM_BOARD_WHITEBOARD => Some(TrayAction::SetBoardMode(BoardMode::Whiteboard)),
         IDM_BOARD_BLACKBOARD => Some(TrayAction::SetBoardMode(BoardMode::Blackboard)),
+        IDM_BOARD_CUSTOM_COLOR => Some(TrayAction::SetBoardMode(BoardMode::CustomColor)),
+        IDM_BOARD_COLOR_SLATE => Some(TrayAction::SetCustomBoardColor(BOARD_COLOR_SLATE)),
+        IDM_BOARD_COLOR_NAVY => Some(TrayAction::SetCustomBoardColor(BOARD_COLOR_NAVY)),
+        IDM_BOARD_COLOR_FOREST => Some(TrayAction::SetCustomBoardColor(BOARD_COLOR_FOREST)),
+        IDM_BOARD_COLOR_WARM => Some(TrayAction::SetCustomBoardColor(BOARD_COLOR_WARM)),
+        IDM_BOARD_COLOR_PAPER => Some(TrayAction::SetCustomBoardColor(BOARD_COLOR_PAPER)),
+        IDM_GRID_NONE => Some(TrayAction::SetGridStyle(GridStyle::Blank)),
+        IDM_GRID_DOTS => Some(TrayAction::SetGridStyle(GridStyle::Dots)),
+        IDM_GRID_LINED => Some(TrayAction::SetGridStyle(GridStyle::Ruled)),
+        IDM_GRID_GRID => Some(TrayAction::SetGridStyle(GridStyle::Grid)),
+        IDM_FADING_TOGGLE => Some(TrayAction::ToggleFadingInk),
+        IDM_FADING_DUR_1500 => Some(TrayAction::SetFadingLifetimeMs(1_500)),
+        IDM_FADING_DUR_3000 => Some(TrayAction::SetFadingLifetimeMs(3_000)),
+        IDM_FADING_DUR_5000 => Some(TrayAction::SetFadingLifetimeMs(5_000)),
+        IDM_FADING_DUR_8000 => Some(TrayAction::SetFadingLifetimeMs(8_000)),
+        IDM_AUTO_SAVE_SESSIONS => Some(TrayAction::ToggleAutoSaveSessions),
+        IDM_SPOTLIGHT_FOLLOW => Some(TrayAction::ToggleSpotlightFollowCursor),
+        IDM_SPOTLIGHT_DIM_LIGHT => Some(TrayAction::SetSpotlightDimOpacity(0.35)),
+        IDM_SPOTLIGHT_DIM_BALANCED => Some(TrayAction::SetSpotlightDimOpacity(0.55)),
+        IDM_SPOTLIGHT_DIM_DEEP => Some(TrayAction::SetSpotlightDimOpacity(0.72)),
+        IDM_SPOTLIGHT_DIM_CINEMA => Some(TrayAction::SetSpotlightDimOpacity(0.85)),
+        IDM_HALO_SHAPE_CIRCLE | IDM_HALO_SHAPE_SQUIRCLE => Some(TrayAction::ToggleCursorHaloShape),
+        IDM_HALO_STYLE_SOLID | IDM_HALO_STYLE_DASHED => Some(TrayAction::ToggleCursorHaloStyle),
         IDM_MONITOR_ALL => Some(TrayAction::SetMonitorTarget(MonitorTargetMode::AllMonitors)),
         IDM_MONITOR_ACTIVE => Some(TrayAction::SetMonitorTarget(
             MonitorTargetMode::ActiveMonitor,
@@ -1312,9 +1730,39 @@ pub(crate) fn map_menu_id_to_action(cmd_id: usize) -> Option<TrayAction> {
         IDM_CAMERA_TOGGLE => Some(TrayAction::ToggleCameraBubble),
         IDM_CAMERA_SHAPE_CIRCLE => Some(TrayAction::SetCameraShape(CameraShape::Circle)),
         IDM_CAMERA_SHAPE_SQUARE => Some(TrayAction::SetCameraShape(CameraShape::RoundedSquare)),
+        IDM_CAMERA_SHAPE_SQUIRCLE => Some(TrayAction::SetCameraShape(CameraShape::Squircle)),
+        IDM_CAMERA_SHAPE_OVAL => Some(TrayAction::SetCameraShape(CameraShape::Oval)),
+        IDM_CAMERA_SHAPE_PORTRAIT => Some(TrayAction::SetCameraShape(CameraShape::Portrait)),
         IDM_CAMERA_SHAPE_WIDE => Some(TrayAction::SetCameraShape(CameraShape::Wide16x9)),
+        IDM_CAMERA_ZOOM_100 => Some(TrayAction::SetCameraZoom(1.0)),
+        IDM_CAMERA_ZOOM_150 => Some(TrayAction::SetCameraZoom(1.5)),
+        IDM_CAMERA_ZOOM_200 => Some(TrayAction::SetCameraZoom(2.0)),
+        IDM_CAMERA_ZOOM_250 => Some(TrayAction::SetCameraZoom(2.5)),
+        IDM_CAMERA_FILTER_NONE => Some(TrayAction::SetCameraFilter(CameraFilter::None)),
+        IDM_CAMERA_FILTER_WARM => Some(TrayAction::SetCameraFilter(CameraFilter::Warm)),
+        IDM_CAMERA_FILTER_COOL => Some(TrayAction::SetCameraFilter(CameraFilter::Cool)),
+        IDM_CAMERA_FILTER_STUDIO => Some(TrayAction::SetCameraFilter(CameraFilter::StudioContrast)),
+        IDM_CAMERA_FILTER_BW => Some(TrayAction::SetCameraFilter(CameraFilter::BlackAndWhite)),
+        IDM_CAMERA_RING_OFF => Some(TrayAction::SetCameraRingLight(CameraRingLight::Off)),
+        IDM_CAMERA_RING_DAYLIGHT => Some(TrayAction::SetCameraRingLight(CameraRingLight::Daylight)),
+        IDM_CAMERA_RING_WARM => Some(TrayAction::SetCameraRingLight(CameraRingLight::Warm)),
+        IDM_CAMERA_RING_SOFT => Some(TrayAction::SetCameraRingLight(CameraRingLight::SoftGlow)),
         IDM_CAMERA_MIRROR => Some(TrayAction::ToggleCameraMirror),
         IDM_CAMERA_BORDER => Some(TrayAction::ToggleCameraBorder),
+        IDM_CAMERA_SHADOW => Some(TrayAction::ToggleCameraShadow),
+        IDM_CAMERA_LABEL => Some(TrayAction::ToggleCameraLabel),
+        IDM_CAMERA_EXCLUDE_CAPTURE => Some(TrayAction::ToggleCameraExcludeCapture),
+        IDM_CAMERA_OPACITY_100 => Some(TrayAction::SetCameraOpacity(1.0)),
+        IDM_CAMERA_OPACITY_85 => Some(TrayAction::SetCameraOpacity(0.85)),
+        IDM_CAMERA_OPACITY_70 => Some(TrayAction::SetCameraOpacity(0.70)),
+        IDM_CAMERA_OPACITY_50 => Some(TrayAction::SetCameraOpacity(0.50)),
+        IDM_KEYCAST_OPACITY_100 => Some(TrayAction::SetKeyCastOpacityPct(100)),
+        IDM_KEYCAST_OPACITY_85 => Some(TrayAction::SetKeyCastOpacityPct(85)),
+        IDM_KEYCAST_OPACITY_70 => Some(TrayAction::SetKeyCastOpacityPct(70)),
+        IDM_KEYCAST_ROWS_2 => Some(TrayAction::SetKeyCastMaxVisible(2)),
+        IDM_KEYCAST_ROWS_3 => Some(TrayAction::SetKeyCastMaxVisible(3)),
+        IDM_KEYCAST_ROWS_4 => Some(TrayAction::SetKeyCastMaxVisible(4)),
+        IDM_KEYCAST_ROWS_5 => Some(TrayAction::SetKeyCastMaxVisible(5)),
         IDM_CAMERA_SIZE_SMALL => Some(TrayAction::SetCameraSize(160.0)),
         IDM_CAMERA_SIZE_MEDIUM => Some(TrayAction::SetCameraSize(220.0)),
         IDM_CAMERA_SIZE_LARGE => Some(TrayAction::SetCameraSize(300.0)),
@@ -1602,6 +2050,8 @@ mod tests {
             toolbar_excluded_from_capture: true,
             frozen: false,
             board_mode: BoardMode::Whiteboard,
+            custom_board_color: BOARD_COLOR_SLATE,
+            grid_style: GridStyle::Blank,
             monitor_count: 3,
             active_monitor_idx: 1,
             monitor_target: MonitorTargetMode::SpecificMonitor { index: 1 },
@@ -1619,6 +2069,11 @@ mod tests {
             timer_visible: true,
             loupe_enabled: true,
             rainbow_ink: true,
+            fading_ink: true,
+            fading_lifetime_ms: 3_000,
+            auto_save_sessions: true,
+            spotlight_follow_cursor: true,
+            spotlight_dim_opacity: 0.72,
             active_pen_width_dip: 8.0,
             shape_filled: true,
             stroke_style: StrokeStyleKind::Dashed,
@@ -1638,7 +2093,7 @@ mod tests {
         let hmenu1 = build_context_menu(&state1).expect("build_context_menu should succeed");
         // SAFETY: Inspecting localized submenus, check states, and cleaning up HMENU.
         unsafe {
-            assert_eq!(GetMenuItemCount(Some(hmenu1)), 39);
+            assert_eq!(GetMenuItemCount(Some(hmenu1)), 40);
             assert_ne!(
                 GetMenuState(hmenu1, IDM_ACCOUNT_STATUS as u32, MF_BYCOMMAND) & MF_GRAYED.0,
                 0
@@ -1748,6 +2203,90 @@ mod tests {
             assert_eq!(
                 map_menu_id_to_action(IDM_CAMERA_DEVICE_BASE),
                 Some(TrayAction::SetCameraDevice(0))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_BOARD_CUSTOM_COLOR),
+                Some(TrayAction::SetBoardMode(BoardMode::CustomColor))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_GRID_DOTS),
+                Some(TrayAction::SetGridStyle(GridStyle::Dots))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_FADING_TOGGLE),
+                Some(TrayAction::ToggleFadingInk)
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_FADING_DUR_5000),
+                Some(TrayAction::SetFadingLifetimeMs(5_000))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_AUTO_SAVE_SESSIONS),
+                Some(TrayAction::ToggleAutoSaveSessions)
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_SPOTLIGHT_FOLLOW),
+                Some(TrayAction::ToggleSpotlightFollowCursor)
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_SPOTLIGHT_DIM_DEEP),
+                Some(TrayAction::SetSpotlightDimOpacity(0.72))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_HALO_SHAPE_SQUIRCLE),
+                Some(TrayAction::ToggleCursorHaloShape)
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_HALO_STYLE_DASHED),
+                Some(TrayAction::ToggleCursorHaloStyle)
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_CAMERA_SHAPE_SQUIRCLE),
+                Some(TrayAction::SetCameraShape(CameraShape::Squircle))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_CAMERA_SHAPE_OVAL),
+                Some(TrayAction::SetCameraShape(CameraShape::Oval))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_CAMERA_SHAPE_PORTRAIT),
+                Some(TrayAction::SetCameraShape(CameraShape::Portrait))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_CAMERA_ZOOM_200),
+                Some(TrayAction::SetCameraZoom(2.0))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_CAMERA_FILTER_STUDIO),
+                Some(TrayAction::SetCameraFilter(CameraFilter::StudioContrast))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_CAMERA_RING_WARM),
+                Some(TrayAction::SetCameraRingLight(CameraRingLight::Warm))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_CAMERA_SHADOW),
+                Some(TrayAction::ToggleCameraShadow)
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_CAMERA_LABEL),
+                Some(TrayAction::ToggleCameraLabel)
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_CAMERA_EXCLUDE_CAPTURE),
+                Some(TrayAction::ToggleCameraExcludeCapture)
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_CAMERA_OPACITY_70),
+                Some(TrayAction::SetCameraOpacity(0.70))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_KEYCAST_OPACITY_85),
+                Some(TrayAction::SetKeyCastOpacityPct(85))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_KEYCAST_ROWS_4),
+                Some(TrayAction::SetKeyCastMaxVisible(4))
             );
 
             DestroyMenu(hmenu1).expect("DestroyMenu(hmenu1) should succeed");

@@ -3,7 +3,7 @@ import type { TranslationDict } from "./types";
 export const es: TranslationDict = {
   page_title: "CapInk | Dibuja, Señala y Explica Sobre Cualquier Pantalla",
   meta_description:
-    "App ligera y gratuita para Windows para dibujar sobre cualquier programa, difuminar datos privados, mostrar teclas en 6 estilos, usar cámara flotante, ocultar tu barra en Zoom o OBS y guardar notas en PDF.",
+    "App ligera y gratuita para Windows para dibujar sobre cualquier programa, difuminar datos privados, mostrar tus atajos CapInk en 6 estilos, usar cámara flotante con filtros y aro de luz, ocultar tu barra en Zoom o OBS y guardar notas en PDF.",
   skip_to_content: "Saltar al contenido",
   logo_alt: "Logotipo de CapInk",
   brand_badge: "Gratis · Windows",
@@ -102,7 +102,7 @@ export const es: TranslationDict = {
   demo_halo: "Halo Cursor",
   demo_halo_title: "Resaltar tu cursor con un aro brillante para que no se pierda",
   demo_camera: "Cámara",
-  demo_camera_title: "Mostrar burbuja flotante de cámara web (Círculo / Cuadro / 16:9)",
+  demo_camera_title: "Mostrar burbuja flotante de cámara web (6 formas, zoom 1x-3x, filtros y aro de luz)",
   demo_camera_cycle_title: "Haz clic para cambiar la forma de cámara (Círculo / Cuadro / 16:9)",
   demo_keycast: "Ver Teclas",
   demo_keycast_title: "Mostrar tus atajos en pantalla con 6 diseños distintos",
@@ -195,24 +195,24 @@ export const es: TranslationDict = {
   feat1_title: "Todas las herramientas clave de dibujo",
   feat1_desc:
     "Pluma suave, marcatextos, borrador, flechas, recuadros, círculos, relleno opcional, líneas punteadas, pasos numerados 1-2-3 y grosor rápido con la rueda del ratón o teclas [ / ].",
-  feat2_title: "Teclas en pantalla en 6 diseños",
+  feat2_title: "Teclas en pantalla en 6 diseños (sin keylogger)",
   feat2_desc:
-    "Muestra las combinaciones que presionas con KeyCast Studio en Teclas 3D, Cristal, Clara, Burbuja, Minimal o Alto Contraste, en cualquiera de las 6 esquinas.",
-  feat3_title: "Cámara flotante, halo y ondas de clic",
+    "Muestra tus atajos globales CapInk, teclas al anotar en pantalla, clics izq./der./central y Stream Deck en Teclas 3D, Cristal, Clara, Burbuja, Minimal o Alto Contraste, sin capturar contraseñas de otras apps.",
+  feat3_title: "Cámara flotante pro, halo y ondas de clic",
   feat3_desc:
-    "Muestra tu cámara web en Círculo, Cuadro o 16:9 sobre la pantalla (la luz física se apaga al instante al cerrar), además de halo en el puntero y ondas al hacer clic.",
-  feat4_title: "Censura privada con un arrastre",
+    "Burbuja de webcam en 6 formas (Círculo, Squircle, Óvalo, 3:4, Cuadro y 16:9) con zoom 1x-3x, 5 filtros de color, 4 aros de luz virtual, etiqueta de nombre y apagado inmediato de cámara, más halo punteado y ondas al clic.",
+  feat4_title: "Censura privada instantánea con un arrastre",
   feat4_desc:
-    "Tapa contraseñas, llaves, correos o montos antes de presentar o grabar. Todo lo cubierto con Difuminar también sale tapado al exportar a PDF o imagen.",
-  feat5_title: "Congelar, lupa 2.5x, foco y puntero láser",
+    "Tapa contraseñas, llaves, correos o montos en 1 clic sin congelar manualmente antes. Todo lo cubierto con Difuminar sale tapado al instante y en PDF o imagen.",
+  feat5_title: "Congelar, lupa 2.5x, foco seguidor y láser",
   feat5_desc:
-    "Pausa cualquier pantalla para hacer zoom sin prisas, acerca detalles pequeños con la Lupa, oscurece lo demás con Spotlight o señala con un láser que se desvanece solo.",
+    "Pausa cualquier pantalla para hacer zoom sin prisas, acerca detalles con la Lupa, haz que Spotlight siga tu cursor con oscurecimiento ajustable o usa auto-borrado de 1.5s a 8s.",
   feat6_title: "Notas de texto con cualquier letra de tu PC",
   feat6_desc:
     "Escribe encima de cualquier app eligiendo todas las fuentes instaladas en Windows, pon negritas o cursivas, agrega tarjeta de contraste y haz doble clic para corregir.",
-  feat7_title: "Pizarrones, cuadrículas y PDF multipágina",
+  feat7_title: "Pizarrones a medida, cuadrículas y auto-PNG/PDF",
   feat7_desc:
-    "Cambia entre pantalla normal, Pizarrón Blanco, Negro, Rayas o Puntos. Crea varias páginas en una misma sesión y guarda todo junto en un PDF multipágina o PNG.",
+    "Cambia entre pantalla normal, Pizarrón Blanco, Negro, color personalizado, Rayas o Puntos. Crea varias páginas, guarda sesiones PNG en automático y exporta en PDF multipágina.",
   feat8_title: "Barra oculta, reloj, idiomas y atajos tuyos",
   feat8_desc:
     "Oculta la barra en Zoom/OBS, pon reloj de descanso de 15 min, usa toda la app en Español o Inglés, elige temas Claro/Oscuro/Alto Contraste y ajusta tus propios atajos.",
@@ -243,7 +243,7 @@ export const es: TranslationDict = {
   cmp_ppink_license: "Gratis · Open Source",
   cmp_flameshot_license: "Gratis · Open Source",
   cmp_gromit_license: "Gratis · Open Source",
-  cmp_capink_hw: "Muy ligera (~2.24 MB) · ~10 MB memoria",
+  cmp_capink_hw: "Muy ligera (~2.37 MB) · ~10.4 MB memoria",
   cmp_epic_hw: "Pesada (~100 a 250+ MB memoria)",
   cmp_zoomit_hw: "Ligera · Solo Windows",
   cmp_presentify_hw: "Solo Mac",
@@ -261,7 +261,7 @@ export const es: TranslationDict = {
   cmp_ppink_tiles: "Imagen completa en memoria",
   cmp_flameshot_tiles: "Solo edita capturas fijas",
   cmp_gromit_tiles: "Redibujo parcial en CPU",
-  cmp_capink_superset: "Los 4 incluidos + censura en PDF",
+  cmp_capink_superset: "Los 4 + auto-borrado + foco seguidor + PDF",
   cmp_epic_superset: "Solo marcatextos",
   cmp_zoomit_superset: "Solo Zoom + Reloj",
   cmp_presentify_superset: "Tinta degradada + Reloj",
@@ -270,7 +270,7 @@ export const es: TranslationDict = {
   cmp_ppink_superset: "Pasos + zoom en captura",
   cmp_flameshot_superset: "Pixelado solo en captura fija",
   cmp_gromit_superset: "Solo pluma y borrador",
-  cmp_capink_ripples: "Los 3 incluidos (sin leer claves)",
+  cmp_capink_ripples: "6 formas cam/filtros + halo + teclas seguras",
   cmp_epic_ripples: "Aro de clic (versión de pago)",
   cmp_zoomit_ripples: "Círculo simple en cursor",
   cmp_presentify_ripples: "Clic y teclas en pantalla",
@@ -334,12 +334,12 @@ export const es: TranslationDict = {
   eng_skip_note:
     "¿No eres técnico? Puedes descargar CapInk aquí arriba y omitir esta sección. Aquí abajo documentamos el motor gráfico, mediciones reales y auditoría de seguridad para equipos de TI y desarrolladores.",
   eng_tablist_label: "Especificaciones técnicas",
-  eng_stat1_val: "2.24 MiB (2,345,472 B)",
+  eng_stat1_val: "2.37 MiB (2,482,688 B)",
   eng_stat1_lbl: "Binario release Windows (< 2.5 MiB límite)",
-  eng_stat2_val: "18 µs P07 · 194 µs P03",
-  eng_stat2_lbl: "Refresco 60-480Hz+ y bench 10k seg (26,046 seg/s)",
+  eng_stat2_val: "15 µs P07 · 181 µs P03",
+  eng_stat2_lbl: "Refresco 60-480Hz+ y bench 10k seg (38,955 seg/s)",
   eng_stat3_val: "92.80% Linux · 90.82% Win",
-  eng_stat3_lbl: "Cobertura CI de líneas (cargo-llvm-cov, 334 tests)",
+  eng_stat3_lbl: "Cobertura CI >= 85% (340 tests Windows)",
   eng_stat4_val: "0 Hooks Keylogger",
   eng_stat4_lbl: "Limpio MITRE T1056.001 + NIST SSDF / OWASP",
 
@@ -360,13 +360,13 @@ export const es: TranslationDict = {
 
   eng_bench_1_t: "Benchmark Reproducible CLI (capink --smoke --bench --json)",
   eng_bench_1_d:
-    "Detecta los Hz reales del monitor (60 a 480Hz+) o aplica tu límite elegido en bandeja/--max-fps (Auto, 60, 120, 144, 240, 360, Sin límite). Línea base Zenbook Intel Arc 140V: bench CPU P03 194 µs p50 / 758 µs p95 / 2,907 µs p99 (26,046 seg/s); cuadro incremental P07 18 µs p50 / 110 µs p95.",
+    "Detecta los Hz reales del monitor (60 a 480Hz+) o aplica tu límite elegido en bandeja/--max-fps (Auto, 60, 120, 144, 240, 360, Sin límite). Línea base release: bench CPU P03 181 µs p50 / 673 µs p95 / 1,570 µs p99 (38,955 seg/s); cuadro incremental P07 15 µs p50 / 73 µs p95.",
   eng_bench_2_t: "Uso de Memoria y Techo de Binario (P09)",
   eng_bench_2_d:
-    "Memoria residente al arranque medida: 10,620 KiB (11,308 KiB post-motor, delta +688 KiB frente a techo <= 24 MiB). Binario release capink.exe de 2,345,472 B (2.24 MiB, límite estricto < 2.5 MiB).",
+    "Memoria residente al arranque medida: 10,664 KiB (11,324 KiB post-motor, delta +660 KiB frente a techo <= 24 MiB). Binario release capink.exe de 2,482,688 B (2.37 MiB, límite estricto < 2.5 MiB).",
   eng_bench_3_t: "Matriz CI de 13 Jobs y Cobertura de Código",
   eng_bench_3_d:
-    "Cada push ejecuta fmt, clippy (-D warnings), Gitleaks, cargo-audit, guardas MITRE T1056.001 + T1125, 334 tests Windows + 200+ Unix y cargo-llvm-cov (umbral >= 85%: 92.80% Linux, 90.82% Windows).",
+    "Cada push ejecuta fmt, clippy (-D warnings), Gitleaks, cargo-audit, guardas MITRE T1056.001 + T1125, 340 tests Windows + 200+ Unix y cargo-llvm-cov (umbral >= 85%).",
 
   eng_sec_1_t: "Cero Hooks de Teclado Globales (MITRE T1056.001 Limpio)",
   eng_sec_1_d:

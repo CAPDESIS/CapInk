@@ -6,13 +6,14 @@ use crate::scene::{
     ARROW_HEAD_RATIO, RenderError, SurfaceRenderer, active_text_pill_colors, contrast_text_color,
     keycast_palette, spotlight_alpha,
 };
-use capink_core::config::RendererBackend;
+use capink_core::config::{CursorHighlightShape, RendererBackend};
 use capink_core::filter::pressure_radius_dip_with;
 use capink_core::hardware::{GpuAdapterInfo, GpuVendor};
 use capink_core::model::{
     ActiveTextSession, BoardMode, ColorRgba, FrozenFrame, GridStyle, MarkdownLineRef,
     PRESET_FONT_FAMILIES, PointSample, ShapeItem, ShapeKind, StepBadgeItem, Stroke,
-    StrokeStyleKind, TextItem, ToolKind, iter_markdown_lines, sanitize_font_family,
+    StrokeStyleKind, TextItem, ToolKind, iter_markdown_lines, rainbow_color_at_arc,
+    sanitize_font_family,
 };
 use capink_core::{
     CapInkEngine, DirtyTile, KeyCapEntry, KeyCastPosition, QualityTier, format_keycast_token,
@@ -104,6 +105,7 @@ struct CommittedCacheKey {
     zoom_scale_bits: u32,
     zoom_center_bits: (u32, u32),
     mode: BoardMode,
+    custom_board_color: ColorRgba,
     grid: GridStyle,
     qtier: QualityTier,
     frozen_key: Option<u64>,
@@ -118,6 +120,7 @@ impl CommittedCacheKey {
             && self.zoom_scale_bits == other.zoom_scale_bits
             && self.zoom_center_bits == other.zoom_center_bits
             && self.mode == other.mode
+            && self.custom_board_color == other.custom_board_color
             && self.grid == other.grid
             && self.qtier == other.qtier
             && self.frozen_key == other.frozen_key
@@ -142,6 +145,7 @@ impl CommittedCacheKey {
                 engine.zoom_center.1.to_bits(),
             ),
             mode: engine.doc.mode,
+            custom_board_color: engine.doc.custom_board_color,
             grid: engine.doc.grid,
             qtier,
             frozen_key,
@@ -364,7 +368,7 @@ struct DeviceResources {
     committed_counts: Option<CommittedCounts>,
     grid_brush: Option<ID2D1BitmapBrush>,
     grid_brush_v: Option<ID2D1BitmapBrush>,
-    grid_brush_key: Option<(GridStyle, BoardMode)>,
+    grid_brush_key: Option<(GridStyle, bool)>,
     spotlight_rect_geom: Option<(u32, u32, ID2D1RectangleGeometry)>,
 }
 
@@ -559,11 +563,17 @@ impl DeviceResources {
         Ok(())
     }
 
-    fn ensure_grid_brush(&mut self, grid: GridStyle, mode: BoardMode) -> WinResult<()> {
+    fn ensure_grid_brush(
+        &mut self,
+        grid: GridStyle,
+        mode: BoardMode,
+        custom: ColorRgba,
+    ) -> WinResult<()> {
         if grid == GridStyle::Blank {
             return Ok(());
         }
-        let key = (grid, mode);
+        let is_dark_bg = is_dark_board(mode, custom);
+        let key = (grid, is_dark_bg);
         if self.grid_brush_key == Some(key)
             && self.grid_brush.is_some()
             && (grid != GridStyle::Grid || self.grid_brush_v.is_some())
@@ -571,11 +581,10 @@ impl DeviceResources {
             return Ok(());
         }
         const TILE: u32 = 32;
-        let color = match mode {
-            BoardMode::Blackboard => ColorRgba::new(255, 255, 255, 34),
-            BoardMode::Whiteboard | BoardMode::Transparent | BoardMode::FrozenScreen => {
-                ColorRgba::new(100, 116, 139, 44)
-            }
+        let color = if is_dark_bg {
+            ColorRgba::new(255, 255, 255, 34)
+        } else {
+            ColorRgba::new(100, 116, 139, 44)
         };
         let au = u32::from(color.a);
         let premul = [
@@ -1243,15 +1252,18 @@ impl WindowsD2dSurface {
             None
         };
 
-        let needs_committed_dwrite =
-            !cache_hit && (!engine.doc.texts.is_empty() || !engine.doc.steps.is_empty());
+        let needs_committed_dwrite = !cache_hit
+            && (engine.doc.texts.iter().any(|t| !t.fading)
+                || engine.doc.steps.iter().any(|s| !s.fading));
         let needs_active_dwrite = engine.active_text_session().is_some()
             || engine.timer.visible
             || engine.active_action_hud(engine.last_seen_us()).is_some()
             || engine
                 .active_keycaps(engine.last_seen_us())
                 .next()
-                .is_some();
+                .is_some()
+            || engine.doc.texts.iter().any(|t| t.fading)
+            || engine.doc.steps.iter().any(|s| s.fading);
 
         {
             let res = self
@@ -1265,7 +1277,11 @@ impl WindowsD2dSurface {
                 res.ensure_dwrite()?;
             }
             if !cache_hit && incremental_base.is_none() && engine.doc.grid != GridStyle::Blank {
-                res.ensure_grid_brush(engine.doc.grid, engine.doc.mode)?;
+                res.ensure_grid_brush(
+                    engine.doc.grid,
+                    engine.doc.mode,
+                    engine.doc.custom_board_color,
+                )?;
             }
             if engine.spotlight_pos.is_some() {
                 let _ = res.ensure_spotlight_rect_geom(surf_w, surf_h)?;
@@ -1284,7 +1300,7 @@ impl WindowsD2dSurface {
                 .committed_cache
                 .as_ref()
                 .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(-1)))?;
-            let clear_col = clear_color_for_mode(engine.doc.mode);
+            let clear_col = clear_color_for_mode(engine.doc.mode, engine.doc.custom_board_color);
 
             // SAFETY: Valid SetTarget + BeginDraw targeting offscreen `committed_cache`.
             unsafe {
@@ -1362,7 +1378,14 @@ impl WindowsD2dSurface {
                             );
                         }
 
-                        draw_d2d_grid(res, engine.doc.grid, engine.doc.mode, surf_w, surf_h);
+                        draw_d2d_grid(
+                            res,
+                            engine.doc.grid,
+                            engine.doc.mode,
+                            engine.doc.custom_board_color,
+                            surf_w,
+                            surf_h,
+                        );
 
                         for stroke in &engine.doc.strokes {
                             if !stroke.fading {
@@ -1378,26 +1401,39 @@ impl WindowsD2dSurface {
                             }
                         }
                         for shape in &engine.doc.shapes {
-                            draw_d2d_shape_with_frozen(
-                                res,
-                                shape,
-                                engine.frozen_frame.as_ref(),
-                                surf_w,
-                                surf_h,
-                            );
+                            if !shape.fading {
+                                draw_d2d_shape_with_frozen(
+                                    res,
+                                    shape,
+                                    engine.frozen_frame.as_ref(),
+                                    surf_w,
+                                    surf_h,
+                                );
+                            }
                         }
                         if !engine.doc.texts.is_empty()
                             && let Some(dw) = res.dwrite.as_ref()
                         {
                             for text in &engine.doc.texts {
-                                draw_d2d_text(res, dw, text, surf_w, surf_h, utf16_scratch)?;
+                                if !text.fading {
+                                    draw_d2d_text(res, dw, text, surf_w, surf_h, utf16_scratch)?;
+                                }
                             }
                         }
                         if !engine.doc.steps.is_empty()
                             && let Some(dw) = res.dwrite.as_ref()
                         {
                             for step in &engine.doc.steps {
-                                draw_d2d_step_badge(res, dw, step, surf_w, surf_h, utf16_scratch)?;
+                                if !step.fading {
+                                    draw_d2d_step_badge(
+                                        res,
+                                        dw,
+                                        step,
+                                        surf_w,
+                                        surf_h,
+                                        utf16_scratch,
+                                    )?;
+                                }
                             }
                         }
                     }
@@ -1460,6 +1496,29 @@ impl WindowsD2dSurface {
                             pressure_params,
                             poly_scratch,
                         )?;
+                    }
+                }
+                for shape in &engine.doc.shapes {
+                    if shape.fading {
+                        draw_d2d_shape_with_frozen(
+                            res,
+                            shape,
+                            engine.frozen_frame.as_ref(),
+                            surf_w,
+                            surf_h,
+                        );
+                    }
+                }
+                if let Some(dw) = res.dwrite.as_ref() {
+                    for text in &engine.doc.texts {
+                        if text.fading {
+                            draw_d2d_text(res, dw, text, surf_w, surf_h, utf16_scratch)?;
+                        }
+                    }
+                    for step in &engine.doc.steps {
+                        if step.fading {
+                            draw_d2d_step_badge(res, dw, step, surf_w, surf_h, utf16_scratch)?;
+                        }
                     }
                 }
                 if let Some(active) = engine.active_stroke() {
@@ -1572,7 +1631,19 @@ impl SurfaceRenderer for WindowsD2dSurface {
 }
 
 #[inline]
-fn clear_color_for_mode(mode: BoardMode) -> D2D1_COLOR_F {
+fn is_dark_board(mode: BoardMode, custom: ColorRgba) -> bool {
+    match mode {
+        BoardMode::Blackboard => true,
+        BoardMode::CustomColor => {
+            u32::from(custom.r) * 299 + u32::from(custom.g) * 587 + u32::from(custom.b) * 114
+                < 128_000
+        }
+        BoardMode::Whiteboard | BoardMode::Transparent | BoardMode::FrozenScreen => false,
+    }
+}
+
+#[inline]
+fn clear_color_for_mode(mode: BoardMode, custom: ColorRgba) -> D2D1_COLOR_F {
     match mode {
         BoardMode::Transparent | BoardMode::FrozenScreen => D2D1_COLOR_F {
             r: 0.0,
@@ -1592,6 +1663,7 @@ fn clear_color_for_mode(mode: BoardMode) -> D2D1_COLOR_F {
             b: 0.115,
             a: 1.0,
         },
+        BoardMode::CustomColor => d2d_color(ColorRgba::new(custom.r, custom.g, custom.b, 255)),
     }
 }
 
@@ -1667,13 +1739,15 @@ unsafe fn draw_d2d_grid(
     res: &DeviceResources,
     grid: GridStyle,
     mode: BoardMode,
+    custom: ColorRgba,
     mon_w: f32,
     mon_h: f32,
 ) {
     if grid == GridStyle::Blank {
         return;
     }
-    if res.grid_brush_key == Some((grid, mode))
+    let is_dark_bg = is_dark_board(mode, custom);
+    if res.grid_brush_key == Some((grid, is_dark_bg))
         && let Some(brush) = res.grid_brush.as_ref()
     {
         // SAFETY: Valid FillRectangle with cached wrapped ID2D1BitmapBrush inside BeginDraw/EndDraw.
@@ -1721,11 +1795,10 @@ unsafe fn draw_d2d_grid(
         return;
     }
     let spacing = 32.0f32;
-    let color = match mode {
-        BoardMode::Blackboard => ColorRgba::new(255, 255, 255, 34),
-        BoardMode::Whiteboard | BoardMode::Transparent | BoardMode::FrozenScreen => {
-            ColorRgba::new(100, 116, 139, 44)
-        }
+    let color = if is_dark_bg {
+        ColorRgba::new(255, 255, 255, 34)
+    } else {
+        ColorRgba::new(100, 116, 139, 44)
     };
     // SAFETY: Valid brush color update and DrawLine/FillRectangle calls inside BeginDraw/EndDraw.
     unsafe {
@@ -1897,6 +1970,38 @@ unsafe fn draw_d2d_stroke(
             return Ok(());
         }
 
+        if stroke.rainbow && stroke.points.len() >= 2 {
+            let mut arc_len_dip = 0.0f32;
+            for pair in stroke.points.windows(2) {
+                let (p0, p1) = (&pair[0], &pair[1]);
+                let x0 = p0.x * mon_w;
+                let y0 = p0.y * mon_h;
+                let x1 = p1.x * mon_w;
+                let y1 = p1.y * mon_h;
+                let dx = x1 - x0;
+                let dy = y1 - y0;
+                arc_len_dip += (dx * dx + dy * dy).sqrt();
+                let seg_col = rainbow_color_at_arc(stroke.rainbow_seed_deg, arc_len_dip, color.a);
+                let seg_w = (pressure_radius_dip_with(
+                    stroke.base_width_dip,
+                    p1,
+                    pressure_params.0,
+                    pressure_params.1,
+                    pressure_params.2,
+                ) * 2.0)
+                    .max(1.0);
+                res.set_brush_color(seg_col);
+                res.d2d_ctx.DrawLine(
+                    Vector2 { X: x0, Y: y0 },
+                    Vector2 { X: x1, Y: y1 },
+                    &res.solid_brush,
+                    seg_w,
+                    Some(style),
+                );
+            }
+            return Ok(());
+        }
+
         if stroke.tool == ToolKind::Highlighter {
             // Render entire highlighter stroke as a single ID2D1PathGeometry so joints never double-blend.
             let geom = create_polyline_geometry(
@@ -2043,6 +2148,8 @@ unsafe fn draw_d2d_shape_with_frozen(
     mon_h: f32,
 ) {
     if shape.color.a == 0
+        || !shape.opacity.is_finite()
+        || shape.opacity <= 0.01
         || !shape.start.0.is_finite()
         || !shape.start.1.is_finite()
         || !shape.end.0.is_finite()
@@ -2062,10 +2169,14 @@ unsafe fn draw_d2d_shape_with_frozen(
     }
     let w = shape.width_dip.max(1.5);
     let style = res.stroke_style(shape.style);
+    let eff_col = ColorRgba {
+        a: scale_alpha(shape.color.a, shape.opacity.clamp(0.0, 1.0)),
+        ..shape.color
+    };
 
     // SAFETY: Valid D2D1 draw calls inside BeginDraw/EndDraw using cached brush and stroke styles.
     unsafe {
-        res.set_brush_color(shape.color);
+        res.set_brush_color(eff_col);
         match shape.kind {
             ShapeKind::Line => {
                 res.d2d_ctx.DrawLine(
@@ -2492,29 +2603,71 @@ unsafe fn draw_d2d_cursor_halo(
     let fill_alpha = (engine.cursor_highlight.fill_opacity.clamp(0.0, 0.6) * 255.0)
         .round()
         .clamp(0.0, 255.0) as u8;
-    let halo = D2D1_ELLIPSE {
-        point: Vector2 { X: cx, Y: cy },
-        radiusX: rad,
-        radiusY: rad,
+    let ring_style = if engine.cursor_highlight.dashed {
+        Some(&res.dashed_stroke_style)
+    } else {
+        None
     };
-    let inner_hair = D2D1_ELLIPSE {
-        point: Vector2 { X: cx, Y: cy },
-        radiusX: (rad - ring_w * 0.65).max(4.0),
-        radiusY: (rad - ring_w * 0.65).max(4.0),
-    };
-    // SAFETY: Drawing valid D2D1 ellipses inside paired BeginDraw/EndDraw.
+    let contrast = contrast_text_color(c);
+    // SAFETY: Drawing valid D2D1 ellipses or squircles inside paired BeginDraw/EndDraw.
     unsafe {
-        if fill_alpha > 0 {
-            res.set_brush_color(ColorRgba::new(c.r, c.g, c.b, fill_alpha));
-            res.d2d_ctx.FillEllipse(&halo, &res.solid_brush);
+        if engine.cursor_highlight.shape == CursorHighlightShape::Squircle {
+            let corner_r = (rad * 0.42).max(4.0);
+            let outer_sq = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: cx - rad,
+                    top: cy - rad,
+                    right: cx + rad,
+                    bottom: cy + rad,
+                },
+                radiusX: corner_r,
+                radiusY: corner_r,
+            };
+            let inner_rad = (rad - ring_w * 0.65).max(4.0);
+            let inner_r = (inner_rad * 0.42).max(2.0);
+            let inner_sq = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: cx - inner_rad,
+                    top: cy - inner_rad,
+                    right: cx + inner_rad,
+                    bottom: cy + inner_rad,
+                },
+                radiusX: inner_r,
+                radiusY: inner_r,
+            };
+            if fill_alpha > 0 {
+                res.set_brush_color(ColorRgba::new(c.r, c.g, c.b, fill_alpha));
+                res.d2d_ctx
+                    .FillRoundedRectangle(&outer_sq, &res.solid_brush);
+            }
+            res.set_brush_color(ColorRgba::new(c.r, c.g, c.b, 236));
+            res.d2d_ctx
+                .DrawRoundedRectangle(&outer_sq, &res.solid_brush, ring_w, ring_style);
+            res.set_brush_color(ColorRgba::new(contrast.r, contrast.g, contrast.b, 128));
+            res.d2d_ctx
+                .DrawRoundedRectangle(&inner_sq, &res.solid_brush, 1.0, ring_style);
+        } else {
+            let halo = D2D1_ELLIPSE {
+                point: Vector2 { X: cx, Y: cy },
+                radiusX: rad,
+                radiusY: rad,
+            };
+            let inner_hair = D2D1_ELLIPSE {
+                point: Vector2 { X: cx, Y: cy },
+                radiusX: (rad - ring_w * 0.65).max(4.0),
+                radiusY: (rad - ring_w * 0.65).max(4.0),
+            };
+            if fill_alpha > 0 {
+                res.set_brush_color(ColorRgba::new(c.r, c.g, c.b, fill_alpha));
+                res.d2d_ctx.FillEllipse(&halo, &res.solid_brush);
+            }
+            res.set_brush_color(ColorRgba::new(c.r, c.g, c.b, 236));
+            res.d2d_ctx
+                .DrawEllipse(&halo, &res.solid_brush, ring_w, ring_style);
+            res.set_brush_color(ColorRgba::new(contrast.r, contrast.g, contrast.b, 128));
+            res.d2d_ctx
+                .DrawEllipse(&inner_hair, &res.solid_brush, 1.0, ring_style);
         }
-        res.set_brush_color(ColorRgba::new(c.r, c.g, c.b, 236));
-        res.d2d_ctx
-            .DrawEllipse(&halo, &res.solid_brush, ring_w, None);
-        let contrast = contrast_text_color(c);
-        res.set_brush_color(ColorRgba::new(contrast.r, contrast.g, contrast.b, 128));
-        res.d2d_ctx
-            .DrawEllipse(&inner_hair, &res.solid_brush, 1.0, None);
     }
 }
 
@@ -2619,6 +2772,10 @@ unsafe fn draw_d2d_keycast_hud(
             }
             let chip_w =
                 (m.widthIncludingTrailingWhitespace + 14.0 * sc).clamp(24.0 * sc, 210.0 * sc);
+            // SAFETY: `layout` is a valid IDWriteTextLayout whose centered box must match `chip_w`.
+            unsafe {
+                let _ = layout.SetMaxWidth(chip_w);
+            }
             if !chip_layouts.is_empty() {
                 content_w += chip_gap;
             }
@@ -2633,11 +2790,11 @@ unsafe fn draw_d2d_keycast_hud(
             Some(create_text_layout(
                 dw,
                 "+",
-                &dw.text_format_sans,
+                &dw.text_format_badge,
                 chip_font_sz,
                 true,
                 false,
-                16.0 * sc,
+                chip_gap,
                 chip_h,
                 utf16_scratch,
             )?)
@@ -2689,6 +2846,10 @@ unsafe fn draw_d2d_keycast_hud(
                 let _ = layout.GetMetrics(&mut m);
             }
             let rw = (m.widthIncludingTrailingWhitespace + 10.0 * sc).clamp(22.0 * sc, 56.0 * sc);
+            // SAFETY: `layout` is a valid IDWriteTextLayout whose centered box must match `rw`.
+            unsafe {
+                let _ = layout.SetMaxWidth(rw);
+            }
             content_w += 8.0 * sc + rw;
             Some((layout, rw))
         } else {
@@ -2793,7 +2954,7 @@ unsafe fn draw_d2d_keycast_hud(
                     res.set_brush_color(with_fade(pal.label_text));
                     res.d2d_ctx.DrawTextLayout(
                         Vector2 {
-                            X: cur_x - chip_gap * 0.8,
+                            X: cur_x - chip_gap,
                             Y: chip_top,
                         },
                         pl,
@@ -2859,8 +3020,9 @@ unsafe fn draw_d2d_keycast_hud(
                 );
                 cur_x += *chip_w + chip_gap;
             }
+            cur_x -= chip_gap;
             if let Some((layout, lw)) = &label_layout {
-                cur_x += (10.0 * sc - chip_gap).max(2.0);
+                cur_x += 10.0 * sc;
                 res.set_brush_color(with_fade(pal.label_text));
                 res.d2d_ctx.DrawTextLayout(
                     Vector2 {
@@ -2871,9 +3033,10 @@ unsafe fn draw_d2d_keycast_hud(
                     &res.solid_brush,
                     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
                 );
-                cur_x += *lw + 8.0 * sc;
+                cur_x += *lw;
             }
             if let Some((layout, rw)) = &repeat_layout {
+                cur_x += 8.0 * sc;
                 let rep_top = top + (row_h - repeat_h) * 0.5;
                 let rep_rect = D2D1_ROUNDED_RECT {
                     rect: D2D_RECT_F {
@@ -2913,6 +3076,8 @@ unsafe fn draw_d2d_text(
     utf16: &mut Vec<u16>,
 ) -> WinResult<()> {
     if text.color.a == 0
+        || !text.opacity.is_finite()
+        || text.opacity <= 0.01
         || text.markdown.is_empty()
         || !text.pos.0.is_finite()
         || !text.pos.1.is_finite()
@@ -2922,6 +3087,11 @@ unsafe fn draw_d2d_text(
     {
         return Ok(());
     }
+    let fade_op = text.opacity.clamp(0.0, 1.0);
+    let base_text_color = ColorRgba {
+        a: scale_alpha(text.color.a, fade_op),
+        ..text.color
+    };
     let origin_x = text.pos.0 * mon_w;
     let mut cur_y = text.pos.1 * mon_h;
     if !origin_x.is_finite() || !cur_y.is_finite() {
@@ -2996,7 +3166,7 @@ unsafe fn draw_d2d_text(
                 x: origin_x - 2.0 + pad_x,
                 y: cur_y + pad_y,
                 layout,
-                color: ColorRgba::new(230, 237, 243, text.color.a),
+                color: ColorRgba::new(230, 237, 243, base_text_color.a),
                 code_card: Some(card),
             };
             if text.background_pill {
@@ -3004,9 +3174,9 @@ unsafe fn draw_d2d_text(
             } else {
                 // SAFETY: Valid D2D1 fill/draw calls inside BeginDraw/EndDraw.
                 unsafe {
-                    res.set_brush_color(ColorRgba::new(22, 27, 34, 232));
+                    res.set_brush_color(ColorRgba::new(22, 27, 34, scale_alpha(232, fade_op)));
                     res.d2d_ctx.FillRoundedRectangle(&card, &res.solid_brush);
-                    res.set_brush_color(ColorRgba::new(79, 124, 255, 110));
+                    res.set_brush_color(ColorRgba::new(79, 124, 255, scale_alpha(110, fade_op)));
                     res.d2d_ctx
                         .DrawRoundedRectangle(&card, &res.solid_brush, 1.0, None);
                     res.set_brush_color(run.color);
@@ -3072,13 +3242,13 @@ unsafe fn draw_d2d_text(
                     x: origin_x,
                     y: cur_y,
                     layout,
-                    color: text.color,
+                    color: base_text_color,
                     code_card: None,
                 });
             } else {
                 // SAFETY: Valid D2D1 DrawTextLayout call inside BeginDraw/EndDraw.
                 unsafe {
-                    res.set_brush_color(text.color);
+                    res.set_brush_color(base_text_color);
                     res.d2d_ctx.DrawTextLayout(
                         Vector2 {
                             X: origin_x,
@@ -3107,7 +3277,7 @@ unsafe fn draw_d2d_text(
             radiusX: 6.0,
             radiusY: 6.0,
         };
-        let (pill_fill, pill_border) = active_text_pill_colors(text.color);
+        let (pill_fill, pill_border) = active_text_pill_colors(base_text_color);
         // SAFETY: Valid D2D1 fill/draw calls for optional contrast backdrop card and queued layouts.
         unsafe {
             res.set_brush_color(pill_fill);
@@ -3117,9 +3287,9 @@ unsafe fn draw_d2d_text(
                 .DrawRoundedRectangle(&pill, &res.solid_brush, 1.0, None);
             for run in prepared {
                 if let Some(card) = run.code_card {
-                    res.set_brush_color(ColorRgba::new(22, 27, 34, 232));
+                    res.set_brush_color(ColorRgba::new(22, 27, 34, scale_alpha(232, fade_op)));
                     res.d2d_ctx.FillRoundedRectangle(&card, &res.solid_brush);
-                    res.set_brush_color(ColorRgba::new(79, 124, 255, 110));
+                    res.set_brush_color(ColorRgba::new(79, 124, 255, scale_alpha(110, fade_op)));
                     res.d2d_ctx
                         .DrawRoundedRectangle(&card, &res.solid_brush, 1.0, None);
                 }
@@ -3253,6 +3423,8 @@ unsafe fn draw_d2d_step_badge(
     utf16: &mut Vec<u16>,
 ) -> WinResult<()> {
     if step.color.a == 0
+        || !step.opacity.is_finite()
+        || step.opacity <= 0.01
         || !step.pos.0.is_finite()
         || !step.pos.1.is_finite()
         || !step.radius_dip.is_finite()
@@ -3279,12 +3451,16 @@ unsafe fn draw_d2d_step_badge(
     let font_size = ((r * 1.15) / (1.0 + (digit_count - 1.0) * 0.28)).clamp(6.0, 256.0);
     encode_utf16_into(label, utf16);
 
-    let mut fg = contrast_text_color(step.color);
-    fg.a = step.color.a;
+    let step_fill = ColorRgba {
+        a: scale_alpha(step.color.a, step.opacity.clamp(0.0, 1.0)),
+        ..step.color
+    };
+    let mut fg = contrast_text_color(step_fill);
+    fg.a = step_fill.a;
 
     // SAFETY: Valid DirectWrite CreateTextLayout and D2D1 ellipse/text calls inside BeginDraw/EndDraw.
     unsafe {
-        res.set_brush_color(step.color);
+        res.set_brush_color(step_fill);
         res.d2d_ctx.FillEllipse(&circle, &res.solid_brush);
 
         res.set_brush_color(fg);
@@ -4145,6 +4321,7 @@ mod tests {
             style: StrokeStyleKind::Solid,
             bounds: Aabb2D::EMPTY,
             chunks: Vec::new(),
+            ..Default::default()
         });
         engine.doc.strokes.push(Stroke {
             id: 2,
@@ -4161,6 +4338,7 @@ mod tests {
             style: StrokeStyleKind::Solid,
             bounds: Aabb2D::from_points(0.1, 0.05, 0.9, 0.05),
             chunks: Vec::new(),
+            ..Default::default()
         });
         engine.doc.strokes.push(Stroke {
             id: 3,
@@ -4174,6 +4352,7 @@ mod tests {
             style: StrokeStyleKind::Solid,
             bounds: Aabb2D::from_points(0.1, 0.15, 0.1, 0.15),
             chunks: Vec::new(),
+            ..Default::default()
         });
         engine.doc.strokes.push(Stroke {
             id: 4,
@@ -4187,6 +4366,7 @@ mod tests {
             style: StrokeStyleKind::Solid,
             bounds: Aabb2D::from_points(0.2, 0.15, 0.2, 0.15),
             chunks: Vec::new(),
+            ..Default::default()
         });
         // Multi-point Solid, Dashed, Dotted Pen strokes
         engine.doc.strokes.push(Stroke {
@@ -4205,6 +4385,7 @@ mod tests {
             style: StrokeStyleKind::Solid,
             bounds: Aabb2D::from_points(0.1, 0.30, 0.9, 0.30),
             chunks: Vec::new(),
+            ..Default::default()
         });
         engine.doc.strokes.push(Stroke {
             id: 6,
@@ -4222,6 +4403,7 @@ mod tests {
             style: StrokeStyleKind::Dashed,
             bounds: Aabb2D::from_points(0.1, 0.45, 0.9, 0.45),
             chunks: Vec::new(),
+            ..Default::default()
         });
         engine.doc.strokes.push(Stroke {
             id: 7,
@@ -4239,6 +4421,7 @@ mod tests {
             style: StrokeStyleKind::Dotted,
             bounds: Aabb2D::from_points(0.1, 0.60, 0.9, 0.60),
             chunks: Vec::new(),
+            ..Default::default()
         });
         engine.doc.strokes.push(Stroke {
             id: 8,
@@ -4255,6 +4438,7 @@ mod tests {
             style: StrokeStyleKind::Solid,
             bounds: Aabb2D::from_points(0.1, 0.78, 0.9, 0.78),
             chunks: Vec::new(),
+            ..Default::default()
         });
 
         engine.mark_all_dirty();
@@ -4297,6 +4481,7 @@ mod tests {
             style: StrokeStyleKind::Solid,
             bounds: Aabb2D::from_points(0.2, 0.5, 0.8, 0.5),
             chunks: Vec::new(),
+            ..Default::default()
         });
         laser_engine.mark_all_dirty();
         assert!(surface.render_if_dirty(&mut laser_engine).unwrap());
@@ -4349,6 +4534,7 @@ mod tests {
             filled: true,
             style: StrokeStyleKind::Solid,
             bounds: Aabb2D::from_points(0.02, 0.02, 0.10, 0.10),
+            ..Default::default()
         });
         engine.doc.shapes.push(ShapeItem {
             id: 2,
@@ -4360,6 +4546,7 @@ mod tests {
             filled: false,
             style: StrokeStyleKind::Dashed,
             bounds: Aabb2D::from_points(0.1, 0.15, 0.4, 0.15),
+            ..Default::default()
         });
         engine.doc.shapes.push(ShapeItem {
             id: 3,
@@ -4371,6 +4558,7 @@ mod tests {
             filled: false,
             style: StrokeStyleKind::Solid,
             bounds: Aabb2D::from_points(0.1, 0.30, 0.4, 0.30),
+            ..Default::default()
         });
         engine.doc.shapes.push(ShapeItem {
             id: 4,
@@ -4382,6 +4570,7 @@ mod tests {
             filled: true,
             style: StrokeStyleKind::Solid,
             bounds: Aabb2D::from_points(0.5, 0.10, 0.7, 0.35),
+            ..Default::default()
         });
         engine.doc.shapes.push(ShapeItem {
             id: 5,
@@ -4393,6 +4582,7 @@ mod tests {
             filled: false,
             style: StrokeStyleKind::Solid,
             bounds: Aabb2D::from_points(0.75, 0.10, 0.95, 0.35),
+            ..Default::default()
         });
         engine.doc.shapes.push(ShapeItem {
             id: 6,
@@ -4404,6 +4594,7 @@ mod tests {
             filled: true,
             style: StrokeStyleKind::Solid,
             bounds: Aabb2D::from_points(0.1, 0.50, 0.35, 0.85),
+            ..Default::default()
         });
         engine.doc.shapes.push(ShapeItem {
             id: 7,
@@ -4415,6 +4606,7 @@ mod tests {
             filled: false,
             style: StrokeStyleKind::Dashed,
             bounds: Aabb2D::from_points(0.42, 0.50, 0.67, 0.85),
+            ..Default::default()
         });
         engine.doc.shapes.push(ShapeItem {
             id: 8,
@@ -4426,6 +4618,7 @@ mod tests {
             filled: false,
             style: StrokeStyleKind::Dotted,
             bounds: Aabb2D::from_points(0.72, 0.50, 0.95, 0.85),
+            ..Default::default()
         });
 
         engine.mark_all_dirty();
@@ -4525,6 +4718,7 @@ mod tests {
             pos: (0.15, 0.5),
             radius_dip: 16.0,
             color: ColorRgba::new(0, 0, 255, 0),
+            ..Default::default()
         });
         engine.doc.steps.push(StepBadgeItem {
             id: 2,
@@ -4532,6 +4726,7 @@ mod tests {
             pos: (0.40, 0.5),
             radius_dip: 16.0,
             color: ColorRgba::BLUE_ACCENT,
+            ..Default::default()
         });
         engine.doc.steps.push(StepBadgeItem {
             id: 3,
@@ -4539,6 +4734,7 @@ mod tests {
             pos: (0.70, 0.5),
             radius_dip: 16.0,
             color: ColorRgba::CHALK_WHITE,
+            ..Default::default()
         });
         engine.mark_all_dirty();
         assert!(surface.render_if_dirty(&mut engine).unwrap());
@@ -4592,6 +4788,7 @@ mod tests {
             pos: (0.85, 0.8),
             radius_dip: 1e30,
             color: ColorRgba::EMERALD,
+            ..Default::default()
         });
         engine.mark_all_dirty();
         assert!(surface.render_if_dirty(&mut engine).unwrap());
@@ -4697,6 +4894,7 @@ mod tests {
             style: StrokeStyleKind::Solid,
             bounds: Aabb2D::from_points(0.2, 0.2, 0.4, 0.2),
             chunks: Vec::new(),
+            ..Default::default()
         });
         engine.handle_pointer(
             PointerSource::Pen,
@@ -5009,5 +5207,95 @@ mod tests {
         assert!(surface.render_if_dirty(&mut eng).unwrap());
         assert!(!eng.tick(3_100_000));
         assert!(!surface.render_if_dirty(&mut eng).unwrap());
+    }
+
+    #[test]
+    fn d2d_keycast_chip_text_centered_inside_chip_rect() {
+        use capink_core::model::Aabb2D;
+        use capink_core::{EngineConfig, KeyCastStyle, MonitorId, MonitorRect, PointSample};
+
+        let win = HiddenD2dTestWindow::new(640, 360);
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 360, 1.0).unwrap();
+        let mut eng = CapInkEngine::new(mon, EngineConfig::default());
+        let mut surface = WindowsD2dSurface::new_with_backend(
+            win.hwnd.0 as isize,
+            640,
+            360,
+            1.0,
+            RendererBackend::Software,
+        )
+        .unwrap();
+
+        eng.keycast_config.enabled = true;
+        eng.keycast_config.style = KeyCastStyle::Keycap3D;
+        eng.keycast_config.position = KeyCastPosition::TopLeft;
+        eng.keycast_config.show_action_label = false;
+        eng.push_keycap("W", "", 100_000);
+        assert!(surface.render_if_dirty(&mut eng).unwrap());
+
+        {
+            let res = surface.res.as_mut().unwrap();
+            res.ensure_dwrite().unwrap();
+            let cache = res.committed_cache.as_ref().unwrap().clone();
+            let mut utf16 = Vec::new();
+            // SAFETY: Valid WARP D2D device context BeginDraw/SetTarget/EndDraw pixel-readback test.
+            unsafe {
+                res.d2d_ctx.SetTarget(&cache);
+                res.d2d_ctx.BeginDraw();
+                res.d2d_ctx.Clear(None);
+                res.d2d_ctx.SetTransform(&Matrix3x2::identity());
+                if let Some(dw) = res.dwrite.as_ref() {
+                    draw_d2d_keycast_hud(res, dw, &eng, 640.0, 360.0, &mut utf16).unwrap();
+                }
+                res.d2d_ctx.EndDraw(None, None).unwrap();
+            }
+        }
+        let px = read_committed_cache_bgra(&surface).unwrap();
+        // TopLeft margin_x=24, left_accent_extra=0 -> chip starts around x=35..80, y=29..57.
+        // Chip text color is near white while chip bg is dark slate; verify bright text glyph
+        // pixels sit cleanly centered near x=35..75 and do NOT spill past x=95 (old SetMaxWidth bug).
+        let mut text_xs = Vec::new();
+        for y in 26..64u32 {
+            for x in 26..180u32 {
+                let idx = ((y * 640 + x) as usize) * 4;
+                let (b, g, r, a) = (px[idx], px[idx + 1], px[idx + 2], px[idx + 3]);
+                if a > 200 && r > 180 && g > 180 && b > 180 {
+                    text_xs.push(x);
+                }
+            }
+        }
+        assert!(
+            !text_xs.is_empty(),
+            "expected bright 'W' glyph pixels in chip"
+        );
+        let min_x = *text_xs.iter().min().unwrap();
+        let max_x = *text_xs.iter().max().unwrap();
+        assert!(
+            min_x >= 32 && max_x <= 75,
+            "glyph shifted outside chip: {min_x}..={max_x}"
+        );
+
+        // Exercise D2D Rainbow stroke + Squircle dashed halo + CustomColor board in the same pass
+        eng.set_board_mode(BoardMode::CustomColor);
+        eng.set_custom_board_color(ColorRgba::new(20, 40, 80, 255));
+        eng.cursor_highlight.enabled = true;
+        eng.cursor_highlight.shape = CursorHighlightShape::Squircle;
+        eng.cursor_highlight.dashed = true;
+        assert!(eng.set_cursor_highlight_pos(Some((0.5, 0.5))));
+        eng.doc.strokes.push(Stroke {
+            id: 77,
+            tool: ToolKind::Pen,
+            color: ColorRgba::CORAL_RED,
+            base_width_dip: 6.0,
+            rainbow: true,
+            rainbow_seed_deg: 120.0,
+            points: vec![
+                PointSample::new(0.1, 0.2, 0.8, 0),
+                PointSample::new(0.9, 0.2, 0.8, 1_000),
+            ],
+            bounds: Aabb2D::from_points(0.1, 0.2, 0.9, 0.2),
+            ..Default::default()
+        });
+        assert!(surface.render_if_dirty(&mut eng).unwrap());
     }
 }

@@ -280,11 +280,15 @@ pub fn apply_toolbar_item(
         ToolbarItem::Redact => toggle_or_select_toolbar_tool(eng, ToolKind::Redact),
         ToolbarItem::Loupe => apply_action(eng, palette, Action::ToggleLoupe),
         ToolbarItem::Timer => apply_action(eng, palette, Action::ToggleTimer),
+        ToolbarItem::Rainbow => apply_action(eng, palette, Action::ToggleRainbowInk),
+        ToolbarItem::CursorHalo => apply_action(eng, palette, Action::ToggleCursorHighlight),
+        ToolbarItem::Camera => apply_action(eng, palette, Action::ToggleCameraBubble),
         ToolbarItem::BoardMode => {
             let next = match eng.doc.mode {
                 BoardMode::Transparent => BoardMode::Whiteboard,
                 BoardMode::Whiteboard => BoardMode::Blackboard,
-                BoardMode::Blackboard | BoardMode::FrozenScreen => BoardMode::Transparent,
+                BoardMode::Blackboard => BoardMode::CustomColor,
+                BoardMode::CustomColor | BoardMode::FrozenScreen => BoardMode::Transparent,
             };
             eng.set_board_mode(next);
             HostEffect::SyncOverlay
@@ -771,7 +775,31 @@ mod tests {
             apply_toolbar_item(&mut eng, &palette, ToolbarItem::BoardMode, false),
             HostEffect::SyncOverlay
         );
+        assert_eq!(eng.doc.mode, BoardMode::CustomColor);
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::BoardMode, false),
+            HostEffect::SyncOverlay
+        );
         assert_eq!(eng.doc.mode, BoardMode::Transparent);
+
+        let rbw_before = eng.rainbow_ink;
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::Rainbow, false),
+            HostEffect::SyncOverlay
+        );
+        assert_ne!(eng.rainbow_ink, rbw_before);
+        let halo_before = eng.cursor_highlight.enabled;
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::CursorHalo, false),
+            HostEffect::SyncOverlay
+        );
+        assert_ne!(eng.cursor_highlight.enabled, halo_before);
+        let cam_before = eng.camera_bubble_active;
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::Camera, false),
+            HostEffect::SyncOverlay
+        );
+        assert_ne!(eng.camera_bubble_active, cam_before);
 
         eng.set_board_mode(BoardMode::FrozenScreen);
         assert_eq!(

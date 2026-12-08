@@ -49,14 +49,13 @@ pub enum Action {
 impl Action {
     pub const fn hotkey_scope(self) -> HotkeyScope {
         match self {
-            Self::ToggleOverlay => HotkeyScope::AlwaysGlobal,
+            Self::ToggleOverlay | Self::ToggleCameraBubble => HotkeyScope::AlwaysGlobal,
             Self::ToggleClickThrough
             | Self::ToggleToolbarCaptureVisibility
             | Self::ToggleFreezeZoom
             | Self::ToggleTimer
             | Self::ToggleLoupe
             | Self::ToggleCursorHighlight
-            | Self::ToggleCameraBubble
             | Self::ToggleKeyCastHud => HotkeyScope::WhenOverlayVisible,
             Self::ClearBoard
             | Self::Undo

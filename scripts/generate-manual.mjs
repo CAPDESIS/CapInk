@@ -99,7 +99,7 @@ const SECTIONS = [
         ["Paso numerado (1, 2, 3)", "Ctrl+Shift+1", "Inserta insignias secuenciales automáticas para explicar algoritmos paso a paso."],
         ["Puntero Láser (Laser)", "Ctrl+Shift+L", "Trazo temporal que se desvanece solo tras unos segundos."],
         ["Foco (Spotlight)", "Ctrl+Shift+S", "Oscurece el resto de la pantalla dejando iluminada el área bajo el cursor."],
-        ["Mosaico Privacidad (Redact)", "Ctrl+Shift+Alt+R", "Censura al instante tokens, contraseñas o datos sensibles en vivo y en PDF."],
+        ["Mosaico Privacidad (Redact)", "Ctrl+Shift+Alt+R", "Censura al instante tokens, contraseñas o datos sensibles en vivo (captura automática al primer trazo) y en PDF."],
       ],
     },
     bullets: [
@@ -115,6 +115,7 @@ const SECTIONS = [
     ],
     bullets: [
       "Activar o quitar fondo en figuras: presiona Ctrl + Shift + F, haz clic en el botón Relleno (ToggleFill) de la barra expandida, selecciona Relleno en Figuras en el menú de la bandeja o marca la casilla dentro de Configuración y Atajos.",
+      "Invertir relleno por trazo (Alt + Arrastrar): mantén presionada la tecla Alt mientras dibujas un rectángulo o elipse para invertir temporalmente su relleno.",
       "Estilo de borde (Sólido / Guiones / Punteado): presiona Ctrl + Shift + Alt + D, haz clic en el botón Estilo de trazo de la barra o elígelo en el submenú de la bandeja.",
       "Restricción geométrica con Shift: mantén presionada la tecla Shift mientras arrastras para dibujar cuadrados perfectos, círculos exactos o líneas y flechas alineadas cada 15 grados.",
     ],
@@ -126,12 +127,12 @@ const SECTIONS = [
       "Convierte cualquier clase o demo en un pizarrón multi-página sin salir de tu flujo de trabajo:",
     ],
     bullets: [
-      "Modos de pizarra y cuadrículas: alterna Transparente, Pizarra Blanca (Ctrl+Shift+W), Pizarra Negra (Ctrl+Shift+B) y fondos de cuadrícula (Blanco, Puntos, Rayado, Cuadrícula) desde la barra o bandeja.",
-      "Múltiples páginas (BoardDeck): crea páginas nuevas (Ctrl+Shift+N) y navega entre ellas (Ctrl+Shift+PgUp / Ctrl+Shift+PgDn) manteniendo su historial independiente.",
-      "Congelar + Zoom en vivo (Freeze+Zoom): pulsa Ctrl+Shift+Alt+Z para capturar la pantalla actual vía BitBlt GDI, hacer zoom suave y desplazarte arrastrando con el botón central del ratón.",
-      "Lupa 2.5x y Temporizador de Descanso: activa la Lupa con Ctrl+Shift+M y el Temporizador MM:SS con Ctrl+Shift+Alt+T (0% CPU adicional entre actualizaciones de segundo).",
-      "Presenter Studio Pack (Halo de Cursor, Cámara Flotante y KeyCast Studio / KeyScreen): activa el Halo persistente click-through bajo el puntero (Ctrl+Shift+Alt+H), la Cámara Flotante nativa por Windows Media Foundation con apagado inmediato de LED físico (Ctrl+Shift+Alt+V; Círculo, Cuadrado redondeado y 16:9 con arrastrar, zoom por rueda y espejo) y KeyCast Studio (Ctrl+Shift+Alt+K) con 6 formatos visuales (Teclas 3D, Cápsula Cristal, Tarjeta Clara, Burbuja Chat, Cinta Minimal y Alto Contraste), 6 posiciones en pantalla, escala 85%-145%, duración 1.0s-4.0s, símbolos compactos, repeticiones x2 y clics izq./der./central + rueda del ratón sin ningún keylogger global.",
-      "Efectos de presentación y exportación: alterna Tinta Desvaneciente (Ctrl+Shift+Alt+F), Tinta Arcoíris (Ctrl+Shift+Alt+C), Ondas de Clic (Click Ripples) y Action HUD sin keylogging; exporta copia al portapapeles (Ctrl+Shift+Alt+S), PNG (Ctrl+Shift+Alt+P) o PDF multipágina (Ctrl+Shift+Alt+E).",
+      "Modos de pizarra y cuadrículas: alterna Transparente, Pizarra Blanca (Ctrl+Shift+W), Pizarra Negra (Ctrl+Shift+B), Pizarra Color Personalizado (Slate, Navy, Forest, Studio, Paper o color hex propio) y fondos de cuadrícula (Lisa, Puntos, Renglones, Cuadrícula) desde la barra, bandeja o Ajustes.",
+      "Múltiples páginas (BoardDeck) y Auto-Guardado PNG: crea páginas nuevas (Ctrl+Shift+N), navega entre ellas (Ctrl+Shift+PgUp / Ctrl+Shift+PgDn) con historial independiente y activa el auto-guardado PNG automático antes de limpiar u ocultar el lienzo.",
+      "Congelar + Zoom en vivo (Freeze+Zoom) y Difuminar en 1 clic: pulsa Ctrl+Shift+Alt+Z para congelar vía BitBlt GDI, hacer zoom y moverte con el botón central; con Privacidad (Redact) el primer trazo captura el fondo automáticamente sin tener que congelar antes.",
+      "Lupa 2.5x, Foco Inteligente y Temporizador: activa la Lupa (Ctrl+Shift+M), el Foco (Spotlight) con modo Foco Sigue al Cursor y oscurecimiento 35%-85%, y el Temporizador MM:SS (Ctrl+Shift+Alt+T) con 0% CPU entre ticks.",
+      "Presenter Studio Pack (Presentify + FaceScreen + KeyScreen): Halo de Cursor click-through (Ctrl+Shift+Alt+H; forma Círculo o Cuadrado Suave, borde sólido o punteado, 4 colores y 3 tamaños); Cámara Flotante Media Foundation con apagado inmediato del LED físico (Ctrl+Shift+Alt+V; 6 formas: Círculo, Cuadrado, Cuadrado Suave, Óvalo Vertical, Retrato 3:4 y 16:9; zoom 1.0x-3.0x por Ctrl+Rueda/menú/OSC; 5 filtros de color incluyendo B&N y Contraste Estudio; 4 aros de luz virtual; sombra suave; etiqueta de nombre; opacidad 35%-100%; y exclusión de captura WDA_EXCLUDEFROMCAPTURE para OBS); y KeyCast / KeyScreen (Ctrl+Shift+Alt+K) con 6 formatos visuales (Teclas 3D, Cápsula Cristal, Tarjeta Clara, Burbuja Chat, Cinta Minimal y Alto Contraste), 6 posiciones, escala 75%-160%, opacidad 45%-100%, 1-5 filas visibles, símbolos compactos, repeticiones x2 y clics izq./der./central + rueda del ratón.",
+      "Alcance privado de KeyScreen y efectos universales: KeyScreen muestra atajos globales acotados de CapInk, navegación y escritura sobre texto/lienzo activo, clics/rueda en el lienzo y comandos Stream Deck/OSC sin instalar ningún keylogger global (cero APIs bloqueadas por MITRE T1056.001). Además, Auto-Borrado / Vaporizar (Ctrl+Shift+Alt+F, 1.5s-8.0s) desvanece trazos, figuras, bloques de texto e insignias de pasos, junto con Tinta Arcoíris (Ctrl+Shift+Alt+C), Ondas en clics izq./der./central y exportación a Portapapeles, PNG o PDF.",
     ],
   },
   {
@@ -142,7 +143,7 @@ const SECTIONS = [
     ],
     bullets: [
       "Cómo abrirla: haz clic en el icono de Ajustes (engranaje) en la barra expandida, haz clic derecho sobre la barra -> Configuración y Atajos..., o abre el menú de bandeja del sistema -> Configuración y Atajos...",
-      "Opciones generales y KeyCast Studio: configura en tiempo real Relleno de figuras, Estilo de trazo (Sólido / Guiones / Punteado), Idioma (Sistema / Inglés / Español), Tema visual (Sistema / Claro / Oscuro / Alto Contraste), Ocultar barra de captura (OBS/Zoom/Teams), Auto-ocultar barra al dibujar, Halo de Cursor, Espejo de Cámara y el panel completo de KeyCast Studio (6 formatos con vista previa GDI en vivo, posición en 6 esquinas, tamaño, duración, símbolos compactos y etiquetas).",
+      "Opciones generales, Cámara Flotante y KeyScreen (diseño de 3 columnas sin solapamientos): configura en vivo Relleno, Estilo de trazo, Idioma (EN/ES), Tema, Fuentes DirectWrite, Auto-Borrado y duración (1.5s-8.0s), Tinta Arcoíris, Auto-Guardado PNG, Foco Sigue al Cursor y oscurecimiento, Cuadrícula, Pizarra de color propio, Halo (forma Círculo/Cuadrado Suave, punteado, color), la suite completa de Cámara Flotante (6 formas, 5 filtros, 4 aros de luz, zoom 1x-3x, opacidad, tamaño, sombra, etiqueta personalizada y ocultar de OBS) y KeyScreen (6 formatos con vista previa redondeada 3D en vivo, posición, escala, opacidad y filas).",
       "Configuración de texto y tipografía: elige cualquier fuente instalada en Windows vía DirectWrite (o entre 10 presets instantáneos como Segoe UI, Consolas, Cascadia Code, Georgia y Calibri), ajusta tamaño en DIP, y activa Negrita, Cursiva o Tarjeta de fondo contrastada en tiempo real.",
       "Edición avanzada y re-edición de texto: mientras escribes usa Ctrl+V (pegar), Arriba/Abajo (navegar líneas), Ctrl+Retroceso (borrar palabra), Ctrl+B/I (Negrita/Cursiva), Ctrl+F (ciclar fuente) y Ctrl+K (tarjeta de contraste). Haz doble clic sobre cualquier texto ya fijado para editarlo de nuevo con soporte completo Undo/Redo.",
       "Editor visual de atajos: elige tu distribución (US ANSI o LATAM AltGr-Safe), selecciona cualquiera de las 41 acciones configurables, haz clic en el cuadro de captura y presiona la nueva combinación (54 teclas soportadas).",
@@ -284,7 +285,7 @@ const SECTIONS = [
 
 function buildMarkdown() {
   const lines = [];
-  lines.push(`# CapInk \`v${VERSION}\` *(Arquitectura v${ARCH_VERSION})* — Manual Oficial de Usuario`);
+  lines.push(`# CapInk \`v${VERSION}\` *(Arquitectura v${ARCH_VERSION})* - Manual Oficial de Usuario`);
   lines.push("");
   lines.push(`> **${DOC_SUBTITLE}**`);
   lines.push(`> Versión PDF descargable incluida en cada release y en \`https://capink.pro/CapInk-User-Manual.pdf\``);

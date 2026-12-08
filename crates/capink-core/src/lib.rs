@@ -22,12 +22,12 @@ pub mod toolbar;
 
 pub use config::{
     AccessibilityConfig, AccountLicenseBadge, AccountLicenseConfig, AppConfig, CameraBubbleConfig,
-    CameraCorner, CameraShape, CanvasConfig, ConfigError, CursorHighlightConfig, DisplayConfig,
-    FadingInkConfig, HotkeysConfig, InputConfig, KeyCastConfig, KeyCastPosition, KeyCastStyle,
-    MonitorTargetMode, MotionPreference, NetworkControlConfig, PaletteConfig, PerformanceConfig,
-    RendererBackend, SpotlightConfig, SystemConfig, TabletBackend, ToolbarConfig, ToolbarItem,
-    ToolbarOrientation, ToolbarPosition, ToolbarTheme, ToolsConfig, UpdateChannel,
-    format_keycast_token, format_keycast_token_ascii,
+    CameraCorner, CameraFilter, CameraRingLight, CameraShape, CanvasConfig, ConfigError,
+    CursorHighlightConfig, CursorHighlightShape, DisplayConfig, FadingInkConfig, HotkeysConfig,
+    InputConfig, KeyCastConfig, KeyCastPosition, KeyCastStyle, MonitorTargetMode, MotionPreference,
+    NetworkControlConfig, PaletteConfig, PerformanceConfig, RendererBackend, SpotlightConfig,
+    SystemConfig, TabletBackend, ToolbarConfig, ToolbarItem, ToolbarOrientation, ToolbarPosition,
+    ToolbarTheme, ToolsConfig, UpdateChannel, format_keycast_token, format_keycast_token_ascii,
 };
 pub use debounce::{ActionDebouncer, DebounceKey};
 pub use engine::{
@@ -62,7 +62,7 @@ pub use model::{
     MarkdownLine, MarkdownLineRef, ModelError, MonitorId, MonitorRect, PRESET_FONT_FAMILIES,
     PointSample, SegmentChunk, ShapeItem, ShapeKind, StepBadgeItem, Stroke, StrokeStyleKind,
     TextItem, ToolKind, classify_font_family, default_text_font_family, hsv_to_rgba,
-    iter_markdown_lines, parse_markdown_lines, sanitize_font_family,
+    iter_markdown_lines, parse_markdown_lines, rainbow_color_at_arc, sanitize_font_family,
 };
 pub use palm::{PalmDecision, PalmRejectionConfig, PalmRejectionState, PenButton, PointerSource};
 pub use quality::{QualityController, QualityPolicy, QualityTier};
