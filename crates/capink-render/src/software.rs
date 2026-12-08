@@ -3128,7 +3128,8 @@ impl<S: PixelSurface> SurfacePainter<S> {
             let card_w =
                 (max_chars.saturating_mul(base_scale).saturating_mul(6)) as f32 + pad * 2.0;
             let card_h = (line_cnt.saturating_mul(base_scale).saturating_mul(9)) as f32 + pad * 2.0;
-            let (pill_fill, _) = active_text_pill_colors(eff_text_color);
+            let (mut pill_fill, _) = active_text_pill_colors(eff_text_color);
+            pill_fill.a = ((f32::from(pill_fill.a) * op).round()).clamp(0.0, 255.0) as u8;
             self.fill_rect_clipped(
                 (base_x as f32) - pad,
                 (cur_y as f32) - pad,
@@ -5747,5 +5748,60 @@ mod tests {
             let my = (((y0 + y1) * 0.5) as u32) as usize;
             assert_eq!(r.rgba_buf[(my * 256 + mx) * 4 + 3], 255);
         }
+    }
+
+    #[test]
+    fn fading_text_backdrop_card_scales_alpha_with_opacity() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 256, 256, 1.0).unwrap();
+        let make_text = |opacity: f32| TextItem {
+            id: 1,
+            pos: (0.1, 0.2),
+            bounds: Aabb2D::from_points(0.05, 0.15, 0.5, 0.4),
+            color: ColorRgba::CHALK_WHITE,
+            font_size_dip: 18.0,
+            font_family: "Segoe UI".to_owned(),
+            bold: false,
+            italic: false,
+            background_pill: true,
+            markdown: "Test".to_owned(),
+            fading: true,
+            created_at_us: 1_000,
+            opacity,
+        };
+
+        let mut eng1 = CapInkEngine::new(mon, EngineConfig::default());
+        eng1.doc.texts.push(make_text(1.0));
+        eng1.mark_all_dirty();
+        let mut r1 = SoftwareTiledRenderer::new(256, 256);
+        r1.render_incremental(&mut eng1);
+        let max_a_full = r1
+            .rgba_buf
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|px| px[3])
+            .max()
+            .unwrap_or(0);
+
+        let mut eng2 = CapInkEngine::new(mon, EngineConfig::default());
+        eng2.doc.texts.push(make_text(0.25));
+        eng2.mark_all_dirty();
+        let mut r2 = SoftwareTiledRenderer::new(256, 256);
+        r2.render_incremental(&mut eng2);
+        let max_a_faded = r2
+            .rgba_buf
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|px| px[3])
+            .max()
+            .unwrap_or(0);
+
+        assert!(max_a_full >= 240);
+        // Backdrop alpha (~53) composited under faded glyph (~64) yields ~104 (vs >=210 if backdrop did not fade).
+        assert!(
+            max_a_faded <= 115,
+            "backdrop card alpha must fade alongside text (got {max_a_faded})"
+        );
     }
 }

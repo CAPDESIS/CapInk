@@ -26,7 +26,7 @@ export const en = {
   nav_menu_open: "Open navigation menu",
   nav_menu_close: "Close navigation menu",
 
-  hero_badge: "Free for Windows 10 & 11 · v0.2.0",
+  hero_badge: "Free for Windows 10 & 11 · v0.2.1",
   hero_title: "Draw, point, and explain right over any screen.",
   hero_subtitle:
     "Like a dry-erase marker for your computer. Circle key details during live Zoom or Teams calls, blur passwords before sharing, show your keystrokes in 6 styles, and export your notes to PDF without switching apps or slowing down your PC.",
@@ -166,7 +166,7 @@ export const en = {
   ptr_mouse: "mouse",
   ptr_pen: "pen",
   ptr_touch: "touch",
-  demo_hint: "Draw anywhere above · Scroll wheel or [ / ] changes thickness · Double-click text to edit",
+  demo_hint: "Draw anywhere above · Press [ or ] for thickness · Ctrl+Z undoes · Enter commits text",
   text_placeholder: "Type note, press Enter...",
 
   uc_eyebrow: "Built for everyday screen sharing",
@@ -244,7 +244,7 @@ export const en = {
   cmp_ppink_license: "Free · Open Source",
   cmp_flameshot_license: "Free · Open Source",
   cmp_gromit_license: "Free · Open Source",
-  cmp_capink_hw: "Tiny (~2.37 MB app) · ~10.4 MB memory",
+  cmp_capink_hw: "Tiny (~2.38 MB app) · ~11 MB memory",
   cmp_epic_hw: "Heavy (~100 to 250+ MB memory)",
   cmp_zoomit_hw: "Lightweight · Windows only",
   cmp_presentify_hw: "Mac only",
@@ -326,7 +326,7 @@ export const en = {
   cmp_flameshot_ai: "Open source desktop app",
   cmp_gromit_ai: "Open source Linux tool",
   compare_note:
-    "Platform honesty: The full Windows 10/11 desktop app runs live today (v0.2.0). Native Mac and Linux window shells are actively being finished on top of the shared core; developer builds and automation tools already run on all three.",
+    "Platform honesty: The full Windows 10/11 desktop app runs live today (v0.2.1). Native Mac and Linux window shells are actively being finished on top of the shared core; developer builds and automation tools already run on all three.",
 
   eng_eyebrow: "Technical documentation · For engineers & IT",
   eng_title: "Under the hood: architecture, benchmarks & security",
@@ -336,12 +336,12 @@ export const en = {
     "Not a developer? You can skip this section and download CapInk right above. Everything below is technical proof of speed, low memory, and security audits for IT teams and engineers.",
   eng_skip_cta: "Back to Download",
   eng_tablist_label: "Technical specifications",
-  eng_stat1_val: "2.37 MiB (2,488,320 B)",
+  eng_stat1_val: "2.38 MiB (2,493,952 B)",
   eng_stat1_lbl: "Release Windows binary (< 2.5 MiB cap)",
-  eng_stat2_val: "16 µs P07 · 192 µs P03",
-  eng_stat2_lbl: "Adaptive 60-480Hz+ & 10k-seg bench (40,352 seg/s)",
+  eng_stat2_val: "16 µs P07 · 211 µs P03",
+  eng_stat2_lbl: "Adaptive 60-480Hz+ & 10k-seg bench (32,014 seg/s)",
   eng_stat3_val: "92.80% Linux · 90.82% Win",
-  eng_stat3_lbl: "CI >= 85% coverage gate (343 Win tests)",
+  eng_stat3_lbl: "CI >= 85% coverage gate (346 Win tests)",
   eng_stat4_val: "0 Keylogger Hooks",
   eng_stat4_lbl: "MITRE T1056.001 clean + NIST SSDF / OWASP",
 
@@ -362,13 +362,13 @@ export const en = {
 
   eng_bench_1_t: "Reproducible CLI Benchmark (capink --smoke --bench --json)",
   eng_bench_1_d:
-    "Auto-detects monitor Hz (60 to 480Hz+) or uses any custom Tray/--max-fps limit (Auto, 60, 120, 144, 240, 360, Uncapped). Release baseline: P03 10,000-seg 192 µs p50 / 638 µs p95 / 1,112 µs p99 (40,352 seg/s); P07 incremental frame 16 µs p50 / 97 µs p95.",
+    "Auto-detects monitor Hz (60 to 480Hz+) or uses any custom Tray/--max-fps limit (Auto, 60, 120, 144, 240, 360, Uncapped). Release baseline: P03 10,000-seg 211 µs p50 / 841 µs p95 / 1,796 µs p99 (32,014 seg/s); P07 incremental frame 16 µs p50 / 46 µs p95.",
   eng_bench_2_t: "Memory Footprint & Binary Ceiling (P09)",
   eng_bench_2_d:
-    "Measured startup resident memory: 11,204 KiB (11,892 KiB post-engine, +688 KiB delta vs <= 24 MiB ceiling). Single-arch release capink.exe is 2,488,320 B (2.37 MiB, enforced < 2.5 MiB).",
+    "Measured startup resident memory: 11,196 KiB (11,908 KiB post-engine, +712 KiB delta vs <= 24 MiB ceiling). Single-arch release capink.exe is 2,493,952 B (2.38 MiB, enforced < 2.5 MiB).",
   eng_bench_3_t: "13-Job CI Matrix & Line Coverage",
   eng_bench_3_d:
-    "Every push runs fmt, clippy (-D warnings), Gitleaks, cargo-audit, MITRE T1056.001 + T1125 checks, 343 Windows + 200+ Unix tests, and cargo-llvm-cov (>= 85% gate).",
+    "Every push runs fmt, clippy (-D warnings), Gitleaks, cargo-audit, MITRE T1056.001 + T1125 checks, 346 Windows + 200+ Unix tests, and cargo-llvm-cov (>= 85% gate).",
 
   eng_sec_1_t: "Zero Keylogger Hooks (MITRE T1056.001 Clean)",
   eng_sec_1_d:

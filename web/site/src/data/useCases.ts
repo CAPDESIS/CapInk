@@ -17,8 +17,8 @@ export const USE_CASES: readonly UseCaseItem[] = [
     descKey: "uc1_desc",
   },
   {
-    id: "coding",
-    icon: "code",
+    id: "demos",
+    icon: "presentation",
     tagKey: "uc2_tag",
     titleKey: "uc2_title",
     descKey: "uc2_desc",
@@ -31,8 +31,8 @@ export const USE_CASES: readonly UseCaseItem[] = [
     descKey: "uc3_desc",
   },
   {
-    id: "demos",
-    icon: "presentation",
+    id: "coding",
+    icon: "code",
     tagKey: "uc4_tag",
     titleKey: "uc4_title",
     descKey: "uc4_desc",

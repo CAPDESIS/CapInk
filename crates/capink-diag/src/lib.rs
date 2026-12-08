@@ -1146,7 +1146,7 @@ mod tests {
         assert_eq!(summary.p99_us, 9_900);
 
         let sys = DiagSystemInfo {
-            app_version: "0.2.0".to_owned(),
+            app_version: "0.2.1".to_owned(),
             os: "windows".to_owned(),
             arch: "x86_64".to_owned(),
             monitors_count: 1,
@@ -1210,7 +1210,7 @@ mod tests {
     fn build_diag_zip_rejects_inputs_above_16mb() {
         let ring = TelemetryRing::new(16, 16_000);
         let sys = DiagSystemInfo {
-            app_version: "0.2.0".to_owned(),
+            app_version: "0.2.1".to_owned(),
             os: "windows".to_owned(),
             arch: "x86_64".to_owned(),
             monitors_count: 1,
@@ -1350,7 +1350,7 @@ mod tests {
 
         let ring = TelemetryRing::new(16, 16_000);
         let sys = DiagSystemInfo {
-            app_version: "0.2.0".to_owned(),
+            app_version: "0.2.1".to_owned(),
             os: "windows".to_owned(),
             arch: "x86_64".to_owned(),
             monitors_count: 1,
@@ -2017,7 +2017,7 @@ mod tests {
         let dir_guard = make_temp_dir("capink_diag_dos_atomic");
         let zip_path = dir_guard.0.join("diag.zip");
         let sys = DiagSystemInfo {
-            app_version: "0.2.0".to_owned(),
+            app_version: "0.2.1".to_owned(),
             os: "windows".to_owned(),
             arch: "x86_64".to_owned(),
             monitors_count: 1,

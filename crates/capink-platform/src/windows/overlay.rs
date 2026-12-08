@@ -32,9 +32,9 @@ use capink_core::{
     Aabb2D, Action, ActionDebouncer, AppConfig, BoardMode, CameraCorner, CapInkEngine, ColorRgba,
     DebounceKey, FrozenFrame, HotkeyBinding, HotkeyProfile, HotkeyScope, KeyCode, LanguageSetting,
     Locale, MonitorRect, MonitorTargetMode, MotionPreference, PRESET_FONT_FAMILIES, PenButton,
-    PerformanceProfile, PointSample, PointerPhase, PointerSource, RendererBackend, StrokeStyleKind,
-    TARGET_FPS_UNCAPPED, TabletBackend, ToolKind, ToolbarPosition, ToolbarTheme, UiKey,
-    animation_timer_ms_for_fps, compute_toolbar_origin_for_dims, export_deck_to_pdf,
+    PerformanceProfile, PointSample, PointerPhase, PointerSource, RendererBackend, ShapeKind,
+    StrokeStyleKind, TARGET_FPS_UNCAPPED, TabletBackend, ToolKind, ToolbarPosition, ToolbarTheme,
+    UiKey, animation_timer_ms_for_fps, compute_toolbar_origin_for_dims, export_deck_to_pdf,
     format_export_pdf_filename, frame_budget_us_for_fps, recommend_profile,
     resolve_effective_target_fps, sanitize_target_fps, tr,
 };
@@ -47,7 +47,7 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmFlush, DwmSetWindowAttribute};
@@ -2470,14 +2470,16 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
                     return;
                 };
                 let eng = st.engine.lock();
-                eng.frozen_frame.is_some()
-                    || eng.zoom_scale > 1.05
-                    || eng.doc.mode == BoardMode::FrozenScreen
+                eng.doc.mode == BoardMode::FrozenScreen || eng.zoom_scale > 1.05
             };
             if currently_frozen {
                 if let Ok(st) = rc.try_borrow() {
                     let mut eng = st.engine.lock();
-                    eng.set_frozen_frame(None);
+                    let keep_backdrop = eng.loupe_enabled()
+                        || eng.doc.shapes.iter().any(|s| s.kind == ShapeKind::Redact);
+                    if !keep_backdrop {
+                        eng.set_frozen_frame(None);
+                    }
                     eng.set_zoom(1.0, (0.5, 0.5));
                     if eng.doc.mode == BoardMode::FrozenScreen {
                         eng.set_board_mode(BoardMode::Transparent);
@@ -2671,6 +2673,7 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
                 if std::fs::symlink_metadata(&out_path).is_ok_and(|m| m.file_type().is_symlink()) {
                     return;
                 }
+                static PDF_FILE_SEQ: AtomicU64 = AtomicU64::new(1);
                 let parent = out_path
                     .parent()
                     .filter(|p| !p.as_os_str().is_empty())
@@ -2679,13 +2682,52 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
                     .duration_since(UNIX_EPOCH)
                     .unwrap_or_default()
                     .as_nanos();
-                let tmp = parent.join(format!(".capink-pdf-{}-{nonce}.tmp", std::process::id()));
-                if let Ok(mut f) = std::fs::File::create(&tmp)
-                    && f.write_all(&pdf).and_then(|()| f.flush()).is_ok()
+                let seq = PDF_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+                let tmp = parent.join(format!(
+                    ".capink-pdf-{}-{nonce}-{seq}.tmp",
+                    std::process::id()
+                ));
+                let mut wrote_ok = false;
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&tmp)
+                    && f.write_all(&pdf)
+                        .and_then(|()| f.flush())
+                        .and_then(|()| f.sync_all())
+                        .is_ok()
                 {
                     drop(f);
-                    if std::fs::rename(&tmp, &out_path).is_err() {
+                    for attempt in 0..16u64 {
+                        match std::fs::rename(&tmp, &out_path) {
+                            Ok(()) => {
+                                wrote_ok = true;
+                                break;
+                            }
+                            Err(err) => {
+                                let transient = err.kind() == std::io::ErrorKind::PermissionDenied
+                                    || matches!(err.raw_os_error(), Some(5 | 32));
+                                if transient && attempt < 15 {
+                                    std::thread::sleep(std::time::Duration::from_millis(
+                                        20 * (attempt + 1),
+                                    ));
+                                    continue;
+                                }
+                                break;
+                            }
+                        }
+                    }
+                    if !wrote_ok {
                         let _ = std::fs::remove_file(&tmp);
+                        if !std::fs::symlink_metadata(&out_path)
+                            .is_ok_and(|m| m.file_type().is_symlink())
+                            && let Ok(mut direct) = std::fs::File::create(&out_path)
+                        {
+                            let _ = direct
+                                .write_all(&pdf)
+                                .and_then(|()| direct.flush())
+                                .and_then(|()| direct.sync_all());
+                        }
                     }
                 } else {
                     let _ = std::fs::remove_file(&tmp);
@@ -3404,6 +3446,9 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
             if let Some((tb, t, l, m, hc, db)) = refresh_args {
                 tb.refresh_appearance(t, l, m, hc, db);
             }
+            if is_overlay_alive(hwnd) {
+                sync_camera_window(hwnd, rc);
+            }
         }
         TrayAction::SetLanguage(lang) => {
             let new_locale = resolve_locale_from_setting(lang);
@@ -3449,6 +3494,9 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
             }
             if let Some((tb, t, l, m, hc, db)) = refresh_args {
                 tb.refresh_appearance(t, l, m, hc, db);
+            }
+            if is_overlay_alive(hwnd) {
+                sync_camera_window(hwnd, rc);
             }
         }
         TrayAction::SetProfile(profile) => {
@@ -3609,6 +3657,9 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
             persist_overlay_settings(rc);
             if let Some((tb, t, l, m, hc, db)) = refresh_args {
                 tb.refresh_appearance(t, l, m, hc, db);
+            }
+            if is_overlay_alive(hwnd) {
+                sync_camera_window(hwnd, rc);
             }
         }
         TrayAction::ToggleShapeFilled => {
@@ -3950,20 +4001,22 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
                 sync_overlay_and_toolbar(hwnd, rc);
             }
         }
-        TrayAction::ToggleCursorHaloShape => {
+        TrayAction::SetCursorHaloShape(shape) => {
             if let Ok(st) = rc.try_borrow() {
                 let mut eng = st.engine.lock();
-                let _ = eng.toggle_cursor_halo_shape();
+                eng.cursor_highlight.shape = shape;
+                eng.mark_all_dirty();
             }
             persist_overlay_settings(rc);
             if is_overlay_alive(hwnd) {
                 sync_overlay_and_toolbar(hwnd, rc);
             }
         }
-        TrayAction::ToggleCursorHaloStyle => {
+        TrayAction::SetCursorHaloDashed(dashed) => {
             if let Ok(st) = rc.try_borrow() {
                 let mut eng = st.engine.lock();
-                let _ = eng.toggle_cursor_halo_dashed();
+                eng.cursor_highlight.dashed = dashed;
+                eng.mark_all_dirty();
             }
             persist_overlay_settings(rc);
             if is_overlay_alive(hwnd) {
@@ -4014,6 +4067,14 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
             if let Ok(st) = rc.try_borrow() {
                 let mut eng = st.engine.lock();
                 eng.camera_config.label_enabled = !eng.camera_config.label_enabled;
+                if eng.camera_config.label_enabled && eng.camera_config.label_text.trim().is_empty()
+                {
+                    eng.camera_config.label_text = if st.locale == Locale::Es {
+                        "Presentador".to_owned()
+                    } else {
+                        "Presenter".to_owned()
+                    };
+                }
             }
             persist_overlay_settings(rc);
             if is_overlay_alive(hwnd) {
@@ -4510,7 +4571,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             LRESULT(0)
         }
         WM_APP_CAMERA_EVENT => {
-            if wparam.0 != 0 {
+            if wparam.0 == 1 {
                 let old_cam = if let Ok(mut st) = rc.try_borrow_mut() {
                     let loc = st.locale;
                     let mut eng = st.engine.lock();
@@ -4526,9 +4587,12 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     sync_overlay_and_toolbar(hwnd, &rc);
                 }
             } else {
-                if let Ok(st) = rc.try_borrow()
-                    && let Some(cam) = st.camera_window.as_ref()
+                if let Ok(mut st) = rc.try_borrow_mut()
+                    && let Some(cam) = st.camera_window.as_mut()
                 {
+                    if wparam.0 == 2 {
+                        cam.restart_capture();
+                    }
                     let cfg = cam.config();
                     st.engine.lock().camera_config = cfg;
                 }
@@ -4551,9 +4615,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             if wparam.0 as i32 == ESCAPE_EXIT_DRAW_HOTKEY_ID {
                 let is_frozen = rc.try_borrow().is_ok_and(|st| {
                     let eng = st.engine.lock();
-                    eng.frozen_frame.is_some()
-                        || eng.zoom_scale > 1.05
-                        || eng.doc.mode == BoardMode::FrozenScreen
+                    eng.doc.mode == BoardMode::FrozenScreen || eng.zoom_scale > 1.05
                 });
                 if is_frozen {
                     dispatch_action(hwnd, &rc, Action::ToggleFreezeZoom);
@@ -4632,7 +4694,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         overlay_visible: eng.overlay_visible,
                         click_through: eng.click_through,
                         toolbar_excluded_from_capture: eng.toolbar_excluded_from_capture,
-                        frozen: eng.frozen_frame.is_some() || eng.zoom_scale > 1.05,
+                        frozen: eng.doc.mode == BoardMode::FrozenScreen || eng.zoom_scale > 1.05,
                         board_mode: eng.doc.mode,
                         custom_board_color: eng.custom_board_color,
                         grid_style: eng.doc.grid,
@@ -5133,7 +5195,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                             }
                         }
                         (
-                            eng.zoom_scale > 1.05 || eng.frozen_frame.is_some(),
+                            eng.doc.mode == BoardMode::FrozenScreen || eng.zoom_scale > 1.05,
                             eng.has_active_animations(),
                         )
                     };
@@ -5559,49 +5621,51 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     ..
                 } = &mut *st;
                 let mut eng = engine.lock();
-                let (changed, persist) =
-                    if eng.frozen_frame.is_some() || eng.zoom_scale > 1.05 || ctrl_held {
-                        let factor = if delta > 0 { 1.15 } else { 1.0 / 1.15 };
-                        let next = (eng.zoom_scale * factor).clamp(1.0, 8.0);
-                        capink_core::session::zoom_toward_cursor(&mut eng, next, (nx, ny));
-                        if let Some(surf) = surface.as_mut() {
-                            render_surface_and_record(surf, &mut eng, telemetry);
-                        }
-                        (true, false)
-                    } else if delta != 0 && eng.overlay_visible && !eng.click_through {
-                        if eng.keycast_config.show_mouse_clicks {
-                            let label = if delta > 0 { "Wheel ↑" } else { "Wheel ↓" };
-                            eng.push_keycap(label, "", qpc_now_us());
-                        }
-                        if eng.loupe_enabled() {
-                            let step = if delta > 0 { 0.25 } else { -0.25 };
-                            eng.adjust_loupe_scale(step);
-                        } else {
-                            let step = if delta > 0 { 1.0 } else { -1.0 };
-                            capink_core::adjust_active_tool_width(&mut eng, step);
-                            let hud_key = if delta > 0 {
-                                UiKey::HudWidthIncreased
-                            } else {
-                                UiKey::HudWidthDecreased
-                            };
-                            eng.push_action_hud(tr(locale, hud_key), qpc_now_us());
-                        }
-                        if let Some(surf) = surface.as_mut() {
-                            if cursor_ring_enabled {
-                                update_cursor_ring_overlay(
-                                    surf,
-                                    &mut eng,
-                                    last_cursor_ring_norm,
-                                    true,
-                                    Some((nx, ny)),
-                                );
-                            }
-                            render_surface_and_record(surf, &mut eng, telemetry);
-                        }
-                        (true, true)
+                let (changed, persist) = if eng.doc.mode == BoardMode::FrozenScreen
+                    || eng.zoom_scale > 1.05
+                    || ctrl_held
+                {
+                    let factor = if delta > 0 { 1.15 } else { 1.0 / 1.15 };
+                    let next = (eng.zoom_scale * factor).clamp(1.0, 8.0);
+                    capink_core::session::zoom_toward_cursor(&mut eng, next, (nx, ny));
+                    if let Some(surf) = surface.as_mut() {
+                        render_surface_and_record(surf, &mut eng, telemetry);
+                    }
+                    (true, false)
+                } else if delta != 0 && eng.overlay_visible && !eng.click_through {
+                    if eng.keycast_config.show_mouse_clicks {
+                        let label = if delta > 0 { "Wheel ↑" } else { "Wheel ↓" };
+                        eng.push_keycap(label, "", qpc_now_us());
+                    }
+                    if eng.loupe_enabled() {
+                        let step = if delta > 0 { 0.25 } else { -0.25 };
+                        eng.adjust_loupe_scale(step);
                     } else {
-                        (false, false)
-                    };
+                        let step = if delta > 0 { 1.0 } else { -1.0 };
+                        capink_core::adjust_active_tool_width(&mut eng, step);
+                        let hud_key = if delta > 0 {
+                            UiKey::HudWidthIncreased
+                        } else {
+                            UiKey::HudWidthDecreased
+                        };
+                        eng.push_action_hud(tr(locale, hud_key), qpc_now_us());
+                    }
+                    if let Some(surf) = surface.as_mut() {
+                        if cursor_ring_enabled {
+                            update_cursor_ring_overlay(
+                                surf,
+                                &mut eng,
+                                last_cursor_ring_norm,
+                                true,
+                                Some((nx, ny)),
+                            );
+                        }
+                        render_surface_and_record(surf, &mut eng, telemetry);
+                    }
+                    (true, true)
+                } else {
+                    (false, false)
+                };
                 let anims = eng.has_active_animations();
                 drop(eng);
                 (changed, (anims, persist), tb)

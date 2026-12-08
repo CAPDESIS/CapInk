@@ -3041,7 +3041,7 @@ fn paint_toolbar(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
                         board_mode: eng.doc.mode,
                         custom_board_color: eng.doc.custom_board_color,
                         click_through: eng.click_through,
-                        frozen: eng.frozen_frame.is_some() || eng.zoom_scale > 1.05,
+                        frozen: eng.doc.mode == BoardMode::FrozenScreen || eng.zoom_scale > 1.05,
                         excluded,
                         compact: st_ref.config.compact,
                         shape_filled: eng.shape_filled,

@@ -761,7 +761,7 @@ fn camera_shape_sdf(
 
 #[inline]
 fn div255(v: u32) -> u8 {
-    (((v + 128) * 257) >> 16) as u8
+    (((v + 128) * 257) >> 16).min(255) as u8
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -946,7 +946,6 @@ impl CameraMaskCache {
                 } else {
                     cov
                 };
-                let border_cov = (cov - inner_cov).max(0.0);
                 let ring_a = if ring_band > 0.0 && sd < -b_thick && sd > -(b_thick + ring_band) {
                     let t = 1.0 - ((-sd - b_thick) / ring_band).clamp(0.0, 1.0);
                     (t * t * ring_peak * 255.0).round().clamp(0.0, 255.0) as u8
@@ -971,9 +970,12 @@ impl CameraMaskCache {
                 } else {
                     0
                 };
+                let cov_a = (cov * 255.0).round().clamp(0.0, 255.0) as u8;
+                let inner_a = ((inner_cov * 255.0).round().clamp(0.0, 255.0) as u8).min(cov_a);
+                let border_a = cov_a.saturating_sub(inner_a);
                 self.pixels[(y * w + x) as usize] = CameraMaskPixel {
-                    inner_a: (inner_cov * 255.0).round().clamp(0.0, 255.0) as u8,
-                    border_a: (border_cov * 255.0).round().clamp(0.0, 255.0) as u8,
+                    inner_a,
+                    border_a,
                     ring_a,
                     shadow_a,
                 };
@@ -2116,13 +2118,17 @@ impl CameraWindowState {
     }
 
     fn notify_owner(&self, hide_requested: bool) {
+        self.notify_owner_code(usize::from(hide_requested));
+    }
+
+    fn notify_owner_code(&self, code: usize) {
         if !self.owner_hwnd.is_invalid() {
             // SAFETY: Posting WM_APP_CAMERA_EVENT to live owner overlay HWND.
             unsafe {
                 let _ = PostMessageW(
                     Some(self.owner_hwnd),
                     WM_APP_CAMERA_EVENT,
-                    WPARAM(usize::from(hide_requested)),
+                    WPARAM(code),
                     LPARAM(0),
                 );
             }
@@ -2192,7 +2198,8 @@ impl CameraWindow {
             win_h: h as u32,
         }));
         let title = to_wide_z("CapInk Camera");
-        let raw_ptr = Rc::into_raw(Rc::clone(&state)) as *const c_void;
+        let mut init_state = Some(Rc::clone(&state));
+        let raw_ptr = (&raw mut init_state).cast::<c_void>();
         // SAFETY: Creating layered topmost tool window without stealing keyboard focus.
         let hwnd = unsafe {
             CreateWindowExW(
@@ -2211,9 +2218,6 @@ impl CameraWindow {
             )
         };
         let Ok(hwnd) = hwnd else {
-            // Reclaim raw Rc clone on creation failure to avoid leak.
-            // SAFETY: Balanced reclaim for Rc::into_raw above when CreateWindowExW fails.
-            unsafe { drop(Rc::from_raw(raw_ptr.cast::<RefCell<CameraWindowState>>())) };
             return Err(PlatformError::Os(
                 "CreateWindowExW failed for CameraWindow".into(),
             ));
@@ -2291,6 +2295,23 @@ impl CameraWindow {
         let mut st = self.state.borrow_mut();
         st.monitor = monitor;
         st.apply_rect_and_redraw(self.hwnd);
+    }
+
+    pub fn restart_capture(&mut self) {
+        if self.capture.is_some() {
+            let (dev_idx, fps_val, slot) = {
+                let st = self.state.borrow();
+                (
+                    st.config.device_index,
+                    st.config.target_fps,
+                    Arc::clone(&st.frame_slot),
+                )
+            };
+            self.capture = None;
+            self.capture = Some(MediaFoundationCapture::start(
+                self.hwnd, dev_idx, fps_val, slot,
+            ));
+        }
     }
 }
 
@@ -2575,6 +2596,7 @@ unsafe fn show_camera_context_menu(hwnd: HWND, st_rc: &Rc<RefCell<CameraWindowSt
         {
             let mut st = st_rc.borrow_mut();
             let id = cmd.0 as usize;
+            let mut dev_changed = false;
             match id {
                 IDM_CAM_CIRCLE => st.config.shape = CameraShape::Circle,
                 IDM_CAM_SQUARE => st.config.shape = CameraShape::RoundedSquare,
@@ -2601,7 +2623,11 @@ unsafe fn show_camera_context_menu(hwnd: HWND, st_rc: &Rc<RefCell<CameraWindowSt
                 IDM_CAM_LABEL => {
                     st.config.label_enabled = !st.config.label_enabled;
                     if st.config.label_enabled && st.config.label_text.trim().is_empty() {
-                        st.config.label_text = "Presenter".to_owned();
+                        st.config.label_text = if st.locale == Locale::Es {
+                            "Presentador".to_owned()
+                        } else {
+                            "Presenter".to_owned()
+                        };
                     }
                 }
                 IDM_CAM_EXCLUDE_CAPTURE => {
@@ -2625,7 +2651,11 @@ unsafe fn show_camera_context_menu(hwnd: HWND, st_rc: &Rc<RefCell<CameraWindowSt
                 d if (IDM_CAM_DEVICE_BASE..IDM_CAM_DEVICE_BASE + MAX_CAM_MENU_DEVICES)
                     .contains(&d) =>
                 {
-                    st.config.device_index = (d - IDM_CAM_DEVICE_BASE) as u32;
+                    let next_idx = (d - IDM_CAM_DEVICE_BASE) as u32;
+                    if st.config.device_index != next_idx {
+                        st.config.device_index = next_idx;
+                        dev_changed = true;
+                    }
                 }
                 _ => return,
             }
@@ -2633,7 +2663,14 @@ unsafe fn show_camera_context_menu(hwnd: HWND, st_rc: &Rc<RefCell<CameraWindowSt
                 st.config.sanitize();
                 st.apply_rect_and_redraw(hwnd);
             }
-            st.notify_owner(hide_req);
+            let event_code = if hide_req {
+                1
+            } else if dev_changed {
+                2
+            } else {
+                0
+            };
+            st.notify_owner_code(event_code);
         }
         if let Some(ex) = excl_changed {
             apply_camera_capture_visibility(hwnd, ex);
@@ -2648,12 +2685,20 @@ unsafe extern "system" fn camera_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     if msg == WM_NCCREATE {
-        // SAFETY: Extracting CREATESTRUCTW lpCreateParams stored during CreateWindowExW.
+        // SAFETY: Extracting &mut Option<Rc<RefCell<CameraWindowState>>> lpCreateParams stored during CreateWindowExW.
         let cs = unsafe { &*(lparam.0 as *const CREATESTRUCTW) };
         if !cs.lpCreateParams.is_null() {
-            // SAFETY: Storing Rc raw pointer inside GWLP_USERDATA for window lifetime.
-            unsafe {
-                SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lpCreateParams as isize);
+            // SAFETY: lpCreateParams points to live Option on CameraWindow::create stack during CreateWindowExW.
+            let slot = unsafe {
+                &mut *cs
+                    .lpCreateParams
+                    .cast::<Option<Rc<RefCell<CameraWindowState>>>>()
+            };
+            if let Some(rc) = slot.take() {
+                // SAFETY: Storing Rc raw pointer inside GWLP_USERDATA; WM_NCDESTROY reclaims it once.
+                unsafe {
+                    SetWindowLongPtrW(hwnd, GWLP_USERDATA, Rc::into_raw(rc) as isize);
+                }
             }
         }
         // SAFETY: Forwarding WM_NCCREATE to default proc.
@@ -3174,6 +3219,34 @@ mod tests {
                 assert_eq!(
                     &out24[o..o + 4],
                     &[rgb24[p], rgb24[p + 1], rgb24[p + 2], 255]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn camera_mask_cache_inner_border_aa_never_overflows_channels() {
+        let mut cache = CameraMaskCache::new();
+        let w = 220u32;
+        let h = 220u32;
+        let mut bgra = vec![255u8; (w * h * 4) as usize];
+        cache.apply(
+            &mut bgra,
+            w,
+            h,
+            CameraShape::RoundedSquare,
+            true,
+            ColorRgba::BLUE_ACCENT,
+            3.75,
+            CameraRingLight::Off,
+            true,
+            1.0,
+        );
+        for (i, px) in bgra.as_chunks::<4>().0.iter().enumerate() {
+            if px[3] > 200 {
+                assert!(
+                    px[0] >= 120,
+                    "pixel {i} wrapped blue channel near border seam: {px:?}"
                 );
             }
         }

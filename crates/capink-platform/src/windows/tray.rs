@@ -294,8 +294,8 @@ pub enum TrayAction {
     ToggleSpotlightFollowCursor,
     SetSpotlightDimOpacity(f32),
     ToggleCursorHighlight,
-    ToggleCursorHaloShape,
-    ToggleCursorHaloStyle,
+    SetCursorHaloShape(CursorHighlightShape),
+    SetCursorHaloDashed(bool),
     SetCursorHaloColor(ColorRgba),
     SetCursorHaloRadius(f32),
     ToggleCameraBubble,
@@ -967,7 +967,7 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
                     hcamera_menu,
                     false,
                     IDM_CAMERA_CORNER,
-                    tr(loc, UiKey::MenuCameraCorner),
+                    tr(loc, UiKey::MenuCameraCycleCorner),
                 );
                 let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
                 if state.camera_devices.is_empty() {
@@ -1557,8 +1557,12 @@ pub(crate) fn map_menu_id_to_action(cmd_id: usize) -> Option<TrayAction> {
         IDM_SPOTLIGHT_DIM_BALANCED => Some(TrayAction::SetSpotlightDimOpacity(0.55)),
         IDM_SPOTLIGHT_DIM_DEEP => Some(TrayAction::SetSpotlightDimOpacity(0.72)),
         IDM_SPOTLIGHT_DIM_CINEMA => Some(TrayAction::SetSpotlightDimOpacity(0.85)),
-        IDM_HALO_SHAPE_CIRCLE | IDM_HALO_SHAPE_SQUIRCLE => Some(TrayAction::ToggleCursorHaloShape),
-        IDM_HALO_STYLE_SOLID | IDM_HALO_STYLE_DASHED => Some(TrayAction::ToggleCursorHaloStyle),
+        IDM_HALO_SHAPE_CIRCLE => Some(TrayAction::SetCursorHaloShape(CursorHighlightShape::Circle)),
+        IDM_HALO_SHAPE_SQUIRCLE => Some(TrayAction::SetCursorHaloShape(
+            CursorHighlightShape::Squircle,
+        )),
+        IDM_HALO_STYLE_SOLID => Some(TrayAction::SetCursorHaloDashed(false)),
+        IDM_HALO_STYLE_DASHED => Some(TrayAction::SetCursorHaloDashed(true)),
         IDM_MONITOR_ALL => Some(TrayAction::SetMonitorTarget(MonitorTargetMode::AllMonitors)),
         IDM_MONITOR_ACTIVE => Some(TrayAction::SetMonitorTarget(
             MonitorTargetMode::ActiveMonitor,
@@ -2167,12 +2171,22 @@ mod tests {
                 Some(TrayAction::SetSpotlightDimOpacity(0.72))
             );
             assert_eq!(
+                map_menu_id_to_action(IDM_HALO_SHAPE_CIRCLE),
+                Some(TrayAction::SetCursorHaloShape(CursorHighlightShape::Circle))
+            );
+            assert_eq!(
                 map_menu_id_to_action(IDM_HALO_SHAPE_SQUIRCLE),
-                Some(TrayAction::ToggleCursorHaloShape)
+                Some(TrayAction::SetCursorHaloShape(
+                    CursorHighlightShape::Squircle
+                ))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_HALO_STYLE_SOLID),
+                Some(TrayAction::SetCursorHaloDashed(false))
             );
             assert_eq!(
                 map_menu_id_to_action(IDM_HALO_STYLE_DASHED),
-                Some(TrayAction::ToggleCursorHaloStyle)
+                Some(TrayAction::SetCursorHaloDashed(true))
             );
             assert_eq!(
                 map_menu_id_to_action(IDM_CAMERA_SHAPE_SQUIRCLE),

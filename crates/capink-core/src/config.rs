@@ -256,12 +256,10 @@ impl Default for HotkeysConfig {
 
 impl HotkeysConfig {
     pub fn sanitize(&mut self) {
-        let mut profile = HotkeyProfile::default_for(self.layout);
-        // Remove defaults for actions that have overrides first? No: iterate overrides in deterministic
-        // BTreeMap order and retain only overrides that preserve modifier/AltGr/uniqueness invariants.
-        let overrides = std::mem::take(&mut self.overrides);
-        let mut accepted_actions: Vec<Action> = Vec::new();
-        for (action, binding) in overrides {
+        let defaults = HotkeyProfile::default_for(self.layout);
+        let raw_overrides = std::mem::take(&mut self.overrides);
+        let mut filtered: BTreeMap<Action, HotkeyBinding> = BTreeMap::new();
+        for (action, binding) in raw_overrides {
             let has_modifier = binding.modifiers.ctrl
                 || binding.modifiers.alt
                 || binding.modifiers.meta
@@ -272,25 +270,39 @@ impl HotkeysConfig {
             if self.layout == KeyboardLayout::LatamEs && binding.modifiers.collides_with_alt_gr() {
                 continue;
             }
-            let conflicts_with_existing =
-                profile
-                    .bindings
-                    .iter()
-                    .any(|(&other_action, &other_binding)| {
-                        other_action != action && other_binding == binding
+            if filtered.values().any(|&b| b == binding) {
+                continue;
+            }
+            filtered.insert(action, binding);
+        }
+
+        // Drop only overrides colliding with non-overridden defaults; swaps/cycles stay valid.
+        loop {
+            let mut colliding_override = None;
+            for (&action, &binding) in &filtered {
+                let hits_unoverridden_default =
+                    defaults.bindings.iter().any(|(&def_act, &def_bind)| {
+                        def_act != action && !filtered.contains_key(&def_act) && def_bind == binding
                     });
-            if conflicts_with_existing {
-                // Allow swapping only if caller overrode the other action first; otherwise drop collision
-                if !accepted_actions.contains(&action) {
-                    continue;
+                if hits_unoverridden_default {
+                    colliding_override = Some(action);
+                    break;
                 }
             }
-            profile.bindings.insert(action, binding);
-            self.overrides.insert(action, binding);
-            accepted_actions.push(action);
+            if let Some(act) = colliding_override {
+                filtered.remove(&act);
+            } else {
+                break;
+            }
         }
-        // Final belt-and-suspenders check so resolve_profile() never fails on a sanitized config
-        if profile.validate().is_err() {
+
+        let mut profile = defaults;
+        for (&action, &binding) in &filtered {
+            profile.bindings.insert(action, binding);
+        }
+        if profile.validate().is_ok() {
+            self.overrides = filtered;
+        } else {
             self.overrides.clear();
         }
     }
@@ -2276,5 +2288,54 @@ mod tests {
         assert!((cfg.canvas.spotlight.dim_opacity - 0.15).abs() < 1e-6);
         assert_eq!(cfg.canvas.custom_board_color.a, 255);
         assert!(!cfg.canvas.spotlight.follow_cursor);
+    }
+
+    #[test]
+    fn hotkeys_sanitize_preserves_valid_swaps_and_three_way_rotations() {
+        use crate::hotkeys::{HotkeyBinding, KeyCode, Modifiers};
+        let defaults = HotkeyProfile::default_for(KeyboardLayout::UsAnsi);
+        let b_undo = *defaults.bindings.get(&Action::Undo).unwrap();
+        let b_redo = *defaults.bindings.get(&Action::Redo).unwrap();
+        let b_clear = *defaults.bindings.get(&Action::ClearBoard).unwrap();
+
+        // Swap Undo <-> Redo
+        let mut swap_cfg = HotkeysConfig::default();
+        swap_cfg.overrides.insert(Action::Undo, b_redo);
+        swap_cfg.overrides.insert(Action::Redo, b_undo);
+        swap_cfg.sanitize();
+        assert_eq!(swap_cfg.overrides.get(&Action::Undo), Some(&b_redo));
+        assert_eq!(swap_cfg.overrides.get(&Action::Redo), Some(&b_undo));
+
+        // 3-way rotation: Undo -> Redo -> ClearBoard -> Undo
+        let mut rot_cfg = HotkeysConfig::default();
+        rot_cfg.overrides.insert(Action::Undo, b_redo);
+        rot_cfg.overrides.insert(Action::Redo, b_clear);
+        rot_cfg.overrides.insert(Action::ClearBoard, b_undo);
+        rot_cfg.sanitize();
+        assert_eq!(rot_cfg.overrides.len(), 3);
+        assert!(rot_cfg.resolve_profile().is_ok());
+
+        // Single collision with an un-overridden default still drops the override, and AltGr fails LatamEs
+        let mut collide_cfg = HotkeysConfig {
+            layout: KeyboardLayout::LatamEs,
+            global_enabled: true,
+            overrides: BTreeMap::new(),
+        };
+        collide_cfg.overrides.insert(Action::Undo, b_redo);
+        collide_cfg.overrides.insert(
+            Action::Redo,
+            HotkeyBinding {
+                modifiers: Modifiers {
+                    ctrl: true,
+                    alt: true,
+                    shift: false,
+                    meta: false,
+                    right_alt_gr: false,
+                },
+                key: KeyCode::Y,
+            },
+        );
+        collide_cfg.sanitize();
+        assert!(collide_cfg.overrides.is_empty());
     }
 }

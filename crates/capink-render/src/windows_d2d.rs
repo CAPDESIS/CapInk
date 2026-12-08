@@ -3326,7 +3326,9 @@ unsafe fn draw_d2d_text(
             radiusX: 6.0,
             radiusY: 6.0,
         };
-        let (pill_fill, pill_border) = active_text_pill_colors(base_text_color);
+        let (mut pill_fill, mut pill_border) = active_text_pill_colors(base_text_color);
+        pill_fill.a = scale_alpha(pill_fill.a, fade_op);
+        pill_border.a = scale_alpha(pill_border.a, fade_op);
         // SAFETY: Valid D2D1 fill/draw calls for optional contrast backdrop card and queued layouts.
         unsafe {
             res.set_brush_color(pill_fill);

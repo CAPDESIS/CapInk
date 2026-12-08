@@ -188,9 +188,14 @@ pub fn save_snapshot_png(snapshot: &ScreenSnapshot, path: &Path) -> Result<(), P
         ".capink-snap-{}-{nonce}-{seq}.tmp",
         std::process::id()
     ));
-    let mut f = std::fs::File::create(&tmp).map_err(|e| PlatformError::Os(e.to_string()))?;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .map_err(|e| PlatformError::Os(e.to_string()))?;
     f.write_all(&png_bytes)
         .and_then(|()| f.flush())
+        .and_then(|()| f.sync_all())
         .map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
             PlatformError::Os(e.to_string())
@@ -209,16 +214,34 @@ pub fn save_snapshot_png(snapshot: &ScreenSnapshot, path: &Path) -> Result<(), P
                     continue;
                 }
                 let _ = std::fs::remove_file(&tmp);
+                if transient {
+                    last_err = Some(err);
+                    break;
+                }
                 return Err(PlatformError::Os(err.to_string()));
             }
         }
     }
-    let _ = std::fs::remove_file(&tmp);
-    Err(PlatformError::Os(
-        last_err
-            .map(|e| e.to_string())
-            .unwrap_or_else(|| "rename failed".to_owned()),
-    ))
+    // AV/Defender may briefly hold `.tmp` without FILE_SHARE_DELETE during rename; fall back cleanly.
+    if let Ok(meta) = std::fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(PlatformError::Os(
+            "refusing to write PNG snapshot through symlink".into(),
+        ));
+    }
+    let mut direct = std::fs::File::create(path).map_err(|e| {
+        PlatformError::Os(
+            last_err
+                .map(|le| format!("{le}; fallback write failed: {e}"))
+                .unwrap_or_else(|| e.to_string()),
+        )
+    })?;
+    direct
+        .write_all(&png_bytes)
+        .and_then(|()| direct.flush())
+        .and_then(|()| direct.sync_all())
+        .map_err(|e| PlatformError::Os(e.to_string()))
 }
 
 /// Converts top-down RGBA8 pixels into bottom-up BGRA8 rows required by standard Windows `CF_DIB`.
@@ -755,7 +778,11 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let out_path = std::env::temp_dir().join(format!(
+        let test_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .unwrap_or_else(std::env::temp_dir);
+        let out_path = test_dir.join(format!(
             "capink_snap_test_{}_{unique}.png",
             std::process::id()
         ));
@@ -768,7 +795,7 @@ mod tests {
         assert_eq!(decoded_rgba, pixels);
 
         // Bad buffer size and zero dimensions must return Err without writing file
-        let bad_path = std::env::temp_dir().join(format!(
+        let bad_path = test_dir.join(format!(
             "capink_snap_bad_{}_{unique}.png",
             std::process::id()
         ));
@@ -838,7 +865,11 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let out_path = std::env::temp_dir().join(format!(
+        let test_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .unwrap_or_else(std::env::temp_dir);
+        let out_path = test_dir.join(format!(
             "capink_live_cap_{}_{unique}.png",
             std::process::id()
         ));

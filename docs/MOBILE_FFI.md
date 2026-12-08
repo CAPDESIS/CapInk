@@ -11,7 +11,7 @@
 Always include `crates/capink-ffi/include/capink.h` as the canonical header for exact C types, enums (`CapInkPointerSource`, `CapInkPointerPhase`, `CapInkToolId`, `CapInkStrokeStyle`, `CapInkBoardMode`, `CapInkGridStyle`), and parameter signatures. All **40** exported C-ABI functions are listed below:
 
 - **Version & Lifecycle (5):**
-  - `const char *capink_version(void)` — static NUL-terminated crate SemVer string (`"0.2.0"`).
+  - `const char *capink_version(void)` — static NUL-terminated crate SemVer string (`"0.2.1"`).
   - `CapInkHandle *capink_engine_new(uint32_t width_dip, uint32_t height_dip, float dpi_scale)` — allocate an opaque thread-safe `CapInkHandle` (`Mutex<CapInkEngine>`) for logical DIP dimensions (`1..=16384`) and DPI scale (`0.25..=8.0`). Returns `NULL` on invalid arguments.
   - `void capink_engine_free(CapInkHandle *handle)` — free a `CapInkHandle` (safe to pass `NULL`).
   - `int32_t capink_engine_resize(CapInkHandle *handle, uint32_t width_dip, uint32_t height_dip, float dpi_scale)` — update logical DIP dimensions and DPI scale when rotating or moving across displays.
@@ -29,7 +29,7 @@ Always include `crates/capink-ffi/include/capink.h` as the canonical header for 
   - `int32_t capink_engine_set_stroke_style(CapInkHandle *handle, uint8_t style, uint8_t shape_filled)` — set stroke style (`uint8_t`: `0=Solid`, `1=Dashed`, `2=Dotted`) and shape fill flag (`uint8_t`: `0=unfilled`, non-zero=`filled`).
   - `int32_t capink_engine_toggle_shape_filled(CapInkHandle *handle)` — toggle closed-shape fill mode (`1=filled`, `0=unfilled`, `-1` on null/panic).
   - `int32_t capink_engine_cycle_stroke_style(CapInkHandle *handle)` — cycle stroke dash style (`0=Solid -> 1=Dashed -> 2=Dotted -> 0=Solid`, `-1` on null/panic).
-  - `int32_t capink_engine_set_board_mode(CapInkHandle *handle, uint8_t mode)` — switch `CapInkBoardMode` (`0=Transparent`, `1=Whiteboard`, `2=Blackboard`, `3=FrozenScreen`).
+  - `int32_t capink_engine_set_board_mode(CapInkHandle *handle, uint8_t mode)` — switch `CapInkBoardMode` (`0=Transparent`, `1=Whiteboard`, `2=Blackboard`, `3=FrozenScreen`, `4=CustomColor`).
   - `int32_t capink_engine_set_grid_style(CapInkHandle *handle, uint8_t grid)` — switch `CapInkGridStyle` (`0=Blank`, `1=Dots`, `2=Ruled`, `3=Grid`).
   - `int32_t capink_engine_set_fading_ink(CapInkHandle *handle, uint8_t enabled)` — enable (`!= 0`) or disable (`0`) ephemeral fading ink mode (`uint8_t`).
   - `int32_t capink_engine_set_zoom(CapInkHandle *handle, float scale, float cx, float cy)` — set zoom scale (`> 0.0`, clamped to `1.0..=8.0`) and normalized zoom center (`cx`, `cy`).

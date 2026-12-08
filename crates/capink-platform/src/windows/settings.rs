@@ -2627,7 +2627,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         hinstance,
         hwnd,
         w!("BUTTON"),
-        tr(loc, UiKey::SettingsCameraLabelChk),
+        tr(loc, UiKey::MenuCameraLabel),
         WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP,
         Default::default(),
         r::CHK_CAM_LABEL,
@@ -2651,7 +2651,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         hinstance,
         hwnd,
         w!("STATIC"),
-        tr(loc, UiKey::MenuCameraLabel),
+        tr(loc, UiKey::SettingsCameraLabelChk),
         Default::default(),
         Default::default(),
         r::LBL_CAM_TAG,
@@ -3648,39 +3648,51 @@ unsafe fn draw_keycast_preview_item(st: &SettingsState, hdc: HDC, rc: RECT) {
         let chip_pen = CreatePen(PS_SOLID, 1, to_colorref(pal.chip_border));
         let lip_br = pal.chip_lip.map(|lip| CreateSolidBrush(to_colorref(lip)));
         let tokens = ["Ctrl", "Shift", "K"];
+        let dpi = st.dpi;
+        let pad_x = scale_dpi(2, dpi);
+        let min_chip_h = scale_dpi(16, dpi);
+        let lip_dy = scale_dpi(2, dpi);
+        let c_top_off = scale_dpi(9, dpi);
+        let c_bot_off = scale_dpi(10, dpi);
+        let corner_r = scale_dpi(6, dpi);
+        let plus_w = scale_dpi(8, dpi);
+        let plus_step = scale_dpi(9, dpi);
+        let min_rem_gap = scale_dpi(6, dpi);
+        let end_pad = scale_dpi(4, dpi);
+        let label_guard = scale_dpi(32, dpi);
         for (idx, raw_tok) in tokens.iter().enumerate() {
             let tok = format_keycast_token(raw_tok, kc.compact_symbols);
             let chip_w = if tok.chars().count() >= 4 {
-                38
+                scale_dpi(38, dpi)
             } else if tok.chars().count() >= 2 {
-                28
+                scale_dpi(28, dpi)
             } else {
-                20
+                scale_dpi(20, dpi)
             };
-            if cur_x + chip_w + 6 > rc.right {
+            if cur_x + chip_w + min_rem_gap > rc.right {
                 break;
             }
-            let c_top = rc.top + 9;
-            let c_bot = (card_bot - 10).max(c_top + 16);
+            let c_top = rc.top + c_top_off;
+            let c_bot = (card_bot - c_bot_off).max(c_top + min_chip_h);
             if let Some(lb) = lip_br {
                 let lip_rc = RECT {
                     left: cur_x,
-                    top: c_top + 2,
+                    top: c_top + lip_dy,
                     right: cur_x + chip_w,
-                    bottom: c_bot + 2,
+                    bottom: c_bot + lip_dy,
                 };
                 FillRect(hdc, &lip_rc, lb);
             }
             let p_br = SelectObject(hdc, HGDIOBJ(chip_br.0));
             let p_pen = SelectObject(hdc, HGDIOBJ(chip_pen.0));
-            let _ = RoundRect(hdc, cur_x, c_top, cur_x + chip_w, c_bot, 6, 6);
+            let _ = RoundRect(hdc, cur_x, c_top, cur_x + chip_w, c_bot, corner_r, corner_r);
             let _ = SelectObject(hdc, p_br);
             let _ = SelectObject(hdc, p_pen);
             let bevel_rc = RECT {
-                left: cur_x + 2,
+                left: cur_x + pad_x,
                 top: c_top + 1,
-                right: cur_x + chip_w - 2,
-                bottom: c_top + 2,
+                right: cur_x + chip_w - pad_x,
+                bottom: c_top + lip_dy,
             };
             let bevel_br = CreateSolidBrush(to_colorref(pal.outer_border));
             FillRect(hdc, &bevel_rc, bevel_br);
@@ -3700,13 +3712,13 @@ unsafe fn draw_keycast_preview_item(st: &SettingsState, hdc: HDC, rc: RECT) {
                 &mut c_rc,
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE,
             );
-            cur_x += chip_w + 2;
-            if idx + 1 < tokens.len() && cur_x + 10 < rc.right {
+            cur_x += chip_w + pad_x;
+            if idx + 1 < tokens.len() && cur_x + plus_step + 1 < rc.right {
                 let _ = SetTextColor(hdc, to_colorref(pal.label_text));
                 let mut plus_rc = RECT {
                     left: cur_x,
                     top: c_top,
-                    right: cur_x + 8,
+                    right: cur_x + plus_w,
                     bottom: c_bot,
                 };
                 let mut w_plus = to_wide_z("+");
@@ -3716,9 +3728,9 @@ unsafe fn draw_keycast_preview_item(st: &SettingsState, hdc: HDC, rc: RECT) {
                     &mut plus_rc,
                     DT_CENTER | DT_VCENTER | DT_SINGLELINE,
                 );
-                cur_x += 9;
+                cur_x += plus_step;
             } else {
-                cur_x += 4;
+                cur_x += end_pad;
             }
         }
         let _ = DeleteObject(HGDIOBJ(chip_br.0));
@@ -3726,7 +3738,7 @@ unsafe fn draw_keycast_preview_item(st: &SettingsState, hdc: HDC, rc: RECT) {
         if let Some(lb) = lip_br {
             let _ = DeleteObject(HGDIOBJ(lb.0));
         }
-        if kc.show_action_label && cur_x + 32 < rc.right {
+        if kc.show_action_label && cur_x + label_guard < rc.right {
             let _ = SetTextColor(hdc, to_colorref(pal.label_text));
             let mut lbl_rc = RECT {
                 left: cur_x + 2,
@@ -3983,10 +3995,18 @@ unsafe fn settings_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     if let Ok(mut st) = rc.try_borrow_mut() {
                         sync_draft_from_controls(&mut st);
                         st.capture_armed = false;
-                        if let Err(HotkeyError::AltGrCollision { action }) =
-                            st.draft_cfg.hotkeys.resolve_profile()
-                        {
-                            st.draft_cfg.hotkeys.overrides.remove(&action);
+                        let mut removed_any = false;
+                        for _ in 0..Action::ALL_CONFIGURABLE.len() {
+                            if let Err(HotkeyError::AltGrCollision { action }) =
+                                st.draft_cfg.hotkeys.resolve_profile()
+                            {
+                                st.draft_cfg.hotkeys.overrides.remove(&action);
+                                removed_any = true;
+                            } else {
+                                break;
+                            }
+                        }
+                        if removed_any {
                             st.status_text = tr(st.locale, UiKey::SettingsErrAltGr).to_owned();
                             st.status_is_error = true;
                         } else {

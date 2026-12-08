@@ -1,6 +1,6 @@
-# CapInk (`v0.2.0`) — System Architecture (Architecture v2.1)
+# CapInk (`v0.2.1`) — System Architecture (Architecture v2.1)
 
-**Public Release:** `v0.2.0` · **Internal Architecture Specification:** `v2.1`
+**Public Release:** `v0.2.1` · **Internal Architecture Specification:** `v2.1`
 
 ## 1. Crate Dependency Graph & Safety Boundaries
 
@@ -55,7 +55,7 @@
    - Entering Freeze+Zoom captures the live desktop region via GDI `BitBlt` into an opaque BGRA buffer (`BgraScreenSnapshot`), uploads it directly to a GPU `ID2D1Bitmap1` without intermediate RGBA channel swizzling, and transforms both the frozen desktop backdrop and vector annotations together via `Matrix3x2` pan/zoom transforms (with middle-mouse drag zoom panning).
 3. **Draggable DPI-Aware Stealth Toolbar with Compact/Full Modes (`WDA_EXCLUDEFROMCAPTURE`):**
    - Separate `WS_EX_NOACTIVATE` floating HWND scaled per-monitor via Per-Monitor DPI v2, supporting `ToolbarOrientation::Horizontal` & `Vertical`, `Dark`/`Light`/`System` themes, `auto_hide_while_drawing`, and **dragging within the active monitor** (switch monitors via the System Tray `Switch Monitor` submenu), never stealing focus from IDEs/slides, with `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE | WDA_NONE)` to stay invisible in OBS/Zoom/Teams while annotations remain visible.
-   - **`ToolbarConfig` Compact & Full Modes:** Defaults to `compact: true` to keep the on-screen footprint minimal during live coding, with user-customizable `compact_items` and `full_items` (23-item default) persisted in `AppConfig`.
+   - **`ToolbarConfig` Compact & Full Modes:** Defaults to `compact: true` to keep the on-screen footprint minimal during live coding, with user-customizable `compact_items` and `full_items` (34-item default, up to 36 items) persisted in `AppConfig`.
 4. **Global Hotkeys, System Tray & `AppConfig` Wiring (`apps/desktop` + `capink-platform`):**
    - Win32 Global Hotkeys via `RegisterHotKey` driven by validated **US ANSI** and **LATAM `AltGr`-safe** profiles (`HotkeyProfile`).
    - Native System Tray via `Shell_NotifyIconW` (using the embedded CapInk brand icon scaled to `SM_CXSMICON`) providing Overlay toggle, Click-Through toggle, Toolbar Capture Visibility, Auto-Hide While Drawing, Cursor Ring, Launch at Login (`HKCU\...\Run` autostart), Freeze+Zoom, **`Board Mode`** switching (`Transparent Overlay`, `Whiteboard`, `Blackboard`), **`Switch Monitor`** submenu (on multi-monitor setups), Save Snapshot PNG, Screenshot to Clipboard, Export PDF, Clear Board, **`Export Diagnostics (diag.zip)...`**, and Quit (all localized dynamically via `set_locale`).
@@ -84,7 +84,7 @@
 - **XML-AST Allowlist SVG Sanitizer (`capink-protocol`):** Parses sticker SVGs through a strict XML-AST allowlist (permitted geometry elements and safe attributes only), rejecting `<script>`, `on*` event handlers, `<foreignObject>`, external entity/URI references, and malformed XML.
 - **Hardened TCP / OSC Control Plane (`capink-protocol` + `apps/desktop`):**
   - Bound-checked OSC 1.0 UDP parser (`127.0.0.1:9001`, disabled by default) and localhost-default TCP JSON-RPC bridge (`127.0.0.1:9002`, disabled by default) for the 23-action Stream Deck SDK v2 plugin (`plugins/streamdeck`) / Bitfocus Companion / Mobile Companion.
-  - Enforced payload size caps (`8192` bytes TCP line / `1536` bytes OSC packet), `require_auth: true` default enforcing constant-time SHA-256 `auth_token` comparison on TCP JSON-RPC and rejecting unauthenticated side-effect OSC commands (`ExportPdf`, `ScreenshotClipboard`, `SaveSnapshotPng`, and `ToggleToolbarCaptureVisibility`), PIN pairing validation (`PairingChallenge`), and defensive error handling against malformed/oversized frames.
+  - Enforced payload size caps (`8192` bytes TCP line / `1536` bytes OSC packet), `require_auth: true` default enforcing constant-time SHA-256 `auth_token` comparison on TCP JSON-RPC and rejecting unauthenticated side-effect OSC commands (`ExportPdf`, `ScreenshotClipboard`, `SaveSnapshotPng`, `ToggleToolbarCapture`, `ToggleFreezeZoom`, `ToggleLoupe`, and `ToggleCameraBubble`), PIN pairing validation (`PairingChallenge`), and defensive error handling against malformed/oversized frames.
 - **Privacy-Scrubbed Diagnostics (`capink-diag`):**
   - `TelemetryRing` (`p50/p95/p99`, `idle_repaints`), rolling daily `RollingLogger`, and `diag.zip` archive builder running `scrub_sensitive` with **user home path, email address, `CAPINK1.*` token, and `network.auth_token` redaction** before writing logs or system snapshots.
 - **Compliance Mapping & Binary/Web Hardening ([`docs/SECURITY_COMPLIANCE.md`](SECURITY_COMPLIANCE.md)):**
@@ -105,13 +105,13 @@
 - **CI & Release Matrix (`.github/workflows/ci.yml`, `release.yml`):**
   - **6 OS × arch targets** (`windows-x86_64` on `windows-latest`, `windows-arm64` on `windows-11-arm`, `linux-x86_64` on `ubuntu-latest`, `linux-arm64` on `ubuntu-24.04-arm`, `macos-arm64` on `macos-latest`, `macos-x86_64` on `macos-latest` via Rosetta) + **`macos-universal`** Mach-O (`lipo` verified under both `arm64` and `arch -x86_64` `P01–P09` smoke/bench runs).
   - **Coverage Job (`cargo-llvm-cov`):** Runs on `ubuntu-latest` and `windows-latest` (`--fail-under-lines 85` on both Linux & Windows; target `>= 90%`), across the workspace unit and integration suites.
-  - **Hard Binary-Size Ceiling:** `< 2.5 MiB` (`2,621,440` bytes) enforced on every single-arch `capink` release binary (`2,488,320` B / `2.37 MiB` Win x64 observed; `~3.4 MB` `macos-universal`).
-  - **Memory & Performance Distinction:** P09 enforces `<= 24 MiB` startup RSS on Windows (`11,204 KiB` startup / `11,892 KiB` post-engine observed) and `<= 16 MiB` on Unix, with `~20–45 MB` active GPU working set during live D2D sessions. `p95 = 638 µs` (`p50 = 192 µs`, `40,352 seg/s` on Zenbook Intel Arc 140V; `16 µs` p50 P07; `< 16 ms` CI gate) reflects the synthetic 10,000-segment incremental CPU `--smoke --bench` workload, whereas `< 10 ms` is the live interactive GPU overlay target (`240Hz+ stylus input · 0 idle repaints`).
+  - **Hard Binary-Size Ceiling:** `< 2.5 MiB` (`2,621,440` bytes) enforced on every single-arch `capink` release binary (`2,493,952` B / `2.38 MiB` Win x64 observed; `~3.4 MB` `macos-universal`).
+  - **Memory & Performance Distinction:** P09 enforces `<= 24 MiB` startup RSS on Windows (`11,196 KiB` startup / `11,908 KiB` post-engine observed) and `<= 16 MiB` on Unix, with `~20–45 MB` active GPU working set during live D2D sessions. `p95 = 841 µs` (`p50 = 211 µs`, `32,014 seg/s` on Zenbook Intel Arc 140V; `16 µs` p50 P07; `< 16 ms` CI gate) reflects the synthetic 10,000-segment incremental CPU `--smoke --bench` workload, whereas `< 10 ms` is the live interactive GPU overlay target (`240Hz+ stylus input · 0 idle repaints`).
   - **Supporting Infrastructure:** `CHANGELOG.md`, [`docs/SECURITY_COMPLIANCE.md`](SECURITY_COMPLIANCE.md), [`docs/MONETIZATION_AND_UPDATES.md`](MONETIZATION_AND_UPDATES.md), `.gitleaks.toml` (CI secret scan), `cargo audit` + `npm audit` zero-CVE gates, `.github/workflows/deploy-site.yml` (`https://capink.pro/`), `assets/icons/` + `scripts/generate-icons.mjs`, `distribution/homebrew/capink.rb` (verified `v0.2.0` `sha256` digests), and `crates/capink-ffi/include/capink.h` (40 C-ABI exports).
 
 ---
 
-## 8. Honest Platform Support Matrix (`v0.2.0`)
+## 8. Honest Platform Support Matrix (`v0.2.1`)
 
 | Target | Core / CLI / Renderer / Tests | Native Overlay & Input Shell |
 |---|---|---|

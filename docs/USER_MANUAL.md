@@ -1,4 +1,4 @@
-# CapInk `v0.2.0` *(Arquitectura v2.1)* - Manual Oficial de Usuario
+# CapInk `v0.2.1` *(Arquitectura v2.1)* - Manual Oficial de Usuario
 
 > **Anotación en pantalla en tiempo real sobre Rust nativo · Windows Direct2D GPU · macOS / Linux Core & CLI · FFI Móvil · Stream Deck SDK v2**
 > Versión PDF descargable incluida en cada release y en `https://capink.pro/CapInk-User-Manual.pdf`
@@ -10,7 +10,7 @@
 - [3. Las 13 Herramientas de Anotación y Control de Grosor](#3-las-13-herramientas-de-anotación-y-control-de-grosor)
 - [4. Figuras: Relleno Opcional, Estilo de Trazo y Tecla Shift](#4-figuras-relleno-opcional-estilo-de-trazo-y-tecla-shift)
 - [5. Pizarras, Multi-Página (BoardDeck), Congelar+Zoom y Efectos](#5-pizarras-multi-página-boarddeck-congelarzoom-y-efectos)
-- [6. Ventana Nativa de Configuración y Atajos (EN / ES)](#6-ventana-nativa-de-configuración-y-atajos-en-es)
+- [6. Ventana Nativa de Configuración y Atajos (EN / ES)](#6-ventana-nativa-de-configuración-y-atajos-en--es)
 - [7. Referencia Completa de Atajos Mnemotécnicos por Defecto](#7-referencia-completa-de-atajos-mnemotécnicos-por-defecto)
 - [8. Rendimiento 60-480Hz+, Multi-Monitor y Barra Sigilosa](#8-rendimiento-60-480hz-multi-monitor-y-barra-sigilosa)
 - [9. CLI, Automatización OSC/TCP y Stream Deck SDK v2](#9-cli-automatización-osctcp-y-stream-deck-sdk-v2)
@@ -25,14 +25,14 @@ CapInk es una suite de anotación en pantalla de latencia ultrabaja diseñada pa
 
 En Windows 10 y Windows 11 (x86_64 y arm64), CapInk utiliza Direct2D 1.1, DirectWrite y DirectComposition con respaldo de renderizador tiled multi-núcleo en CPU (hasta 64 hilos lógicos) para garantizar trazos fluidos desde 60 Hz hasta 480 Hz+.
 
-| Plataforma / Módulo | Estado actual (v0.2.0) | Capacidades principales |
+| Plataforma / Módulo | Estado actual (v0.2.1) | Capacidades principales |
 | --- | --- | --- |
 | Windows 10/11 (x64 & ARM64) | Nativo GPU en vivo | Overlay transparente Direct2D/DirectComposition, Freeze+Zoom, lápiz 240Hz+, Barra Sigilosa OBS, Bandeja y Ventana de Configuración. |
 | macOS (Universal / ARM64 / x64) | Core / CLI / Bridge listos | Motor vectorial, exportador PDF/PNG, OSC/TCP Stream Deck, licencia Ed25519 y suite P01-P09. Overlay Cocoa/Metal en v0.3+. |
 | Linux (x86_64 & ARM64) | Core / CLI / Bridge listos | Mismas capacidades Core/CLI/OSC/PDF/PNG compiladas con Full RELRO. Overlay nativo Wayland/XShape en v0.3+. |
 | Android & iOS / iPadOS | FFI C-ABI listo (40 exports) | Biblioteca compartida capink-ffi + encabezado include/capink.h listos para Kotlin/JNI y Swift/PencilKit. |
 
-> **Nota:** En v0.2.0, el overlay interactivo de pantalla completa se ejecuta de forma nativa en Windows 10/11; macOS y Linux ejecutan el motor Core, exportación PDF/PNG, puente remoto Stream Deck y benchmark P01-P09 mientras los shells nativos de ventana completan su desarrollo para v0.3+.
+> **Nota:** En v0.2.1, el overlay interactivo de pantalla completa se ejecuta de forma nativa en Windows 10/11; macOS y Linux ejecutan el motor Core, exportación PDF/PNG, puente remoto Stream Deck y benchmark P01-P09 mientras los shells nativos de ventana completan su desarrollo para v0.3+.
 
 ---
 
