@@ -90,7 +90,7 @@ En la versión v1.0 del plan existía una contradicción crítica: se proponía 
   - **Scrubber `diag.zip` (`capink-diag`):** Redacción automática de rutas de usuario, correos electrónicos, tokens `CAPINK1.*` y `network.auth_token`.
   - **Escaneo de secretos, cumplimiento y árbol de dependencias en CI:** `gitleaks` con `.gitleaks.toml` (`[[allowlists]]` con `condition = "AND"`), gates de cero CVEs (`cargo audit` + `npm audit --audit-level=moderate`), verificación `cargo tree --locked -p capink --edges normal --prefix none` contra crates pesados prohibidos (`tracing-subscriber`, `tokio`, `winit`, `egui`), chequeo `capink[.]com` -> `https://capink.pro/`, endurecimiento binario/DLL (`SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`, MSVC `/guard:cf` + `/CETCOMPAT` en Windows, Full RELRO en Linux), `<meta>` CSP estricto en `https://capink.pro/` y matriz de trazabilidad **NIST SP 800-218 (SSDF)**, **MITRE ATT&CK** y **OWASP Top 10 / ASVS** en [`docs/SECURITY_COMPLIANCE.md`](SECURITY_COMPLIANCE.md).
 - **Canales comerciales, distribución y firma digital (`Planned` para `v0.3+`):**
-  - Código abierto gratuito en `v0.2.0` con release público en GitHub (`40` artefactos en `v0.2.0`) y fórmula Homebrew (`distribution/homebrew/capink.rb`) con checksums `sha256` verificados desde `SHA256SUMS.txt`. La venta de binarios oficiales firmados de pago único (sin suscripción) vía **Stripe MX** (`CAPDESIS S.A. de C.V.`), **Microsoft Store (MSIX)**, **Apple App Store** y **Google Play** está marcada honestamente como **`Planned` para `v0.3+`**.
+  - Código abierto gratuito en `v0.2.0` con release público en GitHub (`42` artefactos en `v0.2.0`) y fórmula Homebrew (`distribution/homebrew/capink.rb`) con checksums `sha256` verificados desde `SHA256SUMS.txt`. La venta de binarios oficiales firmados de pago único (sin suscripción) vía **Stripe MX** (`CAPDESIS S.A. de C.V.`), **Microsoft Store (MSIX)**, **Apple App Store** y **Google Play** está marcada honestamente como **`Planned` para `v0.3+`**.
   - Builds reproducibles y verificados en GitHub Actions (`ci.yml`, `release.yml`, `deploy-site.yml`, `mirror.yml`) en **6 objetivos OS × arquitectura**: `windows-latest` (`x86_64`), `windows-11-arm` (`arm64`), `ubuntu-latest` (`x86_64`), `ubuntu-24.04-arm` (`arm64`), `macos-latest` (`arm64` + `x86_64` Rosetta + `macos-universal`), más cobertura `cargo-llvm-cov` (`--fail-under-lines 85` tanto en Linux como en Windows).
 
 ---
@@ -135,7 +135,7 @@ CapInk/
 │   └── generate-icons.mjs      # Generador reproducible de iconos PNG/ICO/ICNS
 ├── distribution/
 │   └── homebrew/
-│       └── capink.rb           # Fórmula Homebrew v0.1.0 con digests sha256 verificados (`using: :nounzip`, --smoke)
+│       └── capink.rb           # Fórmula Homebrew v0.2.0 con digests sha256 verificados (`using: :nounzip`, --smoke)
 ├── crates/
 │   ├── capink-core/            # BoardDeck, One-Euro, palm, dirty tiles, toolbar.rs, session.rs, PDF multipágina, hotkeys
 │   ├── capink-render/          # Direct2D+DirectWrite+DirectComposition+FreezeZoom (Win) + SoftwareTiledRenderer

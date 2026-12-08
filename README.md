@@ -30,7 +30,7 @@
 CapInk is a pure-Rust, zero-WebView screen annotation workspace engineered by **CAPDESIS S.A. de C.V.** for educators, developers, and live streamers.
 
 - **Website:** [https://capink.pro/](https://capink.pro/) (including [Interactive Canvas Demo](https://capink.pro/#demo) & [9-Tool Competitor Comparison](https://capink.pro/#compare))
-- **Releases & Prebuilt Binaries:** [GitHub Releases](https://github.com/CAPDESIS/CapInk/releases) · [Homebrew Formula (`v0.1.0`)](distribution/homebrew/capink.rb)
+- **Releases & Prebuilt Binaries:** [GitHub Releases](https://github.com/CAPDESIS/CapInk/releases) · [Homebrew Formula (`v0.2.0`)](distribution/homebrew/capink.rb)
 - **Docs:** [User Manual (Markdown)](docs/USER_MANUAL.md) · [User Manual (PDF)](docs/CapInk-User-Manual.pdf) · [Architecture](docs/ARCHITECTURE.md) · [Competitor Comparison](docs/COMPARISON.md) · [Hardware Profiles](docs/HARDWARE_PROFILES.md) · [Master Plan](docs/PLAN.md) · [Security & Compliance](docs/SECURITY_COMPLIANCE.md) · [Mobile FFI](docs/MOBILE_FFI.md) · [Changelog](CHANGELOG.md)
 
 ---
@@ -133,7 +133,7 @@ Every release workflow ([`.github/workflows/release.yml`](.github/workflows/rele
 | `CapInk-User-Manual.pdf` & `USER_MANUAL.md` | Cross-platform Docs Bundle | Complete User Manual (also hosted at `https://capink.pro/CapInk-User-Manual.pdf` & opened from Windows tray) |
 | `capink-ffi-*` (`.dll` / `.so` / `.dylib`) + `capink.h` | All 6 targets + `universal.dylib` | 40-export C-ABI libraries for Android (`.so`) and iOS/iPadOS (`.xcframework`) |
 | `capink-streamdeck-plugin.streamDeckPlugin` | Elgato Stream Deck SDK v2 | 23-action plugin package (`com.capdesis.capink.sdPlugin`, `bridge.js`, `pi.html`/`pi.js`) |
-| `SHA256SUMS.txt`, `*.sha256`, `Cargo.lock`, `package-lock.json` | Integrity & provenance | Verified end-to-end with `sha256sum -c` + [Homebrew formula](distribution/homebrew/capink.rb) (`v0.1.0` digests verified) |
+| `SHA256SUMS.txt`, `*.sha256`, `Cargo.lock`, `package-lock.json` | Integrity & provenance | Verified end-to-end with `sha256sum -c` + [Homebrew formula](distribution/homebrew/capink.rb) (`v0.2.0` digests verified) |
 
 ---
 
@@ -195,7 +195,7 @@ cargo build --release --bin capink
 
 ### Homebrew Release Formula (macOS / Linux)
 
-`distribution/homebrew/capink.rb` includes verified `v0.1.0` `sha256` checksums from `SHA256SUMS.txt`:
+`distribution/homebrew/capink.rb` includes verified `v0.2.0` `sha256` checksums from `SHA256SUMS.txt`:
 
 ```bash
 brew install --formula distribution/homebrew/capink.rb

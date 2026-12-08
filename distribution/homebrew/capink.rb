@@ -2,20 +2,20 @@ class Capink < Formula
   desc "Low-latency native Rust screen annotation overlay and ink engine"
   homepage "https://capink.pro"
   license "MIT OR Apache-2.0"
-  version "0.1.0"
+  version "0.2.0"
 
-  # Verified SHA-256 digests matching v0.1.0 SHA256SUMS.txt on GitHub Releases.
+  # Verified SHA-256 digests matching v0.2.0 SHA256SUMS.txt on GitHub Releases.
   on_macos do
     on_arm do
       url "https://github.com/CAPDESIS/CapInk/releases/download/v#{version}/capink-macos-arm64",
           using: :nounzip
-      sha256 "3950aabea9053bdec1cd73145988c31b5ae76c9b170e4f24a180d8ee8e908aad"
+      sha256 "491b9b95a563d80d3dd3e4608cfb5b8aff60eb7e193aee5a8a479d11bb92c659"
     end
 
     on_intel do
       url "https://github.com/CAPDESIS/CapInk/releases/download/v#{version}/capink-macos-x86_64",
           using: :nounzip
-      sha256 "b4f9491ba9d9a1a6232896b175f3c9635da2302ff4a6a9974d211a0006a33579"
+      sha256 "990749b442e3d10d1e41312ec400f8c3e41d3b75c455ad8ba9e32d708b3aeee5"
     end
   end
 
@@ -23,13 +23,13 @@ class Capink < Formula
     on_arm do
       url "https://github.com/CAPDESIS/CapInk/releases/download/v#{version}/capink-linux-arm64",
           using: :nounzip
-      sha256 "5b3a77f174dbcda81f7d1b474f140155988453e7553f60cacfad7e4be755de41"
+      sha256 "c22de063509fdd38eac23774b52796d6259a7809d15889e230e985a9ddd17ac2"
     end
 
     on_intel do
       url "https://github.com/CAPDESIS/CapInk/releases/download/v#{version}/capink-linux-x86_64",
           using: :nounzip
-      sha256 "125db7b7cd5ea7f21a6133cf7488e4566a898bedde4b5c4c48f702a4fa435d44"
+      sha256 "5be718563b0521be50bb962c42bc8673bbaf671969bde1260d5bbd3c6cc7c8ce"
     end
   end
 
