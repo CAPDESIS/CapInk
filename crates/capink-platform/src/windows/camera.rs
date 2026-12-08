@@ -179,43 +179,66 @@ pub fn center_crop_dims_zoomed(
     (ox + (cw - zw) / 2, oy + (ch - zh) / 2, zw, zh)
 }
 
-/// Applies zero-allocation 256-entry RGB LUT filters in-place on unmasked BGRA pixels (`A == 255`).
-pub fn apply_camera_filter_bgra(bgra: &mut [u8], filter: CameraFilter) {
-    if matches!(filter, CameraFilter::None) {
-        return;
-    }
-    let mut r_lut = [0u8; 256];
-    let mut g_lut = [0u8; 256];
-    let mut b_lut = [0u8; 256];
-    for i in 0..256 {
-        let f = i as f32;
-        let (r, g, b) = match filter {
-            CameraFilter::None => (f, f, f),
-            CameraFilter::Warm => (f * 1.10 + 8.0, f * 1.02 + 2.0, f * 0.88),
-            CameraFilter::Cool => (f * 0.90, f * 1.02 + 2.0, f * 1.12 + 8.0),
-            CameraFilter::StudioContrast => {
-                let c = 128.0 + (f - 128.0) * 1.20 + 6.0;
-                (c, c, c)
-            }
-            CameraFilter::BlackAndWhite => (f, f, f),
+const fn build_channel_lut(scale_pct: i32, bias_pct: i32) -> [u8; 256] {
+    let mut lut = [0u8; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        let val = scale_pct * (i as i32) + bias_pct;
+        let rounded = if val >= 0 {
+            (val + 50) / 100
+        } else {
+            (val - 50) / 100
         };
-        r_lut[i] = r.round().clamp(0.0, 255.0) as u8;
-        g_lut[i] = g.round().clamp(0.0, 255.0) as u8;
-        b_lut[i] = b.round().clamp(0.0, 255.0) as u8;
+        lut[i] = if rounded <= 0 {
+            0
+        } else if rounded >= 255 {
+            255
+        } else {
+            rounded as u8
+        };
+        i += 1;
     }
-    if matches!(filter, CameraFilter::BlackAndWhite) {
-        for px in bgra.as_chunks_mut::<4>().0 {
-            let luma = ((77 * u32::from(px[2]) + 150 * u32::from(px[1]) + 29 * u32::from(px[0]))
-                >> 8) as u8;
-            px[0] = luma;
-            px[1] = luma;
-            px[2] = luma;
+    lut
+}
+
+const WARM_R_LUT: [u8; 256] = build_channel_lut(110, 800);
+const WARM_G_LUT: [u8; 256] = build_channel_lut(102, 200);
+const WARM_B_LUT: [u8; 256] = build_channel_lut(88, 0);
+
+const COOL_R_LUT: [u8; 256] = build_channel_lut(90, 0);
+const COOL_G_LUT: [u8; 256] = build_channel_lut(102, 200);
+const COOL_B_LUT: [u8; 256] = build_channel_lut(112, 800);
+
+// 128.0 + (f - 128.0) * 1.20 + 6.0 == (120 * f - 1960) / 100
+const STUDIO_LUT: [u8; 256] = build_channel_lut(120, -1960);
+
+#[inline]
+fn apply_rgb_luts_bgra(bgra: &mut [u8], b_lut: &[u8; 256], g_lut: &[u8; 256], r_lut: &[u8; 256]) {
+    for px in bgra.as_chunks_mut::<4>().0 {
+        px[0] = b_lut[px[0] as usize];
+        px[1] = g_lut[px[1] as usize];
+        px[2] = r_lut[px[2] as usize];
+    }
+}
+
+/// Applies zero-allocation compile-time 256-entry RGB LUT filters in-place on unmasked BGRA pixels (`A == 255`).
+pub fn apply_camera_filter_bgra(bgra: &mut [u8], filter: CameraFilter) {
+    match filter {
+        CameraFilter::None => {}
+        CameraFilter::Warm => apply_rgb_luts_bgra(bgra, &WARM_B_LUT, &WARM_G_LUT, &WARM_R_LUT),
+        CameraFilter::Cool => apply_rgb_luts_bgra(bgra, &COOL_B_LUT, &COOL_G_LUT, &COOL_R_LUT),
+        CameraFilter::StudioContrast => {
+            apply_rgb_luts_bgra(bgra, &STUDIO_LUT, &STUDIO_LUT, &STUDIO_LUT)
         }
-    } else {
-        for px in bgra.as_chunks_mut::<4>().0 {
-            px[0] = b_lut[px[0] as usize];
-            px[1] = g_lut[px[1] as usize];
-            px[2] = r_lut[px[2] as usize];
+        CameraFilter::BlackAndWhite => {
+            for px in bgra.as_chunks_mut::<4>().0 {
+                let luma =
+                    ((77 * u32::from(px[2]) + 150 * u32::from(px[1]) + 29 * u32::from(px[0])) >> 8)
+                        as u8;
+                px[0] = luma;
+                px[1] = luma;
+                px[2] = luma;
+            }
         }
     }
 }
@@ -248,28 +271,62 @@ pub fn rgb32_to_premul_bgra_zoomed(
     }
     let row_abs = stride.unsigned_abs().max(src_w * 4) as usize;
     let needed = row_abs.saturating_mul(src_h as usize);
-    let dst_needed = (dst_w as usize).saturating_mul(dst_h as usize) * 4;
+    let dst_row_bytes = (dst_w as usize).saturating_mul(4);
+    let dst_needed = dst_row_bytes.saturating_mul(dst_h as usize);
     if src.len() < needed || dst.len() < dst_needed {
         return false;
     }
     let (ox, oy, cw, ch) = center_crop_dims_zoomed(src_w, src_h, dst_w, dst_h, zoom);
     let bottom_up = stride < 0;
+    let x_step_q = (cw / dst_w) as usize;
+    let x_step_r = cw % dst_w;
+    let y_step_q = ch / dst_h;
+    let y_step_r = ch % dst_h;
+    let mut sy_logical = oy;
+    let mut y_rem = 0u32;
+
     for dy in 0..dst_h {
-        let sy_logical = oy + (dy * ch) / dst_h;
         let sy = if bottom_up {
             (src_h - 1).saturating_sub(sy_logical)
         } else {
             sy_logical
         };
         let row_off = (sy as usize) * row_abs;
-        for dx in 0..dst_w {
-            let mapped_x = if mirror { dst_w - 1 - dx } else { dx };
-            let sx = ox + (mapped_x * cw) / dst_w;
-            let p = row_off + (sx as usize) * 4;
-            let out_idx = ((dy * dst_w + dx) as usize) * 4;
-            if p + 2 < src.len() {
-                write_bgra_pixel(dst, out_idx, src[p + 2], src[p + 1], src[p]);
+        let src_row = &src[row_off..row_off + (src_w as usize) * 4];
+        let out_off = (dy as usize) * dst_row_bytes;
+        let dst_pixels = dst[out_off..out_off + dst_row_bytes].as_chunks_mut::<4>().0;
+
+        let mut sx = ox as usize;
+        let mut x_rem = 0u32;
+        if mirror {
+            for out_px in dst_pixels.iter_mut().rev() {
+                let p = sx * 4;
+                *out_px = [src_row[p], src_row[p + 1], src_row[p + 2], 255];
+                sx += x_step_q;
+                x_rem += x_step_r;
+                if x_rem >= dst_w {
+                    x_rem -= dst_w;
+                    sx += 1;
+                }
             }
+        } else {
+            for out_px in dst_pixels.iter_mut() {
+                let p = sx * 4;
+                *out_px = [src_row[p], src_row[p + 1], src_row[p + 2], 255];
+                sx += x_step_q;
+                x_rem += x_step_r;
+                if x_rem >= dst_w {
+                    x_rem -= dst_w;
+                    sx += 1;
+                }
+            }
+        }
+
+        sy_logical += y_step_q;
+        y_rem += y_step_r;
+        if y_rem >= dst_h {
+            y_rem -= dst_h;
+            sy_logical += 1;
         }
     }
     true
@@ -308,28 +365,62 @@ pub fn rgb24_to_premul_bgra_zoomed(
     }
     let row_abs = stride.unsigned_abs().max(src_w * 3) as usize;
     let needed = row_abs.saturating_mul(src_h as usize);
-    let dst_needed = (dst_w as usize).saturating_mul(dst_h as usize) * 4;
+    let dst_row_bytes = (dst_w as usize).saturating_mul(4);
+    let dst_needed = dst_row_bytes.saturating_mul(dst_h as usize);
     if src.len() < needed || dst.len() < dst_needed {
         return false;
     }
     let (ox, oy, cw, ch) = center_crop_dims_zoomed(src_w, src_h, dst_w, dst_h, zoom);
     let bottom_up = stride < 0;
+    let x_step_q = (cw / dst_w) as usize;
+    let x_step_r = cw % dst_w;
+    let y_step_q = ch / dst_h;
+    let y_step_r = ch % dst_h;
+    let mut sy_logical = oy;
+    let mut y_rem = 0u32;
+
     for dy in 0..dst_h {
-        let sy_logical = oy + (dy * ch) / dst_h;
         let sy = if bottom_up {
             (src_h - 1).saturating_sub(sy_logical)
         } else {
             sy_logical
         };
         let row_off = (sy as usize) * row_abs;
-        for dx in 0..dst_w {
-            let mapped_x = if mirror { dst_w - 1 - dx } else { dx };
-            let sx = ox + (mapped_x * cw) / dst_w;
-            let p = row_off + (sx as usize) * 3;
-            let out_idx = ((dy * dst_w + dx) as usize) * 4;
-            if p + 2 < src.len() {
-                write_bgra_pixel(dst, out_idx, src[p + 2], src[p + 1], src[p]);
+        let src_row = &src[row_off..row_off + (src_w as usize) * 3];
+        let out_off = (dy as usize) * dst_row_bytes;
+        let dst_pixels = dst[out_off..out_off + dst_row_bytes].as_chunks_mut::<4>().0;
+
+        let mut sx = ox as usize;
+        let mut x_rem = 0u32;
+        if mirror {
+            for out_px in dst_pixels.iter_mut().rev() {
+                let p = sx * 3;
+                *out_px = [src_row[p], src_row[p + 1], src_row[p + 2], 255];
+                sx += x_step_q;
+                x_rem += x_step_r;
+                if x_rem >= dst_w {
+                    x_rem -= dst_w;
+                    sx += 1;
+                }
             }
+        } else {
+            for out_px in dst_pixels.iter_mut() {
+                let p = sx * 3;
+                *out_px = [src_row[p], src_row[p + 1], src_row[p + 2], 255];
+                sx += x_step_q;
+                x_rem += x_step_r;
+                if x_rem >= dst_w {
+                    x_rem -= dst_w;
+                    sx += 1;
+                }
+            }
+        }
+
+        sy_logical += y_step_q;
+        y_rem += y_step_r;
+        if y_rem >= dst_h {
+            y_rem -= dst_h;
+            sy_logical += 1;
         }
     }
     true
@@ -369,25 +460,66 @@ pub fn nv12_to_premul_bgra_zoomed(
     let row_abs = stride.unsigned_abs().max(src_w) as usize;
     let y_plane_bytes = row_abs.saturating_mul(src_h as usize);
     let uv_plane_bytes = row_abs.saturating_mul((src_h as usize).div_ceil(2));
-    let dst_needed = (dst_w as usize).saturating_mul(dst_h as usize) * 4;
+    let dst_row_bytes = (dst_w as usize).saturating_mul(4);
+    let dst_needed = dst_row_bytes.saturating_mul(dst_h as usize);
     if src.len() < y_plane_bytes.saturating_add(uv_plane_bytes) || dst.len() < dst_needed {
         return false;
     }
     let (ox, oy, cw, ch) = center_crop_dims_zoomed(src_w, src_h, dst_w, dst_h, zoom);
+    let x_step_q = (cw / dst_w) as usize;
+    let x_step_r = cw % dst_w;
+    let y_step_q = ch / dst_h;
+    let y_step_r = ch % dst_h;
+    let mut sy = oy;
+    let mut y_rem = 0u32;
+
     for dy in 0..dst_h {
-        let sy = oy + (dy * ch) / dst_h;
         let y_row = (sy as usize) * row_abs;
         let uv_row = y_plane_bytes + ((sy as usize) / 2) * row_abs;
-        for dx in 0..dst_w {
-            let mapped_x = if mirror { dst_w - 1 - dx } else { dx };
-            let sx = ox + (mapped_x * cw) / dst_w;
-            let y_val = src[y_row + sx as usize];
-            let uv_idx = uv_row + ((sx as usize) & !1);
-            let u_val = src.get(uv_idx).copied().unwrap_or(128);
-            let v_val = src.get(uv_idx + 1).copied().unwrap_or(128);
-            let (r, g, b) = yuv_to_rgb_bt601(y_val, u_val, v_val);
-            let out_idx = ((dy * dst_w + dx) as usize) * 4;
-            write_bgra_pixel(dst, out_idx, r, g, b);
+        let y_src = &src[y_row..y_row + row_abs];
+        let uv_src = &src[uv_row..uv_row + row_abs];
+        let out_off = (dy as usize) * dst_row_bytes;
+        let dst_pixels = dst[out_off..out_off + dst_row_bytes].as_chunks_mut::<4>().0;
+
+        let mut sx = ox as usize;
+        let mut x_rem = 0u32;
+        if mirror {
+            for out_px in dst_pixels.iter_mut().rev() {
+                let y_val = y_src[sx];
+                let uv_idx = sx & !1;
+                let u_val = uv_src.get(uv_idx).copied().unwrap_or(128);
+                let v_val = uv_src.get(uv_idx + 1).copied().unwrap_or(128);
+                let (r, g, b) = yuv_to_rgb_bt601(y_val, u_val, v_val);
+                *out_px = [b, g, r, 255];
+                sx += x_step_q;
+                x_rem += x_step_r;
+                if x_rem >= dst_w {
+                    x_rem -= dst_w;
+                    sx += 1;
+                }
+            }
+        } else {
+            for out_px in dst_pixels.iter_mut() {
+                let y_val = y_src[sx];
+                let uv_idx = sx & !1;
+                let u_val = uv_src.get(uv_idx).copied().unwrap_or(128);
+                let v_val = uv_src.get(uv_idx + 1).copied().unwrap_or(128);
+                let (r, g, b) = yuv_to_rgb_bt601(y_val, u_val, v_val);
+                *out_px = [b, g, r, 255];
+                sx += x_step_q;
+                x_rem += x_step_r;
+                if x_rem >= dst_w {
+                    x_rem -= dst_w;
+                    sx += 1;
+                }
+            }
+        }
+
+        sy += y_step_q;
+        y_rem += y_step_r;
+        if y_rem >= dst_h {
+            y_rem -= dst_h;
+            sy += 1;
         }
     }
     true
@@ -426,28 +558,70 @@ pub fn yuy2_to_premul_bgra_zoomed(
     }
     let row_abs = stride.unsigned_abs().max(src_w * 2) as usize;
     let needed = row_abs.saturating_mul(src_h as usize);
-    let dst_needed = (dst_w as usize).saturating_mul(dst_h as usize) * 4;
+    let dst_row_bytes = (dst_w as usize).saturating_mul(4);
+    let dst_needed = dst_row_bytes.saturating_mul(dst_h as usize);
     if src.len() < needed || dst.len() < dst_needed {
         return false;
     }
     let (ox, oy, cw, ch) = center_crop_dims_zoomed(src_w, src_h, dst_w, dst_h, zoom);
+    let x_step_q = (cw / dst_w) as usize;
+    let x_step_r = cw % dst_w;
+    let y_step_q = ch / dst_h;
+    let y_step_r = ch % dst_h;
+    let mut sy = oy;
+    let mut y_rem = 0u32;
+
     for dy in 0..dst_h {
-        let sy = oy + (dy * ch) / dst_h;
         let row_off = (sy as usize) * row_abs;
-        for dx in 0..dst_w {
-            let mapped_x = if mirror { dst_w - 1 - dx } else { dx };
-            let sx = ox + (mapped_x * cw) / dst_w;
-            let macro_idx = row_off + ((sx as usize) / 2) * 4;
-            let y_val = if (sx & 1) == 0 {
-                src[macro_idx]
-            } else {
-                src[macro_idx + 2]
-            };
-            let u_val = src[macro_idx + 1];
-            let v_val = src[macro_idx + 3];
-            let (r, g, b) = yuv_to_rgb_bt601(y_val, u_val, v_val);
-            let out_idx = ((dy * dst_w + dx) as usize) * 4;
-            write_bgra_pixel(dst, out_idx, r, g, b);
+        let src_row = &src[row_off..row_off + row_abs];
+        let out_off = (dy as usize) * dst_row_bytes;
+        let dst_pixels = dst[out_off..out_off + dst_row_bytes].as_chunks_mut::<4>().0;
+
+        let mut sx = ox as usize;
+        let mut x_rem = 0u32;
+        if mirror {
+            for out_px in dst_pixels.iter_mut().rev() {
+                let macro_idx = (sx / 2) * 4;
+                let y_val = if (sx & 1) == 0 {
+                    src_row[macro_idx]
+                } else {
+                    src_row[macro_idx + 2]
+                };
+                let (r, g, b) =
+                    yuv_to_rgb_bt601(y_val, src_row[macro_idx + 1], src_row[macro_idx + 3]);
+                *out_px = [b, g, r, 255];
+                sx += x_step_q;
+                x_rem += x_step_r;
+                if x_rem >= dst_w {
+                    x_rem -= dst_w;
+                    sx += 1;
+                }
+            }
+        } else {
+            for out_px in dst_pixels.iter_mut() {
+                let macro_idx = (sx / 2) * 4;
+                let y_val = if (sx & 1) == 0 {
+                    src_row[macro_idx]
+                } else {
+                    src_row[macro_idx + 2]
+                };
+                let (r, g, b) =
+                    yuv_to_rgb_bt601(y_val, src_row[macro_idx + 1], src_row[macro_idx + 3]);
+                *out_px = [b, g, r, 255];
+                sx += x_step_q;
+                x_rem += x_step_r;
+                if x_rem >= dst_w {
+                    x_rem -= dst_w;
+                    sx += 1;
+                }
+            }
+        }
+
+        sy += y_step_q;
+        y_rem += y_step_r;
+        if y_rem >= dst_h {
+            y_rem -= dst_h;
+            sy += 1;
         }
     }
     true
@@ -684,26 +858,28 @@ impl CameraMaskCache {
         let bg = u32::from(border_color.g);
         let bb = u32::from(border_color.b);
 
-        for (i, mp) in self.pixels.iter().enumerate() {
-            let idx = i * 4;
+        for (px, mp) in bgra[..expected]
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(self.pixels.iter())
+        {
+            if mp.inner_a == 255 && mp.border_a == 0 && mp.ring_a == 0 {
+                px[3] = 255;
+                continue;
+            }
             let cov = u32::from(mp.inner_a) + u32::from(mp.border_a);
             if cov == 0 && mp.shadow_a == 0 {
-                bgra[idx] = 0;
-                bgra[idx + 1] = 0;
-                bgra[idx + 2] = 0;
-                bgra[idx + 3] = 0;
+                *px = [0, 0, 0, 0];
                 continue;
             }
             if cov == 0 {
-                bgra[idx] = 0;
-                bgra[idx + 1] = 0;
-                bgra[idx + 2] = 0;
-                bgra[idx + 3] = mp.shadow_a;
+                *px = [0, 0, 0, mp.shadow_a];
                 continue;
             }
-            let mut sb = u32::from(bgra[idx]);
-            let mut sg = u32::from(bgra[idx + 1]);
-            let mut sr = u32::from(bgra[idx + 2]);
+            let mut sb = u32::from(px[0]);
+            let mut sg = u32::from(px[1]);
+            let mut sr = u32::from(px[2]);
             if mp.ring_a > 0 {
                 let ra = u32::from(mp.ring_a);
                 let inv = 255 - ra;
@@ -713,12 +889,17 @@ impl CameraMaskCache {
             }
             let ia = u32::from(mp.inner_a);
             let ba = u32::from(mp.border_a);
-            let total_a =
-                cov.min(255) + ((255 - cov.min(255)) * u32::from(mp.shadow_a) + 128) / 255;
-            bgra[idx] = div255(sb * ia + bb * ba);
-            bgra[idx + 1] = div255(sg * ia + bg * ba);
-            bgra[idx + 2] = div255(sr * ia + br * ba);
-            bgra[idx + 3] = total_a.min(255) as u8;
+            let clamped_cov = cov.min(255);
+            let total_a = clamped_cov
+                + if mp.shadow_a > 0 {
+                    u32::from(div255((255 - clamped_cov) * u32::from(mp.shadow_a)))
+                } else {
+                    0
+                };
+            px[0] = div255(sb * ia + bb * ba);
+            px[1] = div255(sg * ia + bg * ba);
+            px[2] = div255(sr * ia + br * ba);
+            px[3] = total_a.min(255) as u8;
         }
     }
 
@@ -2873,5 +3054,98 @@ mod tests {
         let (xn, yn) = clamp_custom_corner_to_work_rect(3900, 1100, 220, 220, second_mon_work);
         assert!((0.0..=1.0).contains(&xn));
         assert!((0.0..=1.0).contains(&yn));
+    }
+
+    #[test]
+    fn const_filter_luts_and_dda_converters_match_exact_reference() {
+        for i in 0..=255u8 {
+            let f = i as f32;
+            assert_eq!(
+                WARM_R_LUT[i as usize],
+                (f * 1.10 + 8.0).round().clamp(0.0, 255.0) as u8
+            );
+            assert_eq!(
+                WARM_G_LUT[i as usize],
+                (f * 1.02 + 2.0).round().clamp(0.0, 255.0) as u8
+            );
+            assert_eq!(
+                WARM_B_LUT[i as usize],
+                (f * 0.88).round().clamp(0.0, 255.0) as u8
+            );
+
+            assert_eq!(
+                COOL_R_LUT[i as usize],
+                (f * 0.90).round().clamp(0.0, 255.0) as u8
+            );
+            assert_eq!(
+                COOL_G_LUT[i as usize],
+                (f * 1.02 + 2.0).round().clamp(0.0, 255.0) as u8
+            );
+            assert_eq!(
+                COOL_B_LUT[i as usize],
+                (f * 1.12 + 8.0).round().clamp(0.0, 255.0) as u8
+            );
+
+            assert_eq!(
+                STUDIO_LUT[i as usize],
+                (128.0 + (f - 128.0) * 1.20 + 6.0).round().clamp(0.0, 255.0) as u8
+            );
+        }
+
+        // Verify zoomed non-divisible mirrored DDA resampling for RGB32/RGB24/NV12/YUY2
+        let (sw, sh, dw, dh) = (7u32, 5u32, 11u32, 9u32);
+        let rgb32: Vec<u8> = (0..(sw * sh * 4)).map(|v| (v % 251) as u8).collect();
+        let mut out32 = vec![0u8; (dw * dh * 4) as usize];
+        assert!(rgb32_to_premul_bgra_zoomed(
+            &rgb32,
+            sw,
+            sh,
+            -((sw * 4) as i32),
+            &mut out32,
+            dw,
+            dh,
+            true,
+            1.5
+        ));
+        let (ox, oy, cw, ch) = center_crop_dims_zoomed(sw, sh, dw, dh, 1.5);
+        for dy in 0..dh {
+            let sy = (sh - 1) - (oy + (dy * ch) / dh);
+            for dx in 0..dw {
+                let mx = dw - 1 - dx;
+                let sx = ox + (mx * cw) / dw;
+                let p = ((sy * sw + sx) * 4) as usize;
+                let o = ((dy * dw + dx) * 4) as usize;
+                assert_eq!(
+                    &out32[o..o + 4],
+                    &[rgb32[p], rgb32[p + 1], rgb32[p + 2], 255]
+                );
+            }
+        }
+
+        let rgb24: Vec<u8> = (0..(sw * sh * 3)).map(|v| ((v * 3) % 251) as u8).collect();
+        let mut out24 = vec![0u8; (dw * dh * 4) as usize];
+        assert!(rgb24_to_premul_bgra_zoomed(
+            &rgb24,
+            sw,
+            sh,
+            (sw * 3) as i32,
+            &mut out24,
+            dw,
+            dh,
+            false,
+            1.5
+        ));
+        for dy in 0..dh {
+            let sy = oy + (dy * ch) / dh;
+            for dx in 0..dw {
+                let sx = ox + (dx * cw) / dw;
+                let p = ((sy * sw + sx) * 3) as usize;
+                let o = ((dy * dw + dx) * 4) as usize;
+                assert_eq!(
+                    &out24[o..o + 4],
+                    &[rgb24[p], rgb24[p + 1], rgb24[p + 2], 255]
+                );
+            }
+        }
     }
 }

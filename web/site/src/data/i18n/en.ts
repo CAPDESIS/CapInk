@@ -332,12 +332,12 @@ export const en = {
   eng_skip_note:
     "Not a developer? You can skip this section and download CapInk right above. Everything below is technical proof of speed, low memory, and security audits for IT teams and engineers.",
   eng_tablist_label: "Technical specifications",
-  eng_stat1_val: "2.37 MiB (2,482,688 B)",
+  eng_stat1_val: "2.37 MiB (2,489,344 B)",
   eng_stat1_lbl: "Release Windows binary (< 2.5 MiB cap)",
-  eng_stat2_val: "15 µs P07 · 181 µs P03",
-  eng_stat2_lbl: "Adaptive 60-480Hz+ & 10k-seg bench (38,955 seg/s)",
+  eng_stat2_val: "17 µs P07 · 218 µs P03",
+  eng_stat2_lbl: "Adaptive 60-480Hz+ & 10k-seg bench (29,360 seg/s)",
   eng_stat3_val: "92.80% Linux · 90.82% Win",
-  eng_stat3_lbl: "CI >= 85% coverage gate (340 Win tests)",
+  eng_stat3_lbl: "CI >= 85% coverage gate (343 Win tests)",
   eng_stat4_val: "0 Keylogger Hooks",
   eng_stat4_lbl: "MITRE T1056.001 clean + NIST SSDF / OWASP",
 
@@ -358,13 +358,13 @@ export const en = {
 
   eng_bench_1_t: "Reproducible CLI Benchmark (capink --smoke --bench --json)",
   eng_bench_1_d:
-    "Auto-detects monitor Hz (60 to 480Hz+) or uses any custom Tray/--max-fps limit (Auto, 60, 120, 144, 240, 360, Uncapped). Release baseline: P03 10,000-seg 181 µs p50 / 673 µs p95 / 1,570 µs p99 (38,955 seg/s); P07 incremental frame 15 µs p50 / 73 µs p95.",
+    "Auto-detects monitor Hz (60 to 480Hz+) or uses any custom Tray/--max-fps limit (Auto, 60, 120, 144, 240, 360, Uncapped). Release baseline: P03 10,000-seg 218 µs p50 / 885 µs p95 / 2,533 µs p99 (29,360 seg/s); P07 incremental frame 17 µs p50 / 165 µs p95.",
   eng_bench_2_t: "Memory Footprint & Binary Ceiling (P09)",
   eng_bench_2_d:
-    "Measured startup resident memory: 10,664 KiB (11,324 KiB post-engine, +660 KiB delta vs <= 24 MiB ceiling). Single-arch release capink.exe is 2,482,688 B (2.37 MiB, enforced < 2.5 MiB).",
+    "Measured startup resident memory: 10,672 KiB (11,340 KiB post-engine, +668 KiB delta vs <= 24 MiB ceiling). Single-arch release capink.exe is 2,489,344 B (2.37 MiB, enforced < 2.5 MiB).",
   eng_bench_3_t: "13-Job CI Matrix & Line Coverage",
   eng_bench_3_d:
-    "Every push runs fmt, clippy (-D warnings), Gitleaks, cargo-audit, MITRE T1056.001 + T1125 checks, 340 Windows + 200+ Unix tests, and cargo-llvm-cov (>= 85% gate).",
+    "Every push runs fmt, clippy (-D warnings), Gitleaks, cargo-audit, MITRE T1056.001 + T1125 checks, 343 Windows + 200+ Unix tests, and cargo-llvm-cov (>= 85% gate).",
 
   eng_sec_1_t: "Zero Keylogger Hooks (MITRE T1056.001 Clean)",
   eng_sec_1_d:

@@ -704,6 +704,68 @@ impl DeviceResources {
     }
 }
 
+#[derive(Default)]
+struct StrokeDrawScratch {
+    poly: Vec<Vector2>,
+    widths: Vec<f32>,
+    runs: Vec<(usize, usize, f32)>,
+}
+
+impl StrokeDrawScratch {
+    fn with_default_capacities() -> Self {
+        Self {
+            poly: Vec::with_capacity(256),
+            widths: Vec::with_capacity(256),
+            runs: Vec::with_capacity(32),
+        }
+    }
+}
+
+#[inline]
+fn can_incremental_append_committed(
+    prev_key: CommittedCacheKey,
+    cur_key: CommittedCacheKey,
+    prev_counts: CommittedCounts,
+    cur_counts: CommittedCounts,
+    engine: &CapInkEngine,
+) -> bool {
+    if !prev_key.same_surface_params(cur_key)
+        || prev_key.committed_revision.wrapping_add(1) != cur_key.committed_revision
+        || prev_counts.append_only_revision.wrapping_add(1) != cur_counts.append_only_revision
+    {
+        return false;
+    }
+    let Some(ds) = cur_counts.strokes.checked_sub(prev_counts.strokes) else {
+        return false;
+    };
+    let Some(dsh) = cur_counts.shapes.checked_sub(prev_counts.shapes) else {
+        return false;
+    };
+    let Some(dt) = cur_counts.texts.checked_sub(prev_counts.texts) else {
+        return false;
+    };
+    let Some(dst) = cur_counts.steps.checked_sub(prev_counts.steps) else {
+        return false;
+    };
+    if ds + dsh + dt + dst != 1 {
+        return false;
+    }
+    if ds == 1 {
+        !engine.doc.strokes[prev_counts.strokes].fading
+            && !engine.doc.shapes.iter().any(|s| !s.fading)
+            && !engine.doc.texts.iter().any(|t| !t.fading)
+            && !engine.doc.steps.iter().any(|s| !s.fading)
+    } else if dsh == 1 {
+        !engine.doc.shapes[prev_counts.shapes].fading
+            && !engine.doc.texts.iter().any(|t| !t.fading)
+            && !engine.doc.steps.iter().any(|s| !s.fading)
+    } else if dt == 1 {
+        !engine.doc.texts[prev_counts.texts].fading && !engine.doc.steps.iter().any(|s| !s.fading)
+    } else {
+        !engine.doc.steps[prev_counts.steps].fading
+    }
+}
+
 pub struct WindowsD2dSurface {
     hwnd: HWND,
     preferred_backend: RendererBackend,
@@ -716,7 +778,7 @@ pub struct WindowsD2dSurface {
     dirty_buf: Vec<DirtyTile>,
     bgra_scratch: Vec<u8>,
     utf16_scratch: Vec<u16>,
-    poly_scratch: Vec<Vector2>,
+    stroke_scratch: StrokeDrawScratch,
     cursor_ring: Option<(f32, f32, f32, ColorRgba)>,
 }
 
@@ -816,7 +878,7 @@ impl WindowsD2dSurface {
             dirty_buf: Vec::with_capacity(64),
             bgra_scratch: Vec::new(),
             utf16_scratch: Vec::with_capacity(256),
-            poly_scratch: Vec::with_capacity(256),
+            stroke_scratch: StrokeDrawScratch::with_default_capacities(),
             cursor_ring: None,
         })
     }
@@ -931,7 +993,7 @@ impl WindowsD2dSurface {
             dirty_buf: Vec::new(),
             bgra_scratch: Vec::new(),
             utf16_scratch: Vec::new(),
-            poly_scratch: Vec::new(),
+            stroke_scratch: StrokeDrawScratch::default(),
             cursor_ring: None,
         }
     }
@@ -1220,33 +1282,11 @@ impl WindowsD2dSurface {
         });
         let incremental_base = if !cache_hit {
             self.res.as_ref().and_then(|r| {
-                let bmp_ok = r.committed_cache.is_some();
+                let _ = r.committed_cache.as_ref()?;
                 let pk = r.committed_cache_key?;
                 let pc = r.committed_counts?;
-                if !bmp_ok
-                    || !pk.same_surface_params(cache_key)
-                    || pk.committed_revision.wrapping_add(1) != cache_key.committed_revision
-                    || pc.append_only_revision.wrapping_add(1) != cur_counts.append_only_revision
-                {
-                    return None;
-                }
-                let ds = cur_counts.strokes.checked_sub(pc.strokes)?;
-                let dsh = cur_counts.shapes.checked_sub(pc.shapes)?;
-                let dt = cur_counts.texts.checked_sub(pc.texts)?;
-                let dst = cur_counts.steps.checked_sub(pc.steps)?;
-                if ds + dsh + dt + dst == 1
-                    && dsh == 0
-                    && dt == 0
-                    && dst == 0
-                    && engine.doc.shapes.is_empty()
-                    && engine.doc.texts.is_empty()
-                    && engine.doc.steps.is_empty()
-                    && !engine.doc.strokes[pc.strokes..].iter().any(|s| s.fading)
-                {
-                    Some(pc)
-                } else {
-                    None
-                }
+                can_incremental_append_committed(pk, cache_key, pc, cur_counts, engine)
+                    .then_some(pc)
             })
         } else {
             None
@@ -1293,7 +1333,7 @@ impl WindowsD2dSurface {
             .as_mut()
             .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(-1)))?;
         let utf16_scratch = &mut self.utf16_scratch;
-        let poly_scratch = &mut self.poly_scratch;
+        let stroke_scratch = &mut self.stroke_scratch;
 
         if !cache_hit {
             let cache_bmp = res
@@ -1321,7 +1361,7 @@ impl WindowsD2dSurface {
                                 surf_h,
                                 qtier,
                                 pressure_params,
-                                poly_scratch,
+                                stroke_scratch,
                             )?;
                         }
                         for shape in &engine.doc.shapes[prev.shapes..] {
@@ -1396,7 +1436,7 @@ impl WindowsD2dSurface {
                                     surf_h,
                                     qtier,
                                     pressure_params,
-                                    poly_scratch,
+                                    stroke_scratch,
                                 )?;
                             }
                         }
@@ -1494,7 +1534,7 @@ impl WindowsD2dSurface {
                             surf_h,
                             qtier,
                             pressure_params,
-                            poly_scratch,
+                            stroke_scratch,
                         )?;
                     }
                 }
@@ -1529,7 +1569,7 @@ impl WindowsD2dSurface {
                         surf_h,
                         qtier,
                         pressure_params,
-                        poly_scratch,
+                        stroke_scratch,
                     )?;
                 }
                 if let Some(preview) = engine.active_shape_preview() {
@@ -1898,7 +1938,7 @@ unsafe fn draw_d2d_stroke(
     mon_h: f32,
     qtier: QualityTier,
     pressure_params: (f32, f32, f32),
-    poly_scratch: &mut Vec<Vector2>,
+    scratch: &mut StrokeDrawScratch,
 ) -> WinResult<()> {
     if stroke.points.is_empty()
         || !stroke.base_width_dip.is_finite()
@@ -2009,7 +2049,7 @@ unsafe fn draw_d2d_stroke(
                 &stroke.points,
                 mon_w,
                 mon_h,
-                poly_scratch,
+                &mut scratch.poly,
             )?;
             res.set_brush_color(color);
             res.d2d_ctx.DrawGeometry(
@@ -2028,7 +2068,7 @@ unsafe fn draw_d2d_stroke(
                 &stroke.points,
                 mon_w,
                 mon_h,
-                poly_scratch,
+                &mut scratch.poly,
             )?;
             res.set_brush_color(ColorRgba::new(255, 160, 180, color.a / 3));
             res.d2d_ctx.DrawGeometry(
@@ -2046,7 +2086,7 @@ unsafe fn draw_d2d_stroke(
                 &stroke.points,
                 mon_w,
                 mon_h,
-                poly_scratch,
+                &mut scratch.poly,
             )?;
             let avg_w = stroke.base_width_dip.max(1.0);
             res.set_brush_color(color);
@@ -2056,21 +2096,19 @@ unsafe fn draw_d2d_stroke(
         }
 
         res.set_brush_color(color);
-        let widths: Vec<f32> = stroke
-            .points
-            .iter()
-            .map(|p| {
-                (pressure_radius_dip_with(
-                    stroke.base_width_dip,
-                    p,
-                    pressure_params.0,
-                    pressure_params.1,
-                    pressure_params.2,
-                ) * 2.0)
-                    .max(1.0)
-            })
-            .collect();
-        for (start, end, width) in partition_stroke_width_runs(&widths, 0.35) {
+        scratch.widths.clear();
+        scratch.widths.extend(stroke.points.iter().map(|p| {
+            (pressure_radius_dip_with(
+                stroke.base_width_dip,
+                p,
+                pressure_params.0,
+                pressure_params.1,
+                pressure_params.2,
+            ) * 2.0)
+                .max(1.0)
+        }));
+        partition_stroke_width_runs_into(&scratch.widths, 0.35, &mut scratch.runs);
+        for &(start, end, width) in &scratch.runs {
             if end - start == 2 {
                 let p0 = &stroke.points[start];
                 let p1 = &stroke.points[start + 1];
@@ -2093,7 +2131,7 @@ unsafe fn draw_d2d_stroke(
                     &stroke.points[start..end],
                     mon_w,
                     mon_h,
-                    poly_scratch,
+                    &mut scratch.poly,
                 )?;
                 res.d2d_ctx
                     .DrawGeometry(&geom, &res.solid_brush, width, Some(style));
@@ -2104,10 +2142,15 @@ unsafe fn draw_d2d_stroke(
 }
 
 /// Groups consecutive stroke vertices with nearly uniform width into `(start, end, width)` polyline runs
-/// (with 1-vertex overlap so segments remain continuous while eliminating per-segment DrawLine spikes).
-fn partition_stroke_width_runs(widths: &[f32], max_delta_dip: f32) -> Vec<(usize, usize, f32)> {
+/// inside `out` (with 1-vertex overlap so segments remain continuous without heap allocations).
+fn partition_stroke_width_runs_into(
+    widths: &[f32],
+    max_delta_dip: f32,
+    out: &mut Vec<(usize, usize, f32)>,
+) {
+    out.clear();
     if widths.len() < 2 {
-        return Vec::new();
+        return;
     }
     let tol = max_delta_dip.max(0.05);
     let mut min_w = f32::INFINITY;
@@ -2120,10 +2163,10 @@ fn partition_stroke_width_runs(widths: &[f32], max_delta_dip: f32) -> Vec<(usize
     }
     if max_w - min_w <= 0.25 {
         let avg = (sum_all / (widths.len() - 1) as f32).max(1.0);
-        return vec![(0, widths.len(), avg)];
+        out.push((0, widths.len(), avg));
+        return;
     }
 
-    let mut runs = Vec::new();
     let mut seg_start = 0usize;
     while seg_start + 1 < widths.len() {
         let anchor_w = widths[seg_start + 1];
@@ -2134,9 +2177,15 @@ fn partition_stroke_width_runs(widths: &[f32], max_delta_dip: f32) -> Vec<(usize
             sum_w += widths[seg_end];
         }
         let seg_count = (seg_end - seg_start) as f32;
-        runs.push((seg_start, seg_end + 1, (sum_w / seg_count).max(1.0)));
+        out.push((seg_start, seg_end + 1, (sum_w / seg_count).max(1.0)));
         seg_start = seg_end;
     }
+}
+
+#[cfg(test)]
+fn partition_stroke_width_runs(widths: &[f32], max_delta_dip: f32) -> Vec<(usize, usize, f32)> {
+    let mut runs = Vec::new();
+    partition_stroke_width_runs_into(widths, max_delta_dip, &mut runs);
     runs
 }
 
@@ -5297,5 +5346,121 @@ mod tests {
             ..Default::default()
         });
         assert!(surface.render_if_dirty(&mut eng).unwrap());
+    }
+
+    #[test]
+    fn incremental_committed_cache_append_respects_z_order_and_fading() {
+        use capink_core::{
+            EngineConfig, MonitorId, MonitorRect, PenButton, PointSample, PointerPhase,
+            PointerSource,
+        };
+
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 800, 600, 1.0).unwrap();
+        let mut eng = CapInkEngine::new(mon, EngineConfig::default());
+        let base_counts = |e: &CapInkEngine| CommittedCounts::from_engine(e);
+        let base_key = |e: &CapInkEngine| {
+            CommittedCacheKey::from_state(e, 800, 600, 96.0, QualityTier::Q3Ultra, None)
+        };
+
+        // 1. Append stroke onto empty doc -> allowed
+        let k0 = base_key(&eng);
+        let c0 = base_counts(&eng);
+        eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.1, 0.1, 0.5, 1_000),
+        );
+        eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.2, 0.2, 0.5, 2_000),
+        );
+        assert!(can_incremental_append_committed(
+            k0,
+            base_key(&eng),
+            c0,
+            base_counts(&eng),
+            &eng
+        ));
+
+        // 2. Append shape after stroke -> allowed
+        let k1 = base_key(&eng);
+        let c1 = base_counts(&eng);
+        eng.active_tool = ToolKind::Rect;
+        eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.3, 0.3, 0.5, 10_000),
+        );
+        eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.4, 0.4, 0.5, 12_000),
+        );
+        assert!(can_incremental_append_committed(
+            k1,
+            base_key(&eng),
+            c1,
+            base_counts(&eng),
+            &eng
+        ));
+
+        // 3. Append text after shape -> allowed
+        let k2 = base_key(&eng);
+        let c2 = base_counts(&eng);
+        eng.add_text_block((0.5, 0.5), 18.0, "Hi".to_owned());
+        assert!(can_incremental_append_committed(
+            k2,
+            base_key(&eng),
+            c2,
+            base_counts(&eng),
+            &eng
+        ));
+
+        // 4. Append step after text -> allowed
+        let k3 = base_key(&eng);
+        let c3 = base_counts(&eng);
+        eng.active_tool = ToolKind::StepBadge;
+        eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.7, 0.7, 0.5, 20_000),
+        );
+        assert!(can_incremental_append_committed(
+            k3,
+            base_key(&eng),
+            c3,
+            base_counts(&eng),
+            &eng
+        ));
+
+        // 5. Append another stroke when non-fading shapes/texts/steps already exist -> rejected (preserve z-order)
+        let k4 = base_key(&eng);
+        let c4 = base_counts(&eng);
+        eng.active_tool = ToolKind::Pen;
+        eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.15, 0.15, 0.5, 30_000),
+        );
+        eng.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.25, 0.25, 0.5, 31_000),
+        );
+        assert!(!can_incremental_append_committed(
+            k4,
+            base_key(&eng),
+            c4,
+            base_counts(&eng),
+            &eng
+        ));
     }
 }
