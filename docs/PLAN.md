@@ -135,7 +135,7 @@ CapInk/
 │   └── generate-icons.mjs      # Generador reproducible de iconos PNG/ICO/ICNS
 ├── distribution/
 │   └── homebrew/
-│       └── capink.rb           # Fórmula Homebrew v0.2.0 con digests sha256 verificados (`using: :nounzip`, --smoke)
+│       └── capink.rb           # Fórmula Homebrew v0.2.1 con digests sha256 verificados (`using: :nounzip`, --smoke)
 ├── crates/
 │   ├── capink-core/            # BoardDeck, One-Euro, palm, dirty tiles, toolbar.rs, session.rs, PDF multipágina, hotkeys
 │   ├── capink-render/          # Direct2D+DirectWrite+DirectComposition+FreezeZoom (Win) + SoftwareTiledRenderer
