@@ -184,7 +184,7 @@ jobs:
               && grep -Fq 'id="demo-keycast"' "$TMP_HTML" \
               && grep -Fq 'id="demo-keycast-bar"' "$TMP_HTML" \
               && grep -Fq 'id="demo-width-range"' "$TMP_HTML" \
-              && grep -Fq "2,345,472 B" "$TMP_HTML"; then
+              && grep -Fq "2,482,688 B" "$TMP_HTML"; then
               break
             fi
             if [ "$attempt" -eq 5 ]; then
