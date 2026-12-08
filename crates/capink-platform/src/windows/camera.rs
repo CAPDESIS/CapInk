@@ -2327,44 +2327,79 @@ unsafe fn show_camera_context_menu(hwnd: HWND, st_rc: &Rc<RefCell<CameraWindowSt
             let _ = AppendMenuW(menu, flags, id, PCWSTR(wide.as_ptr()));
         };
 
-        append_to(
-            hmenu,
-            cfg_snap.shape == CameraShape::Circle,
-            IDM_CAM_CIRCLE,
-            tr(locale, UiKey::MenuCameraShapeCircle),
-        );
-        append_to(
-            hmenu,
-            cfg_snap.shape == CameraShape::RoundedSquare,
-            IDM_CAM_SQUARE,
-            tr(locale, UiKey::MenuCameraShapeSquare),
-        );
-        append_to(
-            hmenu,
-            cfg_snap.shape == CameraShape::Squircle,
-            IDM_CAM_SQUIRCLE,
-            tr(locale, UiKey::MenuCameraShapeSquircle),
-        );
-        append_to(
-            hmenu,
-            cfg_snap.shape == CameraShape::Oval,
-            IDM_CAM_OVAL,
-            tr(locale, UiKey::MenuCameraShapeOval),
-        );
-        append_to(
-            hmenu,
-            cfg_snap.shape == CameraShape::Portrait,
-            IDM_CAM_PORTRAIT,
-            tr(locale, UiKey::MenuCameraShapePortrait),
-        );
-        append_to(
-            hmenu,
-            cfg_snap.shape == CameraShape::Wide16x9,
-            IDM_CAM_WIDE,
-            tr(locale, UiKey::MenuCameraShapeWide),
-        );
-        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
-
+        if let Ok(sub_shape) = CreatePopupMenu() {
+            append_to(
+                sub_shape,
+                cfg_snap.shape == CameraShape::Circle,
+                IDM_CAM_CIRCLE,
+                tr(locale, UiKey::MenuCameraShapeCircle),
+            );
+            append_to(
+                sub_shape,
+                cfg_snap.shape == CameraShape::RoundedSquare,
+                IDM_CAM_SQUARE,
+                tr(locale, UiKey::MenuCameraShapeSquare),
+            );
+            append_to(
+                sub_shape,
+                cfg_snap.shape == CameraShape::Squircle,
+                IDM_CAM_SQUIRCLE,
+                tr(locale, UiKey::MenuCameraShapeSquircle),
+            );
+            append_to(
+                sub_shape,
+                cfg_snap.shape == CameraShape::Oval,
+                IDM_CAM_OVAL,
+                tr(locale, UiKey::MenuCameraShapeOval),
+            );
+            append_to(
+                sub_shape,
+                cfg_snap.shape == CameraShape::Portrait,
+                IDM_CAM_PORTRAIT,
+                tr(locale, UiKey::MenuCameraShapePortrait),
+            );
+            append_to(
+                sub_shape,
+                cfg_snap.shape == CameraShape::Wide16x9,
+                IDM_CAM_WIDE,
+                tr(locale, UiKey::MenuCameraShapeWide),
+            );
+            let w_lbl = to_wide_z(tr(locale, UiKey::MenuCameraFrameShape));
+            if AppendMenuW(
+                hmenu,
+                MF_POPUP,
+                sub_shape.0 as usize,
+                PCWSTR(w_lbl.as_ptr()),
+            )
+            .is_err()
+            {
+                let _ = DestroyMenu(sub_shape);
+            }
+        }
+        if let Ok(sub_size) = CreatePopupMenu() {
+            append_to(
+                sub_size,
+                (cfg_snap.size_dip - 160.0).abs() < 20.0,
+                IDM_CAM_SIZE_S,
+                tr(locale, UiKey::MenuCameraSizeSmall),
+            );
+            append_to(
+                sub_size,
+                (cfg_snap.size_dip - 220.0).abs() < 25.0,
+                IDM_CAM_SIZE_M,
+                tr(locale, UiKey::MenuCameraSizeMedium),
+            );
+            append_to(
+                sub_size,
+                cfg_snap.size_dip >= 280.0,
+                IDM_CAM_SIZE_L,
+                tr(locale, UiKey::MenuCameraSizeLarge),
+            );
+            let w_lbl = to_wide_z(tr(locale, UiKey::MenuCameraSize));
+            if AppendMenuW(hmenu, MF_POPUP, sub_size.0 as usize, PCWSTR(w_lbl.as_ptr())).is_err() {
+                let _ = DestroyMenu(sub_size);
+            }
+        }
         if let Ok(sub_zoom) = CreatePopupMenu() {
             append_to(
                 sub_zoom,
@@ -2386,7 +2421,9 @@ unsafe fn show_camera_context_menu(hwnd: HWND, st_rc: &Rc<RefCell<CameraWindowSt
             );
             append_to(sub_zoom, cfg_snap.zoom >= 2.35, IDM_CAM_ZOOM_250, "2.5x");
             let w_lbl = to_wide_z(tr(locale, UiKey::MenuCameraZoom));
-            let _ = AppendMenuW(hmenu, MF_POPUP, sub_zoom.0 as usize, PCWSTR(w_lbl.as_ptr()));
+            if AppendMenuW(hmenu, MF_POPUP, sub_zoom.0 as usize, PCWSTR(w_lbl.as_ptr())).is_err() {
+                let _ = DestroyMenu(sub_zoom);
+            }
         }
         if let Ok(sub_filter) = CreatePopupMenu() {
             append_to(
@@ -2420,12 +2457,16 @@ unsafe fn show_camera_context_menu(hwnd: HWND, st_rc: &Rc<RefCell<CameraWindowSt
                 tr(locale, UiKey::CameraFilterBw),
             );
             let w_lbl = to_wide_z(tr(locale, UiKey::MenuCameraFilter));
-            let _ = AppendMenuW(
+            if AppendMenuW(
                 hmenu,
                 MF_POPUP,
                 sub_filter.0 as usize,
                 PCWSTR(w_lbl.as_ptr()),
-            );
+            )
+            .is_err()
+            {
+                let _ = DestroyMenu(sub_filter);
+            }
         }
         if let Ok(sub_ring) = CreatePopupMenu() {
             append_to(
@@ -2453,7 +2494,9 @@ unsafe fn show_camera_context_menu(hwnd: HWND, st_rc: &Rc<RefCell<CameraWindowSt
                 tr(locale, UiKey::CameraRingSoft),
             );
             let w_lbl = to_wide_z(tr(locale, UiKey::MenuCameraRingLight));
-            let _ = AppendMenuW(hmenu, MF_POPUP, sub_ring.0 as usize, PCWSTR(w_lbl.as_ptr()));
+            if AppendMenuW(hmenu, MF_POPUP, sub_ring.0 as usize, PCWSTR(w_lbl.as_ptr())).is_err() {
+                let _ = DestroyMenu(sub_ring);
+            }
         }
 
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
@@ -2488,41 +2531,28 @@ unsafe fn show_camera_context_menu(hwnd: HWND, st_rc: &Rc<RefCell<CameraWindowSt
             tr(locale, UiKey::MenuCameraExcludeCapture),
         );
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
-        append_to(
-            hmenu,
-            (cfg_snap.size_dip - 160.0).abs() < 20.0,
-            IDM_CAM_SIZE_S,
-            tr(locale, UiKey::MenuCameraSizeSmall),
-        );
-        append_to(
-            hmenu,
-            (cfg_snap.size_dip - 220.0).abs() < 25.0,
-            IDM_CAM_SIZE_M,
-            tr(locale, UiKey::MenuCameraSizeMedium),
-        );
-        append_to(
-            hmenu,
-            cfg_snap.size_dip >= 280.0,
-            IDM_CAM_SIZE_L,
-            tr(locale, UiKey::MenuCameraSizeLarge),
-        );
+        if !devices.is_empty()
+            && let Ok(sub_dev) = CreatePopupMenu()
+        {
+            for (di, name) in devices.iter().take(MAX_CAM_MENU_DEVICES).enumerate() {
+                append_to(
+                    sub_dev,
+                    cfg_snap.device_index as usize == di,
+                    IDM_CAM_DEVICE_BASE + di,
+                    name,
+                );
+            }
+            let w_lbl = to_wide_z(tr(locale, UiKey::MenuCameraDevice));
+            if AppendMenuW(hmenu, MF_POPUP, sub_dev.0 as usize, PCWSTR(w_lbl.as_ptr())).is_err() {
+                let _ = DestroyMenu(sub_dev);
+            }
+        }
         append_to(
             hmenu,
             false,
             IDM_CAM_CYCLE_CORNER,
             tr(locale, UiKey::MenuCameraCycleCorner),
         );
-        if !devices.is_empty() {
-            let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
-            for (di, name) in devices.iter().take(MAX_CAM_MENU_DEVICES).enumerate() {
-                append_to(
-                    hmenu,
-                    cfg_snap.device_index as usize == di,
-                    IDM_CAM_DEVICE_BASE + di,
-                    name,
-                );
-            }
-        }
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
         append_to(hmenu, false, IDM_CAM_HIDE, tr(locale, UiKey::HudCameraOff));
 

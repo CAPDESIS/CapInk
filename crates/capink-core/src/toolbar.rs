@@ -227,24 +227,24 @@ pub fn is_divider_before(slots: &[ToolbarSlot], idx: usize) -> bool {
                     | ToolbarItem::FreezeZoom
                     | ToolbarItem::Loupe
                     | ToolbarItem::Timer
-                    | ToolbarItem::Rainbow
                     | ToolbarItem::CursorHalo
-                    | ToolbarItem::Camera
-                    | ToolbarItem::ColorCycle
+                    | ToolbarItem::Camera => 2,
+                    ToolbarItem::ColorCycle
                     | ToolbarItem::ToggleFill
                     | ToolbarItem::StrokeStyle
                     | ToolbarItem::DecreaseWidth
                     | ToolbarItem::IncreaseWidth
-                    | ToolbarItem::WidthCycle => 2,
+                    | ToolbarItem::WidthCycle
+                    | ToolbarItem::Rainbow => 3,
                     ToolbarItem::Undo
                     | ToolbarItem::Redo
                     | ToolbarItem::ClearBoard
                     | ToolbarItem::PrevPage
-                    | ToolbarItem::NextPage => 3,
+                    | ToolbarItem::NextPage => 4,
                     ToolbarItem::StealthCapture
                     | ToolbarItem::ClickThrough
                     | ToolbarItem::Settings
-                    | ToolbarItem::HideOrQuit => 4,
+                    | ToolbarItem::HideOrQuit => 5,
                 }
             };
             group(prev) != group(cur)
@@ -1394,10 +1394,14 @@ mod tests {
             Some(2)
         );
 
-        // Group boundary dividers in expanded toolbar (group 1 -> 2 -> 3 -> 4)
+        // Group boundary dividers in expanded toolbar (group 1 -> 2 -> 3 -> 4 -> 5)
         let board_idx = full_slots
             .iter()
             .position(|&s| s == ToolbarSlot::Item(ToolbarItem::BoardMode))
+            .unwrap();
+        let color_idx = full_slots
+            .iter()
+            .position(|&s| s == ToolbarSlot::Item(ToolbarItem::ColorCycle))
             .unwrap();
         let undo_idx = full_slots
             .iter()
@@ -1408,6 +1412,7 @@ mod tests {
             .position(|&s| s == ToolbarSlot::Item(ToolbarItem::StealthCapture))
             .unwrap();
         assert!(is_divider_before(&full_slots, board_idx));
+        assert!(is_divider_before(&full_slots, color_idx));
         assert!(is_divider_before(&full_slots, undo_idx));
         assert!(is_divider_before(&full_slots, stealth_idx));
         assert!(!is_divider_before(&full_slots, full_slots.len()));

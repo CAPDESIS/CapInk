@@ -22,6 +22,7 @@ export const en = {
   nav_pricing: "Download",
   nav_engineering: "Tech Specs",
   nav_github: "GitHub",
+  nav_download: "Download",
   nav_menu_open: "Open navigation menu",
   nav_menu_close: "Close navigation menu",
 
@@ -84,6 +85,8 @@ export const en = {
   tool_laser_title: "Fading Laser Pointer",
   tool_redact: "Blur",
   tool_redact_title: "Privacy Blur Mosaic (hide secrets)",
+  demo_group_style: "Style",
+  demo_group_presenter: "Presenter",
   demo_fill: "Box Fill",
   demo_fill_title: "Fill rectangle with soft tint or leave outline only",
   demo_text_style_aria: "Text font and style controls",
@@ -331,11 +334,12 @@ export const en = {
     "Built in pure Rust without Chromium or WebView overhead, continuously verified across 6 OS and CPU targets.",
   eng_skip_note:
     "Not a developer? You can skip this section and download CapInk right above. Everything below is technical proof of speed, low memory, and security audits for IT teams and engineers.",
+  eng_skip_cta: "Back to Download",
   eng_tablist_label: "Technical specifications",
-  eng_stat1_val: "2.37 MiB (2,489,344 B)",
+  eng_stat1_val: "2.37 MiB (2,487,296 B)",
   eng_stat1_lbl: "Release Windows binary (< 2.5 MiB cap)",
-  eng_stat2_val: "17 µs P07 · 218 µs P03",
-  eng_stat2_lbl: "Adaptive 60-480Hz+ & 10k-seg bench (29,360 seg/s)",
+  eng_stat2_val: "17 µs P07 · 209 µs P03",
+  eng_stat2_lbl: "Adaptive 60-480Hz+ & 10k-seg bench (29,153 seg/s)",
   eng_stat3_val: "92.80% Linux · 90.82% Win",
   eng_stat3_lbl: "CI >= 85% coverage gate (343 Win tests)",
   eng_stat4_val: "0 Keylogger Hooks",
@@ -358,10 +362,10 @@ export const en = {
 
   eng_bench_1_t: "Reproducible CLI Benchmark (capink --smoke --bench --json)",
   eng_bench_1_d:
-    "Auto-detects monitor Hz (60 to 480Hz+) or uses any custom Tray/--max-fps limit (Auto, 60, 120, 144, 240, 360, Uncapped). Release baseline: P03 10,000-seg 218 µs p50 / 885 µs p95 / 2,533 µs p99 (29,360 seg/s); P07 incremental frame 17 µs p50 / 165 µs p95.",
+    "Auto-detects monitor Hz (60 to 480Hz+) or uses any custom Tray/--max-fps limit (Auto, 60, 120, 144, 240, 360, Uncapped). Release baseline: P03 10,000-seg 209 µs p50 / 824 µs p95 / 2,733 µs p99 (29,153 seg/s); P07 incremental frame 17 µs p50 / 78 µs p95.",
   eng_bench_2_t: "Memory Footprint & Binary Ceiling (P09)",
   eng_bench_2_d:
-    "Measured startup resident memory: 10,672 KiB (11,340 KiB post-engine, +668 KiB delta vs <= 24 MiB ceiling). Single-arch release capink.exe is 2,489,344 B (2.37 MiB, enforced < 2.5 MiB).",
+    "Measured startup resident memory: 10,676 KiB (11,340 KiB post-engine, +664 KiB delta vs <= 24 MiB ceiling). Single-arch release capink.exe is 2,487,296 B (2.37 MiB, enforced < 2.5 MiB).",
   eng_bench_3_t: "13-Job CI Matrix & Line Coverage",
   eng_bench_3_d:
     "Every push runs fmt, clippy (-D warnings), Gitleaks, cargo-audit, MITRE T1056.001 + T1125 checks, 343 Windows + 200+ Unix tests, and cargo-llvm-cov (>= 85% gate).",
@@ -400,6 +404,7 @@ export const en = {
   tier1_f3: "PDF multi-page export, EN/ES & 4 themes",
   tier1_f4: "Includes App + CapInk-User-Manual.pdf",
   tier1_cta: "Download Free + Manual",
+  tier1_list_lead: "Included free",
   tier2_name: "Pro Edition · Automatic Signed Updates",
   tier2_badge: "Optional Supporter Tier",
   tier2_price: "$19",
@@ -411,6 +416,7 @@ export const en = {
   tier2_f3: "Offline license activation & priority support",
   tier2_f4: "Includes App + CapInk-User-Manual.pdf",
   tier2_cta: "Sponsor & Support CapInk",
+  tier2_list_lead: "Everything in Free, plus",
   pricing_bundle_title: "Every download comes with the complete User Manual",
   pricing_bundle_desc:
     "No hunting for instructions: every package includes the app together with CapInk-User-Manual.pdf (step-by-step guide, shortcuts, Settings window, and Presenter tools).",
@@ -419,7 +425,11 @@ export const en = {
   pricing_footnote:
     "Coming next (v0.2+): Microsoft Store, Mac App Store, Google Play, and 5-seat team bundles once the remaining platform overlays ship.",
 
-  footer_copy: "© 2026 CAPDESIS S.A. de C.V. · Free & Open Source (MIT / Apache-2.0) ·",
+  footer_tagline:
+    "Free screen annotation, privacy blur, floating webcam, and key display for Windows.",
+  footer_col_product: "Product",
+  footer_col_resources: "Resources",
+  footer_copy: "© 2026 CAPDESIS S.A. de C.V. · Free & Open Source (MIT / Apache-2.0)",
   footer_github: "GitHub Repository",
   footer_manual: "User Manual (PDF)",
   footer_monetization: "Updates & Licensing Docs",

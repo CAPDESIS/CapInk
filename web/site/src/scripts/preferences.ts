@@ -223,9 +223,9 @@ export function initEngineeringTabs() {
       const active = tab === target;
       tab.setAttribute("aria-selected", String(active));
       tab.setAttribute("tabindex", active ? "0" : "-1");
-      tab.classList.toggle("border-[var(--accent)]", active);
+      tab.classList.toggle("bg-[var(--surface-elevated)]", active);
+      tab.classList.toggle("shadow-sm", active);
       tab.classList.toggle("text-[var(--text-primary)]", active);
-      tab.classList.toggle("border-transparent", !active);
       tab.classList.toggle("text-[var(--text-muted)]", !active);
     }
     for (const panel of panels) {

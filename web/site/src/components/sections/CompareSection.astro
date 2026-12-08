@@ -1,6 +1,7 @@
 ---
 import Section from "../ui/Section.astro";
 import SectionHeader from "../ui/SectionHeader.astro";
+import Icon from "../ui/Icon.astro";
 import { COMPETITORS, COMPARISON_ROWS } from "../../data/comparison";
 import { translations } from "../../data/i18n";
 
@@ -14,7 +15,10 @@ const en = translations.en;
   />
 
   <div class="mt-8 flex justify-end">
-    <p data-i18n="compare_scroll_hint" class="text-xs font-medium text-[var(--accent-text)] md:hidden">
+    <p
+      data-i18n="compare_scroll_hint"
+      class="inline-flex items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-control)] px-2.5 py-1 text-xs font-medium text-[var(--accent-text)] lg:hidden"
+    >
       {en.compare_scroll_hint}
     </p>
   </div>
@@ -60,33 +64,46 @@ const en = translations.en;
         </tr>
       </thead>
       <tbody>
-        {COMPARISON_ROWS.map((row) => (
-          <tr class="compare-table-row">
-            <th
-              scope="row"
-              data-i18n={row.featureKey}
-              class="compare-sticky-cell sticky left-0 z-10 px-4 py-3.5 font-semibold text-[var(--text-primary)]"
-            >
-              {en[row.featureKey]}
-            </th>
-            {COMPETITORS.map((col) => {
-              const cellKey = row.cells[col.id];
-              return (
-                <td
-                  data-i18n={cellKey}
-                  class:list={[
-                    "px-4 py-3.5",
-                    col.highlight
-                      ? "compare-highlight-col font-medium text-[var(--text-primary)]"
-                      : "text-[var(--text-secondary)]",
-                  ]}
-                >
-                  {en[cellKey]}
-                </td>
-              );
-            })}
-          </tr>
-        ))}
+        {COMPARISON_ROWS.map((row, rowIdx) => {
+          const isLastRow = rowIdx === COMPARISON_ROWS.length - 1;
+          return (
+            <tr class="compare-table-row">
+              <th
+                scope="row"
+                data-i18n={row.featureKey}
+                class="compare-sticky-cell sticky left-0 z-10 px-4 py-3.5 font-semibold text-[var(--text-primary)]"
+              >
+                {en[row.featureKey]}
+              </th>
+              {COMPETITORS.map((col) => {
+                const cellKey = row.cells[col.id];
+                if (col.highlight) {
+                  return (
+                    <td
+                      class:list={[
+                        "compare-highlight-col px-4 py-3.5 font-medium text-[var(--text-primary)]",
+                        isLastRow ? "compare-highlight-last" : "",
+                      ]}
+                    >
+                      <div class="flex items-start gap-1.5">
+                        <Icon name="check" class="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" />
+                        <span data-i18n={cellKey}>{en[cellKey]}</span>
+                      </div>
+                    </td>
+                  );
+                }
+                return (
+                  <td
+                    data-i18n={cellKey}
+                    class="px-4 py-3.5 text-[var(--text-secondary)]"
+                  >
+                    {en[cellKey]}
+                  </td>
+                );
+              })}
+            </tr>
+          );
+        })}
       </tbody>
     </table>
   </div>

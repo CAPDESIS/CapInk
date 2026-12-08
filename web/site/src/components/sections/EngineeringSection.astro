@@ -14,12 +14,21 @@ const en = translations.en;
     subtitleKey="eng_subtitle"
   />
 
-  <p
-    data-i18n="eng_skip_note"
-    class="mt-6 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-control)] px-4 py-3 text-xs leading-relaxed text-[var(--text-secondary)] sm:text-sm"
-  >
-    {en.eng_skip_note}
-  </p>
+  <div class="mt-6 flex flex-col gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-control)] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+    <p
+      data-i18n="eng_skip_note"
+      class="text-xs leading-relaxed text-[var(--text-secondary)] sm:text-sm"
+    >
+      {en.eng_skip_note}
+    </p>
+    <a
+      href="#pricing"
+      data-i18n="eng_skip_cta"
+      class="inline-flex shrink-0 items-center self-start rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] sm:self-auto"
+    >
+      {en.eng_skip_cta}
+    </a>
+  </div>
 
   <MetricStrip items={ENGINEERING_STATS} class="mt-6" />
 
@@ -28,7 +37,7 @@ const en = translations.en;
       role="tablist"
       aria-label={en.eng_tablist_label}
       data-i18n-aria-label="eng_tablist_label"
-      class="flex flex-wrap gap-1 border-b border-[var(--border-subtle)]"
+      class="inline-flex max-w-full flex-wrap gap-1 rounded-xl bg-[var(--surface-control)] p-1"
     >
       {ENGINEERING_TABS.map((tab, idx) => {
         const isFirst = idx === 0;
@@ -42,10 +51,10 @@ const en = translations.en;
             aria-selected={isFirst ? "true" : "false"}
             data-eng-tab={tab.id}
             class:list={[
-              "eng-tab-btn -mb-px border-b-2 px-4 py-2.5 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]",
+              "eng-tab-btn rounded-lg px-3.5 py-2 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] sm:text-sm",
               isFirst
-                ? "border-[var(--accent)] text-[var(--text-primary)]"
-                : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]",
+                ? "bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-sm"
+                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]",
             ]}
           >
             <span data-i18n={tab.labelKey}>{en[tab.labelKey]}</span>
@@ -64,7 +73,7 @@ const en = translations.en;
           aria-labelledby={`eng-tab-${tab.id}`}
           data-eng-panel={tab.id}
           hidden={!isFirst}
-          class="divide-y divide-[var(--border-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          class="mt-4 divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
           {tab.rows.map((row) => (
             <div class="grid gap-2 py-5 sm:grid-cols-12 sm:gap-8">

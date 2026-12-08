@@ -131,19 +131,24 @@
 
   .compare-sticky-cell {
     background: var(--table-sticky-bg);
+    box-shadow: 6px 0 12px -8px rgba(0, 0, 0, 0.28);
     -webkit-backdrop-filter: blur(8px);
     backdrop-filter: blur(8px);
   }
 
   .compare-highlight-col {
     background: var(--compare-highlight-bg);
-    border-inline: 1px solid var(--compare-highlight-border);
+    border-inline: 1.5px solid var(--accent);
+  }
+
+  .compare-highlight-last {
+    border-bottom: 2px solid var(--accent);
   }
 
   .compare-highlight-head {
     background: var(--compare-highlight-head-bg);
-    border-inline: 1px solid var(--compare-highlight-border);
-    border-top: 2px solid var(--accent);
+    border-inline: 1.5px solid var(--accent);
+    border-top: 3px solid var(--accent);
   }
 
   .compare-table-row {

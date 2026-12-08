@@ -2944,6 +2944,8 @@ struct ToolbarPaintSnapshot {
     rainbow_ink: bool,
     cursor_halo: bool,
     camera_visible: bool,
+    loupe_active: bool,
+    timer_active: bool,
     stroke_style: StrokeStyleKind,
 }
 
@@ -3046,6 +3048,8 @@ fn paint_toolbar(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
                         rainbow_ink: eng.rainbow_ink,
                         cursor_halo: eng.cursor_highlight.enabled,
                         camera_visible: eng.camera_bubble_active,
+                        loupe_active: eng.loupe_enabled,
+                        timer_active: eng.timer.visible,
                         stroke_style: eng.stroke_style,
                     };
                     (excluded, s)
@@ -3249,6 +3253,18 @@ fn paint_toolbar_d2d(st: &mut ToolbarState, snap: ToolbarPaintSnapshot) -> (bool
                     brush.SetColor(&d2d_color(pal.stealth_emerald, 0.22));
                     rt.FillRoundedRectangle(&cell, &brush);
                     brush.SetColor(&d2d_color(pal.stealth_emerald, 0.90));
+                    rt.DrawRoundedRectangle(&cell, &brush, 1.2 * s, None);
+                }
+                ToolbarSlot::Item(ToolbarItem::Loupe) if snap.loupe_active => {
+                    brush.SetColor(&d2d_color(pal.active_accent, 0.22));
+                    rt.FillRoundedRectangle(&cell, &brush);
+                    brush.SetColor(&d2d_color(pal.active_accent, 0.90));
+                    rt.DrawRoundedRectangle(&cell, &brush, 1.2 * s, None);
+                }
+                ToolbarSlot::Item(ToolbarItem::Timer) if snap.timer_active => {
+                    brush.SetColor(&d2d_color(pal.freeze_amber, 0.22));
+                    rt.FillRoundedRectangle(&cell, &brush);
+                    brush.SetColor(&d2d_color(pal.freeze_amber, 0.90));
                     rt.DrawRoundedRectangle(&cell, &brush, 1.2 * s, None);
                 }
                 _ => {}
@@ -4210,8 +4226,12 @@ fn paint_toolbar_gdi_double_buffered(
             } else if (matches!(slot, ToolbarSlot::Item(ToolbarItem::Rainbow)) && snap.rainbow_ink)
                 || (matches!(slot, ToolbarSlot::Item(ToolbarItem::CursorHalo)) && snap.cursor_halo)
                 || (matches!(slot, ToolbarSlot::Item(ToolbarItem::Camera)) && snap.camera_visible)
+                || (matches!(slot, ToolbarSlot::Item(ToolbarItem::Loupe)) && snap.loupe_active)
             {
                 FillRect(mem_dc, &cell, stealth_brush);
+                text_color = color_to_colorref(pal.fg_on_active);
+            } else if matches!(slot, ToolbarSlot::Item(ToolbarItem::Timer)) && snap.timer_active {
+                FillRect(mem_dc, &cell, freeze_brush);
                 text_color = color_to_colorref(pal.fg_on_active);
             } else if matches!(slot, ToolbarSlot::Item(ToolbarItem::HideOrQuit)) {
                 FillRect(mem_dc, &cell, danger_brush);
@@ -4883,6 +4903,8 @@ mod tests {
                 eng.toolbar_excluded_from_capture = excluded;
                 eng.click_through = click_through;
                 eng.active_tool = tool;
+                eng.loupe_enabled = frozen;
+                eng.timer.visible = excluded;
             }
             {
                 let mut st = rc.borrow_mut();
@@ -4927,6 +4949,8 @@ mod tests {
                 eng.toolbar_excluded_from_capture = excluded;
                 eng.click_through = click_through;
                 eng.active_tool = tool;
+                eng.loupe_enabled = frozen;
+                eng.timer.visible = excluded;
             }
             {
                 let mut st = rc.borrow_mut();
@@ -4949,6 +4973,8 @@ mod tests {
             rainbow_ink: false,
             cursor_halo: false,
             camera_visible: false,
+            loupe_active: false,
+            timer_active: false,
             stroke_style: capink_core::StrokeStyleKind::Solid,
             click_through: false,
             frozen: false,

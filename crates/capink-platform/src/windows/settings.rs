@@ -38,19 +38,19 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_RMENU, VK_RWIN, VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX, BS_GROUPBOX, BS_PUSHBUTTON,
-    CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CBN_SELCHANGE, CBS_DROPDOWNLIST, CREATESTRUCTW,
-    CreateWindowExW, DLGC_WANTALLKEYS, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
-    GetWindowLongPtrW, GetWindowTextW, HMENU, HWND_TOPMOST, IDC_ARROW, IsWindow, LB_ADDSTRING,
-    LB_GETCURSEL, LB_RESETCONTENT, LB_SETCURSEL, LBN_SELCHANGE, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY,
-    LoadCursorW, LoadIconW, PostMessageW, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW,
-    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW, SetForegroundWindow,
-    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WM_APP, WM_COMMAND, WM_CREATE, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX,
-    WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_ERASEBKGND, WM_GETDLGCODE,
-    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS, WM_SETFONT,
-    WM_SYSKEYDOWN, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOPMOST,
-    WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, BS_GROUPBOX,
+    BS_PUSHBUTTON, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CBN_SELCHANGE, CBS_DROPDOWNLIST,
+    CREATESTRUCTW, CreateWindowExW, DLGC_WANTALLKEYS, DefWindowProcW, DestroyWindow, GWLP_USERDATA,
+    GetClientRect, GetWindowLongPtrW, GetWindowTextW, HMENU, HWND_TOPMOST, IDC_ARROW, IsWindow,
+    LB_ADDSTRING, LB_GETCURSEL, LB_RESETCONTENT, LB_SETCURSEL, LB_SETTABSTOPS, LBN_SELCHANGE,
+    LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LBS_USETABSTOPS, LoadCursorW, LoadIconW, PostMessageW,
+    RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
+    ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_COMMAND, WM_CREATE, WM_CTLCOLORBTN,
+    WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM,
+    WM_ERASEBKGND, WM_GETDLGCODE, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_NCDESTROY, WM_PAINT,
+    WM_SETFOCUS, WM_SETFONT, WM_SYSKEYDOWN, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD,
+    WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 use windows::core::{PCWSTR, w};
 
@@ -427,17 +427,19 @@ struct SettingsColors {
     accent: COLORREF,
     bg_brush: HBRUSH,
     input_brush: HBRUSH,
+    divider_brush: HBRUSH,
     dark_mode: bool,
 }
 
 impl SettingsColors {
     fn for_theme(resolved: ResolvedTheme) -> Self {
-        let (bg, input_bg, text, accent, dark_mode) = match resolved {
+        let (bg, input_bg, text, accent, divider, dark_mode) = match resolved {
             ResolvedTheme::Light => (
                 COLORREF(0x00F9F5F1),
                 COLORREF(0x00FFFFFF),
                 COLORREF(0x002A170F),
                 COLORREF(0x00EB6325),
+                COLORREF(0x00E1D8CE),
                 false,
             ),
             ResolvedTheme::HighContrast => (
@@ -445,6 +447,7 @@ impl SettingsColors {
                 COLORREF(0x00000000),
                 COLORREF(0x00FFFFFF),
                 COLORREF(0x0000FFFF),
+                COLORREF(0x00FFFFFF),
                 true,
             ),
             ResolvedTheme::Dark => (
@@ -452,11 +455,18 @@ impl SettingsColors {
                 COLORREF(0x002B1E18),
                 COLORREF(0x00FCF8F5),
                 COLORREF(0x00FF7C4F),
+                COLORREF(0x004A382E),
                 true,
             ),
         };
         // SAFETY: Creating solid GDI brushes owned by `SettingsState` and freed on `Drop`.
-        let (bg_brush, input_brush) = unsafe { (CreateSolidBrush(bg), CreateSolidBrush(input_bg)) };
+        let (bg_brush, input_brush, divider_brush) = unsafe {
+            (
+                CreateSolidBrush(bg),
+                CreateSolidBrush(input_bg),
+                CreateSolidBrush(divider),
+            )
+        };
         Self {
             bg,
             input_bg,
@@ -464,6 +474,7 @@ impl SettingsColors {
             accent,
             bg_brush,
             input_brush,
+            divider_brush,
             dark_mode,
         }
     }
@@ -475,6 +486,7 @@ impl Drop for SettingsColors {
         unsafe {
             let _ = DeleteObject(HGDIOBJ(self.bg_brush.0));
             let _ = DeleteObject(HGDIOBJ(self.input_brush.0));
+            let _ = DeleteObject(HGDIOBJ(self.divider_brush.0));
         }
     }
 }
@@ -741,7 +753,7 @@ fn format_shortcut_row(locale: Locale, profile: &HotkeyProfile, action: Action) 
     let key = profile
         .binding_label(action)
         .unwrap_or_else(|| "-".to_owned());
-    format!("{label:<32}  {key}")
+    format!("{label}\t{key}")
 }
 
 fn refresh_shortcuts_list_and_capture(state: &mut SettingsState) {
@@ -2993,7 +3005,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         hwnd,
         w!("LISTBOX"),
         "",
-        WINDOW_STYLE(LBS_NOTIFY as u32 | LBS_NOINTEGRALHEIGHT as u32)
+        WINDOW_STYLE(LBS_NOTIFY as u32 | LBS_NOINTEGRALHEIGHT as u32 | LBS_USETABSTOPS as u32)
             | WS_BORDER
             | WS_VSCROLL
             | WS_TABSTOP,
@@ -3002,6 +3014,18 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         ID_LIST_SHORTCUTS,
         false,
     );
+    if !list_shortcuts.is_invalid() {
+        let mut tab_stops = [108i32];
+        // SAFETY: Setting dialog-unit column tab stop for shortcut rows inside live Win32 ListBox.
+        unsafe {
+            let _ = SendMessageW(
+                list_shortcuts,
+                LB_SETTABSTOPS,
+                Some(WPARAM(tab_stops.len())),
+                Some(LPARAM(tab_stops.as_mut_ptr() as isize)),
+            );
+        }
+    }
 
     // SAFETY: Creating custom capture box child window registered in `capture_box_wnd_proc`.
     let capture_box = unsafe {
@@ -3096,7 +3120,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         hwnd,
         w!("BUTTON"),
         tr(loc, UiKey::SettingsApplySaveBtn),
-        WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
+        WINDOW_STYLE(BS_DEFPUSHBUTTON as u32) | WS_TABSTOP,
         Default::default(),
         r::BTN_APPLY_SAVE,
         ID_BTN_APPLY_SAVE,
@@ -3794,10 +3818,18 @@ unsafe fn settings_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             if let Ok(st) = rc.try_borrow() {
                 let hdc = HDC(wparam.0 as *mut c_void);
                 let mut client = RECT::default();
-                // SAFETY: Filling Settings window background with theme brush.
+                let rule_top = scale_dpi(647, st.dpi);
+                let rule_rect = RECT {
+                    left: scale_dpi(14, st.dpi),
+                    top: rule_top,
+                    right: scale_dpi(946, st.dpi),
+                    bottom: rule_top + 1,
+                };
+                // SAFETY: Filling Settings window background and footer divider rule cleanly.
                 unsafe {
                     let _ = GetClientRect(hwnd, &mut client);
                     FillRect(hdc, &client, st.colors.bg_brush);
+                    FillRect(hdc, &rule_rect, st.colors.divider_brush);
                 }
                 return LRESULT(1);
             }

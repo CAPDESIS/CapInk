@@ -3098,9 +3098,14 @@ pub fn run_overlay_event_loop_with_config_path(
             if init_canvas_hotkeys {
                 sync_escape_hotkey(hwnd, &mut st, true);
             }
+            if init_visible && clean_cfg.canvas.presenter_hud {
+                let mut eng = st.engine.lock();
+                eng.push_action_hud(tr(resolved_locale, UiKey::HudReadyStartup), qpc_now_us());
+            }
         }
 
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let _ = PostMessageW(Some(hwnd), WM_APP_SYNC_AND_RENDER, WPARAM(0), LPARAM(0));
         let _ = SetWindowPos(
             hwnd,
             Some(HWND_TOPMOST),

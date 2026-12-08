@@ -445,6 +445,20 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
     unsafe {
         let hmenu = CreatePopupMenu().ok()?;
 
+        unsafe fn append_popup_menu(parent: HMENU, sub: HMENU, title: &str) {
+            let w_title = to_wide_z(title);
+            // SAFETY: Appending `sub` popup handle into `parent` menu and freeing `sub` on error.
+            if unsafe {
+                AppendMenuW(parent, MF_POPUP, sub.0 as usize, PCWSTR(w_title.as_ptr())).is_err()
+            } {
+                // SAFETY: Reclaiming unattached popup menu handle.
+                unsafe {
+                    let _ = DestroyMenu(sub);
+                }
+            }
+        }
+
+        // Group 1: Live Overlay Controls
         append_str_item(
             hmenu,
             state.overlay_visible,
@@ -459,1022 +473,926 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
         );
         append_str_item(
             hmenu,
-            state.toolbar_excluded_from_capture,
-            IDM_TOGGLE_TOOLBAR_CAPTURE,
-            tr(loc, UiKey::MenuHideFromCaptureObs),
-        );
-        append_str_item(
-            hmenu,
             state.frozen,
             IDM_FREEZE_ZOOM,
             tr(loc, UiKey::MenuFreezeZoom),
         );
-
-        if let Ok(hboard_menu) = CreatePopupMenu() {
-            append_str_item(
-                hboard_menu,
-                state.board_mode == BoardMode::Transparent,
-                IDM_BOARD_TRANSPARENT,
-                tr(loc, UiKey::BoardTransparentOverlay),
-            );
-            append_str_item(
-                hboard_menu,
-                state.board_mode == BoardMode::Whiteboard,
-                IDM_BOARD_WHITEBOARD,
-                tr(loc, UiKey::BoardWhiteboard),
-            );
-            append_str_item(
-                hboard_menu,
-                state.board_mode == BoardMode::Blackboard,
-                IDM_BOARD_BLACKBOARD,
-                tr(loc, UiKey::BoardBlackboard),
-            );
-            append_str_item(
-                hboard_menu,
-                state.board_mode == BoardMode::CustomColor,
-                IDM_BOARD_CUSTOM_COLOR,
-                tr(loc, UiKey::BoardCustomColor),
-            );
-            let _ = AppendMenuW(hboard_menu, MF_SEPARATOR, 0, None);
-            let cbc = state.custom_board_color;
-            for (id, col, label) in [
-                (IDM_BOARD_COLOR_SLATE, BOARD_COLOR_SLATE, "#1E293B Slate"),
-                (IDM_BOARD_COLOR_NAVY, BOARD_COLOR_NAVY, "#0F172A Navy"),
-                (IDM_BOARD_COLOR_FOREST, BOARD_COLOR_FOREST, "#0B2E24 Forest"),
-                (IDM_BOARD_COLOR_WARM, BOARD_COLOR_WARM, "#1F1714 Studio"),
-                (IDM_BOARD_COLOR_PAPER, BOARD_COLOR_PAPER, "#FAF7F2 Paper"),
-            ] {
-                append_str_item(
-                    hboard_menu,
-                    (cbc.r, cbc.g, cbc.b) == (col.r, col.g, col.b),
-                    id,
-                    label,
-                );
-            }
-            if let Ok(hgrid_menu) = CreatePopupMenu() {
-                for (id, grid, key) in [
-                    (IDM_GRID_NONE, GridStyle::Blank, UiKey::GridBlank),
-                    (IDM_GRID_DOTS, GridStyle::Dots, UiKey::GridDots),
-                    (IDM_GRID_LINED, GridStyle::Ruled, UiKey::GridRuled),
-                    (IDM_GRID_GRID, GridStyle::Grid, UiKey::GridSquare),
-                ] {
-                    append_str_item(hgrid_menu, state.grid_style == grid, id, tr(loc, key));
-                }
-                let g_title = to_wide_z(tr(loc, UiKey::MenuGridStyle));
-                if AppendMenuW(
-                    hboard_menu,
-                    MF_POPUP,
-                    hgrid_menu.0 as usize,
-                    PCWSTR(g_title.as_ptr()),
-                )
-                .is_err()
-                {
-                    let _ = DestroyMenu(hgrid_menu);
-                }
-            }
-            let title = to_wide_z(tr(loc, UiKey::MenuBoardMode));
-            if AppendMenuW(
-                hmenu,
-                MF_POPUP,
-                hboard_menu.0 as usize,
-                PCWSTR(title.as_ptr()),
-            )
-            .is_err()
-            {
-                let _ = DestroyMenu(hboard_menu);
-            }
-        }
-
-        if let Ok(hmon_menu) = CreatePopupMenu() {
-            append_str_item(
-                hmon_menu,
-                matches!(state.monitor_target, MonitorTargetMode::ActiveMonitor),
-                IDM_MONITOR_ACTIVE,
-                tr(loc, UiKey::MonitorActive),
-            );
-            append_str_item(
-                hmon_menu,
-                matches!(state.monitor_target, MonitorTargetMode::AllMonitors),
-                IDM_MONITOR_ALL,
-                tr(loc, UiKey::MonitorAll),
-            );
-            let count = state.monitor_count.clamp(1, MAX_TRAY_MONITORS);
-            for idx in 0..count {
-                let checked = matches!(state.monitor_target, MonitorTargetMode::SpecificMonitor { index } if index == idx)
-                    || (matches!(state.monitor_target, MonitorTargetMode::ActiveMonitor)
-                        && count == 1
-                        && idx == state.active_monitor_idx);
-                let label = format_monitor_label(loc, idx + 1, idx == 0);
-                append_str_item(hmon_menu, checked, IDM_SWITCH_MONITOR_BASE + idx, &label);
-            }
-            let title = to_wide_z(tr(loc, UiKey::MenuMonitorTarget));
-            if AppendMenuW(
-                hmenu,
-                MF_POPUP,
-                hmon_menu.0 as usize,
-                PCWSTR(title.as_ptr()),
-            )
-            .is_err()
-            {
-                let _ = DestroyMenu(hmon_menu);
-            }
-        }
-
-        if let Ok(htheme_menu) = CreatePopupMenu() {
-            append_str_item(
-                htheme_menu,
-                state.theme == ToolbarTheme::System,
-                IDM_THEME_SYSTEM,
-                tr(loc, UiKey::ThemeSystem),
-            );
-            append_str_item(
-                htheme_menu,
-                state.theme == ToolbarTheme::Dark,
-                IDM_THEME_DARK,
-                tr(loc, UiKey::ThemeDark),
-            );
-            append_str_item(
-                htheme_menu,
-                state.theme == ToolbarTheme::Light,
-                IDM_THEME_LIGHT,
-                tr(loc, UiKey::ThemeLight),
-            );
-            append_str_item(
-                htheme_menu,
-                state.theme == ToolbarTheme::HighContrast,
-                IDM_THEME_HIGH_CONTRAST,
-                tr(loc, UiKey::ThemeHighContrast),
-            );
-            let title = to_wide_z(tr(loc, UiKey::MenuTheme));
-            if AppendMenuW(
-                hmenu,
-                MF_POPUP,
-                htheme_menu.0 as usize,
-                PCWSTR(title.as_ptr()),
-            )
-            .is_err()
-            {
-                let _ = DestroyMenu(htheme_menu);
-            }
-        }
-
-        if let Ok(hlang_menu) = CreatePopupMenu() {
-            append_str_item(
-                hlang_menu,
-                state.language == LanguageSetting::System,
-                IDM_LANG_SYSTEM,
-                tr(loc, UiKey::LangSystem),
-            );
-            append_str_item(
-                hlang_menu,
-                state.language == LanguageSetting::En,
-                IDM_LANG_EN,
-                tr(loc, UiKey::LangEnglish),
-            );
-            append_str_item(
-                hlang_menu,
-                state.language == LanguageSetting::Es,
-                IDM_LANG_ES,
-                tr(loc, UiKey::LangSpanish),
-            );
-            let title = to_wide_z(tr(loc, UiKey::MenuLanguage));
-            if AppendMenuW(
-                hmenu,
-                MF_POPUP,
-                hlang_menu.0 as usize,
-                PCWSTR(title.as_ptr()),
-            )
-            .is_err()
-            {
-                let _ = DestroyMenu(hlang_menu);
-            }
-        }
-
-        if let Ok(hprof_menu) = CreatePopupMenu() {
-            for (cmd, prof) in [
-                (IDM_PROFILE_AUTO, PerformanceProfile::Auto),
-                (IDM_PROFILE_ECO, PerformanceProfile::Eco),
-                (IDM_PROFILE_BALANCED, PerformanceProfile::Balanced),
-                (IDM_PROFILE_PERFORMANCE, PerformanceProfile::Performance),
-                (IDM_PROFILE_ULTRA, PerformanceProfile::Ultra),
-            ] {
-                let label = format_profile_menu_label(loc, prof, state.recommended_profile);
-                append_str_item(hprof_menu, state.profile == prof, cmd, &label);
-            }
-            let title = to_wide_z(tr(loc, UiKey::MenuPerformanceProfile));
-            if AppendMenuW(
-                hmenu,
-                MF_POPUP,
-                hprof_menu.0 as usize,
-                PCWSTR(title.as_ptr()),
-            )
-            .is_err()
-            {
-                let _ = DestroyMenu(hprof_menu);
-            }
-        }
-
-        if let Ok(hfps_menu) = CreatePopupMenu() {
-            append_str_item(
-                hfps_menu,
-                state.target_fps == TARGET_FPS_AUTO,
-                IDM_FPS_AUTO,
-                &format_refresh_auto_label(loc, state.active_monitor_hz),
-            );
-            for (cmd, fps, key) in [
-                (IDM_FPS_60, 60u16, UiKey::Refresh60),
-                (IDM_FPS_120, 120u16, UiKey::Refresh120),
-                (IDM_FPS_144, 144u16, UiKey::Refresh144),
-                (IDM_FPS_240, 240u16, UiKey::Refresh240),
-                (IDM_FPS_360, 360u16, UiKey::Refresh360),
-                (
-                    IDM_FPS_UNCAPPED,
-                    TARGET_FPS_UNCAPPED,
-                    UiKey::RefreshUncapped,
-                ),
-            ] {
-                append_str_item(hfps_menu, state.target_fps == fps, cmd, tr(loc, key));
-            }
-            let title = to_wide_z(tr(loc, UiKey::MenuRefreshRate));
-            if AppendMenuW(
-                hmenu,
-                MF_POPUP,
-                hfps_menu.0 as usize,
-                PCWSTR(title.as_ptr()),
-            )
-            .is_err()
-            {
-                let _ = DestroyMenu(hfps_menu);
-            }
-        }
-
-        if let Ok(hwidth_menu) = CreatePopupMenu() {
-            const PRESET_DEFS: [(usize, f32, UiKey); 5] = [
-                (IDM_WIDTH_XS, 2.0, UiKey::MenuStrokeWidthXs),
-                (IDM_WIDTH_S, 4.0, UiKey::MenuStrokeWidthS),
-                (IDM_WIDTH_M, 8.0, UiKey::MenuStrokeWidthM),
-                (IDM_WIDTH_L, 14.0, UiKey::MenuStrokeWidthL),
-                (IDM_WIDTH_XL, 24.0, UiKey::MenuStrokeWidthXl),
-            ];
-            for (cmd, w_val, key) in PRESET_DEFS {
-                append_str_item(
-                    hwidth_menu,
-                    (state.active_pen_width_dip - w_val).abs() < 0.5,
-                    cmd,
-                    tr(loc, key),
-                );
-            }
-            let title = to_wide_z(tr(loc, UiKey::MenuStrokeWidth));
-            if AppendMenuW(
-                hmenu,
-                MF_POPUP,
-                hwidth_menu.0 as usize,
-                PCWSTR(title.as_ptr()),
-            )
-            .is_err()
-            {
-                let _ = DestroyMenu(hwidth_menu);
-            }
-        }
-
         append_str_item(
             hmenu,
-            state.shape_filled,
-            IDM_TOGGLE_SHAPE_FILL,
-            tr(loc, UiKey::MenuShapeFill),
+            state.toolbar_excluded_from_capture,
+            IDM_TOGGLE_TOOLBAR_CAPTURE,
+            tr(loc, UiKey::MenuHideFromCaptureObs),
         );
+        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
 
-        if let Ok(hstroke_menu) = CreatePopupMenu() {
-            append_str_item(
-                hstroke_menu,
-                state.stroke_style == StrokeStyleKind::Solid,
-                IDM_STROKE_SOLID,
-                tr(loc, UiKey::StrokeStyleSolid),
-            );
-            append_str_item(
-                hstroke_menu,
-                state.stroke_style == StrokeStyleKind::Dashed,
-                IDM_STROKE_DASHED,
-                tr(loc, UiKey::StrokeStyleDashed),
-            );
-            append_str_item(
-                hstroke_menu,
-                state.stroke_style == StrokeStyleKind::Dotted,
-                IDM_STROKE_DOTTED,
-                tr(loc, UiKey::StrokeStyleDotted),
-            );
-            let title = to_wide_z(tr(loc, UiKey::MenuStrokeStyle));
-            if AppendMenuW(
-                hmenu,
-                MF_POPUP,
-                hstroke_menu.0 as usize,
-                PCWSTR(title.as_ptr()),
-            )
-            .is_err()
-            {
-                let _ = DestroyMenu(hstroke_menu);
+        // Group 2A: Drawing & Canvas submenu
+        if let Ok(hdrawing_menu) = CreatePopupMenu() {
+            if let Ok(hboard_menu) = CreatePopupMenu() {
+                append_str_item(
+                    hboard_menu,
+                    state.board_mode == BoardMode::Transparent,
+                    IDM_BOARD_TRANSPARENT,
+                    tr(loc, UiKey::BoardTransparentOverlay),
+                );
+                append_str_item(
+                    hboard_menu,
+                    state.board_mode == BoardMode::Whiteboard,
+                    IDM_BOARD_WHITEBOARD,
+                    tr(loc, UiKey::BoardWhiteboard),
+                );
+                append_str_item(
+                    hboard_menu,
+                    state.board_mode == BoardMode::Blackboard,
+                    IDM_BOARD_BLACKBOARD,
+                    tr(loc, UiKey::BoardBlackboard),
+                );
+                append_str_item(
+                    hboard_menu,
+                    state.board_mode == BoardMode::CustomColor,
+                    IDM_BOARD_CUSTOM_COLOR,
+                    tr(loc, UiKey::BoardCustomColor),
+                );
+                let _ = AppendMenuW(hboard_menu, MF_SEPARATOR, 0, None);
+                let cbc = state.custom_board_color;
+                for (id, col, label) in [
+                    (IDM_BOARD_COLOR_SLATE, BOARD_COLOR_SLATE, "#1E293B Slate"),
+                    (IDM_BOARD_COLOR_NAVY, BOARD_COLOR_NAVY, "#0F172A Navy"),
+                    (IDM_BOARD_COLOR_FOREST, BOARD_COLOR_FOREST, "#0B2E24 Forest"),
+                    (IDM_BOARD_COLOR_WARM, BOARD_COLOR_WARM, "#1F1714 Studio"),
+                    (IDM_BOARD_COLOR_PAPER, BOARD_COLOR_PAPER, "#FAF7F2 Paper"),
+                ] {
+                    append_str_item(
+                        hboard_menu,
+                        (cbc.r, cbc.g, cbc.b) == (col.r, col.g, col.b),
+                        id,
+                        label,
+                    );
+                }
+                if let Ok(hgrid_menu) = CreatePopupMenu() {
+                    for (id, grid, key) in [
+                        (IDM_GRID_NONE, GridStyle::Blank, UiKey::GridBlank),
+                        (IDM_GRID_DOTS, GridStyle::Dots, UiKey::GridDots),
+                        (IDM_GRID_LINED, GridStyle::Ruled, UiKey::GridRuled),
+                        (IDM_GRID_GRID, GridStyle::Grid, UiKey::GridSquare),
+                    ] {
+                        append_str_item(hgrid_menu, state.grid_style == grid, id, tr(loc, key));
+                    }
+                    append_popup_menu(hboard_menu, hgrid_menu, tr(loc, UiKey::MenuGridStyle));
+                }
+                append_popup_menu(hdrawing_menu, hboard_menu, tr(loc, UiKey::MenuBoardMode));
             }
-        }
 
-        if let Ok(htext_menu) = CreatePopupMenu() {
-            let active_font = sanitize_font_family(&state.text_font_family);
-            if !PRESET_FONT_FAMILIES
-                .iter()
-                .any(|f| f.eq_ignore_ascii_case(&active_font))
-            {
-                append_str_item(htext_menu, true, IDM_TEXT_FONT_CUSTOM, &active_font);
+            if let Ok(hwidth_menu) = CreatePopupMenu() {
+                const PRESET_DEFS: [(usize, f32, UiKey); 5] = [
+                    (IDM_WIDTH_XS, 2.0, UiKey::MenuStrokeWidthXs),
+                    (IDM_WIDTH_S, 4.0, UiKey::MenuStrokeWidthS),
+                    (IDM_WIDTH_M, 8.0, UiKey::MenuStrokeWidthM),
+                    (IDM_WIDTH_L, 14.0, UiKey::MenuStrokeWidthL),
+                    (IDM_WIDTH_XL, 24.0, UiKey::MenuStrokeWidthXl),
+                ];
+                for (cmd, w_val, key) in PRESET_DEFS {
+                    append_str_item(
+                        hwidth_menu,
+                        (state.active_pen_width_dip - w_val).abs() < 0.5,
+                        cmd,
+                        tr(loc, key),
+                    );
+                }
+                append_popup_menu(hdrawing_menu, hwidth_menu, tr(loc, UiKey::MenuStrokeWidth));
             }
-            for (idx, &preset) in PRESET_FONT_FAMILIES.iter().enumerate() {
+
+            append_str_item(
+                hdrawing_menu,
+                state.shape_filled,
+                IDM_TOGGLE_SHAPE_FILL,
+                tr(loc, UiKey::MenuShapeFill),
+            );
+
+            if let Ok(hstroke_menu) = CreatePopupMenu() {
+                append_str_item(
+                    hstroke_menu,
+                    state.stroke_style == StrokeStyleKind::Solid,
+                    IDM_STROKE_SOLID,
+                    tr(loc, UiKey::StrokeStyleSolid),
+                );
+                append_str_item(
+                    hstroke_menu,
+                    state.stroke_style == StrokeStyleKind::Dashed,
+                    IDM_STROKE_DASHED,
+                    tr(loc, UiKey::StrokeStyleDashed),
+                );
+                append_str_item(
+                    hstroke_menu,
+                    state.stroke_style == StrokeStyleKind::Dotted,
+                    IDM_STROKE_DOTTED,
+                    tr(loc, UiKey::StrokeStyleDotted),
+                );
+                append_popup_menu(hdrawing_menu, hstroke_menu, tr(loc, UiKey::MenuStrokeStyle));
+            }
+
+            if let Ok(htext_menu) = CreatePopupMenu() {
+                let active_font = sanitize_font_family(&state.text_font_family);
+                if !PRESET_FONT_FAMILIES
+                    .iter()
+                    .any(|f| f.eq_ignore_ascii_case(&active_font))
+                {
+                    append_str_item(htext_menu, true, IDM_TEXT_FONT_CUSTOM, &active_font);
+                }
+                for (idx, &preset) in PRESET_FONT_FAMILIES.iter().enumerate() {
+                    append_str_item(
+                        htext_menu,
+                        active_font.eq_ignore_ascii_case(preset),
+                        IDM_TEXT_FONT_BASE + idx,
+                        preset,
+                    );
+                }
+                let _ = AppendMenuW(htext_menu, MF_SEPARATOR, 0, None);
                 append_str_item(
                     htext_menu,
-                    active_font.eq_ignore_ascii_case(preset),
-                    IDM_TEXT_FONT_BASE + idx,
-                    preset,
+                    state.text_background_pill,
+                    IDM_TOGGLE_TEXT_BACKDROP,
+                    tr(loc, UiKey::MenuTextBackdrop),
                 );
+                append_str_item(
+                    htext_menu,
+                    state.text_bold,
+                    IDM_TOGGLE_TEXT_BOLD,
+                    tr(loc, UiKey::MenuTextBold),
+                );
+                append_str_item(
+                    htext_menu,
+                    state.text_italic,
+                    IDM_TOGGLE_TEXT_ITALIC,
+                    tr(loc, UiKey::MenuTextItalic),
+                );
+                append_popup_menu(hdrawing_menu, htext_menu, tr(loc, UiKey::MenuTextStyle));
             }
-            let _ = AppendMenuW(htext_menu, MF_SEPARATOR, 0, None);
+
             append_str_item(
-                htext_menu,
-                state.text_background_pill,
-                IDM_TOGGLE_TEXT_BACKDROP,
-                tr(loc, UiKey::MenuTextBackdrop),
+                hdrawing_menu,
+                state.rainbow_ink,
+                IDM_TOGGLE_RAINBOW,
+                tr(loc, UiKey::MenuRainbowInk),
             );
-            append_str_item(
-                htext_menu,
-                state.text_bold,
-                IDM_TOGGLE_TEXT_BOLD,
-                tr(loc, UiKey::MenuTextBold),
-            );
-            append_str_item(
-                htext_menu,
-                state.text_italic,
-                IDM_TOGGLE_TEXT_ITALIC,
-                tr(loc, UiKey::MenuTextItalic),
-            );
-            let title = to_wide_z(tr(loc, UiKey::MenuTextStyle));
-            if AppendMenuW(
-                hmenu,
-                MF_POPUP,
-                htext_menu.0 as usize,
-                PCWSTR(title.as_ptr()),
-            )
-            .is_err()
-            {
-                let _ = DestroyMenu(htext_menu);
+
+            if let Ok(hfading_menu) = CreatePopupMenu() {
+                append_str_item(
+                    hfading_menu,
+                    state.fading_ink,
+                    IDM_FADING_TOGGLE,
+                    tr(loc, UiKey::MenuFadingToggle),
+                );
+                if let Ok(hdur) = CreatePopupMenu() {
+                    let fms = state.fading_lifetime_ms;
+                    for (checked, id, lbl) in [
+                        (fms <= 2_000, IDM_FADING_DUR_1500, "1.5 s"),
+                        ((2_001..=4_000).contains(&fms), IDM_FADING_DUR_3000, "3.0 s"),
+                        ((4_001..=6_500).contains(&fms), IDM_FADING_DUR_5000, "5.0 s"),
+                        (fms > 6_500, IDM_FADING_DUR_8000, "8.0 s"),
+                    ] {
+                        append_str_item(hdur, checked, id, lbl);
+                    }
+                    append_popup_menu(hfading_menu, hdur, tr(loc, UiKey::MenuFadingDuration));
+                }
+                let _ = AppendMenuW(hfading_menu, MF_SEPARATOR, 0, None);
+                append_str_item(
+                    hfading_menu,
+                    state.auto_save_sessions,
+                    IDM_AUTO_SAVE_SESSIONS,
+                    tr(loc, UiKey::MenuAutoSaveSessions),
+                );
+                append_popup_menu(hdrawing_menu, hfading_menu, tr(loc, UiKey::MenuFadingInk));
             }
+
+            append_popup_menu(hmenu, hdrawing_menu, tr(loc, UiKey::MenuGroupDrawingCanvas));
         }
 
+        // Group 2B: Presenter Studio submenu
+        if let Ok(hpresenter_menu) = CreatePopupMenu() {
+            if let Ok(hhalo_menu) = CreatePopupMenu() {
+                append_str_item(
+                    hhalo_menu,
+                    state.cursor_highlight.enabled,
+                    IDM_HALO_TOGGLE,
+                    tr(loc, UiKey::MenuCursorHaloToggle),
+                );
+                let _ = AppendMenuW(hhalo_menu, MF_SEPARATOR, 0, None);
+                append_str_item(
+                    hhalo_menu,
+                    state.cursor_highlight.shape == CursorHighlightShape::Circle,
+                    IDM_HALO_SHAPE_CIRCLE,
+                    tr(loc, UiKey::MenuHaloShapeCircle),
+                );
+                append_str_item(
+                    hhalo_menu,
+                    state.cursor_highlight.shape == CursorHighlightShape::Squircle,
+                    IDM_HALO_SHAPE_SQUIRCLE,
+                    tr(loc, UiKey::MenuHaloShapeSquircle),
+                );
+                append_str_item(
+                    hhalo_menu,
+                    !state.cursor_highlight.dashed,
+                    IDM_HALO_STYLE_SOLID,
+                    tr(loc, UiKey::MenuHaloStyleSolid),
+                );
+                append_str_item(
+                    hhalo_menu,
+                    state.cursor_highlight.dashed,
+                    IDM_HALO_STYLE_DASHED,
+                    tr(loc, UiKey::MenuHaloStyleDashed),
+                );
+                let _ = AppendMenuW(hhalo_menu, MF_SEPARATOR, 0, None);
+                append_str_item(
+                    hhalo_menu,
+                    state.spotlight_follow_cursor,
+                    IDM_SPOTLIGHT_FOLLOW,
+                    tr(loc, UiKey::MenuSpotlightFollow),
+                );
+                if let Ok(hdim_menu) = CreatePopupMenu() {
+                    let dim = state.spotlight_dim_opacity;
+                    for (checked, id, lbl) in [
+                        (dim < 0.45, IDM_SPOTLIGHT_DIM_LIGHT, "35%"),
+                        (
+                            (0.45..0.63).contains(&dim),
+                            IDM_SPOTLIGHT_DIM_BALANCED,
+                            "55%",
+                        ),
+                        ((0.63..0.78).contains(&dim), IDM_SPOTLIGHT_DIM_DEEP, "72%"),
+                        (dim >= 0.78, IDM_SPOTLIGHT_DIM_CINEMA, "85%"),
+                    ] {
+                        append_str_item(hdim_menu, checked, id, lbl);
+                    }
+                    append_popup_menu(hhalo_menu, hdim_menu, tr(loc, UiKey::MenuSpotlightDim));
+                }
+                let _ = AppendMenuW(hhalo_menu, MF_SEPARATOR, 0, None);
+                let hc = state.cursor_highlight.color;
+                append_str_item(
+                    hhalo_menu,
+                    (hc.r, hc.g, hc.b)
+                        == (HALO_COLOR_AMBER.r, HALO_COLOR_AMBER.g, HALO_COLOR_AMBER.b),
+                    IDM_HALO_COLOR_AMBER,
+                    tr(loc, UiKey::MenuHaloColorAmber),
+                );
+                append_str_item(
+                    hhalo_menu,
+                    (hc.r, hc.g, hc.b) == (HALO_COLOR_BLUE.r, HALO_COLOR_BLUE.g, HALO_COLOR_BLUE.b),
+                    IDM_HALO_COLOR_BLUE,
+                    tr(loc, UiKey::MenuHaloColorBlue),
+                );
+                append_str_item(
+                    hhalo_menu,
+                    (hc.r, hc.g, hc.b) == (HALO_COLOR_PINK.r, HALO_COLOR_PINK.g, HALO_COLOR_PINK.b),
+                    IDM_HALO_COLOR_PINK,
+                    tr(loc, UiKey::MenuHaloColorPink),
+                );
+                append_str_item(
+                    hhalo_menu,
+                    (hc.r, hc.g, hc.b)
+                        == (HALO_COLOR_GREEN.r, HALO_COLOR_GREEN.g, HALO_COLOR_GREEN.b),
+                    IDM_HALO_COLOR_GREEN,
+                    tr(loc, UiKey::MenuHaloColorGreen),
+                );
+                let _ = AppendMenuW(hhalo_menu, MF_SEPARATOR, 0, None);
+                let hr = state.cursor_highlight.radius_dip;
+                append_str_item(
+                    hhalo_menu,
+                    hr < 24.0,
+                    IDM_HALO_SIZE_SMALL,
+                    tr(loc, UiKey::MenuHaloSizeSmall),
+                );
+                append_str_item(
+                    hhalo_menu,
+                    (24.0..=34.0).contains(&hr),
+                    IDM_HALO_SIZE_MEDIUM,
+                    tr(loc, UiKey::MenuHaloSizeMedium),
+                );
+                append_str_item(
+                    hhalo_menu,
+                    hr > 34.0,
+                    IDM_HALO_SIZE_LARGE,
+                    tr(loc, UiKey::MenuHaloSizeLarge),
+                );
+                append_popup_menu(hpresenter_menu, hhalo_menu, tr(loc, UiKey::MenuCursorHalo));
+            }
+
+            if let Ok(hcamera_menu) = CreatePopupMenu() {
+                append_str_item(
+                    hcamera_menu,
+                    state.camera_active,
+                    IDM_CAMERA_TOGGLE,
+                    tr(loc, UiKey::MenuCameraToggle),
+                );
+                let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
+                append_str_item(
+                    hcamera_menu,
+                    state.camera.shape == CameraShape::Circle,
+                    IDM_CAMERA_SHAPE_CIRCLE,
+                    tr(loc, UiKey::MenuCameraShapeCircle),
+                );
+                append_str_item(
+                    hcamera_menu,
+                    state.camera.shape == CameraShape::RoundedSquare,
+                    IDM_CAMERA_SHAPE_SQUARE,
+                    tr(loc, UiKey::MenuCameraShapeSquare),
+                );
+                append_str_item(
+                    hcamera_menu,
+                    state.camera.shape == CameraShape::Squircle,
+                    IDM_CAMERA_SHAPE_SQUIRCLE,
+                    tr(loc, UiKey::MenuCameraShapeSquircle),
+                );
+                append_str_item(
+                    hcamera_menu,
+                    state.camera.shape == CameraShape::Oval,
+                    IDM_CAMERA_SHAPE_OVAL,
+                    tr(loc, UiKey::MenuCameraShapeOval),
+                );
+                append_str_item(
+                    hcamera_menu,
+                    state.camera.shape == CameraShape::Portrait,
+                    IDM_CAMERA_SHAPE_PORTRAIT,
+                    tr(loc, UiKey::MenuCameraShapePortrait),
+                );
+                append_str_item(
+                    hcamera_menu,
+                    state.camera.shape == CameraShape::Wide16x9,
+                    IDM_CAMERA_SHAPE_WIDE,
+                    tr(loc, UiKey::MenuCameraShapeWide),
+                );
+                let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
+                if let Ok(hzoom_menu) = CreatePopupMenu() {
+                    let z = state.camera.zoom;
+                    for (checked, id, lbl) in [
+                        (z < 1.25, IDM_CAMERA_ZOOM_100, "1.0x"),
+                        ((1.25..1.75).contains(&z), IDM_CAMERA_ZOOM_150, "1.5x"),
+                        ((1.75..2.25).contains(&z), IDM_CAMERA_ZOOM_200, "2.0x"),
+                        (z >= 2.25, IDM_CAMERA_ZOOM_250, "2.5x"),
+                    ] {
+                        append_str_item(hzoom_menu, checked, id, lbl);
+                    }
+                    append_popup_menu(hcamera_menu, hzoom_menu, tr(loc, UiKey::MenuCameraZoom));
+                }
+                if let Ok(hflt_menu) = CreatePopupMenu() {
+                    for (id, flt, key) in [
+                        (
+                            IDM_CAMERA_FILTER_NONE,
+                            CameraFilter::None,
+                            UiKey::CameraFilterNone,
+                        ),
+                        (
+                            IDM_CAMERA_FILTER_WARM,
+                            CameraFilter::Warm,
+                            UiKey::CameraFilterWarm,
+                        ),
+                        (
+                            IDM_CAMERA_FILTER_COOL,
+                            CameraFilter::Cool,
+                            UiKey::CameraFilterCool,
+                        ),
+                        (
+                            IDM_CAMERA_FILTER_STUDIO,
+                            CameraFilter::StudioContrast,
+                            UiKey::CameraFilterStudio,
+                        ),
+                        (
+                            IDM_CAMERA_FILTER_BW,
+                            CameraFilter::BlackAndWhite,
+                            UiKey::CameraFilterBw,
+                        ),
+                    ] {
+                        append_str_item(hflt_menu, state.camera.filter == flt, id, tr(loc, key));
+                    }
+                    append_popup_menu(hcamera_menu, hflt_menu, tr(loc, UiKey::MenuCameraFilter));
+                }
+                if let Ok(hring_menu) = CreatePopupMenu() {
+                    for (id, rl, key) in [
+                        (
+                            IDM_CAMERA_RING_OFF,
+                            CameraRingLight::Off,
+                            UiKey::CameraRingOff,
+                        ),
+                        (
+                            IDM_CAMERA_RING_DAYLIGHT,
+                            CameraRingLight::Daylight,
+                            UiKey::CameraRingDaylight,
+                        ),
+                        (
+                            IDM_CAMERA_RING_WARM,
+                            CameraRingLight::Warm,
+                            UiKey::CameraRingWarm,
+                        ),
+                        (
+                            IDM_CAMERA_RING_SOFT,
+                            CameraRingLight::SoftGlow,
+                            UiKey::CameraRingSoft,
+                        ),
+                    ] {
+                        append_str_item(
+                            hring_menu,
+                            state.camera.ring_light == rl,
+                            id,
+                            tr(loc, key),
+                        );
+                    }
+                    append_popup_menu(
+                        hcamera_menu,
+                        hring_menu,
+                        tr(loc, UiKey::MenuCameraRingLight),
+                    );
+                }
+                if let Ok(hop_menu) = CreatePopupMenu() {
+                    let op = state.camera.opacity;
+                    for (checked, id, lbl) in [
+                        (op >= 0.92, IDM_CAMERA_OPACITY_100, "100%"),
+                        ((0.77..0.92).contains(&op), IDM_CAMERA_OPACITY_85, "85%"),
+                        ((0.60..0.77).contains(&op), IDM_CAMERA_OPACITY_70, "70%"),
+                        (op < 0.60, IDM_CAMERA_OPACITY_50, "50%"),
+                    ] {
+                        append_str_item(hop_menu, checked, id, lbl);
+                    }
+                    append_popup_menu(hcamera_menu, hop_menu, tr(loc, UiKey::MenuCameraOpacity));
+                }
+                let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
+                append_str_item(
+                    hcamera_menu,
+                    state.camera.mirror,
+                    IDM_CAMERA_MIRROR,
+                    tr(loc, UiKey::MenuCameraMirror),
+                );
+                append_str_item(
+                    hcamera_menu,
+                    state.camera.border_enabled,
+                    IDM_CAMERA_BORDER,
+                    tr(loc, UiKey::MenuCameraBorder),
+                );
+                append_str_item(
+                    hcamera_menu,
+                    state.camera.shadow_enabled,
+                    IDM_CAMERA_SHADOW,
+                    tr(loc, UiKey::MenuCameraShadow),
+                );
+                append_str_item(
+                    hcamera_menu,
+                    state.camera.label_enabled,
+                    IDM_CAMERA_LABEL,
+                    tr(loc, UiKey::MenuCameraLabel),
+                );
+                append_str_item(
+                    hcamera_menu,
+                    state.camera.excluded_from_capture,
+                    IDM_CAMERA_EXCLUDE_CAPTURE,
+                    tr(loc, UiKey::MenuCameraExcludeCapture),
+                );
+                let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
+                let cs = state.camera.size_dip;
+                append_str_item(
+                    hcamera_menu,
+                    cs < 190.0,
+                    IDM_CAMERA_SIZE_SMALL,
+                    tr(loc, UiKey::MenuCameraSizeSmall),
+                );
+                append_str_item(
+                    hcamera_menu,
+                    (190.0..=260.0).contains(&cs),
+                    IDM_CAMERA_SIZE_MEDIUM,
+                    tr(loc, UiKey::MenuCameraSizeMedium),
+                );
+                append_str_item(
+                    hcamera_menu,
+                    cs > 260.0,
+                    IDM_CAMERA_SIZE_LARGE,
+                    tr(loc, UiKey::MenuCameraSizeLarge),
+                );
+                append_str_item(
+                    hcamera_menu,
+                    false,
+                    IDM_CAMERA_CORNER,
+                    tr(loc, UiKey::MenuCameraCorner),
+                );
+                let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
+                if state.camera_devices.is_empty() {
+                    append_disabled_item(
+                        hcamera_menu,
+                        IDM_CAMERA_NO_DEVICE,
+                        tr(loc, UiKey::MenuCameraNoDevice),
+                    );
+                } else {
+                    for (idx, dev_name) in state
+                        .camera_devices
+                        .iter()
+                        .take(MAX_TRAY_CAMERAS)
+                        .enumerate()
+                    {
+                        append_str_item(
+                            hcamera_menu,
+                            state.camera.device_index as usize == idx,
+                            IDM_CAMERA_DEVICE_BASE + idx,
+                            dev_name,
+                        );
+                    }
+                }
+                append_popup_menu(
+                    hpresenter_menu,
+                    hcamera_menu,
+                    tr(loc, UiKey::MenuCameraBubble),
+                );
+            }
+
+            if let Ok(hkeycast_menu) = CreatePopupMenu() {
+                append_str_item(
+                    hkeycast_menu,
+                    state.keycast.enabled,
+                    IDM_KEYCAST_TOGGLE,
+                    tr(loc, UiKey::MenuKeyCastToggle),
+                );
+                if let Ok(hfmt_menu) = CreatePopupMenu() {
+                    for (idx, &style) in KeyCastStyle::ALL.iter().enumerate() {
+                        append_str_item(
+                            hfmt_menu,
+                            state.keycast.style == style,
+                            IDM_KEYCAST_STYLE_KEYCAP3D + idx,
+                            keycast_style_label(loc, style),
+                        );
+                    }
+                    append_popup_menu(hkeycast_menu, hfmt_menu, tr(loc, UiKey::MenuKeyCastFormat));
+                }
+                if let Ok(hpos_menu) = CreatePopupMenu() {
+                    for (id, pos, key) in [
+                        (
+                            IDM_KEYCAST_POS_BOTTOM_CENTER,
+                            KeyCastPosition::BottomCenter,
+                            UiKey::KeyCastPosBottomCenter,
+                        ),
+                        (
+                            IDM_KEYCAST_POS_BOTTOM_LEFT,
+                            KeyCastPosition::BottomLeft,
+                            UiKey::KeyCastPosBottomLeft,
+                        ),
+                        (
+                            IDM_KEYCAST_POS_BOTTOM_RIGHT,
+                            KeyCastPosition::BottomRight,
+                            UiKey::KeyCastPosBottomRight,
+                        ),
+                        (
+                            IDM_KEYCAST_POS_TOP_CENTER,
+                            KeyCastPosition::TopCenter,
+                            UiKey::KeyCastPosTopCenter,
+                        ),
+                        (
+                            IDM_KEYCAST_POS_TOP_LEFT,
+                            KeyCastPosition::TopLeft,
+                            UiKey::KeyCastPosTopLeft,
+                        ),
+                        (
+                            IDM_KEYCAST_POS_TOP_RIGHT,
+                            KeyCastPosition::TopRight,
+                            UiKey::KeyCastPosTopRight,
+                        ),
+                    ] {
+                        append_str_item(hpos_menu, state.keycast.position == pos, id, tr(loc, key));
+                    }
+                    append_popup_menu(
+                        hkeycast_menu,
+                        hpos_menu,
+                        tr(loc, UiKey::MenuKeyCastPosition),
+                    );
+                }
+                if let Ok(hsz_menu) = CreatePopupMenu() {
+                    let sc = state.keycast.scale_pct;
+                    for (checked, id, key) in [
+                        (sc <= 92, IDM_KEYCAST_SIZE_SMALL, UiKey::KeyCastSizeSmall),
+                        (
+                            (93..=112).contains(&sc),
+                            IDM_KEYCAST_SIZE_MEDIUM,
+                            UiKey::KeyCastSizeMedium,
+                        ),
+                        (
+                            (113..=135).contains(&sc),
+                            IDM_KEYCAST_SIZE_LARGE,
+                            UiKey::KeyCastSizeLarge,
+                        ),
+                        (sc > 135, IDM_KEYCAST_SIZE_XL, UiKey::KeyCastSizeXl),
+                    ] {
+                        append_str_item(hsz_menu, checked, id, tr(loc, key));
+                    }
+                    append_popup_menu(hkeycast_menu, hsz_menu, tr(loc, UiKey::MenuKeyCastSize));
+                }
+                if let Ok(hdur_menu) = CreatePopupMenu() {
+                    let d = state.keycast.duration_ms;
+                    for (checked, id, label) in [
+                        (d <= 1_200, IDM_KEYCAST_DUR_1000, "1.0 s"),
+                        ((1_201..=2_000).contains(&d), IDM_KEYCAST_DUR_1600, "1.6 s"),
+                        ((2_001..=3_200).contains(&d), IDM_KEYCAST_DUR_2500, "2.5 s"),
+                        (d > 3_200, IDM_KEYCAST_DUR_4000, "4.0 s"),
+                    ] {
+                        append_str_item(hdur_menu, checked, id, label);
+                    }
+                    append_popup_menu(
+                        hkeycast_menu,
+                        hdur_menu,
+                        tr(loc, UiKey::MenuKeyCastDuration),
+                    );
+                }
+                if let Ok(hkop_menu) = CreatePopupMenu() {
+                    let op = state.keycast.opacity_pct;
+                    for (checked, id, label) in [
+                        (op >= 92, IDM_KEYCAST_OPACITY_100, "100%"),
+                        ((78..92).contains(&op), IDM_KEYCAST_OPACITY_85, "85%"),
+                        (op < 78, IDM_KEYCAST_OPACITY_70, "70%"),
+                    ] {
+                        append_str_item(hkop_menu, checked, id, label);
+                    }
+                    append_popup_menu(hkeycast_menu, hkop_menu, tr(loc, UiKey::MenuKeyCastOpacity));
+                }
+                if let Ok(hrows_menu) = CreatePopupMenu() {
+                    let mv = state.keycast.max_visible;
+                    for (checked, id, label) in [
+                        (mv <= 2, IDM_KEYCAST_ROWS_2, "2"),
+                        (mv == 3, IDM_KEYCAST_ROWS_3, "3"),
+                        (mv == 4, IDM_KEYCAST_ROWS_4, "4"),
+                        (mv >= 5, IDM_KEYCAST_ROWS_5, "5"),
+                    ] {
+                        append_str_item(hrows_menu, checked, id, label);
+                    }
+                    append_popup_menu(
+                        hkeycast_menu,
+                        hrows_menu,
+                        tr(loc, UiKey::MenuKeyCastMaxVisible),
+                    );
+                }
+                let _ = AppendMenuW(hkeycast_menu, MF_SEPARATOR, 0, None);
+                append_str_item(
+                    hkeycast_menu,
+                    state.keycast.show_action_label,
+                    IDM_KEYCAST_ACTION_LABELS,
+                    tr(loc, UiKey::MenuKeyCastActionLabel),
+                );
+                append_str_item(
+                    hkeycast_menu,
+                    state.keycast.compact_symbols,
+                    IDM_KEYCAST_COMPACT_SYMBOLS,
+                    tr(loc, UiKey::MenuKeyCastCompactSymbols),
+                );
+                append_str_item(
+                    hkeycast_menu,
+                    state.keycast.show_mouse_clicks,
+                    IDM_KEYCAST_MOUSE_CLICKS,
+                    tr(loc, UiKey::MenuKeyCastMouseClicks),
+                );
+                append_popup_menu(
+                    hpresenter_menu,
+                    hkeycast_menu,
+                    tr(loc, UiKey::MenuKeyCastHud),
+                );
+            }
+
+            let _ = AppendMenuW(hpresenter_menu, MF_SEPARATOR, 0, None);
+            append_str_item(
+                hpresenter_menu,
+                state.timer_visible,
+                IDM_TOGGLE_TIMER,
+                tr(loc, UiKey::MenuTimer),
+            );
+            append_str_item(
+                hpresenter_menu,
+                false,
+                IDM_TIMER_PLUS_MIN,
+                tr(loc, UiKey::MenuTimerPlusMinute),
+            );
+            append_str_item(
+                hpresenter_menu,
+                false,
+                IDM_TIMER_RESET,
+                tr(loc, UiKey::MenuTimerReset),
+            );
+            let _ = AppendMenuW(hpresenter_menu, MF_SEPARATOR, 0, None);
+            append_str_item(
+                hpresenter_menu,
+                state.loupe_enabled,
+                IDM_TOGGLE_LOUPE,
+                tr(loc, UiKey::MenuLoupe),
+            );
+            append_str_item(
+                hpresenter_menu,
+                state.click_ripples,
+                IDM_TOGGLE_RIPPLES,
+                tr(loc, UiKey::MenuClickRipples),
+            );
+            append_str_item(
+                hpresenter_menu,
+                state.cursor_ring,
+                IDM_TOGGLE_CURSOR_RING,
+                tr(loc, UiKey::MenuCursorRing),
+            );
+            append_str_item(
+                hpresenter_menu,
+                state.presenter_hud,
+                IDM_TOGGLE_ACTION_HUD,
+                tr(loc, UiKey::MenuPresenterHud),
+            );
+
+            append_popup_menu(
+                hmenu,
+                hpresenter_menu,
+                tr(loc, UiKey::MenuGroupPresenterStudio),
+            );
+        }
+
+        // Group 2C: Export & Save submenu
+        if let Ok(hexport_menu) = CreatePopupMenu() {
+            append_str_item(
+                hexport_menu,
+                false,
+                IDM_SCREENSHOT,
+                tr(loc, UiKey::MenuScreenshotClipboard),
+            );
+            append_str_item(
+                hexport_menu,
+                false,
+                IDM_SAVE_PNG,
+                tr(loc, UiKey::ToolSavePng),
+            );
+            append_str_item(
+                hexport_menu,
+                false,
+                IDM_EXPORT_PDF,
+                tr(loc, UiKey::MenuExportPdf),
+            );
+            let _ = AppendMenuW(hexport_menu, MF_SEPARATOR, 0, None);
+            append_str_item(
+                hexport_menu,
+                false,
+                IDM_CLEAR_BOARD,
+                tr(loc, UiKey::MenuClearBoard),
+            );
+            append_popup_menu(hmenu, hexport_menu, tr(loc, UiKey::MenuGroupExportSave));
+        }
+        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
+
+        // Group 3: Configuration, Appearance & Documentation
         append_str_item(
             hmenu,
             false,
             IDM_OPEN_SETTINGS,
             tr(loc, UiKey::MenuSettingsShortcuts),
         );
+
+        if let Ok(hsys_menu) = CreatePopupMenu() {
+            if let Ok(hmon_menu) = CreatePopupMenu() {
+                append_str_item(
+                    hmon_menu,
+                    matches!(state.monitor_target, MonitorTargetMode::ActiveMonitor),
+                    IDM_MONITOR_ACTIVE,
+                    tr(loc, UiKey::MonitorActive),
+                );
+                append_str_item(
+                    hmon_menu,
+                    matches!(state.monitor_target, MonitorTargetMode::AllMonitors),
+                    IDM_MONITOR_ALL,
+                    tr(loc, UiKey::MonitorAll),
+                );
+                let count = state.monitor_count.clamp(1, MAX_TRAY_MONITORS);
+                for idx in 0..count {
+                    let checked = matches!(state.monitor_target, MonitorTargetMode::SpecificMonitor { index } if index == idx)
+                        || (matches!(state.monitor_target, MonitorTargetMode::ActiveMonitor)
+                            && count == 1
+                            && idx == state.active_monitor_idx);
+                    let label = format_monitor_label(loc, idx + 1, idx == 0);
+                    append_str_item(hmon_menu, checked, IDM_SWITCH_MONITOR_BASE + idx, &label);
+                }
+                append_popup_menu(hsys_menu, hmon_menu, tr(loc, UiKey::MenuMonitorTarget));
+            }
+
+            if let Ok(htheme_menu) = CreatePopupMenu() {
+                append_str_item(
+                    htheme_menu,
+                    state.theme == ToolbarTheme::System,
+                    IDM_THEME_SYSTEM,
+                    tr(loc, UiKey::ThemeSystem),
+                );
+                append_str_item(
+                    htheme_menu,
+                    state.theme == ToolbarTheme::Dark,
+                    IDM_THEME_DARK,
+                    tr(loc, UiKey::ThemeDark),
+                );
+                append_str_item(
+                    htheme_menu,
+                    state.theme == ToolbarTheme::Light,
+                    IDM_THEME_LIGHT,
+                    tr(loc, UiKey::ThemeLight),
+                );
+                append_str_item(
+                    htheme_menu,
+                    state.theme == ToolbarTheme::HighContrast,
+                    IDM_THEME_HIGH_CONTRAST,
+                    tr(loc, UiKey::ThemeHighContrast),
+                );
+                append_popup_menu(hsys_menu, htheme_menu, tr(loc, UiKey::MenuTheme));
+            }
+
+            if let Ok(hlang_menu) = CreatePopupMenu() {
+                append_str_item(
+                    hlang_menu,
+                    state.language == LanguageSetting::System,
+                    IDM_LANG_SYSTEM,
+                    tr(loc, UiKey::LangSystem),
+                );
+                append_str_item(
+                    hlang_menu,
+                    state.language == LanguageSetting::En,
+                    IDM_LANG_EN,
+                    tr(loc, UiKey::LangEnglish),
+                );
+                append_str_item(
+                    hlang_menu,
+                    state.language == LanguageSetting::Es,
+                    IDM_LANG_ES,
+                    tr(loc, UiKey::LangSpanish),
+                );
+                append_popup_menu(hsys_menu, hlang_menu, tr(loc, UiKey::MenuLanguage));
+            }
+
+            if let Ok(hprof_menu) = CreatePopupMenu() {
+                for (cmd, prof) in [
+                    (IDM_PROFILE_AUTO, PerformanceProfile::Auto),
+                    (IDM_PROFILE_ECO, PerformanceProfile::Eco),
+                    (IDM_PROFILE_BALANCED, PerformanceProfile::Balanced),
+                    (IDM_PROFILE_PERFORMANCE, PerformanceProfile::Performance),
+                    (IDM_PROFILE_ULTRA, PerformanceProfile::Ultra),
+                ] {
+                    let label = format_profile_menu_label(loc, prof, state.recommended_profile);
+                    append_str_item(hprof_menu, state.profile == prof, cmd, &label);
+                }
+                append_popup_menu(
+                    hsys_menu,
+                    hprof_menu,
+                    tr(loc, UiKey::MenuPerformanceProfile),
+                );
+            }
+
+            if let Ok(hfps_menu) = CreatePopupMenu() {
+                append_str_item(
+                    hfps_menu,
+                    state.target_fps == TARGET_FPS_AUTO,
+                    IDM_FPS_AUTO,
+                    &format_refresh_auto_label(loc, state.active_monitor_hz),
+                );
+                for (cmd, fps, key) in [
+                    (IDM_FPS_60, 60u16, UiKey::Refresh60),
+                    (IDM_FPS_120, 120u16, UiKey::Refresh120),
+                    (IDM_FPS_144, 144u16, UiKey::Refresh144),
+                    (IDM_FPS_240, 240u16, UiKey::Refresh240),
+                    (IDM_FPS_360, 360u16, UiKey::Refresh360),
+                    (
+                        IDM_FPS_UNCAPPED,
+                        TARGET_FPS_UNCAPPED,
+                        UiKey::RefreshUncapped,
+                    ),
+                ] {
+                    append_str_item(hfps_menu, state.target_fps == fps, cmd, tr(loc, key));
+                }
+                append_popup_menu(hsys_menu, hfps_menu, tr(loc, UiKey::MenuRefreshRate));
+            }
+
+            let _ = AppendMenuW(hsys_menu, MF_SEPARATOR, 0, None);
+            append_str_item(
+                hsys_menu,
+                state.auto_hide_while_drawing,
+                IDM_TOGGLE_AUTO_HIDE,
+                tr(loc, UiKey::MenuAutoHideDrawing),
+            );
+            append_str_item(
+                hsys_menu,
+                state.reduced_motion,
+                IDM_TOGGLE_REDUCED_MOTION,
+                tr(loc, UiKey::MenuReducedMotion),
+            );
+            append_str_item(
+                hsys_menu,
+                state.autostart,
+                IDM_TOGGLE_AUTOSTART,
+                tr(loc, UiKey::MenuAutostart),
+            );
+
+            append_popup_menu(hmenu, hsys_menu, tr(loc, UiKey::MenuGroupAppearanceSystem));
+        }
+
         append_str_item(
             hmenu,
             false,
             IDM_OPEN_USER_MANUAL,
             tr(loc, UiKey::MenuOpenUserManual),
         );
-
-        append_str_item(
-            hmenu,
-            state.reduced_motion,
-            IDM_TOGGLE_REDUCED_MOTION,
-            tr(loc, UiKey::MenuReducedMotion),
-        );
-        append_str_item(
-            hmenu,
-            state.auto_hide_while_drawing,
-            IDM_TOGGLE_AUTO_HIDE,
-            tr(loc, UiKey::MenuAutoHideDrawing),
-        );
-        append_str_item(
-            hmenu,
-            state.cursor_ring,
-            IDM_TOGGLE_CURSOR_RING,
-            tr(loc, UiKey::MenuCursorRing),
-        );
-        append_str_item(
-            hmenu,
-            state.click_ripples,
-            IDM_TOGGLE_RIPPLES,
-            tr(loc, UiKey::MenuClickRipples),
-        );
-        append_str_item(
-            hmenu,
-            state.presenter_hud,
-            IDM_TOGGLE_ACTION_HUD,
-            tr(loc, UiKey::MenuPresenterHud),
-        );
-        append_str_item(
-            hmenu,
-            state.loupe_enabled,
-            IDM_TOGGLE_LOUPE,
-            tr(loc, UiKey::MenuLoupe),
-        );
-        append_str_item(
-            hmenu,
-            state.rainbow_ink,
-            IDM_TOGGLE_RAINBOW,
-            tr(loc, UiKey::MenuRainbowInk),
-        );
-        if let Ok(hfading_menu) = CreatePopupMenu() {
-            append_str_item(
-                hfading_menu,
-                state.fading_ink,
-                IDM_FADING_TOGGLE,
-                tr(loc, UiKey::MenuFadingToggle),
-            );
-            if let Ok(hdur) = CreatePopupMenu() {
-                let fms = state.fading_lifetime_ms;
-                for (checked, id, lbl) in [
-                    (fms <= 2_000, IDM_FADING_DUR_1500, "1.5 s"),
-                    ((2_001..=4_000).contains(&fms), IDM_FADING_DUR_3000, "3.0 s"),
-                    ((4_001..=6_500).contains(&fms), IDM_FADING_DUR_5000, "5.0 s"),
-                    (fms > 6_500, IDM_FADING_DUR_8000, "8.0 s"),
-                ] {
-                    append_str_item(hdur, checked, id, lbl);
-                }
-                let dtitle = to_wide_z(tr(loc, UiKey::MenuFadingDuration));
-                if AppendMenuW(
-                    hfading_menu,
-                    MF_POPUP,
-                    hdur.0 as usize,
-                    PCWSTR(dtitle.as_ptr()),
-                )
-                .is_err()
-                {
-                    let _ = DestroyMenu(hdur);
-                }
-            }
-            let _ = AppendMenuW(hfading_menu, MF_SEPARATOR, 0, None);
-            append_str_item(
-                hfading_menu,
-                state.auto_save_sessions,
-                IDM_AUTO_SAVE_SESSIONS,
-                tr(loc, UiKey::MenuAutoSaveSessions),
-            );
-            let ftitle = to_wide_z(tr(loc, UiKey::MenuFadingInk));
-            if AppendMenuW(
-                hmenu,
-                MF_POPUP,
-                hfading_menu.0 as usize,
-                PCWSTR(ftitle.as_ptr()),
-            )
-            .is_err()
-            {
-                let _ = DestroyMenu(hfading_menu);
-            }
-        }
-        if let Ok(hhalo_menu) = CreatePopupMenu() {
-            append_str_item(
-                hhalo_menu,
-                state.cursor_highlight.enabled,
-                IDM_HALO_TOGGLE,
-                tr(loc, UiKey::MenuCursorHaloToggle),
-            );
-            let _ = AppendMenuW(hhalo_menu, MF_SEPARATOR, 0, None);
-            append_str_item(
-                hhalo_menu,
-                state.cursor_highlight.shape == CursorHighlightShape::Circle,
-                IDM_HALO_SHAPE_CIRCLE,
-                tr(loc, UiKey::MenuHaloShapeCircle),
-            );
-            append_str_item(
-                hhalo_menu,
-                state.cursor_highlight.shape == CursorHighlightShape::Squircle,
-                IDM_HALO_SHAPE_SQUIRCLE,
-                tr(loc, UiKey::MenuHaloShapeSquircle),
-            );
-            append_str_item(
-                hhalo_menu,
-                !state.cursor_highlight.dashed,
-                IDM_HALO_STYLE_SOLID,
-                tr(loc, UiKey::MenuHaloStyleSolid),
-            );
-            append_str_item(
-                hhalo_menu,
-                state.cursor_highlight.dashed,
-                IDM_HALO_STYLE_DASHED,
-                tr(loc, UiKey::MenuHaloStyleDashed),
-            );
-            let _ = AppendMenuW(hhalo_menu, MF_SEPARATOR, 0, None);
-            append_str_item(
-                hhalo_menu,
-                state.spotlight_follow_cursor,
-                IDM_SPOTLIGHT_FOLLOW,
-                tr(loc, UiKey::MenuSpotlightFollow),
-            );
-            if let Ok(hdim_menu) = CreatePopupMenu() {
-                let dim = state.spotlight_dim_opacity;
-                for (checked, id, lbl) in [
-                    (dim < 0.45, IDM_SPOTLIGHT_DIM_LIGHT, "35%"),
-                    (
-                        (0.45..0.63).contains(&dim),
-                        IDM_SPOTLIGHT_DIM_BALANCED,
-                        "55%",
-                    ),
-                    ((0.63..0.78).contains(&dim), IDM_SPOTLIGHT_DIM_DEEP, "72%"),
-                    (dim >= 0.78, IDM_SPOTLIGHT_DIM_CINEMA, "85%"),
-                ] {
-                    append_str_item(hdim_menu, checked, id, lbl);
-                }
-                let dim_title = to_wide_z(tr(loc, UiKey::MenuSpotlightDim));
-                if AppendMenuW(
-                    hhalo_menu,
-                    MF_POPUP,
-                    hdim_menu.0 as usize,
-                    PCWSTR(dim_title.as_ptr()),
-                )
-                .is_err()
-                {
-                    let _ = DestroyMenu(hdim_menu);
-                }
-            }
-            let _ = AppendMenuW(hhalo_menu, MF_SEPARATOR, 0, None);
-            let hc = state.cursor_highlight.color;
-            append_str_item(
-                hhalo_menu,
-                (hc.r, hc.g, hc.b) == (HALO_COLOR_AMBER.r, HALO_COLOR_AMBER.g, HALO_COLOR_AMBER.b),
-                IDM_HALO_COLOR_AMBER,
-                tr(loc, UiKey::MenuHaloColorAmber),
-            );
-            append_str_item(
-                hhalo_menu,
-                (hc.r, hc.g, hc.b) == (HALO_COLOR_BLUE.r, HALO_COLOR_BLUE.g, HALO_COLOR_BLUE.b),
-                IDM_HALO_COLOR_BLUE,
-                tr(loc, UiKey::MenuHaloColorBlue),
-            );
-            append_str_item(
-                hhalo_menu,
-                (hc.r, hc.g, hc.b) == (HALO_COLOR_PINK.r, HALO_COLOR_PINK.g, HALO_COLOR_PINK.b),
-                IDM_HALO_COLOR_PINK,
-                tr(loc, UiKey::MenuHaloColorPink),
-            );
-            append_str_item(
-                hhalo_menu,
-                (hc.r, hc.g, hc.b) == (HALO_COLOR_GREEN.r, HALO_COLOR_GREEN.g, HALO_COLOR_GREEN.b),
-                IDM_HALO_COLOR_GREEN,
-                tr(loc, UiKey::MenuHaloColorGreen),
-            );
-            let _ = AppendMenuW(hhalo_menu, MF_SEPARATOR, 0, None);
-            let hr = state.cursor_highlight.radius_dip;
-            append_str_item(
-                hhalo_menu,
-                hr < 24.0,
-                IDM_HALO_SIZE_SMALL,
-                tr(loc, UiKey::MenuHaloSizeSmall),
-            );
-            append_str_item(
-                hhalo_menu,
-                (24.0..=34.0).contains(&hr),
-                IDM_HALO_SIZE_MEDIUM,
-                tr(loc, UiKey::MenuHaloSizeMedium),
-            );
-            append_str_item(
-                hhalo_menu,
-                hr > 34.0,
-                IDM_HALO_SIZE_LARGE,
-                tr(loc, UiKey::MenuHaloSizeLarge),
-            );
-            let title = to_wide_z(tr(loc, UiKey::MenuCursorHalo));
-            if AppendMenuW(
-                hmenu,
-                MF_POPUP,
-                hhalo_menu.0 as usize,
-                PCWSTR(title.as_ptr()),
-            )
-            .is_err()
-            {
-                let _ = DestroyMenu(hhalo_menu);
-            }
-        }
-        if let Ok(hcamera_menu) = CreatePopupMenu() {
-            append_str_item(
-                hcamera_menu,
-                state.camera_active,
-                IDM_CAMERA_TOGGLE,
-                tr(loc, UiKey::MenuCameraToggle),
-            );
-            let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
-            append_str_item(
-                hcamera_menu,
-                state.camera.shape == CameraShape::Circle,
-                IDM_CAMERA_SHAPE_CIRCLE,
-                tr(loc, UiKey::MenuCameraShapeCircle),
-            );
-            append_str_item(
-                hcamera_menu,
-                state.camera.shape == CameraShape::RoundedSquare,
-                IDM_CAMERA_SHAPE_SQUARE,
-                tr(loc, UiKey::MenuCameraShapeSquare),
-            );
-            append_str_item(
-                hcamera_menu,
-                state.camera.shape == CameraShape::Squircle,
-                IDM_CAMERA_SHAPE_SQUIRCLE,
-                tr(loc, UiKey::MenuCameraShapeSquircle),
-            );
-            append_str_item(
-                hcamera_menu,
-                state.camera.shape == CameraShape::Oval,
-                IDM_CAMERA_SHAPE_OVAL,
-                tr(loc, UiKey::MenuCameraShapeOval),
-            );
-            append_str_item(
-                hcamera_menu,
-                state.camera.shape == CameraShape::Portrait,
-                IDM_CAMERA_SHAPE_PORTRAIT,
-                tr(loc, UiKey::MenuCameraShapePortrait),
-            );
-            append_str_item(
-                hcamera_menu,
-                state.camera.shape == CameraShape::Wide16x9,
-                IDM_CAMERA_SHAPE_WIDE,
-                tr(loc, UiKey::MenuCameraShapeWide),
-            );
-            let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
-            if let Ok(hzoom_menu) = CreatePopupMenu() {
-                let z = state.camera.zoom;
-                for (checked, id, lbl) in [
-                    (z < 1.25, IDM_CAMERA_ZOOM_100, "1.0x"),
-                    ((1.25..1.75).contains(&z), IDM_CAMERA_ZOOM_150, "1.5x"),
-                    ((1.75..2.25).contains(&z), IDM_CAMERA_ZOOM_200, "2.0x"),
-                    (z >= 2.25, IDM_CAMERA_ZOOM_250, "2.5x"),
-                ] {
-                    append_str_item(hzoom_menu, checked, id, lbl);
-                }
-                append_popup_menu(hcamera_menu, hzoom_menu, tr(loc, UiKey::MenuCameraZoom));
-            }
-            if let Ok(hflt_menu) = CreatePopupMenu() {
-                for (id, flt, key) in [
-                    (
-                        IDM_CAMERA_FILTER_NONE,
-                        CameraFilter::None,
-                        UiKey::CameraFilterNone,
-                    ),
-                    (
-                        IDM_CAMERA_FILTER_WARM,
-                        CameraFilter::Warm,
-                        UiKey::CameraFilterWarm,
-                    ),
-                    (
-                        IDM_CAMERA_FILTER_COOL,
-                        CameraFilter::Cool,
-                        UiKey::CameraFilterCool,
-                    ),
-                    (
-                        IDM_CAMERA_FILTER_STUDIO,
-                        CameraFilter::StudioContrast,
-                        UiKey::CameraFilterStudio,
-                    ),
-                    (
-                        IDM_CAMERA_FILTER_BW,
-                        CameraFilter::BlackAndWhite,
-                        UiKey::CameraFilterBw,
-                    ),
-                ] {
-                    append_str_item(hflt_menu, state.camera.filter == flt, id, tr(loc, key));
-                }
-                append_popup_menu(hcamera_menu, hflt_menu, tr(loc, UiKey::MenuCameraFilter));
-            }
-            if let Ok(hring_menu) = CreatePopupMenu() {
-                for (id, rl, key) in [
-                    (
-                        IDM_CAMERA_RING_OFF,
-                        CameraRingLight::Off,
-                        UiKey::CameraRingOff,
-                    ),
-                    (
-                        IDM_CAMERA_RING_DAYLIGHT,
-                        CameraRingLight::Daylight,
-                        UiKey::CameraRingDaylight,
-                    ),
-                    (
-                        IDM_CAMERA_RING_WARM,
-                        CameraRingLight::Warm,
-                        UiKey::CameraRingWarm,
-                    ),
-                    (
-                        IDM_CAMERA_RING_SOFT,
-                        CameraRingLight::SoftGlow,
-                        UiKey::CameraRingSoft,
-                    ),
-                ] {
-                    append_str_item(hring_menu, state.camera.ring_light == rl, id, tr(loc, key));
-                }
-                append_popup_menu(
-                    hcamera_menu,
-                    hring_menu,
-                    tr(loc, UiKey::MenuCameraRingLight),
-                );
-            }
-            if let Ok(hop_menu) = CreatePopupMenu() {
-                let op = state.camera.opacity;
-                for (checked, id, lbl) in [
-                    (op >= 0.92, IDM_CAMERA_OPACITY_100, "100%"),
-                    ((0.77..0.92).contains(&op), IDM_CAMERA_OPACITY_85, "85%"),
-                    ((0.60..0.77).contains(&op), IDM_CAMERA_OPACITY_70, "70%"),
-                    (op < 0.60, IDM_CAMERA_OPACITY_50, "50%"),
-                ] {
-                    append_str_item(hop_menu, checked, id, lbl);
-                }
-                append_popup_menu(hcamera_menu, hop_menu, tr(loc, UiKey::MenuCameraOpacity));
-            }
-            let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
-            append_str_item(
-                hcamera_menu,
-                state.camera.mirror,
-                IDM_CAMERA_MIRROR,
-                tr(loc, UiKey::MenuCameraMirror),
-            );
-            append_str_item(
-                hcamera_menu,
-                state.camera.border_enabled,
-                IDM_CAMERA_BORDER,
-                tr(loc, UiKey::MenuCameraBorder),
-            );
-            append_str_item(
-                hcamera_menu,
-                state.camera.shadow_enabled,
-                IDM_CAMERA_SHADOW,
-                tr(loc, UiKey::MenuCameraShadow),
-            );
-            append_str_item(
-                hcamera_menu,
-                state.camera.label_enabled,
-                IDM_CAMERA_LABEL,
-                tr(loc, UiKey::MenuCameraLabel),
-            );
-            append_str_item(
-                hcamera_menu,
-                state.camera.excluded_from_capture,
-                IDM_CAMERA_EXCLUDE_CAPTURE,
-                tr(loc, UiKey::MenuCameraExcludeCapture),
-            );
-            let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
-            let cs = state.camera.size_dip;
-            append_str_item(
-                hcamera_menu,
-                cs < 190.0,
-                IDM_CAMERA_SIZE_SMALL,
-                tr(loc, UiKey::MenuCameraSizeSmall),
-            );
-            append_str_item(
-                hcamera_menu,
-                (190.0..=260.0).contains(&cs),
-                IDM_CAMERA_SIZE_MEDIUM,
-                tr(loc, UiKey::MenuCameraSizeMedium),
-            );
-            append_str_item(
-                hcamera_menu,
-                cs > 260.0,
-                IDM_CAMERA_SIZE_LARGE,
-                tr(loc, UiKey::MenuCameraSizeLarge),
-            );
-            append_str_item(
-                hcamera_menu,
-                false,
-                IDM_CAMERA_CORNER,
-                tr(loc, UiKey::MenuCameraCorner),
-            );
-            let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
-            if state.camera_devices.is_empty() {
-                append_disabled_item(
-                    hcamera_menu,
-                    IDM_CAMERA_NO_DEVICE,
-                    tr(loc, UiKey::MenuCameraNoDevice),
-                );
-            } else {
-                for (idx, dev_name) in state
-                    .camera_devices
-                    .iter()
-                    .take(MAX_TRAY_CAMERAS)
-                    .enumerate()
-                {
-                    append_str_item(
-                        hcamera_menu,
-                        state.camera.device_index as usize == idx,
-                        IDM_CAMERA_DEVICE_BASE + idx,
-                        dev_name,
-                    );
-                }
-            }
-            let title = to_wide_z(tr(loc, UiKey::MenuCameraBubble));
-            if AppendMenuW(
-                hmenu,
-                MF_POPUP,
-                hcamera_menu.0 as usize,
-                PCWSTR(title.as_ptr()),
-            )
-            .is_err()
-            {
-                let _ = DestroyMenu(hcamera_menu);
-            }
-        }
-        unsafe fn append_popup_menu(parent: HMENU, sub: HMENU, title: &str) {
-            let w_title = to_wide_z(title);
-            // SAFETY: Appending `sub` popup handle into `parent` menu and freeing `sub` on error.
-            if unsafe {
-                AppendMenuW(parent, MF_POPUP, sub.0 as usize, PCWSTR(w_title.as_ptr())).is_err()
-            } {
-                // SAFETY: Reclaiming unattached popup menu handle.
-                unsafe {
-                    let _ = DestroyMenu(sub);
-                }
-            }
-        }
-        if let Ok(hkeycast_menu) = CreatePopupMenu() {
-            append_str_item(
-                hkeycast_menu,
-                state.keycast.enabled,
-                IDM_KEYCAST_TOGGLE,
-                tr(loc, UiKey::MenuKeyCastToggle),
-            );
-            if let Ok(hfmt_menu) = CreatePopupMenu() {
-                for (idx, &style) in KeyCastStyle::ALL.iter().enumerate() {
-                    append_str_item(
-                        hfmt_menu,
-                        state.keycast.style == style,
-                        IDM_KEYCAST_STYLE_KEYCAP3D + idx,
-                        keycast_style_label(loc, style),
-                    );
-                }
-                append_popup_menu(hkeycast_menu, hfmt_menu, tr(loc, UiKey::MenuKeyCastFormat));
-            }
-            if let Ok(hpos_menu) = CreatePopupMenu() {
-                for (id, pos, key) in [
-                    (
-                        IDM_KEYCAST_POS_BOTTOM_CENTER,
-                        KeyCastPosition::BottomCenter,
-                        UiKey::KeyCastPosBottomCenter,
-                    ),
-                    (
-                        IDM_KEYCAST_POS_BOTTOM_LEFT,
-                        KeyCastPosition::BottomLeft,
-                        UiKey::KeyCastPosBottomLeft,
-                    ),
-                    (
-                        IDM_KEYCAST_POS_BOTTOM_RIGHT,
-                        KeyCastPosition::BottomRight,
-                        UiKey::KeyCastPosBottomRight,
-                    ),
-                    (
-                        IDM_KEYCAST_POS_TOP_CENTER,
-                        KeyCastPosition::TopCenter,
-                        UiKey::KeyCastPosTopCenter,
-                    ),
-                    (
-                        IDM_KEYCAST_POS_TOP_LEFT,
-                        KeyCastPosition::TopLeft,
-                        UiKey::KeyCastPosTopLeft,
-                    ),
-                    (
-                        IDM_KEYCAST_POS_TOP_RIGHT,
-                        KeyCastPosition::TopRight,
-                        UiKey::KeyCastPosTopRight,
-                    ),
-                ] {
-                    append_str_item(hpos_menu, state.keycast.position == pos, id, tr(loc, key));
-                }
-                append_popup_menu(
-                    hkeycast_menu,
-                    hpos_menu,
-                    tr(loc, UiKey::MenuKeyCastPosition),
-                );
-            }
-            if let Ok(hsz_menu) = CreatePopupMenu() {
-                let sc = state.keycast.scale_pct;
-                for (checked, id, key) in [
-                    (sc <= 92, IDM_KEYCAST_SIZE_SMALL, UiKey::KeyCastSizeSmall),
-                    (
-                        (93..=112).contains(&sc),
-                        IDM_KEYCAST_SIZE_MEDIUM,
-                        UiKey::KeyCastSizeMedium,
-                    ),
-                    (
-                        (113..=135).contains(&sc),
-                        IDM_KEYCAST_SIZE_LARGE,
-                        UiKey::KeyCastSizeLarge,
-                    ),
-                    (sc > 135, IDM_KEYCAST_SIZE_XL, UiKey::KeyCastSizeXl),
-                ] {
-                    append_str_item(hsz_menu, checked, id, tr(loc, key));
-                }
-                append_popup_menu(hkeycast_menu, hsz_menu, tr(loc, UiKey::MenuKeyCastSize));
-            }
-            if let Ok(hdur_menu) = CreatePopupMenu() {
-                let d = state.keycast.duration_ms;
-                for (checked, id, label) in [
-                    (d <= 1_200, IDM_KEYCAST_DUR_1000, "1.0 s"),
-                    ((1_201..=2_000).contains(&d), IDM_KEYCAST_DUR_1600, "1.6 s"),
-                    ((2_001..=3_200).contains(&d), IDM_KEYCAST_DUR_2500, "2.5 s"),
-                    (d > 3_200, IDM_KEYCAST_DUR_4000, "4.0 s"),
-                ] {
-                    append_str_item(hdur_menu, checked, id, label);
-                }
-                append_popup_menu(
-                    hkeycast_menu,
-                    hdur_menu,
-                    tr(loc, UiKey::MenuKeyCastDuration),
-                );
-            }
-            if let Ok(hkop_menu) = CreatePopupMenu() {
-                let op = state.keycast.opacity_pct;
-                for (checked, id, label) in [
-                    (op >= 92, IDM_KEYCAST_OPACITY_100, "100%"),
-                    ((78..92).contains(&op), IDM_KEYCAST_OPACITY_85, "85%"),
-                    (op < 78, IDM_KEYCAST_OPACITY_70, "70%"),
-                ] {
-                    append_str_item(hkop_menu, checked, id, label);
-                }
-                append_popup_menu(hkeycast_menu, hkop_menu, tr(loc, UiKey::MenuKeyCastOpacity));
-            }
-            if let Ok(hrows_menu) = CreatePopupMenu() {
-                let mv = state.keycast.max_visible;
-                for (checked, id, label) in [
-                    (mv <= 2, IDM_KEYCAST_ROWS_2, "2"),
-                    (mv == 3, IDM_KEYCAST_ROWS_3, "3"),
-                    (mv == 4, IDM_KEYCAST_ROWS_4, "4"),
-                    (mv >= 5, IDM_KEYCAST_ROWS_5, "5"),
-                ] {
-                    append_str_item(hrows_menu, checked, id, label);
-                }
-                append_popup_menu(
-                    hkeycast_menu,
-                    hrows_menu,
-                    tr(loc, UiKey::MenuKeyCastMaxVisible),
-                );
-            }
-            let _ = AppendMenuW(hkeycast_menu, MF_SEPARATOR, 0, None);
-            append_str_item(
-                hkeycast_menu,
-                state.keycast.show_action_label,
-                IDM_KEYCAST_ACTION_LABELS,
-                tr(loc, UiKey::MenuKeyCastActionLabel),
-            );
-            append_str_item(
-                hkeycast_menu,
-                state.keycast.compact_symbols,
-                IDM_KEYCAST_COMPACT_SYMBOLS,
-                tr(loc, UiKey::MenuKeyCastCompactSymbols),
-            );
-            append_str_item(
-                hkeycast_menu,
-                state.keycast.show_mouse_clicks,
-                IDM_KEYCAST_MOUSE_CLICKS,
-                tr(loc, UiKey::MenuKeyCastMouseClicks),
-            );
-            append_popup_menu(hmenu, hkeycast_menu, tr(loc, UiKey::MenuKeyCastHud));
-        }
-        append_str_item(
-            hmenu,
-            state.timer_visible,
-            IDM_TOGGLE_TIMER,
-            tr(loc, UiKey::MenuTimer),
-        );
-        append_str_item(
-            hmenu,
-            false,
-            IDM_TIMER_PLUS_MIN,
-            tr(loc, UiKey::MenuTimerPlusMinute),
-        );
-        append_str_item(
-            hmenu,
-            false,
-            IDM_TIMER_RESET,
-            tr(loc, UiKey::MenuTimerReset),
-        );
-        append_str_item(
-            hmenu,
-            state.autostart,
-            IDM_TOGGLE_AUTOSTART,
-            tr(loc, UiKey::MenuAutostart),
-        );
-
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
-        append_str_item(
-            hmenu,
-            false,
-            IDM_SCREENSHOT,
-            tr(loc, UiKey::MenuScreenshotClipboard),
-        );
-        append_str_item(hmenu, false, IDM_SAVE_PNG, tr(loc, UiKey::ToolSavePng));
-        append_str_item(hmenu, false, IDM_EXPORT_PDF, tr(loc, UiKey::MenuExportPdf));
-        append_str_item(
-            hmenu,
-            false,
-            IDM_CLEAR_BOARD,
-            tr(loc, UiKey::MenuClearBoard),
-        );
+
+        // Group 4: Diagnostics, License & Exit
         append_str_item(
             hmenu,
             false,
             IDM_EXPORT_DIAG,
             tr(loc, UiKey::MenuExportDiagnostics),
         );
-        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
         append_disabled_item(
             hmenu,
             IDM_ACCOUNT_STATUS,
@@ -2093,7 +2011,7 @@ mod tests {
         let hmenu1 = build_context_menu(&state1).expect("build_context_menu should succeed");
         // SAFETY: Inspecting localized submenus, check states, and cleaning up HMENU.
         unsafe {
-            assert_eq!(GetMenuItemCount(Some(hmenu1)), 40);
+            assert_eq!(GetMenuItemCount(Some(hmenu1)), 16);
             assert_ne!(
                 GetMenuState(hmenu1, IDM_ACCOUNT_STATUS as u32, MF_BYCOMMAND) & MF_GRAYED.0,
                 0
@@ -2113,29 +2031,11 @@ mod tests {
             assert!(is_checked(hmenu1, IDM_TOGGLE_RAINBOW));
             assert!(is_checked(hmenu1, IDM_TOGGLE_AUTOSTART));
 
-            let mon_sub = GetSubMenu(hmenu1, 5);
-            assert!(!mon_sub.is_invalid());
-            assert_eq!(GetMenuItemCount(Some(mon_sub)), 5); // Active + All + 3 monitors
-            assert!(is_checked(mon_sub, IDM_SWITCH_MONITOR_BASE + 1));
+            let drawing_sub = GetSubMenu(hmenu1, 5);
+            assert!(!drawing_sub.is_invalid());
+            assert_eq!(GetMenuItemCount(Some(drawing_sub)), 7);
 
-            let theme_sub = GetSubMenu(hmenu1, 6);
-            assert_eq!(GetMenuItemCount(Some(theme_sub)), 4);
-            assert!(is_checked(theme_sub, IDM_THEME_LIGHT));
-
-            let lang_sub = GetSubMenu(hmenu1, 7);
-            assert_eq!(GetMenuItemCount(Some(lang_sub)), 3);
-            assert!(is_checked(lang_sub, IDM_LANG_ES));
-
-            let prof_sub = GetSubMenu(hmenu1, 8);
-            assert_eq!(GetMenuItemCount(Some(prof_sub)), 5);
-            assert!(is_checked(prof_sub, IDM_PROFILE_ULTRA));
-
-            let fps_sub = GetSubMenu(hmenu1, 9);
-            assert_eq!(GetMenuItemCount(Some(fps_sub)), 7);
-            assert!(is_checked(fps_sub, IDM_FPS_240));
-            assert!(!is_checked(fps_sub, IDM_FPS_AUTO));
-
-            let width_sub = GetSubMenu(hmenu1, 10);
+            let width_sub = GetSubMenu(drawing_sub, 1);
             assert_eq!(GetMenuItemCount(Some(width_sub)), 5);
             assert!(is_checked(width_sub, IDM_WIDTH_M));
             assert!(!is_checked(width_sub, IDM_WIDTH_XL));
@@ -2143,14 +2043,14 @@ mod tests {
                 map_menu_id_to_action(IDM_WIDTH_XL),
                 Some(TrayAction::SetStrokeWidthPreset(4))
             );
-            assert!(is_checked(hmenu1, IDM_TOGGLE_SHAPE_FILL));
-            let stroke_sub = GetSubMenu(hmenu1, 12);
+            assert!(is_checked(drawing_sub, IDM_TOGGLE_SHAPE_FILL));
+            let stroke_sub = GetSubMenu(drawing_sub, 3);
             assert!(!stroke_sub.is_invalid());
             assert_eq!(GetMenuItemCount(Some(stroke_sub)), 3);
             assert!(is_checked(stroke_sub, IDM_STROKE_DASHED));
             assert!(!is_checked(stroke_sub, IDM_STROKE_SOLID));
 
-            let text_sub = GetSubMenu(hmenu1, 13);
+            let text_sub = GetSubMenu(drawing_sub, 4);
             assert!(!text_sub.is_invalid());
             assert_eq!(
                 GetMenuItemCount(Some(text_sub)),
@@ -2160,6 +2060,40 @@ mod tests {
             assert!(is_checked(text_sub, IDM_TOGGLE_TEXT_BACKDROP));
             assert!(is_checked(text_sub, IDM_TOGGLE_TEXT_BOLD));
             assert!(!is_checked(text_sub, IDM_TOGGLE_TEXT_ITALIC));
+
+            let presenter_sub = GetSubMenu(hmenu1, 6);
+            assert!(!presenter_sub.is_invalid());
+            assert_eq!(GetMenuItemCount(Some(presenter_sub)), 12);
+
+            let export_sub = GetSubMenu(hmenu1, 7);
+            assert!(!export_sub.is_invalid());
+            assert_eq!(GetMenuItemCount(Some(export_sub)), 5);
+
+            let sys_sub = GetSubMenu(hmenu1, 10);
+            assert!(!sys_sub.is_invalid());
+            assert_eq!(GetMenuItemCount(Some(sys_sub)), 9);
+
+            let mon_sub = GetSubMenu(sys_sub, 0);
+            assert!(!mon_sub.is_invalid());
+            assert_eq!(GetMenuItemCount(Some(mon_sub)), 5); // Active + All + 3 monitors
+            assert!(is_checked(mon_sub, IDM_SWITCH_MONITOR_BASE + 1));
+
+            let theme_sub = GetSubMenu(sys_sub, 1);
+            assert_eq!(GetMenuItemCount(Some(theme_sub)), 4);
+            assert!(is_checked(theme_sub, IDM_THEME_LIGHT));
+
+            let lang_sub = GetSubMenu(sys_sub, 2);
+            assert_eq!(GetMenuItemCount(Some(lang_sub)), 3);
+            assert!(is_checked(lang_sub, IDM_LANG_ES));
+
+            let prof_sub = GetSubMenu(sys_sub, 3);
+            assert_eq!(GetMenuItemCount(Some(prof_sub)), 5);
+            assert!(is_checked(prof_sub, IDM_PROFILE_ULTRA));
+
+            let fps_sub = GetSubMenu(sys_sub, 4);
+            assert_eq!(GetMenuItemCount(Some(fps_sub)), 7);
+            assert!(is_checked(fps_sub, IDM_FPS_240));
+            assert!(!is_checked(fps_sub, IDM_FPS_AUTO));
             assert_eq!(
                 map_menu_id_to_action_with_font(IDM_TEXT_FONT_BASE + 3, "JetBrains Mono"),
                 Some(TrayAction::SetTextFont("Georgia".to_owned()))
