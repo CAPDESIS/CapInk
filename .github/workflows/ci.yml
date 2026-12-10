@@ -265,7 +265,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: ${{ github.event_name == 'pull_request' && '' || 'npm' }}
+          # `cond && '' || 'npm'` always yields 'npm' ('' is falsy), so test the positive case.
+          cache: ${{ github.event_name != 'pull_request' && 'npm' || '' }}
           cache-dependency-path: web/site/package-lock.json
       - name: Validate Stream Deck plugin manifest and bridge syntax
         run: |
