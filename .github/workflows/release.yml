@@ -57,7 +57,7 @@ jobs:
             ffi_asset: libcapink_ffi-linux-arm64.so
             rosetta: false
           - label: macos-arm64
-            os: macos-latest
+            os: macos-selfhosted
             target: aarch64-apple-darwin
             ext: ""
             asset: capink-macos-arm64
@@ -65,22 +65,34 @@ jobs:
             ffi_asset: libcapink_ffi-macos-arm64.dylib
             rosetta: false
           - label: macos-x86_64
-            os: macos-latest
+            os: macos-selfhosted
             target: x86_64-apple-darwin
             ext: ""
             asset: capink-macos-x86_64
             ffi_src: libcapink_ffi.dylib
             ffi_asset: libcapink_ffi-macos-x86_64.dylib
             rosetta: true
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-selfhosted' && fromJSON('["self-hosted","macOS","ARM64","macos-persistent"]') || matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Set up isolated Rust toolchain (self-hosted macOS)
+        if: matrix.os == 'macos-selfhosted'
+        run: bash scripts/ci/setup-rust-macos.sh ${{ matrix.target }}
+      - if: matrix.os != 'macos-selfhosted'
+        uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - if: matrix.os != 'macos-selfhosted'
+        uses: Swatinem/rust-cache@v2
         with:
           prefix-key: "v2-release-${{ matrix.label }}"
+      - name: Require Rosetta 2 for the x86_64 macOS release leg
+        if: matrix.rosetta == true
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Release fails closed: an x86_64 binary is never shipped unexecuted.
+          arch -x86_64 /usr/bin/true || { echo "ERROR: Rosetta 2 missing on ${RUNNER_NAME}; cannot verify x86_64 release binary" >&2; exit 1; }
       - name: Run workspace unit tests (${{ matrix.target }})
         shell: bash
         run: |
@@ -164,7 +176,7 @@ jobs:
     name: Build macOS Universal Binary
     timeout-minutes: 15
     needs: build-release
-    runs-on: macos-latest
+    runs-on: [self-hosted, macOS, ARM64, macos-persistent]
     steps:
       - uses: actions/download-artifact@v8
         with:

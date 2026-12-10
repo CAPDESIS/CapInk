@@ -18,7 +18,7 @@
 ```
 
 - `#![forbid(unsafe_code)]` is strictly enforced on `capink-core`, `capink-license`, `capink-protocol`, and `capink-diag`.
-- `unsafe` blocks are strictly isolated to Win32/COM/FFI boundaries in `capink-platform`, `capink-render`, and `capink-ffi`, each documented with explicit `// SAFETY:` invariants and clippy-checked (`-D warnings`) in CI across `ubuntu-latest`, `windows-latest`, and `macos-latest`.
+- `unsafe` blocks are strictly isolated to Win32/COM/FFI boundaries in `capink-platform`, `capink-render`, and `capink-ffi`, each documented with explicit `// SAFETY:` invariants and clippy-checked (`-D warnings`) in CI across `ubuntu-latest`, `windows-latest`, and self-hosted macOS (`macos-persistent`).
 - `cargo tree --locked -p capink --edges normal --prefix none` (full transitive normal dependency graph) is verified in CI to remain free of banned heavy runtime/UI crates (`tracing-subscriber`, `tokio`, `winit`, `egui`).
 
 ---
@@ -103,7 +103,7 @@
 ## 7. CI/CD, Coverage, Binary Size Ceiling & Repository Layout
 
 - **CI & Release Matrix (`.github/workflows/ci.yml`, `release.yml`):**
-  - **6 OS × arch targets** (`windows-x86_64` on `windows-latest`, `windows-arm64` on `windows-11-arm`, `linux-x86_64` on `ubuntu-latest`, `linux-arm64` on `ubuntu-24.04-arm`, `macos-arm64` on `macos-latest`, `macos-x86_64` on `macos-latest` via Rosetta) + **`macos-universal`** Mach-O (`lipo` verified under both `arm64` and `arch -x86_64` `P01–P09` smoke/bench runs).
+  - **6 OS × arch targets** (`windows-x86_64` on `windows-latest`, `windows-arm64` on `windows-11-arm`, `linux-x86_64` on `ubuntu-latest`, `linux-arm64` on `ubuntu-24.04-arm`, `macos-arm64` and `macos-x86_64` on self-hosted `[self-hosted, macOS, ARM64, macos-persistent]` runners (x86_64 cross-compiled; tests and smoke via Rosetta when installed)) + **`macos-universal`** Mach-O (`lipo` verified under both `arm64` and `arch -x86_64` `P01–P09` smoke/bench runs).
   - **Coverage Job (`cargo-llvm-cov`):** Runs on `ubuntu-latest` and `windows-latest` (`--fail-under-lines 85` on both Linux & Windows; target `>= 90%`), across the workspace unit and integration suites.
   - **Hard Binary-Size Ceiling:** `< 2.5 MiB` (`2,621,440` bytes) enforced on every single-arch `capink` release binary (`2,493,952` B / `2.38 MiB` Win x64 observed; `~3.4 MB` `macos-universal`).
   - **Memory & Performance Distinction:** P09 enforces `<= 24 MiB` startup RSS on Windows (`11,196 KiB` startup / `11,908 KiB` post-engine observed) and `<= 16 MiB` on Unix, with `~20–45 MB` active GPU working set during live D2D sessions. `p95 = 841 µs` (`p50 = 211 µs`, `32,014 seg/s` on Zenbook Intel Arc 140V; `16 µs` p50 P07; `< 16 ms` CI gate) reflects the synthetic 10,000-segment incremental CPU `--smoke --bench` workload, whereas `< 10 ms` is the live interactive GPU overlay target (`240Hz+ stylus input · 0 idle repaints`).

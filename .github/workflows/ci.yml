@@ -23,14 +23,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+        include:
+          - os: ubuntu-latest
+            runner: '"ubuntu-latest"'
+          - os: windows-latest
+            runner: '"windows-latest"'
+          - os: macos-arm64
+            runner: '["self-hosted","macOS","ARM64","macos-persistent"]'
+    runs-on: ${{ fromJSON(matrix.runner) }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Set up isolated Rust toolchain (self-hosted macOS)
+        if: matrix.os == 'macos-arm64'
+        run: bash scripts/ci/setup-rust-macos.sh
+      - if: matrix.os != 'macos-arm64'
+        uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - if: matrix.os != 'macos-arm64'
+        uses: Swatinem/rust-cache@v2
         with:
           prefix-key: "v2-lint-${{ matrix.os }}"
       - if: matrix.os == 'ubuntu-latest'
@@ -164,24 +175,29 @@ jobs:
             asset: capink-linux-arm64
             rosetta: false
           - label: macos-arm64
-            os: macos-latest
+            os: macos-selfhosted
             target: aarch64-apple-darwin
             ext: ""
             asset: capink-macos-arm64
             rosetta: false
           - label: macos-x86_64
-            os: macos-latest
+            os: macos-selfhosted
             target: x86_64-apple-darwin
             ext: ""
             asset: capink-macos-x86_64
             rosetta: true
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-selfhosted' && fromJSON('["self-hosted","macOS","ARM64","macos-persistent"]') || matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Set up isolated Rust toolchain (self-hosted macOS)
+        if: matrix.os == 'macos-selfhosted'
+        run: bash scripts/ci/setup-rust-macos.sh ${{ matrix.target }}
+      - if: matrix.os != 'macos-selfhosted'
+        uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - if: matrix.os != 'macos-selfhosted'
+        uses: Swatinem/rust-cache@v2
         with:
           prefix-key: "v2-${{ matrix.label }}"
       - name: Run workspace unit tests (${{ matrix.target }})
@@ -189,7 +205,19 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${{ matrix.rosetta }}" = "true" ]; then
-            export CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER="arch -x86_64"
+            # x86_64 macOS is cross-compiled on an ARM64 host. Tests only run
+            # when Rosetta 2 is installed; otherwise compile them without
+            # running (never a silent pass) and say so in the job summary.
+            if arch -x86_64 /usr/bin/true 2>/dev/null; then
+              export CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER="arch -x86_64"
+              echo "ROSETTA_AVAILABLE=true" >> "$GITHUB_ENV"
+            else
+              echo "ROSETTA_AVAILABLE=false" >> "$GITHUB_ENV"
+              echo "::warning title=BUILD-ONLY (no Rosetta)::${RUNNER_NAME} has no Rosetta 2; x86_64 tests and smoke are compiled but NOT executed."
+              echo "### macos-x86_64: BUILD-ONLY, tests and smoke NOT executed (no Rosetta on ${RUNNER_NAME})" >> "$GITHUB_STEP_SUMMARY"
+              cargo test --locked --workspace --target ${{ matrix.target }} --no-run
+              exit 0
+            fi
           fi
           cargo test --locked --workspace --target ${{ matrix.target }}
       - name: Build release capink & capink-ffi (${{ matrix.target }})
@@ -197,7 +225,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo build --locked --release --target ${{ matrix.target }} -p capink -p capink-ffi
-          if [ "${{ matrix.os }}" = "macos-latest" ]; then
+          if [ "${{ matrix.os }}" = "macos-selfhosted" ]; then
             lipo -info "target/${{ matrix.target }}/release/capink"
           fi
       - name: Run P01–P09 smoke & benchmark suite, enforce <2.5 MiB ceiling, and stage binary
@@ -206,7 +234,9 @@ jobs:
           set -euo pipefail
           BIN="target/${{ matrix.target }}/release/capink${{ matrix.ext }}"
           mkdir -p out
-          if [ "${{ matrix.rosetta }}" = "true" ]; then
+          if [ "${{ matrix.rosetta }}" = "true" ] && [ "${ROSETTA_AVAILABLE:-false}" != "true" ]; then
+            echo '{"skipped":"x86_64 smoke not executed: no Rosetta 2 on this runner"}' | tee out/bench.json
+          elif [ "${{ matrix.rosetta }}" = "true" ]; then
             arch -x86_64 "$BIN" --smoke --bench --json | tee out/bench.json
           else
             "$BIN" --smoke --bench --json | tee out/bench.json
