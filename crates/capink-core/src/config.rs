@@ -1827,6 +1827,50 @@ mod tests {
     }
 
     #[test]
+    fn save_preserves_unusable_originals_and_never_backs_up_a_healthy_config() {
+        let path = temp_config_path("preserve");
+        let dir = path.parent().unwrap().to_path_buf();
+        let bak = |reason: &str| dir.join(format!("config.json.{reason}.bak"));
+        let cfg = AppConfig::default();
+
+        cfg.save_atomic(&path).unwrap();
+        cfg.save_atomic(&path).unwrap();
+        assert!(
+            !bak("corrupt").exists(),
+            "healthy config must not be backed up"
+        );
+
+        std::fs::write(&path, "{ not json").unwrap();
+        assert_eq!(AppConfig::load_or_default(&path), AppConfig::default());
+        cfg.save_atomic(&path).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(bak("corrupt")).unwrap(),
+            "{ not json"
+        );
+
+        let newer = format!(
+            r#"{{"schema_version":{}}}"#,
+            AppConfig::CURRENT_SCHEMA_VERSION + 1
+        );
+        std::fs::write(&path, &newer).unwrap();
+        cfg.save_atomic(&path).unwrap();
+        let ver_bak = bak(&format!("v{}", AppConfig::CURRENT_SCHEMA_VERSION + 1));
+        assert_eq!(std::fs::read_to_string(ver_bak).unwrap(), newer);
+
+        let big = vec![b' '; AppConfig::MAX_CONFIG_BYTES as usize + 1];
+        std::fs::write(&path, &big).unwrap();
+        assert_eq!(AppConfig::load_or_default(&path), AppConfig::default());
+        cfg.save_atomic(&path).unwrap();
+        assert_eq!(
+            std::fs::metadata(bak("oversized")).unwrap().len(),
+            big.len() as u64
+        );
+        assert_eq!(AppConfig::load_or_default(&path), AppConfig::default());
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn last_seen_unix_floor_survives_save_and_reload() {
         let path = temp_config_path("last_seen");
         let mut cfg = AppConfig::default();

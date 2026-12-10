@@ -3411,6 +3411,7 @@ impl CapInkEngine {
         let mut doc: BoardDocument = serde_json::from_str(raw)?;
         validate_board_document_finite(&doc)?;
         validate_board_document_limits(&doc)?;
+        repair_board_document_ids(&mut doc);
         for text in &mut doc.texts {
             text.font_family = sanitize_font_family(&text.font_family);
         }
@@ -3424,7 +3425,7 @@ impl CapInkEngine {
             .max(max_shape_id)
             .max(max_text_id)
             .max(max_step_id);
-        // `validate_board_document_limits` already capped ids at `MAX_LOAD_ID`, so `+ 1` cannot overflow.
+        // `repair_board_document_ids` keeps every id at or below `MAX_LOAD_ID`, so `+ 1` cannot overflow.
         self.next_id = self.next_id.max(max_id + 1);
 
         self.next_step_number = doc
@@ -3460,8 +3461,8 @@ pub const MAX_LOAD_TOTAL_POINTS: usize = 2_000_000;
 /// Largest number of shapes, texts or step badges (each) in a loaded board.
 pub const MAX_LOAD_ITEMS: usize = 20_000;
 /// Largest text item (markdown) length, in bytes, in a loaded board.
-pub const MAX_LOAD_TEXT_BYTES: usize = 64 * 1024;
-/// Largest object id accepted on load (keeps `alloc_id` far from overflow).
+pub const MAX_LOAD_TEXT_BYTES: usize = 1024 * 1024;
+/// Largest object id kept on load; larger or duplicate ids are renumbered (keeps `alloc_id` far from overflow).
 pub const MAX_LOAD_ID: u64 = u32::MAX as u64;
 /// Coordinates outside `[-COORD_LIMIT, COORD_LIMIT]` (normalized units) are rejected on load.
 pub const LOAD_COORD_LIMIT: f32 = 16.0;
@@ -3474,10 +3475,9 @@ fn coord_ok(v: f32) -> bool {
     (-LOAD_COORD_LIMIT..=LOAD_COORD_LIMIT).contains(&v)
 }
 
-/// Rejects documents whose sizes, ids, coordinates or opacities are outside what the engine can
-/// safely hold (counts and text length caps, unique ids, ids above `MAX_LOAD_ID`, range checks).
+/// Rejects documents whose sizes, coordinates or opacities are outside what the engine can safely
+/// hold (counts and text length caps, range checks). Bad ids are repaired, not rejected.
 fn validate_board_document_limits(doc: &BoardDocument) -> Result<(), serde_json::Error> {
-    use std::collections::HashSet;
     if doc.strokes.len() > MAX_LOAD_STROKES
         || doc.shapes.len() > MAX_LOAD_ITEMS
         || doc.texts.len() > MAX_LOAD_ITEMS
@@ -3529,28 +3529,37 @@ fn validate_board_document_limits(doc: &BoardDocument) -> Result<(), serde_json:
             return Err(limit_err("step position out of range in board document"));
         }
     }
-    let ids = doc
-        .strokes
-        .iter()
-        .map(|s| s.id)
-        .chain(doc.shapes.iter().map(|s| s.id))
-        .chain(doc.texts.iter().map(|t| t.id))
-        .chain(doc.steps.iter().map(|s| s.id));
-    if ids.clone().any(|id| id > MAX_LOAD_ID) {
-        return Err(limit_err("id out of range in board document"));
-    }
-    fn unique(ids: impl Iterator<Item = u64>) -> bool {
-        let mut seen = HashSet::new();
-        ids.into_iter().all(|id| seen.insert(id))
-    }
-    if !unique(doc.strokes.iter().map(|s| s.id))
-        || !unique(doc.shapes.iter().map(|s| s.id))
-        || !unique(doc.texts.iter().map(|t| t.id))
-        || !unique(doc.steps.iter().map(|s| s.id))
-    {
-        return Err(limit_err("duplicate ids in board document"));
-    }
     Ok(())
+}
+
+/// Ids above `MAX_LOAD_ID` or repeated within one collection cannot be honored as-is, but the
+/// items themselves are valid user content: renumber every item (1..) instead of refusing the
+/// whole board. Nothing references item ids across items and history is cleared on load.
+fn repair_board_document_ids(doc: &mut BoardDocument) {
+    use std::collections::HashSet;
+    fn needs_repair(ids: impl Iterator<Item = u64>) -> bool {
+        let mut seen = HashSet::new();
+        ids.into_iter()
+            .any(|id| id > MAX_LOAD_ID || !seen.insert(id))
+    }
+    if !(needs_repair(doc.strokes.iter().map(|s| s.id))
+        || needs_repair(doc.shapes.iter().map(|s| s.id))
+        || needs_repair(doc.texts.iter().map(|t| t.id))
+        || needs_repair(doc.steps.iter().map(|s| s.id)))
+    {
+        return;
+    }
+    // Counts are capped by `validate_board_document_limits`, so `next` stays far below `MAX_LOAD_ID`.
+    let mut next = 1u64;
+    let mut fresh = || {
+        let id = next;
+        next += 1;
+        id
+    };
+    doc.strokes.iter_mut().for_each(|s| s.id = fresh());
+    doc.shapes.iter_mut().for_each(|s| s.id = fresh());
+    doc.texts.iter_mut().for_each(|t| t.id = fresh());
+    doc.steps.iter_mut().for_each(|s| s.id = fresh());
 }
 
 fn validate_board_document_finite(doc: &BoardDocument) -> Result<(), serde_json::Error> {
@@ -4198,16 +4207,12 @@ mod tests {
     }
 
     #[test]
-    fn load_json_rejects_huge_ids_duplicates_and_out_of_range_values() {
+    fn load_json_rejects_out_of_range_values() {
         let mut engine = test_engine();
         draw_stroke(&mut engine, 0.2, 1_000);
         draw_stroke(&mut engine, 0.4, 10_000);
         assert_eq!(engine.doc.strokes.len(), 2);
 
-        let huge = doc_json_with(&engine, |d| d.strokes[0].id = u64::MAX);
-        assert!(engine.load_json(&huge).is_err());
-        let dup = doc_json_with(&engine, |d| d.strokes[1].id = d.strokes[0].id);
-        assert!(engine.load_json(&dup).is_err());
         let far = doc_json_with(&engine, |d| d.strokes[0].points[0].x = 1e30);
         assert!(engine.load_json(&far).is_err());
         let opaque = doc_json_with(&engine, |d| d.strokes[0].opacity = 2.0);
@@ -4223,6 +4228,32 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), ids.len(), "ids must stay unique: {ids:?}");
+    }
+
+    #[test]
+    fn load_json_repairs_huge_and_duplicate_ids_instead_of_refusing_the_board() {
+        let mut engine = test_engine();
+        draw_stroke(&mut engine, 0.2, 1_000);
+        draw_stroke(&mut engine, 0.4, 10_000);
+        draw_stroke(&mut engine, 0.6, 20_000);
+        let bad = doc_json_with(&engine, |d| {
+            d.strokes[0].id = u64::MAX;
+            d.strokes[2].id = d.strokes[1].id;
+        });
+        engine.load_json(&bad).unwrap();
+        assert_eq!(engine.doc.strokes.len(), 3, "no user content dropped");
+        draw_stroke(&mut engine, 0.8, 30_000);
+        let ids: Vec<u64> = engine.doc.strokes.iter().map(|s| s.id).collect();
+        assert!(ids.iter().all(|&id| id <= MAX_LOAD_ID), "{ids:?}");
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), ids.len(), "ids must be unique: {ids:?}");
+        // A board that the engine itself saved round-trips, even with a long text block.
+        engine.add_text_block((0.5, 0.5), 18.0, "x".repeat(200 * 1024));
+        let saved = engine.save_json().unwrap();
+        engine.load_json(&saved).unwrap();
+        assert_eq!(engine.doc.texts.len(), 1);
     }
 
     #[test]
@@ -4245,6 +4276,11 @@ mod tests {
             d.strokes[0].points = vec![p; MAX_LOAD_POINTS_PER_STROKE + 1];
         });
         assert!(engine.load_json(&long_points).is_err());
+        engine.add_text_block((0.5, 0.5), 18.0, "hi".into());
+        let long_text = doc_json_with(&engine, |d| {
+            d.texts[0].markdown = "x".repeat(MAX_LOAD_TEXT_BYTES + 1);
+        });
+        assert!(engine.load_json(&long_text).is_err());
     }
 
     #[test]
@@ -4318,11 +4354,16 @@ mod tests {
             PointerPhase::Move,
             PointSample::new(0.3, 0.3, 0.5, 2_000),
         );
+        // `PointSample::new` would sanitize NaN to 0, so build the raw sample a driver could send.
         engine.handle_pointer(
             PointerSource::Pen,
             PenButton::Primary,
             PointerPhase::Up,
-            PointSample::new(f32::NAN, f32::NAN, 0.5, 3_000),
+            PointSample {
+                x: f32::NAN,
+                y: f32::NAN,
+                ..PointSample::new(0.0, 0.0, 0.5, 3_000)
+            },
         );
         assert!(engine.active_stroke().is_none());
         assert_eq!(engine.doc.strokes.len(), 1);
