@@ -64,11 +64,25 @@ impl Default for OneEuroFilter2D {
 }
 
 impl OneEuroFilter2D {
+    /// Builds a filter, replacing NaN, infinite, zero or negative parameters with the defaults
+    /// (a non-positive cutoff would freeze the output at the first sample).
     pub const fn new(min_cutoff: f32, beta: f32, d_cutoff: f32) -> Self {
         Self {
-            min_cutoff,
-            beta,
-            d_cutoff,
+            min_cutoff: if min_cutoff.is_finite() && min_cutoff > 0.0 {
+                min_cutoff
+            } else {
+                3.0
+            },
+            beta: if beta.is_finite() && beta >= 0.0 {
+                beta
+            } else {
+                0.08
+            },
+            d_cutoff: if d_cutoff.is_finite() && d_cutoff > 0.0 {
+                d_cutoff
+            } else {
+                1.0
+            },
             last_ts_us: None,
             x_filter: LowPassFilter::new(),
             y_filter: LowPassFilter::new(),
@@ -320,6 +334,25 @@ pub fn tessellate_stroke(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_parameters_fall_back_to_defaults_and_output_keeps_tracking() {
+        let mut f = OneEuroFilter2D::new(f32::NAN, -1.0, 0.0);
+        let mut last = (0.0, 0.0);
+        for i in 0..30u64 {
+            last = f.filter_point(i as f32, 0.0, i * 8_333);
+        }
+        assert!(last.0.is_finite());
+        assert!(
+            last.0 > 10.0,
+            "output froze near the first sample: {last:?}"
+        );
+        let g = OneEuroFilter2D::new(f32::INFINITY, f32::NAN, -5.0);
+        let d = OneEuroFilter2D::default();
+        assert_eq!(g.min_cutoff, d.min_cutoff);
+        assert_eq!(g.beta, d.beta);
+        assert_eq!(g.d_cutoff, d.d_cutoff);
+    }
 
     #[test]
     fn one_euro_filter_suppresses_jitter_while_tracking_step() {

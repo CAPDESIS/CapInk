@@ -128,6 +128,9 @@ impl ActionDebouncer {
     /// Rejects accidental double-clicks/multi-clicks within the cooldown or while inflight.
     #[inline]
     pub fn try_trigger(&mut self, key: DebounceKey, now_ms: u64) -> bool {
+        if key == DebounceKey::Repeatable {
+            return true;
+        }
         let idx = key.index();
         let bit = 1u32 << idx;
         if (self.inflight_mask & bit) != 0 {
@@ -151,6 +154,9 @@ impl ActionDebouncer {
     pub fn try_begin_inflight(&mut self, key: DebounceKey, now_ms: u64) -> bool {
         if !self.try_trigger(key, now_ms) {
             return false;
+        }
+        if key == DebounceKey::Repeatable {
+            return true;
         }
         self.inflight_mask |= 1u32 << key.index();
         true
@@ -193,5 +199,15 @@ mod tests {
         assert!(!deb.try_trigger(DebounceKey::ExportPdf, 9_000));
         deb.finish_inflight(DebounceKey::ExportPdf);
         assert!(deb.try_trigger(DebounceKey::ExportPdf, 9_000));
+    }
+
+    #[test]
+    fn repeatable_is_never_blocked_even_when_marked_inflight() {
+        let mut deb = ActionDebouncer::default();
+        assert!(deb.try_begin_inflight(DebounceKey::Repeatable, 100));
+        for t in 0..5 {
+            assert!(deb.try_trigger(DebounceKey::Repeatable, 100 + t));
+        }
+        assert!(deb.try_begin_inflight(DebounceKey::Repeatable, 101));
     }
 }

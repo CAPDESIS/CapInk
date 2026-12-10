@@ -36,11 +36,52 @@ pub enum HistoryOp {
     },
 }
 
+/// Upper bound on the estimated heap size of each of the undo and redo stacks.
+pub const MAX_HISTORY_BYTES: usize = 64 * 1024 * 1024;
+
+fn stroke_bytes(s: &Stroke) -> usize {
+    std::mem::size_of::<Stroke>()
+        + s.points.len() * std::mem::size_of::<crate::model::PointSample>()
+        + s.chunks.len() * std::mem::size_of::<crate::model::SegmentChunk>()
+}
+
+fn text_bytes(t: &TextItem) -> usize {
+    std::mem::size_of::<TextItem>() + t.markdown.len() + t.font_family.len()
+}
+
+/// Estimated heap footprint of one history entry (a bound, not an exact allocator figure).
+pub fn estimate_op_bytes(op: &HistoryOp) -> usize {
+    let base = std::mem::size_of::<HistoryOp>();
+    base + match op {
+        HistoryOp::AddStroke(s) | HistoryOp::RemoveStroke { stroke: s, .. } => stroke_bytes(s),
+        HistoryOp::AddShape(_) | HistoryOp::RemoveShape { .. } => std::mem::size_of::<ShapeItem>(),
+        HistoryOp::AddText(t) | HistoryOp::RemoveText { text: t, .. } => text_bytes(t),
+        HistoryOp::ReplaceText { previous, next, .. } => text_bytes(previous) + text_bytes(next),
+        HistoryOp::AddStep(_) | HistoryOp::RemoveStep { .. } => {
+            std::mem::size_of::<StepBadgeItem>()
+        }
+        HistoryOp::ClearBoard {
+            strokes,
+            shapes,
+            texts,
+            steps,
+        } => {
+            strokes.iter().map(stroke_bytes).sum::<usize>()
+                + shapes.len() * std::mem::size_of::<ShapeItem>()
+                + texts.iter().map(text_bytes).sum::<usize>()
+                + steps.len() * std::mem::size_of::<StepBadgeItem>()
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct HistoryStack {
     undo_stack: VecDeque<HistoryOp>,
     redo_stack: VecDeque<HistoryOp>,
+    undo_bytes: usize,
+    redo_bytes: usize,
     max_depth: usize,
+    max_bytes: usize,
 }
 
 impl Default for HistoryStack {
@@ -54,55 +95,97 @@ impl HistoryStack {
         Self {
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
+            undo_bytes: 0,
+            redo_bytes: 0,
             max_depth: max_depth.max(16),
+            max_bytes: MAX_HISTORY_BYTES,
         }
+    }
+
+    /// Overrides the per-stack byte budget (the newest entry is always kept).
+    pub fn set_max_bytes(&mut self, max_bytes: usize) {
+        self.max_bytes = max_bytes;
+        self.trim_undo();
+        self.trim_redo();
+    }
+
+    pub fn undo_bytes(&self) -> usize {
+        self.undo_bytes
+    }
+
+    fn drop_undo_front(&mut self) {
+        if let Some(op) = self.undo_stack.pop_front() {
+            self.undo_bytes = self.undo_bytes.saturating_sub(estimate_op_bytes(&op));
+        }
+    }
+
+    fn drop_redo_front(&mut self) {
+        if let Some(op) = self.redo_stack.pop_front() {
+            self.redo_bytes = self.redo_bytes.saturating_sub(estimate_op_bytes(&op));
+        }
+    }
+
+    fn trim_undo(&mut self) {
+        while self.undo_stack.len() > self.max_depth
+            || (self.undo_stack.len() > 1 && self.undo_bytes > self.max_bytes)
+        {
+            self.drop_undo_front();
+        }
+    }
+
+    fn trim_redo(&mut self) {
+        while self.redo_stack.len() > self.max_depth
+            || (self.redo_stack.len() > 1 && self.redo_bytes > self.max_bytes)
+        {
+            self.drop_redo_front();
+        }
+    }
+
+    fn append_undo(&mut self, op: HistoryOp) {
+        self.undo_bytes += estimate_op_bytes(&op);
+        self.undo_stack.push_back(op);
+        self.trim_undo();
     }
 
     pub fn set_max_depth(&mut self, max_depth: usize) {
         self.max_depth = max_depth.max(16);
-        if self.undo_stack.len() > self.max_depth {
-            let excess = self.undo_stack.len() - self.max_depth;
-            self.undo_stack.drain(0..excess);
-        }
-        if self.redo_stack.len() > self.max_depth {
-            let excess = self.redo_stack.len() - self.max_depth;
-            self.redo_stack.drain(0..excess);
-        }
+        self.trim_undo();
+        self.trim_redo();
     }
 
     pub fn push(&mut self, op: HistoryOp) {
         self.redo_stack.clear();
-        if self.undo_stack.len() >= self.max_depth {
-            self.undo_stack.pop_front();
-        }
-        self.undo_stack.push_back(op);
+        self.redo_bytes = 0;
+        self.append_undo(op);
     }
 
     pub fn pop_undo(&mut self) -> Option<HistoryOp> {
-        self.undo_stack.pop_back()
+        let op = self.undo_stack.pop_back()?;
+        self.undo_bytes = self.undo_bytes.saturating_sub(estimate_op_bytes(&op));
+        Some(op)
     }
 
     pub fn push_redo(&mut self, op: HistoryOp) {
-        while self.redo_stack.len() >= self.max_depth {
-            self.redo_stack.pop_front();
-        }
+        self.redo_bytes += estimate_op_bytes(&op);
         self.redo_stack.push_back(op);
+        self.trim_redo();
     }
 
     pub fn pop_redo(&mut self) -> Option<HistoryOp> {
-        self.redo_stack.pop_back()
+        let op = self.redo_stack.pop_back()?;
+        self.redo_bytes = self.redo_bytes.saturating_sub(estimate_op_bytes(&op));
+        Some(op)
     }
 
     pub fn push_undo_direct(&mut self, op: HistoryOp) {
-        while self.undo_stack.len() >= self.max_depth {
-            self.undo_stack.pop_front();
-        }
-        self.undo_stack.push_back(op);
+        self.append_undo(op);
     }
 
     pub fn clear(&mut self) {
         self.undo_stack.clear();
         self.redo_stack.clear();
+        self.undo_bytes = 0;
+        self.redo_bytes = 0;
     }
 
     pub fn can_undo(&self) -> bool {
@@ -241,5 +324,42 @@ mod tests {
         stack.clear();
         assert!(!stack.can_undo());
         assert!(!stack.can_redo());
+    }
+
+    fn big_stroke_op(id: u64, points: usize) -> HistoryOp {
+        HistoryOp::AddStroke(Stroke {
+            id,
+            points: vec![PointSample::new(0.1, 0.2, 0.5, 0); points],
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn undo_history_is_bounded_by_estimated_bytes_not_only_op_count() {
+        let mut stack = HistoryStack::new(4096);
+        stack.set_max_bytes(1024 * 1024);
+        for id in 1..=40u64 {
+            stack.push(big_stroke_op(id, 10_000));
+        }
+        assert!(stack.undo_bytes() <= 1024 * 1024 + estimate_op_bytes(&big_stroke_op(0, 10_000)));
+        let mut popped = 0;
+        let mut newest = 0;
+        while let Some(op) = stack.pop_undo() {
+            if popped == 0 {
+                newest = stroke_id(op);
+            }
+            popped += 1;
+        }
+        assert!(popped < 40, "oldest entries must have been evicted");
+        assert_eq!(newest, 40, "the newest entry must always be kept");
+        assert_eq!(stack.undo_bytes(), 0);
+    }
+
+    #[test]
+    fn a_single_oversized_op_is_still_undoable() {
+        let mut stack = HistoryStack::new(64);
+        stack.set_max_bytes(1);
+        stack.push(big_stroke_op(7, 1_000));
+        assert_eq!(stroke_id(stack.pop_undo().unwrap()), 7);
     }
 }
