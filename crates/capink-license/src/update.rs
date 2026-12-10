@@ -11,6 +11,7 @@ use thiserror::Error;
 pub const UPDATE_MANIFEST_PREFIX: &str = "CAPINK-UPDATE-V1";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SignedUpdateManifest {
     pub version: String,
     pub channel: String,
@@ -46,7 +47,16 @@ pub struct UpdatePolicy<'a> {
     pub expected_channel: Option<&'a str>,
     pub expected_platform: Option<&'a str>,
     pub min_version: Option<&'a str>,
+    /// Current clock (unix seconds). When set, `issued_at_unix` is checked against it.
+    pub now_unix: Option<u64>,
+    /// Maximum accepted manifest age in seconds (only enforced when `now_unix` is set).
+    pub max_age_secs: Option<u64>,
 }
+
+/// Clock skew tolerated for manifests issued slightly in the future.
+pub const MANIFEST_FUTURE_SKEW_SECS: u64 = 300;
+/// Default maximum manifest age (one year) used by callers that do not pick their own.
+pub const DEFAULT_MANIFEST_MAX_AGE_SECS: u64 = 365 * 86_400;
 
 fn parse_semver3(v: &str) -> Option<(u64, u64, u64)> {
     let mut parts = v.trim().strip_prefix('v').unwrap_or(v.trim()).split('.');
@@ -117,7 +127,9 @@ fn validate_manifest_fields(manifest: &SignedUpdateManifest) -> Result<(), Updat
     {
         return Err(UpdateError::InvalidManifest("artifact_name"));
     }
-    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+    // Only the canonical lowercase form is accepted: normalising here would let several
+    // distinct JSON documents verify against one signature.
+    if hash.len() != 64 || !hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
         return Err(UpdateError::InvalidManifest("sha256_hex"));
     }
     if url.len() > 512
@@ -182,7 +194,10 @@ pub fn verify_manifest(
     pubkey_32: &[u8; 32],
 ) -> Result<(), UpdateError> {
     validate_manifest_fields(manifest)?;
-    let sig_b64 = manifest.signature_b64.trim();
+    let sig_b64 = manifest.signature_b64.as_str();
+    if sig_b64 != sig_b64.trim() {
+        return Err(UpdateError::InvalidManifest("whitespace"));
+    }
     if sig_b64.len() != 86 {
         return Err(UpdateError::InvalidBase64);
     }
@@ -207,6 +222,16 @@ pub fn verify_manifest_with_policy(
     policy: &UpdatePolicy<'_>,
 ) -> Result<(), UpdateError> {
     verify_manifest(manifest, pubkey_32)?;
+    if let Some(now) = policy.now_unix {
+        if manifest.issued_at_unix > now.saturating_add(MANIFEST_FUTURE_SKEW_SECS) {
+            return Err(UpdateError::PolicyViolation("issued_at_future"));
+        }
+        if let Some(max_age) = policy.max_age_secs
+            && now.saturating_sub(manifest.issued_at_unix) > max_age
+        {
+            return Err(UpdateError::PolicyViolation("issued_at_expired"));
+        }
+    }
     if let Some(ch) = policy.expected_channel
         && manifest.channel != ch
     {
@@ -386,8 +411,53 @@ mod tests {
             expected_channel: Some("pro-auto-update"),
             expected_platform: Some("windows-x86_64"),
             min_version: Some("0.1.1"),
+            now_unix: Some(1_765_000_100),
+            max_age_secs: Some(30 * 86_400),
         };
         verify_manifest_with_policy(&manifest, &pk, &policy).unwrap();
+
+        // Stale manifest (older than the validity window) and future-dated manifest rejected
+        let stale = UpdatePolicy {
+            now_unix: Some(1_765_000_000 + 31 * 86_400),
+            ..policy
+        };
+        assert_eq!(
+            verify_manifest_with_policy(&manifest, &pk, &stale),
+            Err(UpdateError::PolicyViolation("issued_at_expired"))
+        );
+        let future = UpdatePolicy {
+            now_unix: Some(1_765_000_000 - 3_600),
+            ..policy
+        };
+        assert_eq!(
+            verify_manifest_with_policy(&manifest, &pk, &future),
+            Err(UpdateError::PolicyViolation("issued_at_future"))
+        );
+        // Small forward skew is tolerated
+        let skew = UpdatePolicy {
+            now_unix: Some(1_765_000_000 - 200),
+            ..policy
+        };
+        verify_manifest_with_policy(&manifest, &pk, &skew).unwrap();
+
+        // Non-canonical forms must not verify: uppercase digest and padded signature
+        let mut upper = manifest.clone();
+        upper.sha256_hex = upper.sha256_hex.to_ascii_uppercase();
+        assert_eq!(
+            verify_manifest(&upper, &pk),
+            Err(UpdateError::InvalidManifest("sha256_hex"))
+        );
+        let mut padded = manifest.clone();
+        padded.signature_b64 = format!(" {}\n", padded.signature_b64);
+        assert_eq!(
+            verify_manifest(&padded, &pk),
+            Err(UpdateError::InvalidManifest("whitespace"))
+        );
+
+        // Unknown JSON fields are rejected instead of silently ignored
+        let mut json = serde_json::to_value(&manifest).unwrap();
+        json["extra"] = serde_json::json!("x");
+        assert!(serde_json::from_value::<SignedUpdateManifest>(json).is_err());
 
         let downgrade_policy = UpdatePolicy {
             min_version: Some("0.2.0"),
