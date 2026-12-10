@@ -5,8 +5,9 @@ mod ed25519;
 pub mod update;
 
 pub use update::{
-    SignedUpdateManifest, UPDATE_MANIFEST_PREFIX, UpdateError, canonical_manifest_payload,
-    parse_hex_32, sign_manifest, verify_artifact_bytes, verify_manifest,
+    DEFAULT_MANIFEST_MAX_AGE_SECS, MANIFEST_FUTURE_SKEW_SECS, SignedUpdateManifest,
+    UPDATE_MANIFEST_PREFIX, UpdateError, UpdatePolicy, canonical_manifest_payload, parse_hex_32,
+    sign_manifest, verify_artifact_bytes, verify_manifest, verify_manifest_with_policy,
 };
 
 use base64::Engine as _;
@@ -44,6 +45,7 @@ pub enum LicenseTier {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LicensePayload {
     pub license_id: String,
     pub holder_hash: String,
@@ -133,6 +135,20 @@ pub fn verify_token(
 
     if payload.product != "capink" {
         return Err(LicenseError::WrongProduct(payload.product));
+    }
+
+    if payload.license_id.trim().is_empty() {
+        return Err(LicenseError::InvalidPayload(
+            "license_id is empty".to_owned(),
+        ));
+    }
+    if payload.holder_hash.trim().is_empty() {
+        return Err(LicenseError::InvalidPayload(
+            "holder_hash is empty".to_owned(),
+        ));
+    }
+    if payload.channels.is_empty() {
+        return Err(LicenseError::InvalidPayload("channels is empty".to_owned()));
     }
 
     if let Some(exp) = payload.expires_at_unix
@@ -384,7 +400,7 @@ mod tests {
         ] {
             let mut payload = test_payload(None);
             payload.tier = tier;
-            payload.channels = vec![];
+            payload.channels = vec![LicenseChannel::StripeWeb];
             let tok = sign_token(&payload, &seed).unwrap();
             let verified = verify_token(&tok, &pk, 1_700_000_001).unwrap();
             assert_eq!(verified.payload, payload);
@@ -494,5 +510,67 @@ mod tests {
         // saturating_add(300) at u64::MAX must not overflow
         let at_max = verify_token(&tok, &pk, u64::MAX).unwrap();
         assert!(!at_max.in_grace_period);
+    }
+    fn sign_raw_json(json: &serde_json::Value, seed: &[u8; 32]) -> String {
+        let payload_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(json).unwrap());
+        let signing_input = format!("{TOKEN_PREFIX}.{payload_b64}");
+        let sig = ed25519::sign(seed, signing_input.as_bytes());
+        format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(sig))
+    }
+
+    #[test]
+    fn rejects_signed_but_semantically_empty_payloads() {
+        let seed = [21u8; 32];
+        let pk = public_key_from_seed(&seed).unwrap();
+        let now = 1_800_000_000;
+
+        let mut no_channels = test_payload(None);
+        no_channels.channels.clear();
+        let tok = sign_token(&no_channels, &seed).unwrap();
+        assert!(matches!(
+            verify_token(&tok, &pk, now),
+            Err(LicenseError::InvalidPayload(_))
+        ));
+
+        let mut no_id = test_payload(None);
+        no_id.license_id = "  ".to_owned();
+        let tok = sign_token(&no_id, &seed).unwrap();
+        assert!(matches!(
+            verify_token(&tok, &pk, now),
+            Err(LicenseError::InvalidPayload(_))
+        ));
+
+        let mut no_holder = test_payload(None);
+        no_holder.holder_hash = String::new();
+        let tok = sign_token(&no_holder, &seed).unwrap();
+        assert!(matches!(
+            verify_token(&tok, &pk, now),
+            Err(LicenseError::InvalidPayload(_))
+        ));
+
+        // Unknown tier is rejected by the closed enum.
+        let mut raw = serde_json::to_value(test_payload(None)).unwrap();
+        raw["tier"] = serde_json::json!("Enterprise");
+        let tok = sign_raw_json(&raw, &seed);
+        assert!(matches!(
+            verify_token(&tok, &pk, now),
+            Err(LicenseError::InvalidPayload(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_unknown_payload_fields() {
+        let seed = [22u8; 32];
+        let pk = public_key_from_seed(&seed).unwrap();
+        let mut raw = serde_json::to_value(test_payload(None)).unwrap();
+        raw["machine_id"] = serde_json::json!("abc");
+        let tok = sign_raw_json(&raw, &seed);
+        assert!(matches!(
+            verify_token(&tok, &pk, 1_800_000_000),
+            Err(LicenseError::InvalidPayload(_))
+        ));
+        // Control: the same payload without the extra field verifies.
+        let ok = sign_raw_json(&serde_json::to_value(test_payload(None)).unwrap(), &seed);
+        verify_token(&ok, &pk, 1_800_000_000).unwrap();
     }
 }

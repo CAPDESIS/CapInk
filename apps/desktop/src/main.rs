@@ -15,8 +15,8 @@ use capink_diag::{
     DiagSystemInfo, RollingLogger, TelemetryRing, build_diag_zip_bytes, export_diag_zip,
 };
 use capink_license::{
-    LicenseChannel, LicenseError, LicensePayload, LicenseTier, SignedUpdateManifest, parse_hex_32,
-    public_key_from_seed, sign_token, verify_manifest, verify_token,
+    LicenseChannel, LicenseError, LicensePayload, LicenseTier, SignedUpdateManifest, UpdatePolicy,
+    parse_hex_32, public_key_from_seed, sign_token, verify_manifest_with_policy, verify_token,
 };
 use capink_platform::{
     PlatformCapabilities, current_process_rss_kb, probe_hardware_spec, probe_platform_capabilities,
@@ -485,8 +485,17 @@ fn main() -> Result<()> {
 
     if let Some(ref manifest_path) = cli.verify_update_manifest {
         let pk_hex = resolve_cli_pubkey_hex(cli.pubkey_hex.as_deref(), "CAPINK_UPDATE_PUBKEY_HEX")?;
-        let manifest =
-            verify_update_manifest_files(manifest_path, cli.artifact.as_deref(), &pk_hex)?;
+        let wall_unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let now_unix = app_config.account.observe_time(wall_unix);
+        let manifest = verify_update_manifest_files(
+            manifest_path,
+            cli.artifact.as_deref(),
+            &pk_hex,
+            now_unix,
+        )?;
         if cli.json {
             println!("{}", serde_json::to_string_pretty(&manifest)?);
         } else {
@@ -690,10 +699,14 @@ fn build_account_status_report(
     }
 }
 
+/// HTTPS hosts a signed update manifest may point its download at.
+const UPDATE_ALLOWED_HOSTS: &[&str] = &["capink.pro", "github.com"];
+
 fn verify_update_manifest_files(
     manifest_path: &Path,
     artifact_path: Option<&Path>,
     pubkey_hex: &str,
+    now_unix: u64,
 ) -> Result<SignedUpdateManifest> {
     const MAX_MANIFEST_BYTES: usize = 256 * 1024;
     const MAX_ARTIFACT_BYTES: u64 = 256 * 1024 * 1024;
@@ -708,7 +721,13 @@ fn verify_update_manifest_files(
     );
     let manifest: SignedUpdateManifest = serde_json::from_str(&raw)?;
     let pk = parse_hex_32(pubkey_hex).map_err(|e| anyhow::anyhow!("invalid --pubkey-hex: {e}"))?;
-    verify_manifest(&manifest, &pk)
+    let policy = UpdatePolicy {
+        allowed_hosts: UPDATE_ALLOWED_HOSTS,
+        now_unix: Some(now_unix),
+        max_age_secs: Some(capink_license::DEFAULT_MANIFEST_MAX_AGE_SECS),
+        ..UpdatePolicy::default()
+    };
+    verify_manifest_with_policy(&manifest, &pk, &policy)
         .map_err(|e| anyhow::anyhow!("manifest verification failed: {e}"))?;
     if let Some(art_path) = artifact_path {
         let mut afile = std::fs::File::open(art_path)?;
@@ -4472,11 +4491,33 @@ mod tests {
         let man_path = dir.join("manifest.json");
         std::fs::write(&man_path, serde_json::to_string(&manifest).unwrap()).unwrap();
 
-        let verified = verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex).unwrap();
+        let verified =
+            verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex, 1_760_000_100)
+                .unwrap();
         assert_eq!(verified.version, "0.2.0");
 
         std::fs::write(&art_path, b"corrupted").unwrap();
-        assert!(verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex).is_err());
+        assert!(
+            verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex, 1_760_000_100)
+                .is_err()
+        );
+
+        // The CLI verifier enforces the update policy: a validly signed manifest pointing at a
+        // host outside the allowlist, or issued long ago, must be refused.
+        std::fs::write(&art_path, art_bytes).unwrap();
+        let mut evil = manifest.clone();
+        evil.download_url = "https://evil.example/releases/capink-pro.zip".to_owned();
+        capink_license::sign_manifest(&mut evil, &seed).unwrap();
+        std::fs::write(&man_path, serde_json::to_string(&evil).unwrap()).unwrap();
+        let err = verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex, 1_760_000_100)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("host"), "{err}");
+        std::fs::write(&man_path, serde_json::to_string(&manifest).unwrap()).unwrap();
+        let stale_now = 1_760_000_000 + capink_license::DEFAULT_MANIFEST_MAX_AGE_SECS + 86_400;
+        assert!(
+            verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex, stale_now).is_err()
+        );
 
         // should_attach_cli_console distinguishes GUI launch flags from CLI commands
         assert!(!should_attach_cli_console(["capink.exe"]));
