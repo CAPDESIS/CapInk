@@ -262,7 +262,21 @@ fn redact_url_userinfo(s: &mut String) {
     }
 }
 
-/// Redacts bare hex secrets (32+ hex chars, e.g. session or API tokens) that have no key.
+/// True for an alphanumeric run that looks like a bare secret: 32+ chars that are either all hex
+/// (session ids, API keys) or random base62 mixing digits, upper and lower case letters.
+fn looks_like_bare_token(run: &str) -> bool {
+    if run.len() < 32 {
+        return false;
+    }
+    if run.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return true;
+    }
+    run.bytes().any(|b| b.is_ascii_digit())
+        && run.bytes().any(|b| b.is_ascii_uppercase())
+        && run.bytes().any(|b| b.is_ascii_lowercase())
+}
+
+/// Redacts bare secrets (see [`looks_like_bare_token`]) that have no key in front of them.
 fn redact_bare_hex_tokens(s: &mut String) {
     let mut out = String::with_capacity(s.len());
     let bytes = s.as_bytes();
@@ -275,7 +289,7 @@ fn redact_bare_hex_tokens(s: &mut String) {
                 i += 1;
             }
             let run = &s[start..i];
-            if run.len() >= 32 && run.bytes().all(|b| b.is_ascii_hexdigit()) {
+            if looks_like_bare_token(run) {
                 out.push_str("<REDACTED>");
                 changed = true;
             } else {
@@ -289,6 +303,44 @@ fn redact_bare_hex_tokens(s: &mut String) {
     }
     if changed {
         *s = out;
+    }
+}
+
+/// Redacts HTTP credentials written as `Bearer <token>` / `Basic <token>` (for example a logged
+/// `Authorization` header), whatever key precedes them.
+fn redact_http_auth_schemes(s: &mut String) {
+    const SCHEMES: [&[u8]; 2] = [b"bearer", b"basic"];
+    const PLACEHOLDER: &str = "<REDACTED>";
+    for scheme in SCHEMES {
+        let mut cursor = 0usize;
+        while cursor < s.len() {
+            let Some(rel) = find_ascii_ci(&s.as_bytes()[cursor..], scheme) else {
+                break;
+            };
+            let pos = cursor + rel;
+            let bytes = s.as_bytes();
+            let mut idx = pos + scheme.len();
+            let prev_ident =
+                pos > 0 && (bytes[pos - 1].is_ascii_alphanumeric() || bytes[pos - 1] == b'_');
+            let mut ws = 0usize;
+            while idx < bytes.len() && matches!(bytes[idx], b' ' | b'\t') {
+                idx += 1;
+                ws += 1;
+            }
+            let start = idx;
+            while idx < bytes.len()
+                && (bytes[idx].is_ascii_alphanumeric()
+                    || matches!(bytes[idx], b'-' | b'.' | b'_' | b'~' | b'+' | b'/' | b'='))
+            {
+                idx += 1;
+            }
+            if prev_ident || ws == 0 || idx - start < 8 || &s[start..idx] == PLACEHOLDER {
+                cursor = pos + scheme.len();
+                continue;
+            }
+            s.replace_range(start..idx, PLACEHOLDER);
+            cursor = start + PLACEHOLDER.len();
+        }
     }
 }
 
@@ -703,6 +755,7 @@ pub fn scrub_sensitive(input: &str) -> String {
     redact_url_userinfo(&mut s);
     // Redact JSON (including multiline), JSON-escaped, Rust Debug, camelCase, and env secrets
     redact_auth_tokens(&mut s);
+    redact_http_auth_schemes(&mut s);
     redact_label_text_values(&mut s);
     redact_bare_hex_tokens(&mut s);
     // Redact email addresses
@@ -2222,6 +2275,29 @@ mod tests {
         );
         assert!(!out.contains("keyed-secret"), "{out}");
         assert!(out.contains("short deadbeef kept"), "{out}");
+        assert_eq!(scrub_sensitive(&out), out);
+
+        // Bare base62 secrets and HTTP auth schemes carry no key but are still secrets.
+        let raw = concat!(
+            "t1 LEAKTOKENabcDEF1234567890xyzQWERTY end\n",
+            "t2 Authorization: Bearer LEAKAUTHabc123.def-456 end\n",
+            "t3 header=basic dXNlcjpMRUFLQkFTSUM= end\n",
+            "t4 the bearer of bad news\n",
+            "t5 capink_platform_windows_overlay_dispatch keeps identifiers\n",
+        );
+        let out = scrub_sensitive(raw);
+        assert!(!out.contains("LEAKTOKEN"), "{out}");
+        assert!(!out.contains("LEAKAUTH"), "{out}");
+        assert!(!out.contains("dXNlcjpMRUFLQkFTSUM"), "{out}");
+        assert!(
+            out.contains("Authorization: Bearer <REDACTED> end"),
+            "{out}"
+        );
+        assert!(out.contains("t4 the bearer of bad news"), "{out}");
+        assert!(
+            out.contains("t5 capink_platform_windows_overlay_dispatch keeps identifiers"),
+            "{out}"
+        );
         assert_eq!(scrub_sensitive(&out), out);
     }
 
