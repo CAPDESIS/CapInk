@@ -89,8 +89,35 @@ jobs:
             export CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER="arch -x86_64"
           fi
           cargo test --locked --workspace --target ${{ matrix.target }}
+      - name: Check embedded license/update public keys
+        shell: bash
+        env:
+          LICENSE_PK: ${{ secrets.CAPINK_EMBEDDED_LICENSE_PUBKEY_HEX }}
+          UPDATE_PK: ${{ secrets.CAPINK_EMBEDDED_UPDATE_PUBKEY_HEX }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for pair in "CAPINK_EMBEDDED_LICENSE_PUBKEY_HEX:${LICENSE_PK}" "CAPINK_EMBEDDED_UPDATE_PUBKEY_HEX:${UPDATE_PK}"; do
+            name="${pair%%:*}"
+            value="${pair#*:}"
+            if [ -z "$value" ]; then
+              missing=1
+              echo "::warning title=Free-only build::secret ${name} is not set; this binary cannot verify Pro licenses or signed updates (fail closed)."
+            elif ! printf '%s' "$value" | grep -Eq '^[0-9a-fA-F]{64}$'; then
+              echo "::error title=Malformed embedded key::secret ${name} must be exactly 64 hex chars (an Ed25519 PUBLIC key, never the seed)." >&2
+              exit 1
+            fi
+          done
+          if [ "$missing" = "1" ]; then
+            echo "### FREE-ONLY BUILD (${{ matrix.label }}): no embedded license/update public key; Pro activation fails closed." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Embedded license and update public keys present (${{ matrix.label }})." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Build release capink & capink-ffi (${{ matrix.target }})
         shell: bash
+        env:
+          CAPINK_EMBEDDED_LICENSE_PUBKEY_HEX: ${{ secrets.CAPINK_EMBEDDED_LICENSE_PUBKEY_HEX }}
+          CAPINK_EMBEDDED_UPDATE_PUBKEY_HEX: ${{ secrets.CAPINK_EMBEDDED_UPDATE_PUBKEY_HEX }}
         run: |
           set -euo pipefail
           cargo build --locked --release --target ${{ matrix.target }} -p capink -p capink-ffi

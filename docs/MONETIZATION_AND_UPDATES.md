@@ -43,13 +43,13 @@ Implemented in [`crates/capink-license/src/update.rs`](../crates/capink-license/
 - Rejects non-`https://` URLs, control characters, path traversal (`..`, `/`, `\`), malformed digests, invalid Ed25519 keys/signatures, and constant-time (`subtle::ConstantTimeEq`) SHA-256 artifact mismatches.
 
 ### 3. CLI Activation, Account Status & Manifest Verification
-**Trusted public keys.** Release builds verify only against keys embedded at build time via `CAPINK_EMBEDDED_LICENSE_PUBKEY_HEX` and `CAPINK_EMBEDDED_UPDATE_PUBKEY_HEX` (64 hex chars, public keys only). `--pubkey-hex` and the `CAPINK_LICENSE_PUBKEY_HEX` / `CAPINK_UPDATE_PUBKEY_HEX` environment variables are honored in debug builds only; a build without an embedded key fails closed (no Pro). The highest wall-clock time seen is persisted in `account.last_seen_unix` and used as a floor, so rolling the system clock back does not revive an expired license. An unverified token in `config.json` never shows a Pro badge.
+**Trusted public keys.** Release builds verify only against keys embedded at build time via `CAPINK_EMBEDDED_LICENSE_PUBKEY_HEX` and `CAPINK_EMBEDDED_UPDATE_PUBKEY_HEX` (64 hex chars, public keys only). `--pubkey-hex` and the `CAPINK_LICENSE_PUBKEY_HEX` / `CAPINK_UPDATE_PUBKEY_HEX` environment variables are honored in debug builds only; a build without an embedded key fails closed (no Pro). The highest wall-clock time seen is persisted in `account.last_seen_unix` and used as a floor, so rolling the system clock back does not revive an expired license. An unverified token in `config.json` never shows a Pro badge; the Windows tray badge therefore shows OSS until it verifies against the embedded key. The release workflow passes the keys from the repository secrets `CAPINK_EMBEDDED_LICENSE_PUBKEY_HEX` and `CAPINK_EMBEDDED_UPDATE_PUBKEY_HEX`; when they are absent the release is a free-only build (warning in the run summary), and a malformed value fails the build.
 Implemented in [`apps/desktop/src/main.rs`](../apps/desktop/src/main.rs):
-- `capink --activate <CAPINK1_TOKEN> --pubkey-hex <64-HEX> [--email <EMAIL>]`
+- `capink --activate <CAPINK1_TOKEN> [--email <EMAIL>]` (`--pubkey-hex <64-HEX>` debug builds only)
   Verifies the token signature and expiration, records the license under `AppConfig::account`, switches `update_channel` to `ProAutoUpdate`, and saves `config.json` atomically.
-- `capink --account-status [--pubkey-hex <64-HEX>] [--json]`
+- `capink --account-status [--json]` (`--pubkey-hex <64-HEX>` debug builds only)
   Reports OSS Manual vs Pro Continuous Auto-Update badge, update channel, and masked email (`al***@domain`), **never** printing the raw `license_token`.
-- `capink --verify-update-manifest <manifest.json> --pubkey-hex <64-HEX> [--artifact <binary.zip>]`
+- `capink --verify-update-manifest <manifest.json> [--artifact <binary.zip>]` (`--pubkey-hex <64-HEX>` debug builds only)
   Verifies the Ed25519 manifest signature and optional artifact SHA-256 checksum (exiting non-zero on any tamper or mismatch).
 
 ### 4. System Tray & Privacy Scrubbing

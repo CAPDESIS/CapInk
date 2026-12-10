@@ -1752,6 +1752,31 @@ mod tests {
     }
 
     #[test]
+    fn last_seen_unix_floor_survives_save_and_reload() {
+        let path = temp_config_path("last_seen");
+        let mut cfg = AppConfig::default();
+        assert_eq!(cfg.account.observe_time(1_800_000_000), 1_800_000_000);
+        cfg.save_atomic(&path).unwrap();
+
+        let mut reloaded = AppConfig::load_or_default(&path);
+        assert_eq!(reloaded.account.last_seen_unix, 1_800_000_000);
+        // A rolled-back wall clock after restart still returns the persisted floor.
+        assert_eq!(reloaded.account.observe_time(1_700_000_000), 1_800_000_000);
+
+        // Configs written before the field existed load with a zero floor.
+        std::fs::write(
+            &path,
+            r#"{"account":{"license_token":"","auto_check_updates":true}}"#,
+        )
+        .unwrap();
+        assert_eq!(AppConfig::load_or_default(&path).account.last_seen_unix, 0);
+
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
     fn sanitize_clamps_out_of_range_and_non_finite_values() {
         let mut cfg = AppConfig {
             schema_version: 999,
