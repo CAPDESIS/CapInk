@@ -3054,12 +3054,20 @@ fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()>
             return Ok(());
         }
     };
+    // Fail open: a lock that cannot be created (read-only config dir, filesystem without
+    // `flock`) must not stop the app from starting; only a lock held by a live instance does.
     #[cfg(not(target_os = "windows"))]
-    let _instance_guard = match acquire_single_instance_lock(config_path)? {
-        Some(g) => g,
-        None => {
+    let _instance_guard = match acquire_single_instance_lock(config_path) {
+        Ok(Some(g)) => Some(g),
+        Ok(None) => {
             eprintln!("[capink] Another CapInk instance is already running.");
             return Ok(());
+        }
+        Err(err) => {
+            eprintln!(
+                "[capink] single-instance lock unavailable ({err:#}); continuing without it."
+            );
+            None
         }
     };
 
@@ -3459,6 +3467,70 @@ mod tests {
         );
         drop(first);
         assert!(acquire_single_instance_lock(&cfg).unwrap().is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn single_instance_lock_is_released_when_the_holder_process_dies() {
+        // flock locks belong to the open file description, so a crashed instance (killed
+        // without running destructors) must not leave a stale lock behind.
+        let dir = std::env::temp_dir().join(format!("capink_lock_crash_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock = dir.join("capink.lock");
+        let script = format!(
+            "exec 9>'{}'; flock -n 9 || exit 3; kill -9 $$",
+            lock.display()
+        );
+        let has_flock = std::process::Command::new("sh")
+            .args(["-c", "command -v flock"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if has_flock {
+            let status = std::process::Command::new("sh")
+                .args(["-c", &script])
+                .status()
+                .unwrap();
+            use std::os::unix::process::ExitStatusExt as _;
+            assert_eq!(
+                status.signal(),
+                Some(9),
+                "holder must take the lock, then die"
+            );
+        } else {
+            // No flock(1) on this host (macOS): hold the lock in a child that is SIGKILLed.
+            let mut child = std::process::Command::new("perl")
+                .args([
+                    "-MFcntl=:flock",
+                    "-e",
+                    &format!(
+                        "open(my $f, '>>', '{}') or die; flock($f, LOCK_EX|LOCK_NB) or exit 3; print \"held\\n\"; $|=1; sleep 60",
+                        lock.display()
+                    ),
+                ])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut out = child.stdout.take().unwrap();
+            let mut buf = [0u8; 5];
+            std::io::Read::read_exact(&mut out, &mut buf).unwrap();
+            assert_eq!(&buf, b"held\n");
+            assert!(
+                acquire_single_instance_lock(&dir.join("config.json"))
+                    .unwrap()
+                    .is_none(),
+                "lock must be held while the child lives"
+            );
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        assert!(
+            acquire_single_instance_lock(&dir.join("config.json"))
+                .unwrap()
+                .is_some(),
+            "a killed holder must not leave a stale lock"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
