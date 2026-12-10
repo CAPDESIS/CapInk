@@ -1403,6 +1403,8 @@ pub struct AccountLicenseConfig {
     pub license_token: String,
     pub update_channel: UpdateChannel,
     pub auto_check_updates: bool,
+    /// Highest wall-clock Unix time ever observed (anti-rollback floor for license expiry).
+    pub last_seen_unix: u64,
 }
 
 impl Default for AccountLicenseConfig {
@@ -1412,6 +1414,7 @@ impl Default for AccountLicenseConfig {
             license_token: String::new(),
             update_channel: UpdateChannel::ManualOss,
             auto_check_updates: true,
+            last_seen_unix: 0,
         }
     }
 }
@@ -1430,6 +1433,7 @@ impl std::fmt::Debug for AccountLicenseConfig {
             )
             .field("update_channel", &self.update_channel)
             .field("auto_check_updates", &self.auto_check_updates)
+            .field("last_seen_unix", &self.last_seen_unix)
             .finish()
     }
 }
@@ -1443,14 +1447,23 @@ impl AccountLicenseConfig {
         }
     }
 
+    /// Badge shown when no cryptographic verification has been performed.
+    ///
+    /// `config.json` is user-editable, so an unverified token must never grant a Pro badge:
+    /// this always returns `OssManual` (fail closed). Pro badges come only from a successful
+    /// `verify_token` against the embedded public key.
     pub fn fallback_badge(&self) -> AccountLicenseBadge {
-        if self.license_token.trim().is_empty() {
-            AccountLicenseBadge::OssManual
-        } else if self.update_channel == UpdateChannel::ProAutoUpdate {
-            AccountLicenseBadge::ProAutoUpdate
-        } else {
-            AccountLicenseBadge::OssManual
+        AccountLicenseBadge::OssManual
+    }
+
+    /// Records `now_unix` into the persisted max-seen clock and returns the effective time to
+    /// use for expiry checks: `max(now_unix, last_seen_unix)`. Rolling the system clock back
+    /// therefore never revives an expired license.
+    pub fn observe_time(&mut self, now_unix: u64) -> u64 {
+        if now_unix > self.last_seen_unix {
+            self.last_seen_unix = now_unix;
         }
+        self.last_seen_unix
     }
 }
 

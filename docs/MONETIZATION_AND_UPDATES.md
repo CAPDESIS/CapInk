@@ -43,6 +43,7 @@ Implemented in [`crates/capink-license/src/update.rs`](../crates/capink-license/
 - Rejects non-`https://` URLs, control characters, path traversal (`..`, `/`, `\`), malformed digests, invalid Ed25519 keys/signatures, and constant-time (`subtle::ConstantTimeEq`) SHA-256 artifact mismatches.
 
 ### 3. CLI Activation, Account Status & Manifest Verification
+**Trusted public keys.** Release builds verify only against keys embedded at build time via `CAPINK_EMBEDDED_LICENSE_PUBKEY_HEX` and `CAPINK_EMBEDDED_UPDATE_PUBKEY_HEX` (64 hex chars, public keys only). `--pubkey-hex` and the `CAPINK_LICENSE_PUBKEY_HEX` / `CAPINK_UPDATE_PUBKEY_HEX` environment variables are honored in debug builds only; a build without an embedded key fails closed (no Pro). The highest wall-clock time seen is persisted in `account.last_seen_unix` and used as a floor, so rolling the system clock back does not revive an expired license. An unverified token in `config.json` never shows a Pro badge.
 Implemented in [`apps/desktop/src/main.rs`](../apps/desktop/src/main.rs):
 - `capink --activate <CAPINK1_TOKEN> --pubkey-hex <64-HEX> [--email <EMAIL>]`
   Verifies the token signature and expiration, records the license under `AppConfig::account`, switches `update_channel` to `ProAutoUpdate`, and saves `config.json` atomically.

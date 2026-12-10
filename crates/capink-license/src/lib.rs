@@ -16,6 +16,17 @@ use thiserror::Error;
 
 pub const TOKEN_PREFIX: &str = "CAPINK1";
 
+/// Production license-verification public key (64 hex chars), baked in at build time via the
+/// `CAPINK_EMBEDDED_LICENSE_PUBKEY_HEX` environment variable. `None` when the build did not
+/// provide it; callers must then fail closed (no Pro).
+pub const EMBEDDED_LICENSE_PUBKEY_HEX: Option<&str> =
+    option_env!("CAPINK_EMBEDDED_LICENSE_PUBKEY_HEX");
+
+/// Production update-manifest public key (64 hex chars), baked in at build time via
+/// `CAPINK_EMBEDDED_UPDATE_PUBKEY_HEX`. `None` when not provided (fail closed).
+pub const EMBEDDED_UPDATE_PUBKEY_HEX: Option<&str> =
+    option_env!("CAPINK_EMBEDDED_UPDATE_PUBKEY_HEX");
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum LicenseChannel {
     StripeWeb,

@@ -429,10 +429,11 @@ fn main() -> Result<()> {
     if let Some(ref token) = cli.activate {
         let pk_hex =
             resolve_cli_pubkey_hex(cli.pubkey_hex.as_deref(), "CAPINK_LICENSE_PUBKEY_HEX")?;
-        let now_unix = SystemTime::now()
+        let wall_unix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
+        let now_unix = app_config.account.observe_time(wall_unix);
         let summary = activate_license_into_config(
             &config_path,
             &mut app_config,
@@ -453,10 +454,16 @@ fn main() -> Result<()> {
     }
 
     if cli.account_status {
-        let now_unix = SystemTime::now()
+        let wall_unix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
+        let previous_seen = app_config.account.last_seen_unix;
+        let now_unix = app_config.account.observe_time(wall_unix);
+        if now_unix > previous_seen {
+            // Best-effort persistence of the anti-rollback floor; status stays read-only otherwise.
+            let _ = app_config.save_atomic(&config_path);
+        }
         let pk_hex =
             resolve_optional_pubkey_hex(cli.pubkey_hex.as_deref(), "CAPINK_LICENSE_PUBKEY_HEX")?;
         if let Some(ref pk) = pk_hex {
@@ -553,22 +560,57 @@ fn mask_email(raw: &str) -> String {
     format!("{prefix}***@{domain}")
 }
 
-fn resolve_optional_pubkey_hex(cli_hex: Option<&str>, env_var: &str) -> Result<Option<String>> {
-    if let Some(h) = cli_hex.map(str::trim).filter(|s| !s.is_empty()) {
-        return Ok(Some(h.to_owned()));
-    }
-    if let Ok(h) = std::env::var(env_var) {
-        let t = h.trim().to_owned();
-        if !t.is_empty() {
-            return Ok(Some(t));
+/// Resolves the Ed25519 public key used for license/update verification.
+///
+/// Release builds trust ONLY the key embedded at build time: a key from `--pubkey-hex` or the
+/// environment would let a licensee self-sign a valid token with their own seed. Debug builds
+/// (developer workflow and tests) still honor the CLI/env override.
+fn resolve_pubkey_hex_with(
+    cli_hex: Option<&str>,
+    env_value: Option<&str>,
+    embedded: Option<&str>,
+    allow_override: bool,
+) -> Result<Option<String>> {
+    let non_empty = |v: Option<&str>| {
+        v.map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    if allow_override {
+        if let Some(h) = non_empty(cli_hex) {
+            return Ok(Some(h));
         }
+        if let Some(h) = non_empty(env_value) {
+            return Ok(Some(h));
+        }
+    } else if non_empty(cli_hex).is_some() {
+        anyhow::bail!(
+            "--pubkey-hex is only honored in debug builds; release builds use the embedded public key"
+        );
     }
-    Ok(None)
+    Ok(non_empty(embedded))
+}
+
+fn resolve_optional_pubkey_hex(cli_hex: Option<&str>, env_var: &str) -> Result<Option<String>> {
+    let embedded = if env_var == "CAPINK_UPDATE_PUBKEY_HEX" {
+        capink_license::EMBEDDED_UPDATE_PUBKEY_HEX
+    } else {
+        capink_license::EMBEDDED_LICENSE_PUBKEY_HEX
+    };
+    let env_value = std::env::var(env_var).ok();
+    resolve_pubkey_hex_with(
+        cli_hex,
+        env_value.as_deref(),
+        embedded,
+        cfg!(debug_assertions),
+    )
 }
 
 fn resolve_cli_pubkey_hex(cli_hex: Option<&str>, env_var: &str) -> Result<String> {
     resolve_optional_pubkey_hex(cli_hex, env_var)?.ok_or_else(|| {
-        anyhow::anyhow!("Ed25519 public key required: pass --pubkey-hex <64-hex> or set {env_var}")
+        anyhow::anyhow!(
+            "no Ed25519 public key available: this build has no embedded key (fail closed)"
+        )
     })
 }
 
@@ -634,6 +676,7 @@ fn build_account_status_report(
             None => AccountLicenseBadge::Invalid,
         }
     } else {
+        // No public key to verify against: never trust the unverified config token.
         app_config.account.fallback_badge()
     };
     AccountStatusReport {
@@ -4516,5 +4559,71 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn release_pubkey_ignores_cli_and_env_and_uses_embedded() {
+        let embedded = "aa".repeat(32);
+        let attacker = "bb".repeat(32);
+        // Env override ignored in release mode.
+        let got = resolve_pubkey_hex_with(None, Some(&attacker), Some(&embedded), false).unwrap();
+        assert_eq!(got.as_deref(), Some(embedded.as_str()));
+        // CLI override is rejected outright in release mode.
+        assert!(resolve_pubkey_hex_with(Some(&attacker), None, Some(&embedded), false).is_err());
+        // No embedded key: fail closed (None).
+        assert_eq!(
+            resolve_pubkey_hex_with(None, Some(&attacker), None, false).unwrap(),
+            None
+        );
+        // Debug mode keeps the developer override.
+        let dbg = resolve_pubkey_hex_with(None, Some(&attacker), Some(&embedded), true).unwrap();
+        assert_eq!(dbg.as_deref(), Some(attacker.as_str()));
+    }
+
+    #[test]
+    fn unverified_config_token_never_yields_pro_badge() {
+        let mut cfg = AppConfig::default();
+        cfg.account.license_token = "x".to_owned();
+        cfg.account.update_channel = UpdateChannel::ProAutoUpdate;
+        let report = build_account_status_report(&cfg, None, 1_760_000_000);
+        assert_eq!(report.badge, AccountLicenseBadge::OssManual);
+        assert_eq!(cfg.account.fallback_badge(), AccountLicenseBadge::OssManual);
+    }
+
+    #[test]
+    fn clock_rollback_does_not_revive_expired_license() {
+        let seed = [47u8; 32];
+        let pk = public_key_from_seed(&seed).unwrap();
+        let pk_hex = pk.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let exp = 1_760_000_000u64;
+        let payload = LicensePayload {
+            license_id: "lic_rollback".to_owned(),
+            holder_hash: "sha256:test".to_owned(),
+            product: "capink".to_owned(),
+            tier: LicenseTier::Personal,
+            channels: vec![LicenseChannel::StripeWeb],
+            issued_at_unix: 1_700_000_000,
+            expires_at_unix: Some(exp),
+            offline_grace_days: 14,
+        };
+        let token = sign_token(&payload, &seed).unwrap();
+        let mut cfg = AppConfig::default();
+        cfg.account.license_token = token;
+        cfg.account.update_channel = UpdateChannel::ProAutoUpdate;
+
+        // Valid before expiry.
+        let t0 = cfg.account.observe_time(exp - 10);
+        let ok = build_account_status_report(&cfg, Some(&pk_hex), t0);
+        assert_eq!(ok.badge, AccountLicenseBadge::ProAutoUpdate);
+
+        // Time moves far past expiry + grace and is recorded.
+        let late = cfg.account.observe_time(exp + 20 * 86_400);
+        let expired = build_account_status_report(&cfg, Some(&pk_hex), late);
+        assert_eq!(expired.badge, AccountLicenseBadge::Invalid);
+
+        // User rolls the system clock back to just before expiry: floor keeps it expired.
+        let rolled = cfg.account.observe_time(exp - 10);
+        assert_eq!(rolled, exp + 20 * 86_400);
+        let still = build_account_status_report(&cfg, Some(&pk_hex), rolled);
+        assert_eq!(still.badge, AccountLicenseBadge::Invalid);
     }
 }
