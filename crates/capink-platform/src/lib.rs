@@ -1,5 +1,6 @@
 //! Cross-platform OS adapters for CapInk.
 
+pub(crate) mod export_io;
 pub mod linux;
 pub mod macos;
 pub mod traits;

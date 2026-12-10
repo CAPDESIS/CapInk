@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use thiserror::Error;
 
@@ -1633,6 +1634,48 @@ impl AppConfig {
         cfg
     }
 
+    /// Load -> modify -> save under an exclusive lock (in-process mutex plus an OS advisory lock on
+    /// `<path>.lock`) so concurrent writers (settings window, toolbar, overlay) cannot lose each
+    /// other's updates. Returns the save error instead of swallowing it.
+    pub fn update_locked(
+        path: impl AsRef<Path>,
+        mutate: impl FnOnce(&mut AppConfig),
+    ) -> Result<(), ConfigError> {
+        static IN_PROCESS_LOCK: Mutex<()> = Mutex::new(());
+        let path = path.as_ref();
+        let _guard = IN_PROCESS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
+            ensure_not_symlink(parent)?;
+        }
+        let mut lock_os = path.as_os_str().to_os_string();
+        lock_os.push(".lock");
+        let lock_path = PathBuf::from(lock_os);
+        ensure_not_symlink(&lock_path)?;
+        let lock_file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock_path)?;
+        lock_file.lock()?;
+
+        let mut cfg = Self::load_or_default(path);
+        mutate(&mut cfg);
+        cfg.sanitize();
+        let result = cfg.save_atomic(path);
+        let _ = lock_file.unlock();
+        result
+    }
+
+    /// Replaces the whole config file under the same lock as [`Self::update_locked`].
+    pub fn save_locked(&self, path: impl AsRef<Path>) -> Result<(), ConfigError> {
+        let snapshot = self.clone();
+        Self::update_locked(path, move |cfg| *cfg = snapshot)
+    }
+
     /// Atomically saves a sanitized copy of this config using a unique temp file -> `sync_all()` -> `rename`.
     pub fn save_atomic(&self, path: impl AsRef<Path>) -> Result<(), ConfigError> {
         static SAVE_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -2445,6 +2488,53 @@ mod tests {
         assert!((cfg.canvas.spotlight.dim_opacity - 0.15).abs() < 1e-6);
         assert_eq!(cfg.canvas.custom_board_color.a, 255);
         assert!(!cfg.canvas.spotlight.follow_cursor);
+    }
+
+    #[test]
+    fn update_locked_does_not_lose_concurrent_updates() {
+        let dir = std::env::temp_dir().join(format!(
+            "capink-cfg-lock-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        AppConfig::default().save_atomic(&path).unwrap();
+
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let p = path.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..5 {
+                        AppConfig::update_locked(&p, |c| c.performance.max_worker_threads += 1)
+                            .unwrap();
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(
+            AppConfig::load_or_default(&path)
+                .performance
+                .max_worker_threads,
+            40
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_locked_reports_save_failure() {
+        let dir = std::env::temp_dir().join(format!("capink-cfg-lock-fail-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("settings.json").join("child")).unwrap();
+        // The target is a non-empty directory, so the atomic rename must fail and be reported.
+        assert!(AppConfig::update_locked(dir.join("settings.json"), |_| {}).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
