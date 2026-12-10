@@ -1582,9 +1582,8 @@ impl CapInkEngine {
         if self.active_text_session.is_some() {
             let _ = self.commit_text_edit();
         }
-        self.active_stroke = None;
-        self.active_shape_start = None;
-        self.active_shape_preview = None;
+        self.commit_active_stroke_as_is();
+        self.commit_active_shape_as_is();
         self.active_text_session = None;
 
         let cur = self.active_page_index;
@@ -1762,8 +1761,56 @@ impl CapInkEngine {
 
     fn alloc_id(&mut self) -> u64 {
         let id = self.next_id;
-        self.next_id += 1;
+        self.next_id = self.next_id.saturating_add(1);
         id
+    }
+
+    /// Commits a mid-gesture stroke exactly as drawn so far (history, doc, dirty tiles) instead of
+    /// dropping it. Used when the gesture is interrupted (page switch, second contact, bad `Up`).
+    fn commit_active_stroke_as_is(&mut self) {
+        let Some(stroke) = self.active_stroke.take() else {
+            return;
+        };
+        let tilt_mult = self.stroke_dirty_tilt_mult();
+        mark_stroke_dirty_zoomed(
+            &self.doc.monitor,
+            &mut self.tiles,
+            &stroke,
+            tilt_mult,
+            self.zoom_scale,
+            self.zoom_center,
+        );
+        if stroke.fading {
+            self.fading_stroke_count += 1;
+        } else {
+            self.history.push(HistoryOp::AddStroke(stroke.clone()));
+            self.append_only_revision += 1;
+        }
+        self.doc.strokes.push(stroke);
+        self.committed_revision += 1;
+    }
+
+    /// Shape counterpart of [`Self::commit_active_stroke_as_is`].
+    fn commit_active_shape_as_is(&mut self) {
+        self.active_shape_start = None;
+        let Some(shape) = self.active_shape_preview.take() else {
+            return;
+        };
+        mark_shape_dirty_zoomed(
+            &self.doc.monitor,
+            &mut self.tiles,
+            &shape,
+            self.zoom_scale,
+            self.zoom_center,
+        );
+        if shape.fading {
+            self.fading_item_count += 1;
+        } else {
+            self.history.push(HistoryOp::AddShape(shape.clone()));
+            self.append_only_revision += 1;
+        }
+        self.doc.shapes.push(shape);
+        self.committed_revision += 1;
     }
 
     fn stroke_dirty_tilt_mult(&self) -> f32 {
@@ -1852,7 +1899,8 @@ impl CapInkEngine {
     ) {
         if !sample.x.is_finite() || !sample.y.is_finite() {
             if matches!(phase, PointerPhase::Up) {
-                self.active_stroke = None;
+                self.filter.reset();
+                self.commit_active_stroke_as_is();
             }
             return;
         }
@@ -1861,6 +1909,8 @@ impl CapInkEngine {
 
         match phase {
             PointerPhase::Down => {
+                // A second contact must not destroy the first contact's stroke.
+                self.commit_active_stroke_as_is();
                 self.cancel_active_interaction();
                 let base_width_dip =
                     self.per_tool_widths
@@ -2268,8 +2318,7 @@ impl CapInkEngine {
     ) {
         if !sample.x.is_finite() || !sample.y.is_finite() {
             if matches!(phase, PointerPhase::Up) {
-                self.active_shape_start = None;
-                self.active_shape_preview = None;
+                self.commit_active_shape_as_is();
             }
             return;
         }
@@ -3361,6 +3410,7 @@ impl CapInkEngine {
     pub fn load_json(&mut self, raw: &str) -> Result<(), serde_json::Error> {
         let mut doc: BoardDocument = serde_json::from_str(raw)?;
         validate_board_document_finite(&doc)?;
+        validate_board_document_limits(&doc)?;
         for text in &mut doc.texts {
             text.font_family = sanitize_font_family(&text.font_family);
         }
@@ -3374,7 +3424,8 @@ impl CapInkEngine {
             .max(max_shape_id)
             .max(max_text_id)
             .max(max_step_id);
-        self.next_id = self.next_id.max(max_id.saturating_add(1));
+        // `validate_board_document_limits` already capped ids at `MAX_LOAD_ID`, so `+ 1` cannot overflow.
+        self.next_id = self.next_id.max(max_id + 1);
 
         self.next_step_number = doc
             .steps
@@ -3398,6 +3449,108 @@ impl CapInkEngine {
         );
         Ok(())
     }
+}
+
+/// Largest number of strokes a loaded board may hold.
+pub const MAX_LOAD_STROKES: usize = 50_000;
+/// Largest number of points in a single loaded stroke.
+pub const MAX_LOAD_POINTS_PER_STROKE: usize = 100_000;
+/// Largest total number of stroke points in a loaded board.
+pub const MAX_LOAD_TOTAL_POINTS: usize = 2_000_000;
+/// Largest number of shapes, texts or step badges (each) in a loaded board.
+pub const MAX_LOAD_ITEMS: usize = 20_000;
+/// Largest text item (markdown) length, in bytes, in a loaded board.
+pub const MAX_LOAD_TEXT_BYTES: usize = 64 * 1024;
+/// Largest object id accepted on load (keeps `alloc_id` far from overflow).
+pub const MAX_LOAD_ID: u64 = u32::MAX as u64;
+/// Coordinates outside `[-COORD_LIMIT, COORD_LIMIT]` (normalized units) are rejected on load.
+pub const LOAD_COORD_LIMIT: f32 = 16.0;
+
+fn limit_err(msg: &str) -> serde_json::Error {
+    <serde_json::Error as serde::de::Error>::custom(msg.to_string())
+}
+
+fn coord_ok(v: f32) -> bool {
+    (-LOAD_COORD_LIMIT..=LOAD_COORD_LIMIT).contains(&v)
+}
+
+/// Rejects documents whose sizes, ids, coordinates or opacities are outside what the engine can
+/// safely hold (counts and text length caps, unique ids, ids above `MAX_LOAD_ID`, range checks).
+fn validate_board_document_limits(doc: &BoardDocument) -> Result<(), serde_json::Error> {
+    use std::collections::HashSet;
+    if doc.strokes.len() > MAX_LOAD_STROKES
+        || doc.shapes.len() > MAX_LOAD_ITEMS
+        || doc.texts.len() > MAX_LOAD_ITEMS
+        || doc.steps.len() > MAX_LOAD_ITEMS
+    {
+        return Err(limit_err("too many items in board document"));
+    }
+    let mut total_points = 0usize;
+    for stroke in &doc.strokes {
+        if stroke.points.len() > MAX_LOAD_POINTS_PER_STROKE {
+            return Err(limit_err("stroke has too many points in board document"));
+        }
+        total_points += stroke.points.len();
+        if total_points > MAX_LOAD_TOTAL_POINTS {
+            return Err(limit_err("too many stroke points in board document"));
+        }
+        if !(0.0..=1.0).contains(&stroke.opacity) {
+            return Err(limit_err("stroke opacity out of range in board document"));
+        }
+        if stroke
+            .points
+            .iter()
+            .any(|p| !coord_ok(p.x) || !coord_ok(p.y))
+        {
+            return Err(limit_err(
+                "stroke coordinate out of range in board document",
+            ));
+        }
+    }
+    for shape in &doc.shapes {
+        if !coord_ok(shape.start.0)
+            || !coord_ok(shape.start.1)
+            || !coord_ok(shape.end.0)
+            || !coord_ok(shape.end.1)
+        {
+            return Err(limit_err("shape coordinate out of range in board document"));
+        }
+    }
+    for text in &doc.texts {
+        if text.markdown.len() > MAX_LOAD_TEXT_BYTES {
+            return Err(limit_err("text too long in board document"));
+        }
+        if !coord_ok(text.pos.0) || !coord_ok(text.pos.1) {
+            return Err(limit_err("text position out of range in board document"));
+        }
+    }
+    for step in &doc.steps {
+        if !coord_ok(step.pos.0) || !coord_ok(step.pos.1) {
+            return Err(limit_err("step position out of range in board document"));
+        }
+    }
+    let ids = doc
+        .strokes
+        .iter()
+        .map(|s| s.id)
+        .chain(doc.shapes.iter().map(|s| s.id))
+        .chain(doc.texts.iter().map(|t| t.id))
+        .chain(doc.steps.iter().map(|s| s.id));
+    if ids.clone().any(|id| id > MAX_LOAD_ID) {
+        return Err(limit_err("id out of range in board document"));
+    }
+    fn unique(ids: impl Iterator<Item = u64>) -> bool {
+        let mut seen = HashSet::new();
+        ids.into_iter().all(|id| seen.insert(id))
+    }
+    if !unique(doc.strokes.iter().map(|s| s.id))
+        || !unique(doc.shapes.iter().map(|s| s.id))
+        || !unique(doc.texts.iter().map(|t| t.id))
+        || !unique(doc.steps.iter().map(|s| s.id))
+    {
+        return Err(limit_err("duplicate ids in board document"));
+    }
+    Ok(())
 }
 
 fn validate_board_document_finite(doc: &BoardDocument) -> Result<(), serde_json::Error> {
@@ -4016,6 +4169,163 @@ mod tests {
         assert!(engine.doc.shapes.is_empty());
         assert!(engine.undo());
         assert_eq!(engine.doc.shapes.len(), 1);
+    }
+
+    fn draw_stroke(engine: &mut CapInkEngine, x: f32, t0: u64) {
+        for (phase, dx, t) in [
+            (PointerPhase::Down, 0.0, t0),
+            (PointerPhase::Move, 0.05, t0 + 1_000),
+            (PointerPhase::Up, 0.1, t0 + 2_000),
+        ] {
+            engine.handle_pointer(
+                PointerSource::Pen,
+                PenButton::Primary,
+                phase,
+                PointSample::new(x + dx, 0.3 + dx, 0.5, t),
+            );
+        }
+    }
+
+    fn test_engine() -> CapInkEngine {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        CapInkEngine::new(mon, EngineConfig::default())
+    }
+
+    fn doc_json_with(engine: &CapInkEngine, f: impl FnOnce(&mut BoardDocument)) -> String {
+        let mut doc = engine.doc.clone();
+        f(&mut doc);
+        serde_json::to_string(&doc).unwrap()
+    }
+
+    #[test]
+    fn load_json_rejects_huge_ids_duplicates_and_out_of_range_values() {
+        let mut engine = test_engine();
+        draw_stroke(&mut engine, 0.2, 1_000);
+        draw_stroke(&mut engine, 0.4, 10_000);
+        assert_eq!(engine.doc.strokes.len(), 2);
+
+        let huge = doc_json_with(&engine, |d| d.strokes[0].id = u64::MAX);
+        assert!(engine.load_json(&huge).is_err());
+        let dup = doc_json_with(&engine, |d| d.strokes[1].id = d.strokes[0].id);
+        assert!(engine.load_json(&dup).is_err());
+        let far = doc_json_with(&engine, |d| d.strokes[0].points[0].x = 1e30);
+        assert!(engine.load_json(&far).is_err());
+        let opaque = doc_json_with(&engine, |d| d.strokes[0].opacity = 2.0);
+        assert!(engine.load_json(&opaque).is_err());
+
+        // A rejected load leaves the live document untouched and ids keep increasing.
+        assert_eq!(engine.doc.strokes.len(), 2);
+        let ok = doc_json_with(&engine, |_| {});
+        engine.load_json(&ok).unwrap();
+        draw_stroke(&mut engine, 0.6, 20_000);
+        let ids: Vec<u64> = engine.doc.strokes.iter().map(|s| s.id).collect();
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), ids.len(), "ids must stay unique: {ids:?}");
+    }
+
+    #[test]
+    fn load_json_enforces_count_and_text_caps() {
+        let mut engine = test_engine();
+        draw_stroke(&mut engine, 0.2, 1_000);
+        let base = engine.doc.strokes[0].clone();
+        let too_many = doc_json_with(&engine, |d| {
+            d.strokes = (0..=MAX_LOAD_STROKES as u64)
+                .map(|i| {
+                    let mut s = base.clone();
+                    s.id = i + 1;
+                    s
+                })
+                .collect();
+        });
+        assert!(engine.load_json(&too_many).is_err());
+        let long_points = doc_json_with(&engine, |d| {
+            let p = d.strokes[0].points[0];
+            d.strokes[0].points = vec![p; MAX_LOAD_POINTS_PER_STROKE + 1];
+        });
+        assert!(engine.load_json(&long_points).is_err());
+    }
+
+    #[test]
+    fn switch_page_commits_the_in_progress_stroke_so_undo_returns_to_it() {
+        let mut engine = test_engine();
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.5, 1_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Move,
+            PointSample::new(0.4, 0.4, 0.5, 2_000),
+        );
+        assert!(engine.active_stroke().is_some());
+        engine.add_page();
+        assert!(engine.active_stroke().is_none());
+        assert!(engine.doc.strokes.is_empty(), "new page starts empty");
+        assert!(engine.switch_page(0));
+        assert_eq!(
+            engine.doc.strokes.len(),
+            1,
+            "stroke survived the page switch"
+        );
+        assert!(engine.undo(), "the stroke is in the history of its page");
+        assert!(engine.doc.strokes.is_empty());
+    }
+
+    #[test]
+    fn second_pen_down_keeps_the_first_contacts_stroke() {
+        let mut engine = test_engine();
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.5, 1_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Move,
+            PointSample::new(0.3, 0.3, 0.5, 2_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.7, 0.7, 0.5, 3_000),
+        );
+        assert_eq!(engine.doc.strokes.len(), 1, "first stroke committed");
+        assert!(engine.active_stroke().is_some(), "second stroke started");
+        assert!(engine.undo());
+        assert!(engine.doc.strokes.is_empty());
+    }
+
+    #[test]
+    fn non_finite_up_commits_the_stroke_instead_of_leaving_ghost_tiles() {
+        let mut engine = test_engine();
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.5, 1_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Move,
+            PointSample::new(0.3, 0.3, 0.5, 2_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(f32::NAN, f32::NAN, 0.5, 3_000),
+        );
+        assert!(engine.active_stroke().is_none());
+        assert_eq!(engine.doc.strokes.len(), 1);
     }
 
     #[test]
@@ -5426,6 +5736,14 @@ mod tests {
             PointSample::new(offscreen_start.0, offscreen_start.1, 0.5, 1_000),
         );
         assert!(engine.take_dirty_tiles().is_empty());
+        // Release the off-screen stroke: a new Down would otherwise commit it mid-test.
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(offscreen_start.0, offscreen_start.1, 0.5, 1_500),
+        );
+        let _ = engine.take_dirty_tiles();
 
         // On-screen zoomed stroke near center marks subset of tiles (< total_tiles)
         let center_a = engine.doc_norm_to_screen_norm(0.50, 0.50);

@@ -940,6 +940,7 @@ pub fn export_diag_zip(
         let _ = fs::remove_file(&tmp_path);
         return Err(err.into());
     }
+    capink_core::config::sync_parent_dir(output_path);
     Ok(())
 }
 
