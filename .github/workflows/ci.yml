@@ -27,11 +27,15 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
+          # Only main may write the shared cache; PR runs restore it read-only.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           prefix-key: "v2-lint-${{ matrix.os }}"
       - if: matrix.os == 'ubuntu-latest'
         run: cargo fmt --all -- --check
@@ -50,6 +54,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          persist-credentials: false
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - name: Run Gitleaks secret scan
@@ -109,12 +114,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: llvm-tools-preview
       - uses: taiki-e/install-action@cargo-llvm-cov
       - uses: Swatinem/rust-cache@v2
         with:
+          # Only main may write the shared cache; PR runs restore it read-only.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           prefix-key: "v2-cov-${{ matrix.os }}"
       - name: Generate LCOV and enforce line coverage threshold
         shell: bash
@@ -178,11 +187,15 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
+          # Only main may write the shared cache; PR runs restore it read-only.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           prefix-key: "v2-${{ matrix.label }}"
       - name: Run workspace unit tests (${{ matrix.target }})
         shell: bash
@@ -247,10 +260,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: npm
+          # `cond && '' || 'npm'` always yields 'npm' ('' is falsy), so test the positive case.
+          cache: ${{ github.event_name != 'pull_request' && 'npm' || '' }}
           cache-dependency-path: web/site/package-lock.json
       - name: Validate Stream Deck plugin manifest and bridge syntax
         run: |
