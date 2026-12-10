@@ -121,7 +121,9 @@ pub(crate) fn parse_drm_mode_resolution(raw: &str) -> Option<(u32, u32)> {
     None
 }
 
-pub(crate) fn probe_linux_drm_monitors_from_dir(drm_dir: &std::path::Path) -> Vec<MonitorRect> {
+/// Connected DRM outputs with origins synthesized left to right (sysfs exposes no position).
+/// Returns an empty vector when nothing could be enumerated.
+fn enumerate_linux_drm_connected(drm_dir: &std::path::Path) -> Vec<MonitorRect> {
     let mut connectors: Vec<(String, std::path::PathBuf)> = std::fs::read_dir(drm_dir)
         .into_iter()
         .flatten()
@@ -158,18 +160,123 @@ pub(crate) fn probe_linux_drm_monitors_from_dir(drm_dir: &std::path::Path) -> Ve
             monitors.push(mon);
         }
     }
+    monitors
+}
 
-    if monitors.is_empty() {
-        MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0)
-            .into_iter()
-            .collect()
-    } else {
-        monitors
+/// Where a monitor layout came from; anything but `Xrandr` carries a caveat in `notes`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MonitorLayoutSource {
+    /// Real origins from `xrandr --listmonitors`.
+    Xrandr,
+    /// DRM sysfs sizes with origins synthesized left to right.
+    DrmSynthesizedOrigins,
+    /// Nothing could be enumerated: a fictional 1920x1080 monitor.
+    FictionalFallback,
+}
+
+impl MonitorLayoutSource {
+    pub(crate) fn note(self) -> Option<&'static str> {
+        match self {
+            Self::Xrandr => None,
+            Self::DrmSynthesizedOrigins => Some(
+                "Monitor origins are synthesized left to right from DRM sizes (xrandr unavailable); multi-monitor positions may be wrong.",
+            ),
+            Self::FictionalFallback => Some(
+                "WARNING: no monitor could be enumerated; reporting a fictional 1920x1080 fallback monitor.",
+            ),
+        }
     }
 }
 
+pub(crate) fn probe_linux_drm_monitors_checked(
+    drm_dir: &std::path::Path,
+) -> (Vec<MonitorRect>, MonitorLayoutSource) {
+    let monitors = enumerate_linux_drm_connected(drm_dir);
+    if monitors.is_empty() {
+        (
+            MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0)
+                .into_iter()
+                .collect(),
+            MonitorLayoutSource::FictionalFallback,
+        )
+    } else {
+        (monitors, MonitorLayoutSource::DrmSynthesizedOrigins)
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn probe_linux_drm_monitors_from_dir(drm_dir: &std::path::Path) -> Vec<MonitorRect> {
+    probe_linux_drm_monitors_checked(drm_dir).0
+}
+
+/// Parses `xrandr --listmonitors` lines such as `" 0: +*DP-1 2560/597x1440/336+0+0  DP-1"` into
+/// monitors with their real (possibly negative) origins; the primary output comes first.
+pub(crate) fn parse_xrandr_listmonitors(raw: &str) -> Vec<MonitorRect> {
+    let mut parsed: Vec<(bool, i32, i32, u32, u32)> = Vec::new();
+    for line in raw.lines() {
+        let Some((idx, rest)) = line.trim_start().split_once(':') else {
+            continue;
+        };
+        if idx.is_empty() || !idx.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let mut tokens = rest.split_whitespace();
+        let (Some(flags), Some(geometry)) = (tokens.next(), tokens.next()) else {
+            continue;
+        };
+        if let Some((w, h, x, y)) = parse_xrandr_geometry(geometry) {
+            parsed.push((flags.contains('*'), x, y, w, h));
+        }
+    }
+    parsed.sort_by_key(|(primary, ..)| std::cmp::Reverse(*primary));
+    parsed
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, (_, x, y, w, h))| {
+            MonitorRect::new(MonitorId(i as u32 + 1), x, y, w, h, 1.0).ok()
+        })
+        .collect()
+}
+
+/// `2560/597x1440/336+0+0` or `1920/509x1080/286-1920+120` -> `(w, h, x, y)` in pixels.
+fn parse_xrandr_geometry(geometry: &str) -> Option<(u32, u32, i32, i32)> {
+    let origin_at = geometry.find(['+', '-'])?;
+    let (size, origin) = geometry.split_at(origin_at);
+    let (w_part, h_part) = size.split_once('x')?;
+    let w = w_part.split('/').next()?.parse::<u32>().ok()?;
+    let h = h_part.split('/').next()?.parse::<u32>().ok()?;
+    // `origin` is "<sign>X<sign>Y"; split before the second sign.
+    let second = origin[1..].find(['+', '-'])? + 1;
+    let x = origin[..second].parse::<i32>().ok()?;
+    let y = origin[second..].parse::<i32>().ok()?;
+    Some((w, h, x, y))
+}
+
+fn probe_xrandr_monitors() -> Vec<MonitorRect> {
+    let Ok(out) = std::process::Command::new("xrandr")
+        .arg("--listmonitors")
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    parse_xrandr_listmonitors(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn probe_linux_monitors(try_xrandr: bool) -> (Vec<MonitorRect>, MonitorLayoutSource) {
+    if try_xrandr {
+        let real = probe_xrandr_monitors();
+        if !real.is_empty() {
+            return (real, MonitorLayoutSource::Xrandr);
+        }
+    }
+    probe_linux_drm_monitors_checked(std::path::Path::new("/sys/class/drm"))
+}
+
 fn probe_linux_drm_monitors() -> Vec<MonitorRect> {
-    probe_linux_drm_monitors_from_dir(std::path::Path::new("/sys/class/drm"))
+    probe_linux_monitors(std::env::var("DISPLAY").is_ok_and(|d| !d.is_empty())).0
 }
 
 pub fn probe_hardware_spec() -> HardwareProfileSpec {
@@ -263,7 +370,10 @@ pub(crate) fn probe_capabilities_from_env(
         );
     }
 
-    let monitors = probe_linux_drm_monitors();
+    let (monitors, layout_source) = probe_linux_monitors(has_x11);
+    if let Some(note) = layout_source.note() {
+        notes.push(note.to_owned());
+    }
     let hw_spec = probe_hardware_spec();
     let rec = recommend_profile(&hw_spec, PerformanceProfile::Auto);
     let (gpu_vendor, gpu_name, gpu_vram_mb) = match &hw_spec.primary_gpu {

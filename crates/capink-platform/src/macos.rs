@@ -164,6 +164,9 @@ fn enumerate_macos_monitors() -> Vec<MonitorRect> {
     sort_macos_displays_main_first(&mut entries, main_id)
 }
 
+/// Surfaced in `PlatformCapabilities::notes` when enumeration found no display.
+pub(crate) const FALLBACK_MONITOR_NOTE: &str = "WARNING: no display could be enumerated; reporting a fictional 1920x1080 @ 2.0x fallback monitor.";
+
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MacosDisplayProbe;
 
@@ -203,6 +206,41 @@ fn query_macos_ram_mb() -> Option<u64> {
     } else {
         None
     }
+}
+
+/// Classifies `pmset -g batt` output: the first line names the active source
+/// (`Now drawing from 'AC Power'` / `'Battery Power'`). Anything else is `Unknown`.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn parse_pmset_power_source(raw: &str) -> PowerSource {
+    let Some(first) = raw.lines().find(|l| l.contains("Now drawing from")) else {
+        return PowerSource::Unknown;
+    };
+    let lower = first.to_ascii_lowercase();
+    if lower.contains("battery power") {
+        PowerSource::Battery
+    } else if lower.contains("ac power") || lower.contains("ups power") {
+        PowerSource::Ac
+    } else {
+        PowerSource::Unknown
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn probe_macos_power_source() -> PowerSource {
+    match std::process::Command::new("pmset")
+        .args(["-g", "batt"])
+        .output()
+    {
+        Ok(out) if out.status.success() => {
+            parse_pmset_power_source(&String::from_utf8_lossy(&out.stdout))
+        }
+        _ => PowerSource::Unknown,
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn probe_macos_power_source() -> PowerSource {
+    PowerSource::Unknown
 }
 
 pub fn probe_hardware_spec() -> HardwareProfileSpec {
@@ -250,7 +288,7 @@ pub fn probe_hardware_spec() -> HardwareProfileSpec {
         simd_tier: detect_simd_tier(),
         gpu_count: usize::from(gpu.is_some()),
         primary_gpu: gpu,
-        power_source: PowerSource::Unknown,
+        power_source: probe_macos_power_source(),
         battery_saver: false,
         total_display_megapixels,
         max_display_refresh_hz,
@@ -264,7 +302,7 @@ pub fn probe_hardware_spec() -> HardwareProfileSpec {
 /// until the native Metal/Cocoa backend is compiled on macOS.
 pub fn probe_capabilities() -> PlatformCapabilities {
     #[cfg(all(target_os = "macos", target_pointer_width = "64"))]
-    let (monitors, session_type) = {
+    let (monitors, session_type, fallback_monitor) = {
         let enumerated = enumerate_macos_monitors();
         if enumerated.is_empty() {
             let fallback = MonitorRect::with_physical_bounds(
@@ -284,18 +322,19 @@ pub fn probe_capabilities() -> PlatformCapabilities {
             (
                 fallback,
                 "Cocoa / CoreGraphics (headless fallback)".to_owned(),
+                true,
             )
         } else {
-            (enumerated, "Cocoa / CoreGraphics".to_owned())
+            (enumerated, "Cocoa / CoreGraphics".to_owned(), false)
         }
     };
 
     #[cfg(not(all(target_os = "macos", target_pointer_width = "64")))]
-    let (monitors, session_type): (Vec<MonitorRect>, String) = {
+    let (monitors, session_type, fallback_monitor): (Vec<MonitorRect>, String, bool) = {
         let fallback_mon: Vec<MonitorRect> = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 2.0)
             .into_iter()
             .collect();
-        (fallback_mon, "Cocoa / CoreGraphics (stub)".to_owned())
+        (fallback_mon, "Cocoa / CoreGraphics (stub)".to_owned(), true)
     };
 
     let mut hw_spec = probe_hardware_spec();
@@ -310,6 +349,16 @@ pub fn probe_capabilities() -> PlatformCapabilities {
         ),
         None => (GpuVendor::Unknown.as_str().to_owned(), "None".to_owned(), 0),
     };
+
+    let mut notes = vec![
+        "Native Cocoa/Metal overlay backend not yet built; reporting truthful gpu_available=false and capture_exclusion_supported=false."
+            .to_owned(),
+        "Planned: NSWindow.sharingType = .none for Zoom/OBS/ScreenCaptureKit exclusion and App Store sandbox RegisterEventHotKey."
+            .to_owned(),
+    ];
+    if fallback_monitor {
+        notes.push(FALLBACK_MONITOR_NOTE.to_owned());
+    }
 
     PlatformCapabilities {
         os: "macos".to_owned(),
@@ -327,12 +376,7 @@ pub fn probe_capabilities() -> PlatformCapabilities {
         gpu_vram_mb,
         power_source: hw_spec.power_source.as_str().to_owned(),
         recommended_profile: rec.recommended.as_str().to_owned(),
-        notes: vec![
-            "Native Cocoa/Metal overlay backend not yet built; reporting truthful gpu_available=false and capture_exclusion_supported=false."
-                .to_owned(),
-            "Planned: NSWindow.sharingType = .none for Zoom/OBS/ScreenCaptureKit exclusion and App Store sandbox RegisterEventHotKey."
-                .to_owned(),
-        ],
+        notes,
     }
 }
 

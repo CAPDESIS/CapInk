@@ -1121,4 +1121,51 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn macos_pmset_output_maps_to_power_source() {
+        use capink_core::hardware::PowerSource;
+        let ac = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t100%; charged; 0:00 remaining present: true\n";
+        let bat = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t54%; discharging; 3:10 remaining present: true\n";
+        assert_eq!(macos::parse_pmset_power_source(ac), PowerSource::Ac);
+        assert_eq!(macos::parse_pmset_power_source(bat), PowerSource::Battery);
+        assert_eq!(macos::parse_pmset_power_source(""), PowerSource::Unknown);
+        assert_eq!(
+            macos::parse_pmset_power_source("Now drawing from 'Mystery'"),
+            PowerSource::Unknown
+        );
+    }
+
+    #[test]
+    fn linux_xrandr_listmonitors_yields_real_origins_primary_first() {
+        let raw = "Monitors: 3\n 0: +HDMI-1 1920/509x1080/286+0+0  HDMI-1\n 1: +*DP-1 2560/597x1440/336+1920+0  DP-1\n 2: +eDP-1 1280/300x720/170-1280+360  eDP-1\n";
+        let mons = linux::parse_xrandr_listmonitors(raw);
+        assert_eq!(mons.len(), 3);
+        assert_eq!(
+            (mons[0].x, mons[0].y, mons[0].width, mons[0].height),
+            (1920, 0, 2560, 1440)
+        );
+        assert_eq!((mons[1].x, mons[1].y), (0, 0));
+        assert_eq!((mons[2].x, mons[2].y, mons[2].width), (-1280, 360, 1280));
+        assert_eq!(mons[0].id, capink_core::MonitorId(1));
+        assert!(linux::parse_xrandr_listmonitors("Monitors: 0\n").is_empty());
+        assert!(linux::parse_xrandr_listmonitors("garbage 0: x").is_empty());
+    }
+
+    #[test]
+    fn linux_monitor_layout_source_is_reported_and_fallback_is_flagged() {
+        let missing = std::env::temp_dir().join("capink-drm-missing-for-source-test");
+        let _ = std::fs::remove_dir_all(&missing);
+        let (mons, source) = linux::probe_linux_drm_monitors_checked(&missing);
+        assert_eq!(mons.len(), 1);
+        assert_eq!(source, linux::MonitorLayoutSource::FictionalFallback);
+        assert!(source.note().unwrap().contains("fictional"));
+        assert!(
+            linux::MonitorLayoutSource::DrmSynthesizedOrigins
+                .note()
+                .unwrap()
+                .contains("synthesized")
+        );
+        assert!(linux::MonitorLayoutSource::Xrandr.note().is_none());
+    }
 }
