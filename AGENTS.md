@@ -82,7 +82,7 @@ This guide defines the non-negotiable architecture, safety, localization, themin
    - Keep `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)` at startup and `LOAD_LIBRARY_SEARCH_SYSTEM32` for dynamic loads (`Wintab32.dll`).
 3. **Stream Deck Bridge Rules (`plugins/streamdeck/com.capdesis.capink.sdPlugin/`):**
    - `bridge.js` must enforce loopback-only defaults (`127.0.0.1:9002`), refuse sending `auth_token` to non-loopback hosts unless `allowRemote: true` / `CAPINK_ALLOW_REMOTE=1` is explicitly set, validate ports (`1..=65535`), and cap responses at `MAX_RESPONSE_BYTES = 8192`.
-   - `apps/desktop` keeps `tcp_enabled = false`, `osc_enabled = false`, and `require_auth = true` by default with constant-time SHA-256 token verification and bounded frames (`8192` TCP / `1536` OSC).
+   - `apps/desktop` keeps `tcp_enabled = false`, `osc_enabled = false`, and `require_auth = true` by default with constant-time SHA-256 token verification and bounded frames (`8192` TCP / `8192` OSC).
    - Validate changes with `node -c plugins/streamdeck/com.capdesis.capink.sdPlugin/bridge.js` and `JSON.parse` on `manifest.json`.
 4. **Privacy-Scrubbed Diagnostics & Secrets:**
    - Never log pointer coordinates, stroke payloads, screenshots, emails, `CAPINK1.*` tokens, or `auth_token`. All diagnostic exports must flow through `capink_diag::scrub_sensitive`.

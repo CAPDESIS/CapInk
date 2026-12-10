@@ -335,6 +335,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn osc_packet_cap_matches_documented_value() {
+        // docs/ARCHITECTURE.md and AGENTS.md document 8192 bytes; change both together.
+        assert_eq!(MAX_OSC_PACKET_BYTES, 8192);
+    }
+
+    #[test]
     fn osc_roundtrip_and_truncated_packet_rejection() {
         let msg = OscMessage {
             address: "/capink/pen/color".to_owned(),
