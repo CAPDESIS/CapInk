@@ -584,7 +584,21 @@ function createLocalhostWebSocket(wsPort) {
   return client;
 }
 
-function startStreamDeckPlugin(argv = process.argv.slice(2)) {
+const RECONNECT_BASE_MS = 500;
+const RECONNECT_MAX_MS = 30000;
+
+/** Exponential backoff for Stream Deck WebSocket reconnects: 500ms, 1s, 2s ... capped at 30s. */
+function reconnectDelayMs(attempt) {
+  const n = Number.isInteger(attempt) && attempt > 0 ? attempt : 0;
+  return Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** Math.min(n, 16));
+}
+
+/**
+ * Starts the plugin. If the Stream Deck WebSocket drops, reconnects with backoff and registers
+ * again (`registerEvent` + `getGlobalSettings`), so the plugin does not stay dead until restarted.
+ * `options.createSocket(port)` and `options.setTimeoutFn` exist for tests.
+ */
+function startStreamDeckPlugin(argv = process.argv.slice(2), options = {}) {
   const args = parseStreamDeckArgs(argv);
   const wsPort = parsePortString(args.port);
   if (wsPort === null) {
@@ -598,32 +612,70 @@ function startStreamDeckPlugin(argv = process.argv.slice(2)) {
     return null;
   }
 
-  let WebSocketImpl = globalThis.WebSocket;
-  if (typeof WebSocketImpl !== "function") {
-    try {
-      WebSocketImpl = require("ws");
-    } catch (_err) {
-      WebSocketImpl = null;
+  const createSocket =
+    typeof options.createSocket === "function"
+      ? options.createSocket
+      : (port) => {
+          let WebSocketImpl = globalThis.WebSocket;
+          if (typeof WebSocketImpl !== "function") {
+            try {
+              WebSocketImpl = require("ws");
+            } catch (_err) {
+              WebSocketImpl = null;
+            }
+          }
+          return typeof WebSocketImpl === "function"
+            ? new WebSocketImpl(`ws://127.0.0.1:${port}`)
+            : createLocalhostWebSocket(port);
+        };
+  const timer = typeof options.setTimeoutFn === "function" ? options.setTimeoutFn : setTimeout;
+
+  let ws = null;
+  let stopped = false;
+  let attempt = 0;
+  let reconnectScheduled = false;
+
+  const scheduleReconnect = () => {
+    if (stopped || reconnectScheduled) {
+      return;
     }
-  }
+    reconnectScheduled = true;
+    const delay = reconnectDelayMs(attempt);
+    attempt += 1;
+    const handle = timer(() => {
+      reconnectScheduled = false;
+      connect();
+    }, delay);
+    if (handle && typeof handle.unref === "function") {
+      handle.unref();
+    }
+  };
 
-  let ws;
-  try {
-    ws =
-      typeof WebSocketImpl === "function"
-        ? new WebSocketImpl(`ws://127.0.0.1:${wsPort}`)
-        : createLocalhostWebSocket(wsPort);
-  } catch (err) {
-    console.error(
-      `Failed to open Stream Deck WebSocket: ${err && err.message ? err.message : String(err)}`
-    );
-    process.exitCode = 1;
-    return null;
-  }
+  const connect = () => {
+    if (stopped) {
+      return;
+    }
+    try {
+      ws = createSocket(wsPort);
+    } catch (err) {
+      console.error(
+        `Failed to open Stream Deck WebSocket: ${err && err.message ? err.message : String(err)}`
+      );
+      if (attempt === 0 && !options.retryInitialFailure) {
+        process.exitCode = 1;
+        return;
+      }
+      scheduleReconnect();
+      return;
+    }
+    wire(ws);
+  };
 
+  const wire = (ws) => {
   let globalSettings = {};
 
   ws.onopen = () => {
+    attempt = 0;
     try {
       ws.send(JSON.stringify({ event: args.registerEvent, uuid: args.pluginUUID }));
       ws.send(JSON.stringify({ event: "getGlobalSettings", context: args.pluginUUID }));
@@ -725,9 +777,34 @@ function startStreamDeckPlugin(argv = process.argv.slice(2)) {
   ws.onerror = (err) => {
     const detail = err && err.message ? err.message : String(err || "WebSocket error");
     console.error(`Stream Deck WebSocket error: ${detail}`);
+    scheduleReconnect();
   };
 
-  return ws;
+  ws.onclose = () => {
+    scheduleReconnect();
+  };
+  };
+
+  connect();
+  const handle = {
+    get socket() {
+      return ws;
+    },
+    close() {
+      handle.stop();
+    },
+    stop() {
+      stopped = true;
+      if (ws && typeof ws.close === "function") {
+        try {
+          ws.close();
+        } catch (_err) {
+          /* already closed */
+        }
+      }
+    },
+  };
+  return handle;
 }
 
 if (require.main === module) {
@@ -748,5 +825,6 @@ module.exports = {
   resolveActionCommand,
   sendAction,
   sendCommand,
+  reconnectDelayMs,
   startStreamDeckPlugin,
 };

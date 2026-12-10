@@ -18,7 +18,7 @@ const navLinks: readonly { href: string; key: TranslationKey }[] = [
 <header class="site-header sticky top-0 z-40">
   <Container class="flex items-center justify-between gap-3 py-3 lg:py-3.5">
     <a
-      href="#"
+      href="/"
       class="flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-lg font-semibold tracking-tight text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
     >
       <img
@@ -170,7 +170,7 @@ const navLinks: readonly { href: string; key: TranslationKey }[] = [
         <a
           href={item.href}
           data-i18n={item.key}
-          class="mobile-nav-link flex min-h-11 items-center rounded-lg px-3 py-2 hover:bg-[var(--surface-control-hover)] hover:text-[var(--text-primary)]"
+          class="mobile-nav-link focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] flex min-h-11 items-center rounded-lg px-3 py-2 hover:bg-[var(--surface-control-hover)] hover:text-[var(--text-primary)]"
         >
           {en[item.key]}
         </a>
@@ -180,7 +180,7 @@ const navLinks: readonly { href: string; key: TranslationKey }[] = [
           href={SITE.repoUrl}
           target="_blank"
           rel="noopener noreferrer"
-          class="mobile-nav-link flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--border-strong)] px-3 py-2 text-center font-medium text-[var(--text-primary)]"
+          class="mobile-nav-link focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--border-strong)] px-3 py-2 text-center font-medium text-[var(--text-primary)]"
         >
           <Icon name="github" class="h-4 w-4" />
           <span data-i18n="nav_github">{en.nav_github}</span>
@@ -189,7 +189,7 @@ const navLinks: readonly { href: string; key: TranslationKey }[] = [
           href={SITE.releasesUrl}
           target="_blank"
           rel="noopener noreferrer"
-          class="mobile-nav-link flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-2 text-center font-semibold text-white shadow-sm hover:bg-[var(--accent-hover)]"
+          class="mobile-nav-link focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-2 text-center font-semibold text-white shadow-sm hover:bg-[var(--accent-hover)]"
         >
           <Icon name="download" class="h-4 w-4" />
           <span data-i18n="nav_download">{en.nav_download}</span>

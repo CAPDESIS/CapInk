@@ -98,6 +98,12 @@ export function initPreferences(hooks: {
     const dict = translations[lang];
     document.title = dict.page_title;
     document.getElementById("meta-description")?.setAttribute("content", dict.meta_description);
+    document
+      .getElementById("meta-og-locale")
+      ?.setAttribute("content", lang === "es" ? "es_MX" : "en_US");
+    document
+      .getElementById("meta-og-locale-alt")
+      ?.setAttribute("content", lang === "es" ? "en_US" : "es_MX");
 
     document.querySelectorAll<HTMLElement>("[data-i18n]").forEach((el) => {
       const key = el.getAttribute("data-i18n") as keyof typeof dict | null;
@@ -216,6 +222,13 @@ export function initEngineeringTabs() {
   const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>(".eng-tab-btn"));
   const panels = Array.from(document.querySelectorAll<HTMLElement>("[data-eng-panel]"));
   if (tabs.length === 0) return;
+
+  // Panels are all visible in the served HTML (no-JS readers get every panel); hide the
+  // inactive ones only once the tab controls are live.
+  const initiallyActive = tabs.find((t) => t.getAttribute("aria-selected") === "true") ?? tabs[0];
+  for (const panel of panels) {
+    panel.hidden = panel.dataset.engPanel !== initiallyActive.dataset.engTab;
+  }
 
   function selectTab(target: HTMLButtonElement) {
     const tabId = target.dataset.engTab;
