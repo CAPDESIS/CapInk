@@ -1075,6 +1075,31 @@ mod tests {
     }
 
     #[test]
+    fn header_declares_enum_params_as_int32() {
+        let header = include_str!("../include/capink.h");
+        for decl in [
+            "int32_t source,",
+            "int32_t phase,",
+            "capink_engine_set_tool(CapInkHandle *handle, int32_t tool_id)",
+            "int32_t style,",
+            "capink_engine_set_board_mode(CapInkHandle *handle, int32_t mode)",
+            "capink_engine_set_grid_style(CapInkHandle *handle, int32_t grid)",
+        ] {
+            assert!(header.contains(decl), "capink.h is missing `{decl}`");
+        }
+        for stale in [
+            "uint8_t source",
+            "uint8_t phase",
+            "uint8_t tool_id",
+            "uint8_t style",
+            "uint8_t mode",
+            "uint8_t grid",
+        ] {
+            assert!(!header.contains(stale), "capink.h still declares `{stale}`");
+        }
+    }
+
+    #[test]
     fn enum_arguments_wider_than_u8_are_rejected_not_truncated() {
         // SAFETY: handle is created and freed within the test.
         unsafe {

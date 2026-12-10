@@ -3,6 +3,10 @@ use thiserror::Error;
 
 pub const CHUNK_SIZE: usize = 64;
 
+/// Widest stroke width (DIP) any tool can create (per-tool and config clamps stop at 128).
+/// Loaded documents and renderers clamp to it, so a corrupt width cannot flood every tile.
+pub const MAX_STROKE_WIDTH_DIP: f32 = 128.0;
+
 #[inline]
 fn finite_or(value: f32, fallback: f32) -> f32 {
     if value.is_finite() { value } else { fallback }

@@ -816,11 +816,10 @@ pub struct SoftwareTiledRenderer {
     tile_panic_count: u64,
 }
 
-/// Upper bound for a stroke width used in render radii and culling pads. Matches the clamp the
-/// pen path already applies in `capink_core::filter::pressure_radius_dip_with`; without it a
-/// non-clamped highlighter/flat width such as `f32::MAX` makes every culling pad infinite and
-/// defeats per-tile culling.
-const MAX_STROKE_WIDTH_DIP: f32 = 4096.0;
+/// Upper bound for a stroke width used in render radii and culling pads: the widest width any tool
+/// can create. Without it a corrupt width such as `f32::MAX` makes every culling pad cover the
+/// whole surface and defeats per-tile culling (#119).
+const MAX_STROKE_WIDTH_DIP: f32 = capink_core::model::MAX_STROKE_WIDTH_DIP;
 
 fn clamp_stroke_width_dip(width_dip: f32) -> f32 {
     if width_dip.is_finite() {
@@ -1493,7 +1492,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 (clamp_stroke_width_dip(stroke.base_width_dip) * 0.5 * dpi * xform.scale).max(1.0)
             } else {
                 (pressure_radius_dip_with(
-                    stroke.base_width_dip,
+                    clamp_stroke_width_dip(stroke.base_width_dip),
                     p,
                     pressure_params.0,
                     pressure_params.1,
@@ -1705,7 +1704,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 fixed_r
             } else {
                 (pressure_radius_dip_with(
-                    base_width_dip,
+                    clamp_stroke_width_dip(base_width_dip),
                     p1,
                     pressure_params.0,
                     pressure_params.1,
@@ -5417,6 +5416,56 @@ mod tests {
         // The pad derived from an absurd width is bounded and finite.
         let pad = clamp_stroke_width_dip(f32::MAX) * 0.5 * 1.25 * 2.0 * 8.0 + 4.0;
         assert!(pad.is_finite() && pad < 100_000.0);
+    }
+
+    /// #119 through the real render path: a corner highlighter/pen pile with `f32::MAX` width must
+    /// paint exactly like the widest width a user can create, not flood every tile.
+    #[test]
+    fn huge_stroke_width_renders_like_max_legit_width_through_render_path() {
+        use capink_core::{BoardMode, MonitorId, MonitorRect};
+
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 512, 512, 1.0).unwrap();
+        let render_with = |width: f32| {
+            let mut eng = CapInkEngine::new(mon, EngineConfig::default());
+            eng.doc.mode = BoardMode::Transparent;
+            for i in 0..200u64 {
+                let tool = if i % 2 == 0 {
+                    ToolKind::Highlighter
+                } else {
+                    ToolKind::Pen
+                };
+                let mut stroke = Stroke {
+                    id: i + 1,
+                    tool,
+                    color: ColorRgba::BLUE_ACCENT,
+                    base_width_dip: width,
+                    points: vec![
+                        PointSample::new(0.0, 0.0, 1.0, 0),
+                        PointSample::new(0.01, 0.01, 1.0, 1_000),
+                    ],
+                    fading: false,
+                    opacity: 1.0,
+                    created_at_us: 0,
+                    ..Default::default()
+                };
+                stroke.recompute_bounds();
+                eng.doc.strokes.push(stroke);
+            }
+            eng.mark_all_dirty();
+            let mut renderer = SoftwareTiledRenderer::new(512, 512);
+            renderer.set_max_threads(1);
+            renderer.render_incremental(&mut eng);
+            renderer.rgba_buf
+        };
+
+        let legit = render_with(capink_core::model::MAX_STROKE_WIDTH_DIP);
+        let huge = render_with(f32::MAX);
+        let painted = huge.iter().skip(3).step_by(4).filter(|a| **a > 0).count();
+        assert!(
+            painted < 512 * 512 / 8,
+            "f32::MAX width flooded {painted} px of a 512x512 surface"
+        );
+        assert_eq!(huge, legit);
     }
 
     #[test]

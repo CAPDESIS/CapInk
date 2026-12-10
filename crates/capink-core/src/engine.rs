@@ -3412,6 +3412,11 @@ impl CapInkEngine {
         validate_board_document_finite(&doc)?;
         validate_board_document_limits(&doc)?;
         repair_board_document_ids(&mut doc);
+        for stroke in &mut doc.strokes {
+            stroke.base_width_dip = stroke
+                .base_width_dip
+                .clamp(0.0, crate::model::MAX_STROKE_WIDTH_DIP);
+        }
         for text in &mut doc.texts {
             text.font_family = sanitize_font_family(&text.font_family);
         }
@@ -4367,6 +4372,21 @@ mod tests {
         );
         assert!(engine.active_stroke().is_none());
         assert_eq!(engine.doc.strokes.len(), 1);
+    }
+
+    #[test]
+    fn load_json_clamps_corrupt_stroke_width_to_max_legit_width() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        let raw = r#"{"schema_version":1,"monitor":{"id":1,"x":0,"y":0,"width":1920,"height":1080,"dpi_scale":1.0},"strokes":[{"id":1,"tool":"Highlighter","color":{"r":79,"g":124,"b":255,"a":255},"base_width_dip":3.4e38,"points":[],"fading":false,"opacity":1.0,"created_at_us":0},{"id":2,"tool":"Pen","color":{"r":79,"g":124,"b":255,"a":255},"base_width_dip":-5.0,"points":[],"fading":false,"opacity":1.0,"created_at_us":0},{"id":3,"tool":"Pen","color":{"r":79,"g":124,"b":255,"a":255},"base_width_dip":6.5,"points":[],"fading":false,"opacity":1.0,"created_at_us":0}]}"#;
+        engine.load_json(raw).unwrap();
+        let widths: Vec<f32> = engine
+            .doc
+            .strokes
+            .iter()
+            .map(|s| s.base_width_dip)
+            .collect();
+        assert_eq!(widths, vec![crate::model::MAX_STROKE_WIDTH_DIP, 0.0, 6.5]);
     }
 
     #[test]
