@@ -153,6 +153,7 @@ pub fn save_snapshot_png(snapshot: &ScreenSnapshot, path: &Path) -> Result<(), P
     let png_bytes = encode_rgba_png(snapshot.width, snapshot.height, &snapshot.rgba)
         .map_err(|e| PlatformError::Os(e.to_string()))?;
     // Temp file + rename only: a failed rename is an error, never an in-place partial overwrite.
+    // Tag "snap" keeps the temp name `.capink-snap-<pid>-<nonce>-<seq>.tmp` (stale-temp sweep pattern).
     crate::export_io::write_file_atomic(path, &png_bytes, "snap")
 }
 
