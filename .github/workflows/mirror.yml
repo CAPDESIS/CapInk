@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# A forced push must never interleave with another mirror run.
+concurrency:
+  group: bitbucket-mirror
+  cancel-in-progress: false
+
 jobs:
   mirror:
     timeout-minutes: 10
@@ -16,6 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          persist-credentials: false
           fetch-depth: 0
       - name: Mirror repository to Bitbucket
         env:
@@ -24,8 +30,17 @@ jobs:
           set -euo pipefail
           set +x
           if [ -n "$BB_MIRROR_URL" ]; then
-            git fetch --prune --tags origin
-            git push --force "$BB_MIRROR_URL" refs/remotes/origin/main:refs/heads/main refs/tags/*:refs/tags/*
+            # checkout (fetch-depth 0) already holds every branch and tag; credentials are not
+            # persisted, so there is nothing more to fetch from origin.
+            MAIN_SHA="$(git rev-parse --verify refs/remotes/origin/main)"
+            REMOTE_MAIN="$(git ls-remote "$BB_MIRROR_URL" refs/heads/main | cut -f1)"
+            if [ -n "$REMOTE_MAIN" ]; then
+              # Lease on the exact remote value we observed: a concurrent writer makes the push fail.
+              git push --force-with-lease="refs/heads/main:${REMOTE_MAIN}" "$BB_MIRROR_URL" "${MAIN_SHA}:refs/heads/main"
+            else
+              git push "$BB_MIRROR_URL" "${MAIN_SHA}:refs/heads/main"
+            fi
+            git push --force "$BB_MIRROR_URL" 'refs/tags/*:refs/tags/*'
           else
             echo "BB_MIRROR_URL secret not configured; skipping mirror."
           fi

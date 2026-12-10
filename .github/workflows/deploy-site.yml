@@ -23,11 +23,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: web/site/package-lock.json
       - working-directory: web/site
         run: |
           npm ci
@@ -61,6 +61,23 @@ jobs:
           grep -Fq "https://capink.pro/sitemap-0.xml" web/site/dist/sitemap-index.xml
           python3 -c 'import re, pathlib; html = pathlib.Path("web/site/dist/index.html").read_text("utf-8"); bad = [m for m in re.findall(r"<script\b([^>]*)>", html, re.I) if "src=" not in m.lower() and "application/ld+json" not in m.lower()]; assert not bad, f"Unexpected executable inline script(s): {bad}"'
           ! grep -rnE "capink[.]com" web/site/dist
+      - name: Preflight deploy secrets (fail closed before touching the server)
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_TLS_HOSTNAME: ${{ secrets.FTP_TLS_HOSTNAME }}
+          CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          set +x
+          if [ -z "${CLOUDFLARE_ZONE_ID:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "ERROR: CLOUDFLARE_ZONE_ID and CLOUDFLARE_API_TOKEN are required: capink.pro is served through Cloudflare and a deploy without an edge purge serves stale content." >&2
+            exit 1
+          fi
+          if [[ "${FTP_SERVER:-}" =~ ^[0-9]+(\.[0-9]+){3}$ ]] && [ -z "${FTP_TLS_HOSTNAME:-}" ]; then
+            echo "ERROR: FTP_SERVER is an IPv4 literal. TLS verification stays on, so set the FTP_TLS_HOSTNAME secret to the certificate hostname (or point FTP_SERVER at that hostname)." >&2
+            exit 1
+          fi
       - name: Install lftp
         run: |
           sudo apt-get update
@@ -71,6 +88,7 @@ jobs:
           FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
           FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
           FTP_PORT: ${{ secrets.FTP_PORT }}
+          FTP_TLS_HOSTNAME: ${{ secrets.FTP_TLS_HOSTNAME }}
         run: |
           set -euo pipefail
           set +x
@@ -98,13 +116,21 @@ jobs:
             exit 1
           fi
 
+          # TLS verification is never disabled. An IPv4 literal cannot match the server
+          # certificate, so it is only accepted together with the certificate hostname
+          # (FTP_TLS_HOSTNAME), which is pinned to that IP through /etc/hosts for this job.
+          SSL_VERIFY="yes"
+          SSL_CHECK_HOST="yes"
           if [[ "$FTP_SERVER" =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then
-            SSL_VERIFY="no"
-            SSL_CHECK_HOST="no"
-            echo "::warning::FTP_SERVER is an IPv4 literal; switch secret to Hostinger cert hostname to enforce TLS certificate verification"
-          else
-            SSL_VERIFY="yes"
-            SSL_CHECK_HOST="yes"
+            if [ -z "${FTP_TLS_HOSTNAME:-}" ] \
+              || ! [[ "$FTP_TLS_HOSTNAME" =~ ^[A-Za-z0-9.-]+$ ]] \
+              || [[ "$FTP_TLS_HOSTNAME" == -* ]] \
+              || [[ "$FTP_TLS_HOSTNAME" =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then
+              echo "ERROR: FTP_SERVER is an IPv4 literal; set FTP_TLS_HOSTNAME to the certificate hostname. Refusing to disable TLS verification." >&2
+              exit 1
+            fi
+            printf '%s %s\n' "$FTP_SERVER" "$FTP_TLS_HOSTNAME" | sudo tee -a /etc/hosts > /dev/null
+            FTP_SERVER="$FTP_TLS_HOSTNAME"
           fi
 
           TMP_HOME="$(mktemp -d)"
@@ -137,27 +163,27 @@ jobs:
           echo "Resolved FTP target directory: ${TARGET_DIR}"
 
           lftp -e "set cmd:fail-exit true; set ftp:ssl-allow true; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ftp:passive-mode true; set ssl:verify-certificate ${SSL_VERIFY}; set ssl:check-hostname ${SSL_CHECK_HOST}; set net:max-retries 3; set net:timeout 20; open -p ${PORT} ${FTP_SERVER}; mirror --reverse --delete --verbose --parallel=4 --exclude-glob .well-known/ --exclude-glob .well-known/** --exclude-glob cgi-bin/ web/site/dist ${TARGET_DIR}; bye"
-      - name: Purge Cloudflare edge cache (if configured)
+      - name: Purge Cloudflare edge cache
         env:
           CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
           set +x
-          if [ -n "$CLOUDFLARE_ZONE_ID" ] && [ -n "$CLOUDFLARE_API_TOKEN" ]; then
-            if ! [[ "$CLOUDFLARE_ZONE_ID" =~ ^[0-9a-fA-F]{32}$ ]]; then
-              echo "ERROR: CLOUDFLARE_ZONE_ID must be a 32-char hex string" >&2
-              exit 1
-            fi
-            RESP="$(curl -fsSL --max-time 20 -X POST "https://api.cloudflare.com/client/v4/zones/${CLOUDFLARE_ZONE_ID}/purge_cache" \
-              -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
-              -H "Content-Type: application/json" \
-              --data '{"purge_everything":true}')"
-            python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d.get("success") is True, f"Cloudflare purge failed: {d}"' "$RESP"
-            echo "Cloudflare cache purged cleanly for capink.pro."
-          else
-            echo "Cloudflare cache purge secrets not configured (CLOUDFLARE_ZONE_ID / CLOUDFLARE_API_TOKEN); skipping edge purge."
+          if [ -z "${CLOUDFLARE_ZONE_ID:-}" ] || [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "ERROR: CLOUDFLARE_ZONE_ID / CLOUDFLARE_API_TOKEN missing; refusing to report a deploy without an edge purge." >&2
+            exit 1
           fi
+          if ! [[ "$CLOUDFLARE_ZONE_ID" =~ ^[0-9a-fA-F]{32}$ ]]; then
+            echo "ERROR: CLOUDFLARE_ZONE_ID must be a 32-char hex string" >&2
+            exit 1
+          fi
+          RESP="$(curl -fsSL --max-time 20 -X POST "https://api.cloudflare.com/client/v4/zones/${CLOUDFLARE_ZONE_ID}/purge_cache" \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            -H "Content-Type: application/json" \
+            --data '{"purge_everything":true}')"
+          python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d.get("success") is True, f"Cloudflare purge failed: {d}"' "$RESP"
+          echo "Cloudflare cache purged cleanly for capink.pro."
       - name: Verify live site
         run: |
           set -euo pipefail
@@ -241,4 +267,12 @@ jobs:
           echo "$HEADERS" | grep -iq '^referrer-policy:[[:space:]]*strict-origin-when-cross-origin'
           echo "$HEADERS" | grep -iq '^permissions-policy:'
           echo "$HEADERS" | grep -iq "frame-ancestors 'none'"
+          # Edge check: the page must be served through Cloudflare and must not be a stale HIT
+          # right after the purge (a HIT with a large Age means the purge did not take effect).
+          echo "$HEADERS" | grep -iq '^cf-ray:'
+          AGE="$(printf '%s\n' "$HEADERS" | awk 'tolower($1)=="age:" {gsub(/\r/,"",$2); print $2; exit}')"
+          if [ -n "${AGE:-}" ] && [ "$AGE" -gt 600 ]; then
+            echo "ERROR: edge served a ${AGE}s old copy after the purge" >&2
+            exit 1
+          fi
           echo "LIVE CHECK PASSED: https://capink.pro/"
