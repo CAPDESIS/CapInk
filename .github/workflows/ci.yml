@@ -54,10 +54,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          OUT="$(cargo test --locked --doc -p capink-core -p capink-license 2>&1)"
+          # Workflow-level CARGO_TERM_COLOR=always wraps "Doc-tests" in ANSI codes and indents it,
+          # so turn color off here and match on fields, not on the whole line.
+          OUT="$(CARGO_TERM_COLOR=never cargo test --locked --doc -p capink-core -p capink-license 2>&1)"
           echo "$OUT"
           for crate in capink_core capink_license; do
-            COUNT="$(printf '%s\n' "$OUT" | awk -v c="Doc-tests $crate" '$0 == c {f=1; next} f && /^running [0-9]+ test/ {print $2; exit}')"
+            COUNT="$(printf '%s\n' "$OUT" | awk -v c="$crate" '$1 == "Doc-tests" && $2 == c {f=1; next} f && /^running [0-9]+ test/ {print $2; exit}')"
             if [ -z "$COUNT" ] || [ "$COUNT" -lt 1 ]; then
               echo "ERROR: $crate executed ${COUNT:-0} doc-tests; add a real doc example" >&2
               exit 1

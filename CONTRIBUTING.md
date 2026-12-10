@@ -4,7 +4,7 @@ Thank you for contributing to **CapInk**! Please read this guide along with our 
 
 ## Prerequisites
 
-- **Rust `1.90+`** (MSRV `1.90`, pinned via `rust-toolchain.toml` with `rustfmt` and `clippy`).
+- **Rust `1.95+`** (MSRV `1.95`, set by `parking_lot` 0.13; pinned via `rust-toolchain.toml` with `rustfmt` and `clippy`).
 - **Windows 10/11 (MSVC)** to build and test the live `Direct2D 1.1 + DirectComposition` GPU overlay, Win32 input (`GetPointerPenInfoHistory` / `Wintab32`), global hotkeys, and system tray.
 - **macOS or Linux** for cross-platform core, software renderer, protocol, diagnostics, license verifier, FFI, and CLI `--smoke --bench` testing.
 - **Node.js `22+`** (only if modifying `web/site` or `scripts/generate-icons.mjs`).

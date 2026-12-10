@@ -169,7 +169,7 @@ Every release workflow ([`.github/workflows/release.yml`](.github/workflows/rele
 ## Quick Start (Build & Verify from Source)
 
 ### Prerequisites
-- Rust `1.90+` (stable toolchain via `rust-toolchain.toml`, MSRV `1.90`)
+- Rust `1.95+` (stable toolchain via `rust-toolchain.toml`, MSRV `1.95`, set by `parking_lot` 0.13)
 - Windows 10/11 (MSVC toolchain) for live native GPU overlay / macOS / Linux for Core, CLI & Headless Control Bridge
 - Node.js `22+` (only for `web/site` and `scripts/generate-icons.mjs`)
 

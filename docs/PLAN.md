@@ -119,7 +119,7 @@ En la versión v1.0 del plan existía una contradicción crítica: se proponía 
 CapInk/
 ├── Cargo.toml                  # Workspace Rust (resolver = "2")
 ├── Cargo.lock                  # Lockfile determinista del workspace
-├── rust-toolchain.toml         # stable + rustfmt + clippy (MSRV 1.90)
+├── rust-toolchain.toml         # stable + rustfmt + clippy (MSRV 1.95)
 ├── LICENSE-MIT / LICENSE-APACHE
 ├── README.md / CHANGELOG.md / AGENTS.md / CONTRIBUTING.md / CODE_OF_CONDUCT.md / SECURITY.md
 ├── .gitleaks.toml              # Allowlists estrictas (condition = "AND") para vectores RFC 8032 y fixtures
