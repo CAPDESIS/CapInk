@@ -3,6 +3,12 @@ name: CI
 on:
   push:
     branches: [main]
+    # Docs-only and packaging-metadata pushes do not need the 13-job matrix.
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "distribution/**"
+      - "LICENSE-*"
   pull_request:
     branches: [main]
 
@@ -26,11 +32,12 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           prefix-key: "v2-lint-${{ matrix.os }}"
       - if: matrix.os == 'ubuntu-latest'
@@ -42,16 +49,55 @@ jobs:
         name: Verify C11 FFI header syntax
         run: cc -std=c11 -Wall -Wextra -Werror -fsyntax-only crates/capink-ffi/include/capink.h
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - if: matrix.os == 'ubuntu-latest'
+        name: Doc-tests must actually run (0 doc-tests in a documented crate is a vacuous pass)
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$(cargo test --locked --doc -p capink-core -p capink-license 2>&1)"
+          echo "$OUT"
+          for crate in capink_core capink_license; do
+            COUNT="$(printf '%s\n' "$OUT" | awk -v c="Doc-tests $crate" '$0 == c {f=1; next} f && /^running [0-9]+ test/ {print $2; exit}')"
+            if [ -z "$COUNT" ] || [ "$COUNT" -lt 1 ]; then
+              echo "ERROR: $crate executed ${COUNT:-0} doc-tests; add a real doc example" >&2
+              exit 1
+            fi
+          done
+
+  msrv:
+    name: MSRV check (rust-version from Cargo.toml)
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Read declared rust-version
+        id: msrv
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="$(sed -n 's/^rust-version *= *"\([0-9.]*\)".*/\1/p' Cargo.toml | head -n1)"
+          test -n "$VER"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          prefix-key: "v2-msrv"
+      - name: cargo check on the declared MSRV
+        run: cargo +${{ steps.msrv.outputs.version }} check --locked --workspace --all-targets
 
   security:
     name: Security Scan & Dependency Hygiene
     timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
       - name: Run Gitleaks secret scan
         shell: bash
         run: |
@@ -69,9 +115,11 @@ jobs:
             tar -xzf "$ARCHIVE" gitleaks
           )
           "${TMP_DIR}/gitleaks" detect --source . --config .gitleaks.toml --redact --verbose
-      - uses: taiki-e/install-action@cargo-audit
-      - name: Run cargo-audit CVE scan
-        run: cargo audit
+      - uses: taiki-e/install-action@5895f91de4427fbdb0c92d07de0f1ab559c6bf47 # cargo-audit
+        with:
+          tool: cargo-audit
+      - name: Run cargo-audit CVE scan (warnings such as yanked crates fail the job)
+        run: cargo audit --deny warnings
       - name: Enforce MITRE T1056.001 keylogger/hook guard
         shell: bash
         run: |
@@ -105,15 +153,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           components: llvm-tools-preview
-      - uses: taiki-e/install-action@cargo-llvm-cov
-      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@1e54ed763deecfeabc863155de20b1193a18721b # cargo-llvm-cov
+        with:
+          tool: cargo-llvm-cov
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           prefix-key: "v2-cov-${{ matrix.os }}"
       - name: Generate LCOV and enforce line coverage threshold
@@ -125,63 +176,85 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           cargo llvm-cov report --summary-only | tee -a "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
+      - name: Per-module line-coverage floors (the aggregate 85% gate hides weak critical files)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # "<file suffix>:<minimum line %>" per OS. Floors sit just under the last measured raw
+          # figure so a regression fails the job; raise them as tests land.
+          case "${{ matrix.os }}" in
+            windows-latest) FLOORS="windows/overlay.rs:65 windows/camera.rs:60" ;;
+            macos-latest) FLOORS="capink-platform/src/macos.rs:85" ;;
+            *) FLOORS="" ;;
+          esac
+          echo "### Per-module line coverage (raw, ${{ matrix.os }})" >> "$GITHUB_STEP_SUMMARY"
+          for spec in $FLOORS; do
+            SUFFIX="${spec%%:*}"; FLOOR="${spec##*:}"
+            PCT="$(awk -v suf="$SUFFIX" -F: '
+              /^SF:/ {line = $0; gsub(/\\/, "/", line); f = (substr(line, length(line) - length(suf) + 1) == suf)}
+              f && /^LF:/ {lf += $2}
+              f && /^LH:/ {lh += $2}
+              END {if (lf > 0) printf "%.2f", lh * 100 / lf; else print "none"}' lcov.info)"
+            echo "- ${SUFFIX}: ${PCT}% (floor ${FLOOR}%)" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "$PCT" = "none" ]; then
+              echo "ERROR: no coverage data for ${SUFFIX}" >&2
+              exit 1
+            fi
+            awk -v p="$PCT" -v f="$FLOOR" 'BEGIN {exit !(p + 0 >= f + 0)}' || {
+              echo "ERROR: ${SUFFIX} line coverage ${PCT}% is below its ${FLOOR}% floor" >&2
+              exit 1
+            }
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: lcov-${{ matrix.os }}
           path: lcov.info
           retention-days: 7
           if-no-files-found: error
 
+  matrix-plan:
+    name: Plan build matrix
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          FULL='[
+            {"label":"windows-x86_64","os":"windows-latest","target":"x86_64-pc-windows-msvc","ext":".exe","asset":"capink-windows-x86_64.exe","rosetta":false},
+            {"label":"windows-arm64","os":"windows-11-arm","target":"aarch64-pc-windows-msvc","ext":".exe","asset":"capink-windows-arm64.exe","rosetta":false},
+            {"label":"linux-x86_64","os":"ubuntu-latest","target":"x86_64-unknown-linux-gnu","ext":"","asset":"capink-linux-x86_64","rosetta":false},
+            {"label":"linux-arm64","os":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-gnu","ext":"","asset":"capink-linux-arm64","rosetta":false},
+            {"label":"macos-arm64","os":"macos-latest","target":"aarch64-apple-darwin","ext":"","asset":"capink-macos-arm64","rosetta":false},
+            {"label":"macos-x86_64","os":"macos-latest","target":"x86_64-apple-darwin","ext":"","asset":"capink-macos-x86_64","rosetta":true}
+          ]'
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            # The macOS runner queue dominates PR wall-clock; the Rosetta x86_64 leg runs on main only.
+            MATRIX="$(printf '%s' "$FULL" | jq -c 'map(select(.label != "macos-x86_64"))')"
+          else
+            MATRIX="$(printf '%s' "$FULL" | jq -c '.')"
+          fi
+          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+
   rust-matrix:
     name: Build, Test & Smoke (${{ matrix.label }})
+    needs: matrix-plan
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - label: windows-x86_64
-            os: windows-latest
-            target: x86_64-pc-windows-msvc
-            ext: .exe
-            asset: capink-windows-x86_64.exe
-            rosetta: false
-          - label: windows-arm64
-            os: windows-11-arm
-            target: aarch64-pc-windows-msvc
-            ext: .exe
-            asset: capink-windows-arm64.exe
-            rosetta: false
-          - label: linux-x86_64
-            os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            ext: ""
-            asset: capink-linux-x86_64
-            rosetta: false
-          - label: linux-arm64
-            os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-            ext: ""
-            asset: capink-linux-arm64
-            rosetta: false
-          - label: macos-arm64
-            os: macos-latest
-            target: aarch64-apple-darwin
-            ext: ""
-            asset: capink-macos-arm64
-            rosetta: false
-          - label: macos-x86_64
-            os: macos-latest
-            target: x86_64-apple-darwin
-            ext: ""
-            asset: capink-macos-x86_64
-            rosetta: true
+        include: ${{ fromJSON(needs.matrix-plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           prefix-key: "v2-${{ matrix.label }}"
       - name: Run workspace unit tests (${{ matrix.target }})
@@ -231,7 +304,7 @@ jobs:
           echo '```json' >> "$GITHUB_STEP_SUMMARY"
           cat out/bench.json >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: build-${{ matrix.label }}
           path: |
@@ -246,8 +319,8 @@ jobs:
     timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: npm

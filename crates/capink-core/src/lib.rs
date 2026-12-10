@@ -3,6 +3,18 @@
 //! One-Euro smoothing, strict palm rejection, 256px dirty-tile bitset tracking,
 //! adaptive quality tiers, AltGr-safe US/LATAM hotkeys, multi-page undo/redo
 //! history, and pure-Rust PDF 1.4 export.
+//!
+//! # Example
+//!
+//! ```
+//! use capink_core::debounce::{ActionDebouncer, DebounceKey};
+//!
+//! let mut debouncer = ActionDebouncer::new(220);
+//! assert!(debouncer.try_trigger(DebounceKey::ToggleOverlay, 1_000));
+//! // A double click 50 ms later is suppressed; repeatable actions never are.
+//! assert!(!debouncer.try_trigger(DebounceKey::ToggleOverlay, 1_050));
+//! assert!(debouncer.try_trigger(DebounceKey::Repeatable, 1_050));
+//! ```
 
 pub mod config;
 pub mod debounce;

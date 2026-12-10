@@ -342,7 +342,7 @@ export const es: TranslationDict = {
   eng_stat1_lbl: "Binario release Windows (< 2.5 MiB límite)",
   eng_stat2_val: "16 µs P07 · 211 µs P03",
   eng_stat2_lbl: "Refresco 60-480Hz+ y bench 10k seg (32,014 seg/s)",
-  eng_stat3_val: "92.80% Linux · 90.82% Win",
+  eng_stat3_val: "92.20% Linux · 86.30% Win",
   eng_stat3_lbl: "Cobertura CI >= 85% (346 tests Windows)",
   eng_stat4_val: "0 Hooks Keylogger",
   eng_stat4_lbl: "Limpio MITRE T1056.001 + NIST SSDF / OWASP",

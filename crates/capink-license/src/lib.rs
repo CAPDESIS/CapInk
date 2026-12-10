@@ -1,5 +1,16 @@
 #![forbid(unsafe_code)]
 //! Offline-first pure-Rust Ed25519 license token validation (`CAPINK1.<payload_b64>.<sig_b64>`).
+//!
+//! # Example
+//!
+//! ```
+//! use capink_license::{TOKEN_PREFIX, parse_hex_32};
+//!
+//! assert_eq!(TOKEN_PREFIX, "CAPINK1");
+//! let key = parse_hex_32(&"ab".repeat(32)).unwrap();
+//! assert_eq!(key, [0xab; 32]);
+//! assert!(parse_hex_32("not hex").is_err());
+//! ```
 
 mod ed25519;
 pub mod update;

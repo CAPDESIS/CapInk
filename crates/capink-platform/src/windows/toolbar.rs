@@ -201,7 +201,7 @@ struct CachedIconGeometries {
 
 impl CachedIconGeometries {
     fn build(factory: &ID2D1Factory) -> Self {
-        let v = |x: f32, y: f32| Vector2 { X: x, Y: y };
+        let v = |x: f32, y: f32| Vector2 { x, y };
         // SAFETY: Building unit-DIP path geometries centered at `(0, 0)` once per D2D1Factory.
         unsafe {
             Self {
@@ -3159,12 +3159,12 @@ fn paint_toolbar_d2d(st: &mut ToolbarState, snap: ToolbarPaintSnapshot) -> (bool
                     ToolbarOrientation::Horizontal => {
                         rt.DrawLine(
                             Vector2 {
-                                X: left,
-                                Y: 7.0 * s,
+                                x: left,
+                                y: 7.0 * s,
                             },
                             Vector2 {
-                                X: left,
-                                Y: h_f - 7.0 * s,
+                                x: left,
+                                y: h_f - 7.0 * s,
                             },
                             &brush,
                             1.0 * s,
@@ -3173,10 +3173,10 @@ fn paint_toolbar_d2d(st: &mut ToolbarState, snap: ToolbarPaintSnapshot) -> (bool
                     }
                     ToolbarOrientation::Vertical => {
                         rt.DrawLine(
-                            Vector2 { X: 7.0 * s, Y: top },
+                            Vector2 { x: 7.0 * s, y: top },
                             Vector2 {
-                                X: w_f - 7.0 * s,
-                                Y: top,
+                                x: w_f - 7.0 * s,
+                                y: top,
                             },
                             &brush,
                             1.0 * s,
@@ -3310,12 +3310,12 @@ fn paint_toolbar_d2d(st: &mut ToolbarState, snap: ToolbarPaintSnapshot) -> (bool
             let pt_press = st.anim.press_t.get(i).copied().unwrap_or(0.0);
             let k = s * (1.0 - 0.08 * pt_press);
             rt.SetTransform(&Matrix3x2 {
-                M11: k,
-                M12: 0.0,
-                M21: 0.0,
-                M22: k,
-                M31: cx,
-                M32: cy,
+                m11: k,
+                m12: 0.0,
+                m21: 0.0,
+                m22: k,
+                m31: cx,
+                m32: cy,
             });
 
             let is_active_tool = !snap.click_through
@@ -3381,7 +3381,7 @@ unsafe fn draw_slot_icon_d2d(
     snap: ToolbarPaintSnapshot,
     pal: &ToolbarPalette,
 ) {
-    let pt = |dx: f32, dy: f32| Vector2 { X: dx, Y: dy };
+    let pt = |dx: f32, dy: f32| Vector2 { x: dx, y: dy };
 
     // SAFETY: Caller holds an active BeginDraw/EndDraw frame on `rt` with unit-DIP transform centered at slot center.
     unsafe {
@@ -4017,7 +4017,7 @@ unsafe fn build_undo_arc_geometry(
     mirror_x: bool,
 ) -> Option<ID2D1PathGeometry> {
     let sx = if mirror_x { -1.0 } else { 1.0 };
-    let pt = |dx: f32, dy: f32| Vector2 { X: dx * sx, Y: dy };
+    let pt = |dx: f32, dy: f32| Vector2 { x: dx * sx, y: dy };
     // SAFETY: Caller supplies a valid D2D1Factory; PathGeometry is populated with quadratic curves and closed.
     unsafe {
         let geom = factory.CreatePathGeometry().ok()?;
@@ -4038,7 +4038,7 @@ unsafe fn build_undo_arc_geometry(
 }
 
 unsafe fn build_eye_geometry(factory: &ID2D1Factory) -> Option<ID2D1PathGeometry> {
-    let pt = |dx: f32, dy: f32| Vector2 { X: dx, Y: dy };
+    let pt = |dx: f32, dy: f32| Vector2 { x: dx, y: dy };
     // SAFETY: Caller supplies a valid D2D1Factory; PathGeometry builds an almond eye silhouette cleanly.
     unsafe {
         let geom = factory.CreatePathGeometry().ok()?;
@@ -4063,7 +4063,7 @@ unsafe fn build_double_chevron_geometry(
     left_pointing: bool,
 ) -> Option<ID2D1PathGeometry> {
     let sx = if left_pointing { -1.0 } else { 1.0 };
-    let pt = |dx: f32, dy: f32| Vector2 { X: dx * sx, Y: dy };
+    let pt = |dx: f32, dy: f32| Vector2 { x: dx * sx, y: dy };
     // SAFETY: Caller supplies a valid D2D1Factory; PathGeometry builds crisp double chevron (`»` / `«`).
     unsafe {
         let geom = factory.CreatePathGeometry().ok()?;
