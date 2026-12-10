@@ -1403,6 +1403,8 @@ pub struct AccountLicenseConfig {
     pub license_token: String,
     pub update_channel: UpdateChannel,
     pub auto_check_updates: bool,
+    /// Highest wall-clock Unix time ever observed (anti-rollback floor for license expiry).
+    pub last_seen_unix: u64,
 }
 
 impl Default for AccountLicenseConfig {
@@ -1412,6 +1414,7 @@ impl Default for AccountLicenseConfig {
             license_token: String::new(),
             update_channel: UpdateChannel::ManualOss,
             auto_check_updates: true,
+            last_seen_unix: 0,
         }
     }
 }
@@ -1430,6 +1433,7 @@ impl std::fmt::Debug for AccountLicenseConfig {
             )
             .field("update_channel", &self.update_channel)
             .field("auto_check_updates", &self.auto_check_updates)
+            .field("last_seen_unix", &self.last_seen_unix)
             .finish()
     }
 }
@@ -1443,14 +1447,23 @@ impl AccountLicenseConfig {
         }
     }
 
+    /// Badge shown when no cryptographic verification has been performed.
+    ///
+    /// `config.json` is user-editable, so an unverified token must never grant a Pro badge:
+    /// this always returns `OssManual` (fail closed). Pro badges come only from a successful
+    /// `verify_token` against the embedded public key.
     pub fn fallback_badge(&self) -> AccountLicenseBadge {
-        if self.license_token.trim().is_empty() {
-            AccountLicenseBadge::OssManual
-        } else if self.update_channel == UpdateChannel::ProAutoUpdate {
-            AccountLicenseBadge::ProAutoUpdate
-        } else {
-            AccountLicenseBadge::OssManual
+        AccountLicenseBadge::OssManual
+    }
+
+    /// Records `now_unix` into the persisted max-seen clock and returns the effective time to
+    /// use for expiry checks: `max(now_unix, last_seen_unix)`. Rolling the system clock back
+    /// therefore never revives an expired license.
+    pub fn observe_time(&mut self, now_unix: u64) -> u64 {
+        if now_unix > self.last_seen_unix {
+            self.last_seen_unix = now_unix;
         }
+        self.last_seen_unix
     }
 }
 
@@ -1736,6 +1749,31 @@ mod tests {
             .unwrap_or_else(std::env::temp_dir);
         base.join(format!("capink_cfg_test_{nonce}_{name}"))
             .join("config.json")
+    }
+
+    #[test]
+    fn last_seen_unix_floor_survives_save_and_reload() {
+        let path = temp_config_path("last_seen");
+        let mut cfg = AppConfig::default();
+        assert_eq!(cfg.account.observe_time(1_800_000_000), 1_800_000_000);
+        cfg.save_atomic(&path).unwrap();
+
+        let mut reloaded = AppConfig::load_or_default(&path);
+        assert_eq!(reloaded.account.last_seen_unix, 1_800_000_000);
+        // A rolled-back wall clock after restart still returns the persisted floor.
+        assert_eq!(reloaded.account.observe_time(1_700_000_000), 1_800_000_000);
+
+        // Configs written before the field existed load with a zero floor.
+        std::fs::write(
+            &path,
+            r#"{"account":{"license_token":"","auto_check_updates":true}}"#,
+        )
+        .unwrap();
+        assert_eq!(AppConfig::load_or_default(&path).account.last_seen_unix, 0);
+
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     #[test]
