@@ -33,10 +33,33 @@ jobs:
           npm ci
           npm audit --audit-level=moderate
           npm run build
+      - name: Resolve published release size claim
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The landing must quote the size of the asset actually published, not a literal (#22).
+          TAG="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)"
+          BYTES="$(gh release view --repo "$GITHUB_REPOSITORY" --json assets \
+            -q '.assets[] | select(.name == "capink-windows-x86_64.exe") | .size')"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "ERROR: unexpected latest tag '$TAG'" >&2; exit 1; }
+          [[ "$BYTES" =~ ^[0-9]+$ ]] || { echo "ERROR: capink-windows-x86_64.exe missing from $TAG" >&2; exit 1; }
+          SIZE_CLAIM="$(node -e 'console.log(Number(process.argv[1]).toLocaleString("en-US") + " B")' "$BYTES")"
+          echo "Latest release $TAG: capink-windows-x86_64.exe = $SIZE_CLAIM"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "size_claim=$SIZE_CLAIM" >> "$GITHUB_OUTPUT"
       - name: Verify generated static output for capink.pro
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          SIZE_CLAIM: ${{ steps.release.outputs.size_claim }}
         run: |
           set -euo pipefail
           test -f web/site/dist/index.html
+          grep -Fq "$RELEASE_TAG" web/site/dist/index.html \
+            || { echo "ERROR: built landing does not mention latest release $RELEASE_TAG" >&2; exit 1; }
+          grep -Fq "$SIZE_CLAIM" web/site/dist/index.html \
+            || { echo "ERROR: built landing does not quote the published size $SIZE_CLAIM" >&2; exit 1; }
           test -f web/site/dist/_headers
           test -f web/site/dist/theme-init.js
           test -f web/site/dist/robots.txt
@@ -159,6 +182,9 @@ jobs:
             echo "Cloudflare cache purge secrets not configured (CLOUDFLARE_ZONE_ID / CLOUDFLARE_API_TOKEN); skipping edge purge."
           fi
       - name: Verify live site
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          SIZE_CLAIM: ${{ steps.release.outputs.size_claim }}
         run: |
           set -euo pipefail
           TMP_HTML="$(mktemp)"
@@ -184,8 +210,8 @@ jobs:
               && grep -Fq 'id="demo-keycast"' "$TMP_HTML" \
               && grep -Fq 'id="demo-keycast-bar"' "$TMP_HTML" \
               && grep -Fq 'id="demo-width-range"' "$TMP_HTML" \
-              && grep -Fq "v0.2.1" "$TMP_HTML" \
-              && grep -Fq "2,493,440 B" "$TMP_HTML"; then
+              && grep -Fq "$RELEASE_TAG" "$TMP_HTML" \
+              && grep -Fq "$SIZE_CLAIM" "$TMP_HTML"; then
               break
             fi
             if [ "$attempt" -eq 5 ]; then
