@@ -183,6 +183,7 @@ pub fn save_snapshot_png(snapshot: &ScreenSnapshot, path: &Path) -> Result<(), P
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
+    let _ = capink_core::tmpsweep::sweep_export_tmp(parent);
     let seq = SNAP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = parent.join(format!(
         ".capink-snap-{}-{nonce}-{seq}.tmp",

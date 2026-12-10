@@ -2682,6 +2682,7 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
                     .duration_since(UNIX_EPOCH)
                     .unwrap_or_default()
                     .as_nanos();
+                let _ = capink_core::tmpsweep::sweep_export_tmp(parent);
                 let seq = PDF_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
                 let tmp = parent.join(format!(
                     ".capink-pdf-{}-{nonce}-{seq}.tmp",

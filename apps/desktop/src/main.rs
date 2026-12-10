@@ -322,6 +322,8 @@ fn main() -> Result<()> {
 
     let cli = Cli::parse();
     let config_path = cli.config.clone().unwrap_or_else(AppConfig::default_path);
+    // Drop orphaned `config.json.<pid>.<seq>.tmp` files left by a crash mid-save.
+    let _ = capink_core::tmpsweep::sweep_config_tmp(&config_path);
     let mut app_config = AppConfig::load_or_default(&config_path);
     apply_cli_overrides(&mut app_config, &cli);
 

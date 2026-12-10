@@ -18,6 +18,7 @@ pub mod palm;
 pub mod quality;
 pub mod session;
 pub mod tiles;
+pub mod tmpsweep;
 pub mod toolbar;
 
 pub use config::{
