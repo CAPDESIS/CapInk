@@ -2528,6 +2528,55 @@ mod tests {
     }
 
     #[test]
+    fn update_locked_waits_for_another_holder_of_the_os_file_lock() {
+        // Another process holding `<path>.lock` is simulated by a separate open file description,
+        // which the in-process mutex knows nothing about.
+        let dir = std::env::temp_dir().join(format!(
+            "capink-cfg-oslock-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        AppConfig::default().save_atomic(&path).unwrap();
+        let foreign = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join("settings.json.lock"))
+            .unwrap();
+        foreign.lock().unwrap();
+
+        let p = path.clone();
+        let writer = std::thread::spawn(move || {
+            AppConfig::update_locked(&p, |c| c.performance.max_worker_threads = 7).unwrap();
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(
+            !writer.is_finished(),
+            "update_locked ignored the OS file lock"
+        );
+        assert_ne!(
+            AppConfig::load_or_default(&path)
+                .performance
+                .max_worker_threads,
+            7
+        );
+        foreign.unlock().unwrap();
+        writer.join().unwrap();
+        assert_eq!(
+            AppConfig::load_or_default(&path)
+                .performance
+                .max_worker_threads,
+            7
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn update_locked_reports_save_failure() {
         let dir = std::env::temp_dir().join(format!("capink-cfg-lock-fail-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);

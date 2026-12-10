@@ -464,7 +464,10 @@ fn main() -> Result<()> {
         let now_unix = app_config.account.observe_time(wall_unix);
         if now_unix > previous_seen {
             // Best-effort persistence of the anti-rollback floor; status stays read-only otherwise.
-            let _ = app_config.save_atomic(&config_path);
+            // Locked merge of only this field so a running GUI's settings are not overwritten.
+            let _ = AppConfig::update_locked(&config_path, |cfg| {
+                cfg.account.observe_time(now_unix);
+            });
         }
         let pk_hex =
             resolve_optional_pubkey_hex(cli.pubkey_hex.as_deref(), "CAPINK_LICENSE_PUBKEY_HEX")?;
@@ -643,7 +646,16 @@ fn activate_license_into_config(
     app_config.account.update_channel = UpdateChannel::ProAutoUpdate;
     app_config.account.auto_check_updates = true;
     app_config.sanitize();
-    app_config.save_atomic(config_path)?;
+    // Locked merge of only the account fields this command owns, so a running GUI's settings are
+    // not overwritten by this process's startup snapshot.
+    let account = app_config.account.clone();
+    AppConfig::update_locked(config_path, |cfg| {
+        cfg.account.license_token = account.license_token.clone();
+        cfg.account.email = account.email.clone();
+        cfg.account.update_channel = account.update_channel;
+        cfg.account.auto_check_updates = account.auto_check_updates;
+        cfg.account.observe_time(account.last_seen_unix);
+    })?;
     Ok(AccountStatusReport {
         badge: if verified.in_grace_period {
             AccountLicenseBadge::ProGrace

@@ -229,13 +229,15 @@ pub(crate) fn parse_xrandr_listmonitors(raw: &str) -> Vec<MonitorRect> {
         }
     }
     parsed.sort_by_key(|(primary, ..)| std::cmp::Reverse(*primary));
-    parsed
+    // Ids are assigned after validation so a rejected entry leaves no gap (1..=n).
+    let mut monitors: Vec<MonitorRect> = parsed
         .into_iter()
-        .enumerate()
-        .filter_map(|(i, (_, x, y, w, h))| {
-            MonitorRect::new(MonitorId(i as u32 + 1), x, y, w, h, 1.0).ok()
-        })
-        .collect()
+        .filter_map(|(_, x, y, w, h)| MonitorRect::new(MonitorId(1), x, y, w, h, 1.0).ok())
+        .collect();
+    for (i, mon) in monitors.iter_mut().enumerate() {
+        mon.id = MonitorId(i as u32 + 1);
+    }
+    monitors
 }
 
 /// `2560/597x1440/336+0+0` or `1920/509x1080/286-1920+120` -> `(w, h, x, y)` in pixels.
