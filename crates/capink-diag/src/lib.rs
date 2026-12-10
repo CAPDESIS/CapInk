@@ -171,7 +171,13 @@ fn redact_home_paths(s: &mut String) {
 
         let bytes = s.as_bytes();
         let mut after = kw_pos + kw_len;
-        if kw_pos == 0 || !matches!(bytes[kw_pos - 1], b'/' | b'\\') {
+        // The keyword may follow a separator (`/Users/u`) or stand alone at a word boundary
+        // (`Users/u/x`, `home\u`); a keyword glued to an identifier (`ghome/`) is not a home dir.
+        let boundary_ok = kw_pos == 0
+            || matches!(bytes[kw_pos - 1], b'/' | b'\\')
+            || !(bytes[kw_pos - 1].is_ascii_alphanumeric()
+                || matches!(bytes[kw_pos - 1], b'_' | b'-' | b'.'));
+        if !boundary_ok {
             cursor = after;
             continue;
         }
@@ -200,6 +206,139 @@ fn redact_home_paths(s: &mut String) {
             s.replace_range(after..end, "<USER>");
         }
         cursor = after + "<USER>".len().min(s.len().saturating_sub(after));
+    }
+}
+
+/// Redacts `~user/...` and `~user\\...` forms (another user's home) down to `~<USER>`.
+fn redact_tilde_users(s: &mut String) {
+    let mut cursor = 0usize;
+    while cursor < s.len() {
+        let Some(rel) = s[cursor..].find('~') else {
+            break;
+        };
+        let pos = cursor + rel;
+        let bytes = s.as_bytes();
+        let prev_ok = pos == 0
+            || !(bytes[pos - 1].is_ascii_alphanumeric() || matches!(bytes[pos - 1], b'_' | b'.'));
+        let name_start = pos + 1;
+        let mut end = name_start;
+        while end < bytes.len()
+            && (bytes[end].is_ascii_alphanumeric() || matches!(bytes[end], b'_' | b'-' | b'.'))
+        {
+            end += 1;
+        }
+        let followed_by_sep = end < bytes.len() && matches!(bytes[end], b'/' | b'\\');
+        if prev_ok && end > name_start && followed_by_sep && &s[name_start..end] != "<USER>" {
+            s.replace_range(name_start..end, "<USER>");
+            cursor = name_start + "<USER>".len();
+        } else {
+            cursor = pos + 1;
+        }
+    }
+}
+
+/// Redacts the `user[:password]@` part of URLs (`scheme://user:pw@host/`).
+fn redact_url_userinfo(s: &mut String) {
+    let mut cursor = 0usize;
+    while cursor < s.len() {
+        let Some(rel) = s[cursor..].find("://") else {
+            break;
+        };
+        let auth_start = cursor + rel + 3;
+        let auth_end = s[auth_start..]
+            .find([
+                '/', '?', '#', '"', '\'', ' ', '\t', '\r', '\n', '<', '>', ',', ')',
+            ])
+            .map_or(s.len(), |i| auth_start + i);
+        if let Some(at_rel) = s[auth_start..auth_end].rfind('@') {
+            let at = auth_start + at_rel;
+            if at > auth_start && &s[auth_start..at] != "<USER>" {
+                s.replace_range(auth_start..at, "<USER>");
+                cursor = auth_start + "<USER>".len();
+                continue;
+            }
+        }
+        cursor = auth_start;
+    }
+}
+
+/// Redacts bare hex secrets (32+ hex chars, e.g. session or API tokens) that have no key.
+fn redact_bare_hex_tokens(s: &mut String) {
+    let mut out = String::with_capacity(s.len());
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    let mut changed = false;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_alphanumeric() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_alphanumeric() {
+                i += 1;
+            }
+            let run = &s[start..i];
+            if run.len() >= 32 && run.bytes().all(|b| b.is_ascii_hexdigit()) {
+                out.push_str("<REDACTED>");
+                changed = true;
+            } else {
+                out.push_str(run);
+            }
+        } else {
+            let ch = s[i..].chars().next().unwrap_or('\u{FFFD}');
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    if changed {
+        *s = out;
+    }
+}
+
+/// Redacts the string value of free-form `"label_text"` keys in JSON settings.
+fn redact_label_text_values(s: &mut String) {
+    const KEY: &[u8] = b"\"label_text\"";
+    let mut cursor = 0usize;
+    while cursor < s.len() {
+        let Some(rel) = find_ascii_ci(&s.as_bytes()[cursor..], KEY) else {
+            break;
+        };
+        let mut idx = cursor + rel + KEY.len();
+        let bytes = s.as_bytes();
+        while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+            idx += 1;
+        }
+        if idx >= bytes.len() || bytes[idx] != b':' {
+            cursor = idx.max(cursor + 1);
+            continue;
+        }
+        idx += 1;
+        while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+            idx += 1;
+        }
+        if idx >= bytes.len() || bytes[idx] != b'"' {
+            cursor = idx.max(cursor + 1);
+            continue;
+        }
+        let mut end = idx + 1;
+        let mut escaped = false;
+        while end < bytes.len() {
+            let b = bytes[end];
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                break;
+            }
+            end += 1;
+        }
+        let close = if end < bytes.len() {
+            end + 1
+        } else {
+            bytes.len()
+        };
+        if &s[idx..close] != "\"<REDACTED>\"" {
+            s.replace_range(idx..close, "\"<REDACTED>\"");
+        }
+        cursor = idx + "\"<REDACTED>\"".len();
     }
 }
 
@@ -452,6 +591,14 @@ fn is_valid_email_parts(local: &str, domain: &str) -> bool {
         return false;
     }
     let labels: Vec<&str> = domain.split('.').collect();
+    if labels.len() == 1 {
+        // TLD-less hosts (`user@localhost`, `user@intranet`) still identify a person.
+        let lbl = labels[0];
+        return lbl.len() >= 2
+            && !lbl.starts_with('-')
+            && !lbl.ends_with('-')
+            && lbl.bytes().any(|b| b.is_ascii_alphabetic());
+    }
     if labels.len() < 2 {
         return false;
     }
@@ -551,8 +698,13 @@ pub fn scrub_sensitive(input: &str) -> String {
     let mut s = input.to_owned();
     // Redact Windows/Unix/UNC user home paths across arbitrary slash/backslash runs
     redact_home_paths(&mut s);
+    redact_tilde_users(&mut s);
+    // Redact URL userinfo before emails so `user:pw@host` is not half-matched as an address
+    redact_url_userinfo(&mut s);
     // Redact JSON (including multiline), JSON-escaped, Rust Debug, camelCase, and env secrets
     redact_auth_tokens(&mut s);
+    redact_label_text_values(&mut s);
+    redact_bare_hex_tokens(&mut s);
     // Redact email addresses
     redact_emails(&mut s);
     // Redact CAPINK<digits>.* license tokens (case-insensitive)
@@ -1440,7 +1592,7 @@ mod tests {
         assert!(matches!(err_io, DiagError::Io(_)));
 
         // settings + logs == MAX_DIAG_INPUT_BYTES triggers ArchiveTooLarge inside write_zip_entries
-        let exact_logs = "a".repeat(MAX_DIAG_INPUT_BYTES - 2);
+        let exact_logs = "z".repeat(MAX_DIAG_INPUT_BYTES - 2);
         let err_limit = build_diag_zip_bytes(&sys, &ring.summary(), "{}", &exact_logs).unwrap_err();
         assert!(matches!(err_limit, DiagError::ArchiveTooLarge));
     }
@@ -1550,7 +1702,7 @@ mod tests {
         assert!(once.contains("home=/home/ "));
         assert!(once.contains("bad1=a..b@example.com "));
         assert!(once.contains("bad2=-@example.com "));
-        assert!(once.contains("bad3=user@host "));
+        assert!(once.contains("bad3=<EMAIL> "));
         assert!(once.contains("bad4=user@bad-.com "));
         assert!(once.contains("bad5=user@example.12 "));
         assert!(once.contains("tok1=CAPINK1.<REDACTED> "));
@@ -1842,7 +1994,7 @@ mod tests {
         let scrubbed = scrub_sensitive(raw);
         assert_eq!(scrub_sensitive(&scrubbed), scrubbed);
 
-        assert!(scrubbed.contains("p1=users/alice/doc "));
+        assert!(scrubbed.contains("p1=users/<USER>/doc "));
         assert!(scrubbed.contains("p2=/users_dir/alice/doc "));
         assert!(scrubbed.contains("p3=/users "));
         assert!(scrubbed.contains("p4=/home/ "));
@@ -2030,5 +2182,69 @@ mod tests {
         assert_ne!(mod_date, 0);
         assert!((mod_date & 0x1F) >= 1);
         assert!(((mod_date >> 5) & 0xF) >= 1);
+    }
+
+    #[test]
+    fn scrub_covers_slashless_and_tilde_home_forms() {
+        let raw = concat!(
+            "a=Users/leakdir/proj ",
+            r"b=Users\leakdir\proj ",
+            "c=home/leakdir/x ",
+            "d=~leakdir/Documents ",
+            "e=/Users/leakdir/Documents ",
+            "f=ghome/leakdir/x ",
+            "g=~/Documents ",
+        );
+        let out = scrub_sensitive(raw);
+        assert!(!out.contains("leakdir/Documents") || out.contains("<USER>"));
+        assert!(out.contains("a=Users/<USER>/proj "), "{out}");
+        assert!(out.contains(r"b=Users\<USER>\proj "), "{out}");
+        assert!(out.contains("c=home/<USER>/x "), "{out}");
+        assert!(out.contains("d=~<USER>/Documents "), "{out}");
+        assert!(out.contains("e=/Users/<USER>/Documents "), "{out}");
+        assert!(out.contains("f=ghome/leakdir/x "), "{out}");
+        assert!(out.contains("g=~/Documents "), "{out}");
+        assert_eq!(scrub_sensitive(&out), out);
+    }
+
+    #[test]
+    fn scrub_redacts_bare_tokens_and_label_text() {
+        let hex = "0123456789abcdef0123456789abcdef0123";
+        let raw = format!(
+            "session {hex} ended\nlicense_token=keyed-secret\n{{\"camera\":{{\"label_text\":\"tok LEAKTOKENLABEL42\",\"fps\":30}}}}\nshort deadbeef kept\n"
+        );
+        let out = scrub_sensitive(&raw);
+        assert!(!out.contains(hex), "{out}");
+        assert!(!out.contains("LEAKTOKENLABEL42"), "{out}");
+        assert!(
+            out.contains("\"label_text\":\"<REDACTED>\",\"fps\":30"),
+            "{out}"
+        );
+        assert!(!out.contains("keyed-secret"), "{out}");
+        assert!(out.contains("short deadbeef kept"), "{out}");
+        assert_eq!(scrub_sensitive(&out), out);
+    }
+
+    #[test]
+    fn scrub_redacts_tldless_email_and_url_userinfo() {
+        let raw = concat!(
+            "m1=leakprobe12@ejemplo ",
+            "m2=alice@example.org ",
+            "u1=https://leakuser23:pw9@host.example/path ",
+            "u2=ftp://leakuser24@host.example/x ",
+            "u3=https://host.example/a@b ",
+        );
+        let out = scrub_sensitive(raw);
+        assert!(!out.contains("leakprobe12"), "{out}");
+        assert!(!out.contains("leakuser23"), "{out}");
+        assert!(!out.contains("leakuser24"), "{out}");
+        assert!(!out.contains("pw9"), "{out}");
+        assert!(out.contains("m2=<EMAIL> "), "{out}");
+        assert!(
+            out.contains("u1=https://<USER>@host.example/path "),
+            "{out}"
+        );
+        assert!(out.contains("u3=https://host.example/a@b "), "{out}");
+        assert_eq!(scrub_sensitive(&out), out);
     }
 }
