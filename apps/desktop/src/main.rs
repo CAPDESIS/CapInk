@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(all(not(test), target_os = "windows"), windows_subsystem = "windows")]
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use capink_core::{
     AccountLicenseBadge, Action, AppConfig, BoardMode, CapInkEngine, ColorRgba, EngineConfig,
     HardwareProfileSpec, HardwareRecommendation, HotkeyProfile, KeyboardLayout, LanguageSetting,
@@ -50,18 +50,24 @@ const MAX_DIAG_LOG_TAIL_BYTES: usize = 1024 * 1024;
 #[command(
     name = "capink",
     version,
-    about = "CapInk - Ultra-low-latency native Rust screen annotation overlay"
+    about = "CapInk - Ultra-low-latency native Rust screen annotation overlay",
+    group(
+        clap::ArgGroup::new("mode")
+            .args(["check_env", "diag_zip", "activate", "account_status", "verify_update_manifest"])
+            .multiple(false)
+    )
 )]
 struct Cli {
     /// Run deterministic anti-false-positive verification suite (P01–P09 + protocols + exports).
-    #[arg(long)]
+    #[arg(long, conflicts_with = "mode")]
     smoke: bool,
 
     /// Run real incremental dirty-tile and 10k-segment rendering benchmark.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "mode")]
     bench: bool,
 
-    /// Output `--smoke` / `--bench` / `--check-env` report in JSON format.
+    /// Print the result as JSON for `--smoke`, `--bench`, `--check-env`, `--activate`,
+    /// `--account-status` and `--verify-update-manifest`.
     #[arg(long)]
     json: bool,
 
@@ -114,7 +120,7 @@ struct Cli {
     verify_update_manifest: Option<PathBuf>,
 
     /// Optional update artifact binary whose SHA-256 must match the verified manifest.
-    #[arg(long)]
+    #[arg(long, requires = "verify_update_manifest")]
     artifact: Option<PathBuf>,
 
     /// 64-character hex Ed25519 public key for `--activate`, `--account-status`, or `--verify-update-manifest`.
@@ -402,7 +408,15 @@ fn main() -> Result<()> {
 
     if let Some(zip_path) = cli.diag_zip {
         let caps = probe_platform_capabilities();
-        let ring = TelemetryRing::new(64, 16_000);
+        let ring =
+            collect_diag_telemetry(caps.monitors.first().copied().unwrap_or(MonitorRect::new(
+                MonitorId(1),
+                0,
+                0,
+                1920,
+                1080,
+                1.0,
+            )?));
         let sys = DiagSystemInfo {
             app_version: env!("CARGO_PKG_VERSION").to_owned(),
             os: caps.os,
@@ -716,6 +730,35 @@ fn build_account_status_report(
 /// HTTPS hosts a signed update manifest may point its download at.
 const UPDATE_ALLOWED_HOSTS: &[&str] = &["capink.pro", "github.com"];
 
+/// Renders a short real incremental-stroke workload on this host so a one-shot `--diag-zip`
+/// export carries measured frame timings (`sample_count > 0`) instead of an empty ring.
+fn collect_diag_telemetry(mon: MonitorRect) -> TelemetryRing {
+    let mut eng = CapInkEngine::new(mon, EngineConfig::default());
+    let mut renderer = SoftwareTiledRenderer::new(mon.physical_width(), mon.physical_height());
+    let _ = renderer.render_incremental(&mut eng);
+    eng.handle_pointer(
+        PointerSource::Pen,
+        PenButton::Primary,
+        PointerPhase::Down,
+        PointSample::new(0.25, 0.25, 0.6, 0),
+    );
+    let _ = renderer.render_incremental(&mut eng);
+    let mut ring = TelemetryRing::new(64, 16_000);
+    for step in 1..=32u64 {
+        let t0 = Instant::now();
+        let offset = (step as f32) * 0.005;
+        eng.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Move,
+            PointSample::new(0.25 + offset, 0.25 + offset * 0.5, 0.7, step * 8_333),
+        );
+        let _ = renderer.render_incremental(&mut eng);
+        ring.record_frame_us(t0.elapsed().as_micros() as u64);
+    }
+    ring
+}
+
 fn verify_update_manifest_files(
     manifest_path: &Path,
     artifact_path: Option<&Path>,
@@ -724,16 +767,32 @@ fn verify_update_manifest_files(
 ) -> Result<SignedUpdateManifest> {
     const MAX_MANIFEST_BYTES: usize = 256 * 1024;
     const MAX_ARTIFACT_BYTES: u64 = 256 * 1024 * 1024;
-    let mfile = std::fs::File::open(manifest_path)?;
+    let mfile = std::fs::File::open(manifest_path).with_context(|| {
+        format!(
+            "cannot open update manifest '{}' (check that the file exists and is readable)",
+            manifest_path.display()
+        )
+    })?;
     let mut raw = String::new();
     mfile
         .take((MAX_MANIFEST_BYTES + 1) as u64)
-        .read_to_string(&mut raw)?;
+        .read_to_string(&mut raw)
+        .with_context(|| {
+            format!(
+                "cannot read update manifest '{}' as UTF-8 text",
+                manifest_path.display()
+            )
+        })?;
     anyhow::ensure!(
         raw.len() <= MAX_MANIFEST_BYTES,
         "update manifest exceeds 256 KiB limit"
     );
-    let manifest: SignedUpdateManifest = serde_json::from_str(&raw)?;
+    let manifest: SignedUpdateManifest = serde_json::from_str(&raw).with_context(|| {
+        format!(
+            "update manifest '{}' is not a valid CAPINK-UPDATE-V1 JSON document",
+            manifest_path.display()
+        )
+    })?;
     let pk = parse_hex_32(pubkey_hex).map_err(|e| anyhow::anyhow!("invalid --pubkey-hex: {e}"))?;
     let policy = UpdatePolicy {
         allowed_hosts: UPDATE_ALLOWED_HOSTS,
@@ -744,7 +803,8 @@ fn verify_update_manifest_files(
     verify_manifest_with_policy(&manifest, &pk, &policy)
         .map_err(|e| anyhow::anyhow!("manifest verification failed: {e}"))?;
     if let Some(art_path) = artifact_path {
-        let mut afile = std::fs::File::open(art_path)?;
+        let mut afile = std::fs::File::open(art_path)
+            .with_context(|| format!("cannot open update artifact '{}'", art_path.display()))?;
         let expected = parse_hex_32(&manifest.sha256_hex)
             .map_err(|e| anyhow::anyhow!("manifest sha256_hex invalid: {e}"))?;
         let mut hasher = sha2::Sha256::new();
@@ -2639,7 +2699,8 @@ fn apply_remote_command(
                 Ok(format!("overlay_visible={}", eng.overlay_visible))
             }
             RemoteCommand::ToggleClickThrough => {
-                eng.click_through = !eng.click_through;
+                let next = !eng.click_through;
+                eng.set_click_through(next);
                 Ok(format!("click_through={}", eng.click_through))
             }
             RemoteCommand::ToggleToolbarCapture => {
@@ -2822,8 +2883,8 @@ fn apply_remote_command(
             | RemoteCommand::SaveSnapshotPng
             | RemoteCommand::ExportPdf => unreachable!(),
             RemoteCommand::SetTool(t) => {
-                eng.active_tool = t;
-                eng.click_through = false;
+                // Goes through the engine helper so an open text session is committed first.
+                eng.set_active_tool(t);
                 Ok(format!("tool={t:?}"))
             }
             RemoteCommand::SetColor(c) => {
@@ -2950,6 +3011,40 @@ fn init_interactive_session(
     Ok((engine, logger, bound_addrs))
 }
 
+/// Takes an exclusive advisory lock on `<config dir>/capink.lock` (same contract as the Windows
+/// mutex guard): `Ok(Some(file))` keeps the lock while alive, `Ok(None)` means another instance holds it.
+#[cfg(not(target_os = "windows"))]
+fn acquire_single_instance_lock(config_path: &Path) -> Result<Option<std::fs::File>> {
+    let dir = config_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(std::env::temp_dir);
+    std::fs::create_dir_all(&dir)
+        .with_context(|| format!("cannot create config directory '{}'", dir.display()))?;
+    let lock_path = dir.join("capink.lock");
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    let file = opts
+        .open(&lock_path)
+        .with_context(|| format!("cannot open lock file '{}'", lock_path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(err)) => Err(err).with_context(|| {
+            format!(
+                "cannot lock '{}' for single-instance guard",
+                lock_path.display()
+            )
+        }),
+    }
+}
+
 fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()> {
     #[cfg(target_os = "windows")]
     let _instance_guard = match capink_platform::windows::acquire_single_instance_guard()? {
@@ -2957,6 +3052,22 @@ fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()>
         None => {
             eprintln!("[capink] Another CapInk instance is already running.");
             return Ok(());
+        }
+    };
+    // Fail open: a lock that cannot be created (read-only config dir, filesystem without
+    // `flock`) must not stop the app from starting; only a lock held by a live instance does.
+    #[cfg(not(target_os = "windows"))]
+    let _instance_guard = match acquire_single_instance_lock(config_path) {
+        Ok(Some(g)) => Some(g),
+        Ok(None) => {
+            eprintln!("[capink] Another CapInk instance is already running.");
+            return Ok(());
+        }
+        Err(err) => {
+            eprintln!(
+                "[capink] single-instance lock unavailable ({err:#}); continuing without it."
+            );
+            None
         }
     };
 
@@ -3227,9 +3338,6 @@ mod tests {
             "--smoke",
             "--bench",
             "--json",
-            "--check-env",
-            "--diag-zip",
-            "diag.zip",
             "--config",
             "capink.json",
         ])
@@ -3237,12 +3345,193 @@ mod tests {
         assert!(full.smoke);
         assert!(full.bench);
         assert!(full.json);
-        assert!(full.check_env);
-        assert_eq!(full.diag_zip, Some(PathBuf::from("diag.zip")));
         assert_eq!(full.config, Some(PathBuf::from("capink.json")));
+        let env = Cli::try_parse_from(["capink", "--check-env", "--json"]).unwrap();
+        assert!(env.check_env && env.json);
+        let zip = Cli::try_parse_from(["capink", "--diag-zip", "diag.zip"]).unwrap();
+        assert_eq!(zip.diag_zip, Some(PathBuf::from("diag.zip")));
 
         assert!(Cli::try_parse_from(["capink", "--unknown-flag"]).is_err());
         assert!(Cli::try_parse_from(["capink", "--diag-zip"]).is_err());
+    }
+
+    #[test]
+    fn cli_rejects_contradictory_modes_instead_of_picking_one_silently() {
+        for args in [
+            vec!["capink", "--smoke", "--activate", "tok"],
+            vec!["capink", "--check-env", "--activate", "tok"],
+            vec!["capink", "--bench", "--check-env"],
+            vec!["capink", "--check-env", "--account-status"],
+            vec!["capink", "--diag-zip", "a.zip", "--account-status"],
+            vec!["capink", "--artifact", "a.bin"],
+        ] {
+            let err = Cli::try_parse_from(args.clone()).expect_err(&format!("{args:?}"));
+            assert!(
+                matches!(
+                    err.kind(),
+                    clap::error::ErrorKind::ArgumentConflict
+                        | clap::error::ErrorKind::MissingRequiredArgument
+                ),
+                "{args:?}: {err}"
+            );
+        }
+        assert!(Cli::try_parse_from(["capink", "--smoke", "--bench", "--json"]).is_ok());
+        assert!(
+            Cli::try_parse_from([
+                "capink",
+                "--verify-update-manifest",
+                "m.json",
+                "--artifact",
+                "a.bin"
+            ])
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn cli_parse_errors_name_the_argument_and_suggest_the_closest_flag() {
+        let err = Cli::try_parse_from(["capink", "--activte", "x"]).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("--activte"), "{msg}");
+        assert!(msg.contains("--activate"), "no suggestion in: {msg}");
+    }
+
+    #[test]
+    fn json_help_lists_every_json_capable_mode() {
+        let help = <Cli as clap::CommandFactory>::command()
+            .render_long_help()
+            .to_string();
+        for mode in ["--activate", "--account-status", "--verify-update-manifest"] {
+            let line = help.split("--json").nth(1).unwrap_or("");
+            assert!(line.contains(mode), "--json help omits {mode}: {help}");
+        }
+    }
+
+    #[test]
+    fn verify_manifest_errors_name_the_path_and_reason() {
+        let dir = std::env::temp_dir().join(format!("capink_vm_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let missing = dir.join("nope.json");
+        let pk = "00".repeat(32);
+        let err = verify_update_manifest_files(&missing, None, &pk, 1_760_000_100).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("nope.json"), "{msg}");
+        assert!(msg.contains("cannot open update manifest"), "{msg}");
+
+        let bad = dir.join("bad.json");
+        std::fs::write(&bad, "{ not json").unwrap();
+        let err = verify_update_manifest_files(&bad, None, &pk, 1_760_000_100).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("bad.json"), "{msg}");
+        assert!(msg.contains("not a valid CAPINK-UPDATE-V1"), "{msg}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn diag_telemetry_collects_real_frame_samples() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap();
+        let summary = collect_diag_telemetry(mon).summary();
+        assert!(summary.sample_count > 0);
+        assert!(summary.max_us > 0);
+    }
+
+    #[test]
+    fn remote_set_tool_commits_an_open_text_session() {
+        let eng = test_engine();
+        {
+            let mut g = eng.lock();
+            g.active_tool = ToolKind::TextBlock;
+            g.begin_text_edit((0.3, 0.3));
+            g.text_insert_char('h');
+        }
+        apply_remote_command(&eng, RemoteCommand::SetTool(ToolKind::Pen)).unwrap();
+        let g = eng.lock();
+        assert_eq!(
+            g.doc.texts.len(),
+            1,
+            "text session was dropped, not committed"
+        );
+        assert_eq!(g.doc.texts[0].markdown, "h");
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn single_instance_lock_is_exclusive_until_the_holder_drops() {
+        let dir = std::env::temp_dir().join(format!("capink_lock_{}", std::process::id()));
+        let cfg = dir.join("config.json");
+        let first = acquire_single_instance_lock(&cfg).unwrap();
+        assert!(first.is_some(), "first instance must get the lock");
+        assert!(
+            acquire_single_instance_lock(&cfg).unwrap().is_none(),
+            "second instance must be refused while the first lives"
+        );
+        drop(first);
+        assert!(acquire_single_instance_lock(&cfg).unwrap().is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn single_instance_lock_is_released_when_the_holder_process_dies() {
+        // flock locks belong to the open file description, so a crashed instance (killed
+        // without running destructors) must not leave a stale lock behind.
+        let dir = std::env::temp_dir().join(format!("capink_lock_crash_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock = dir.join("capink.lock");
+        let script = format!(
+            "exec 9>'{}'; flock -n 9 || exit 3; kill -9 $$",
+            lock.display()
+        );
+        let has_flock = std::process::Command::new("sh")
+            .args(["-c", "command -v flock"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if has_flock {
+            let status = std::process::Command::new("sh")
+                .args(["-c", &script])
+                .status()
+                .unwrap();
+            use std::os::unix::process::ExitStatusExt as _;
+            assert_eq!(
+                status.signal(),
+                Some(9),
+                "holder must take the lock, then die"
+            );
+        } else {
+            // No flock(1) on this host (macOS): hold the lock in a child that is SIGKILLed.
+            let mut child = std::process::Command::new("perl")
+                .args([
+                    "-MFcntl=:flock",
+                    "-e",
+                    &format!(
+                        "open(my $f, '>>', '{}') or die; flock($f, LOCK_EX|LOCK_NB) or exit 3; print \"held\\n\"; $|=1; sleep 60",
+                        lock.display()
+                    ),
+                ])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut out = child.stdout.take().unwrap();
+            let mut buf = [0u8; 5];
+            std::io::Read::read_exact(&mut out, &mut buf).unwrap();
+            assert_eq!(&buf, b"held\n");
+            assert!(
+                acquire_single_instance_lock(&dir.join("config.json"))
+                    .unwrap()
+                    .is_none(),
+                "lock must be held while the child lives"
+            );
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        assert!(
+            acquire_single_instance_lock(&dir.join("config.json"))
+                .unwrap()
+                .is_some(),
+            "a killed holder must not leave a stale lock"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -228,6 +228,7 @@ const SECTIONS = [
       headers: ["Parámetro CLI / Endpoint", "Función"],
       rows: [
         ["capink --smoke --bench --json", "Ejecuta la suite determinista P01-P09 (memoria RSS, latencia p50/p95/p99, PDF, Ed25519, SVG, OSC) y reporta JSON."],
+        ["capink --json", "Con --smoke, --bench, --check-env, --activate, --account-status o --verify-update-manifest imprime el resultado como JSON. Los modos --check-env, --diag-zip, --activate, --account-status y --verify-update-manifest son excluyentes entre si y con --smoke/--bench: combinarlos devuelve un error."],
         ["capink --check-env [--json]", "Inspecciona monitores, escalas DPI, frecuencia Hz, Wintab32, GPU Direct2D y perfil de hardware recomendado."],
         ["capink --config <ruta.json>", "Especifica una ruta personalizada de config.json para perfiles independientes o portables."],
         ["capink --lang es --theme dark --profile auto --max-fps 240 --monitor active", "Sobreescribe idioma, tema, perfil de rendimiento, FPS y monitor al arrancar."],
