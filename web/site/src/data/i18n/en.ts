@@ -340,7 +340,7 @@ export const en = {
   eng_stat1_lbl: "Release Windows binary (< 2.5 MiB cap)",
   eng_stat2_val: "16 µs P07 · 211 µs P03",
   eng_stat2_lbl: "Adaptive 60-480Hz+ & 10k-seg bench (32,014 seg/s)",
-  eng_stat3_val: "92.80% Linux · 90.82% Win",
+  eng_stat3_val: "92.20% Linux · 86.30% Win",
   eng_stat3_lbl: "CI >= 85% coverage gate (346 Win tests)",
   eng_stat4_val: "0 Keylogger Hooks",
   eng_stat4_lbl: "MITRE T1056.001 clean + NIST SSDF / OWASP",

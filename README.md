@@ -104,18 +104,19 @@ Rendered directly by `SoftwareTiledRenderer::export_png_bytes()` from `CapInkEng
 
 ## Measured Multi-Platform Benchmarks & Coverage
 
-- **Test Suite & Code Coverage:** **`346` passing workspace tests on Windows** (`0` failed/ignored) and **`200+` cross-platform tests on Linux & macOS**. Enforced CI gates (`cargo-llvm-cov`, `--fail-under-lines 85`) verify both `ubuntu-latest` and `windows-latest` on every push (CI `47653972203` measured **`92.80%` Linux / `90.82%` Windows** lines).
-- **Measured `--smoke --bench --json` Results (Local Zenbook Release + Prior 6-Target CI Matrix):**
+- **Test Suite & Code Coverage (CI run [`48624236792`](https://github.com/CAPDESIS/CapInk/actions/runs/48624236792), `main` @ `22304c0`):** `346` passing workspace tests on Windows (`windows-x86_64` and `windows-arm64`) and `250` on Linux and macOS (`0` failed). Raw `cargo llvm-cov` line coverage: **`92.20%` Linux / `86.30%` Windows** (`TOTAL` row of the `Code Coverage` jobs). The CI gate (`--fail-under-lines 85`) now runs on `ubuntu-latest`, `windows-latest` and `macos-latest`, with extra per-module floors for the Windows overlay and camera modules. These figures change with every merge: the latest values are always in the Step Summary of the newest `CI` run on `main`.
+- **Measured `--smoke --bench --json` Results (same CI run `48624236792`, GitHub-hosted runners, release builds; `P03` = 10k-segment frame bench, `P09` = startup RSS):**
 
-| Target / Environment | `P03` 10k-Seg `p50` | `P03` 10k-Seg `p95` | `P09` Startup RSS | Status / Gate (`< 16 ms p95`, `< 2.5 MiB`) |
-|---|---|---|---|---|
-| **Local Zenbook (`Intel Arc 140V`, 8-Core AVX2)** | `211 µs` | **`841 µs`** (`16 µs` P07 p50) | `11,196 KiB` | `14/14` pass · **`2,493,952` B (`2.38 MiB`)** · `32,014 seg/s` |
-| **`windows-x86_64` (`windows-latest` CI)** | `419 µs` | **`1,149 µs`** | `8,740 KiB` | `14/14` pass · `< 2.5 MiB` verified |
-| **`windows-arm64` (`windows-11-arm` CI)** | `349 µs` | **`929 µs`** | `11,128 KiB` | `14/14` pass · `< 2.5 MiB` verified |
-| **`linux-x86_64` (`ubuntu-latest` CI)** | `471 µs` | **`1,272 µs`** | `3,048 KiB` | `14/14` pass · `< 2.5 MiB` verified |
-| **`linux-arm64` (`ubuntu-24.04-arm` CI)** | `339 µs` | **`909 µs`** | `2,164 KiB` | `14/14` pass · `< 2.5 MiB` verified |
-| **`macos-arm64` (`macos-latest` CI)** | `246 µs` | **`907 µs`** | `5,760 KiB` | `14/14` pass · `< 2.5 MiB` verified |
-| **`macos-x86_64` (`macos-latest` Rosetta CI)** | `325 µs` | **`1,037 µs`** | `3,696 KiB` | `14/14` pass · `< 2.5 MiB` verified |
+| Target / Environment | `P03` 10k-Seg `p50` | `P03` 10k-Seg `p95` | `P09` Startup RSS | Throughput | Status / Gate (`< 16 ms p95`, `< 2.5 MiB`) |
+|---|---|---|---|---|---|
+| **`windows-x86_64` (`windows-latest` CI)** | `220 µs` | **`661 µs`** | `10,232 KiB` | `37,849 seg/s` | smoke pass · `< 2.5 MiB` verified |
+| **`windows-arm64` (`windows-11-arm` CI)** | `180 µs` | **`533 µs`** | `12,764 KiB` | `46,544 seg/s` | smoke pass · `< 2.5 MiB` verified |
+| **`linux-x86_64` (`ubuntu-latest` CI)** | `178 µs` | **`531 µs`** | `3,188 KiB` | `46,822 seg/s` | smoke pass · `< 2.5 MiB` verified |
+| **`linux-arm64` (`ubuntu-24.04-arm` CI)** | `204 µs` | **`615 µs`** | `2,248 KiB` | `41,223 seg/s` | smoke pass · `< 2.5 MiB` verified |
+| **`macos-arm64` (`macos-latest` CI)** | `178 µs` | **`939 µs`** | `5,856 KiB` | `36,387 seg/s` | smoke pass · `< 2.5 MiB` verified |
+| **`macos-x86_64` (`macos-latest` Rosetta CI)** | `249 µs` | **`943 µs`** | `3,684 KiB` | `29,421 seg/s` | smoke pass · `< 2.5 MiB` verified |
+
+Published binary sizes per release are listed in [`CHANGELOG.md`](CHANGELOG.md) and on the GitHub Release page.
 
 ---
 
@@ -168,7 +169,7 @@ Every release workflow ([`.github/workflows/release.yml`](.github/workflows/rele
 ## Quick Start (Build & Verify from Source)
 
 ### Prerequisites
-- Rust `1.90+` (stable toolchain via `rust-toolchain.toml`, MSRV `1.90`)
+- Rust `1.95+` (stable toolchain via `rust-toolchain.toml`, MSRV `1.95`, set by `parking_lot` 0.13)
 - Windows 10/11 (MSVC toolchain) for live native GPU overlay / macOS / Linux for Core, CLI & Headless Control Bridge
 - Node.js `22+` (only for `web/site` and `scripts/generate-icons.mjs`)
 

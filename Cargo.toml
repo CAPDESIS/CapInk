@@ -14,7 +14,7 @@ members = [
 [workspace.package]
 version = "0.2.1"
 edition = "2024"
-rust-version = "1.90"
+rust-version = "1.95"
 license = "MIT OR Apache-2.0"
 authors = ["CAPDESIS S.A. de C.V. <engineering@capdesis.com>"]
 homepage = "https://capink.pro"
@@ -30,12 +30,12 @@ parking_lot = "0.13"
 png = "0.18"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-sha2 = "0.10"
+sha2 = "0.11"
 subtle = "2.6"
 thiserror = "2.0"
-windows-numerics = "0.3"
+windows-numerics = "0.101"
 zeroize = "1.9"
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct2D_Common",

@@ -1,0 +1,7 @@
+# cargo-audit policy (CI runs `cargo audit --deny warnings`, so unmaintained, unsound and yanked
+# warnings fail the Security job just like vulnerabilities).
+# An advisory may only be ignored when it does not affect CapInk (code path not reachable or
+# no fixed release yet): add its id below with the reason and the tracking issue, and remove
+# the entry as soon as a fixed version lands.
+[advisories]
+ignore = []

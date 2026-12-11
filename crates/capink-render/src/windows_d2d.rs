@@ -1624,8 +1624,8 @@ impl WindowsD2dSurface {
                 if let Some((cx_n, cy_n, rad_dip, col)) = self.cursor_ring {
                     let ring = D2D1_ELLIPSE {
                         point: Vector2 {
-                            X: cx_n * surf_w,
-                            Y: cy_n * surf_h,
+                            x: cx_n * surf_w,
+                            y: cy_n * surf_h,
                         },
                         radiusX: rad_dip,
                         radiusY: rad_dip,
@@ -1729,8 +1729,8 @@ fn matrix_for_zoom(scale: f32, center_norm: (f32, f32), mon_w: f32, mon_h: f32) 
     } else {
         let s = scale.clamp(1.0, 8.0);
         let center = Vector2 {
-            X: center_norm.0.clamp(0.0, 1.0) * mon_w,
-            Y: center_norm.1.clamp(0.0, 1.0) * mon_h,
+            x: center_norm.0.clamp(0.0, 1.0) * mon_w,
+            y: center_norm.1.clamp(0.0, 1.0) * mon_h,
         };
         Matrix3x2::scale_around(s, s, center)
     }
@@ -1866,8 +1866,8 @@ unsafe fn draw_d2d_grid(
                 let mut y = spacing;
                 while y < mon_h {
                     res.d2d_ctx.DrawLine(
-                        Vector2 { X: 0.0, Y: y },
-                        Vector2 { X: mon_w, Y: y },
+                        Vector2 { x: 0.0, y },
+                        Vector2 { x: mon_w, y },
                         &res.solid_brush,
                         1.0,
                         None,
@@ -1879,8 +1879,8 @@ unsafe fn draw_d2d_grid(
                 let mut y = spacing;
                 while y < mon_h {
                     res.d2d_ctx.DrawLine(
-                        Vector2 { X: 0.0, Y: y },
-                        Vector2 { X: mon_w, Y: y },
+                        Vector2 { x: 0.0, y },
+                        Vector2 { x: mon_w, y },
                         &res.solid_brush,
                         1.0,
                         None,
@@ -1890,8 +1890,8 @@ unsafe fn draw_d2d_grid(
                 let mut x = spacing;
                 while x < mon_w {
                     res.d2d_ctx.DrawLine(
-                        Vector2 { X: x, Y: 0.0 },
-                        Vector2 { X: x, Y: mon_h },
+                        Vector2 { x, y: 0.0 },
+                        Vector2 { x, y: mon_h },
                         &res.solid_brush,
                         1.0,
                         None,
@@ -1915,14 +1915,14 @@ fn create_polyline_geometry(
         let geom = factory.CreatePathGeometry()?;
         let sink = geom.Open()?;
         let first = Vector2 {
-            X: points[0].x * mon_w,
-            Y: points[0].y * mon_h,
+            x: points[0].x * mon_w,
+            y: points[0].y * mon_h,
         };
         sink.BeginFigure(first, D2D1_FIGURE_BEGIN_HOLLOW);
         poly_scratch.clear();
         poly_scratch.extend(points[1..].iter().map(|p| Vector2 {
-            X: p.x * mon_w,
-            Y: p.y * mon_h,
+            x: p.x * mon_w,
+            y: p.y * mon_h,
         }));
         sink.AddLines(poly_scratch);
         sink.EndFigure(D2D1_FIGURE_END_OPEN);
@@ -1981,8 +1981,8 @@ unsafe fn draw_d2d_stroke(
                 res.set_brush_color(ColorRgba::new(255, 160, 180, color.a / 3));
                 let halo_dot = D2D1_ELLIPSE {
                     point: Vector2 {
-                        X: p.x * mon_w,
-                        Y: p.y * mon_h,
+                        x: p.x * mon_w,
+                        y: p.y * mon_h,
                     },
                     radiusX: r * 2.0,
                     radiusY: r * 2.0,
@@ -1992,8 +1992,8 @@ unsafe fn draw_d2d_stroke(
             res.set_brush_color(color);
             let dot = D2D1_ELLIPSE {
                 point: Vector2 {
-                    X: p.x * mon_w,
-                    Y: p.y * mon_h,
+                    x: p.x * mon_w,
+                    y: p.y * mon_h,
                 },
                 radiusX: r,
                 radiusY: r,
@@ -2032,8 +2032,8 @@ unsafe fn draw_d2d_stroke(
                     .max(1.0);
                 res.set_brush_color(seg_col);
                 res.d2d_ctx.DrawLine(
-                    Vector2 { X: x0, Y: y0 },
-                    Vector2 { X: x1, Y: y1 },
+                    Vector2 { x: x0, y: y0 },
+                    Vector2 { x: x1, y: y1 },
                     &res.solid_brush,
                     seg_w,
                     Some(style),
@@ -2114,12 +2114,12 @@ unsafe fn draw_d2d_stroke(
                 let p1 = &stroke.points[start + 1];
                 res.d2d_ctx.DrawLine(
                     Vector2 {
-                        X: p0.x * mon_w,
-                        Y: p0.y * mon_h,
+                        x: p0.x * mon_w,
+                        y: p0.y * mon_h,
                     },
                     Vector2 {
-                        X: p1.x * mon_w,
-                        Y: p1.y * mon_h,
+                        x: p1.x * mon_w,
+                        y: p1.y * mon_h,
                     },
                     &res.solid_brush,
                     width,
@@ -2229,8 +2229,8 @@ unsafe fn draw_d2d_shape_with_frozen(
         match shape.kind {
             ShapeKind::Line => {
                 res.d2d_ctx.DrawLine(
-                    Vector2 { X: x0, Y: y0 },
-                    Vector2 { X: x1, Y: y1 },
+                    Vector2 { x: x0, y: y0 },
+                    Vector2 { x: x1, y: y1 },
                     &res.solid_brush,
                     w,
                     Some(style),
@@ -2238,8 +2238,8 @@ unsafe fn draw_d2d_shape_with_frozen(
             }
             ShapeKind::Arrow => {
                 res.d2d_ctx.DrawLine(
-                    Vector2 { X: x0, Y: y0 },
-                    Vector2 { X: x1, Y: y1 },
+                    Vector2 { x: x0, y: y0 },
+                    Vector2 { x: x1, y: y1 },
                     &res.solid_brush,
                     w,
                     Some(style),
@@ -2253,20 +2253,20 @@ unsafe fn draw_d2d_shape_with_frozen(
                 let px = -uy;
                 let py = ux;
                 res.d2d_ctx.DrawLine(
-                    Vector2 { X: x1, Y: y1 },
+                    Vector2 { x: x1, y: y1 },
                     Vector2 {
-                        X: x1 - ux * head + px * (head * 0.45),
-                        Y: y1 - uy * head + py * (head * 0.45),
+                        x: x1 - ux * head + px * (head * 0.45),
+                        y: y1 - uy * head + py * (head * 0.45),
                     },
                     &res.solid_brush,
                     w,
                     Some(&res.round_stroke_style),
                 );
                 res.d2d_ctx.DrawLine(
-                    Vector2 { X: x1, Y: y1 },
+                    Vector2 { x: x1, y: y1 },
                     Vector2 {
-                        X: x1 - ux * head - px * (head * 0.45),
-                        Y: y1 - uy * head - py * (head * 0.45),
+                        x: x1 - ux * head - px * (head * 0.45),
+                        y: y1 - uy * head - py * (head * 0.45),
                     },
                     &res.solid_brush,
                     w,
@@ -2294,8 +2294,8 @@ unsafe fn draw_d2d_shape_with_frozen(
             ShapeKind::Ellipse => {
                 let el = D2D1_ELLIPSE {
                     point: Vector2 {
-                        X: (x0 + x1) * 0.5,
-                        Y: (y0 + y1) * 0.5,
+                        x: (x0 + x1) * 0.5,
+                        y: (y0 + y1) * 0.5,
                     },
                     radiusX: (x1 - x0).abs() * 0.5,
                     radiusY: (y1 - y0).abs() * 0.5,
@@ -2400,7 +2400,7 @@ unsafe fn draw_d2d_loupe(
     let cy = engine.loupe_pos.1.clamp(0.0, 1.0) * mon_h;
     let radius = engine.loupe_radius_dip.clamp(36.0, 260.0);
     let lens = D2D1_ELLIPSE {
-        point: Vector2 { X: cx, Y: cy },
+        point: Vector2 { x: cx, y: cy },
         radiusX: radius,
         radiusY: radius,
     };
@@ -2423,12 +2423,12 @@ unsafe fn draw_d2d_loupe(
             let tx = cx - doc_cx * zoom;
             let ty = cy - doc_cy * zoom;
             let mat = Matrix3x2 {
-                M11: sx,
-                M12: 0.0,
-                M21: 0.0,
-                M22: sy,
-                M31: tx,
-                M32: ty,
+                m11: sx,
+                m12: 0.0,
+                m21: 0.0,
+                m22: sy,
+                m31: tx,
+                m32: ty,
             };
             let props = D2D1_BRUSH_PROPERTIES {
                 opacity: 1.0,
@@ -2447,15 +2447,15 @@ unsafe fn draw_d2d_loupe(
         res.d2d_ctx.DrawEllipse(&lens, &res.solid_brush, 2.5, None);
         res.set_brush_color(ColorRgba::new(0x93, 0xB4, 0xFF, 0xDD));
         res.d2d_ctx.DrawLine(
-            Vector2 { X: cx - 8.0, Y: cy },
-            Vector2 { X: cx + 8.0, Y: cy },
+            Vector2 { x: cx - 8.0, y: cy },
+            Vector2 { x: cx + 8.0, y: cy },
             &res.solid_brush,
             1.2,
             None,
         );
         res.d2d_ctx.DrawLine(
-            Vector2 { X: cx, Y: cy - 8.0 },
-            Vector2 { X: cx, Y: cy + 8.0 },
+            Vector2 { x: cx, y: cy - 8.0 },
+            Vector2 { x: cx, y: cy + 8.0 },
             &res.solid_brush,
             1.2,
             None,
@@ -2481,8 +2481,8 @@ unsafe fn draw_d2d_click_ripples(
         }
         let ring = D2D1_ELLIPSE {
             point: Vector2 {
-                X: r.x * mon_w,
-                Y: r.y * mon_h,
+                x: r.x * mon_w,
+                y: r.y * mon_h,
             },
             radiusX: rad,
             radiusY: rad,
@@ -2569,7 +2569,7 @@ unsafe fn draw_d2d_timer_hud(
         );
         res.set_brush_color(ColorRgba::CHALK_WHITE);
         res.d2d_ctx.DrawTextLayout(
-            Vector2 { X: left, Y: top },
+            Vector2 { x: left, y: top },
             &layout,
             &res.solid_brush,
             D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
@@ -2620,7 +2620,7 @@ unsafe fn draw_d2d_action_hud(
             .DrawRoundedRectangle(&pill, &res.solid_brush, 1.2, None);
         res.set_brush_color(ColorRgba::CHALK_WHITE);
         res.d2d_ctx.DrawTextLayout(
-            Vector2 { X: left, Y: top },
+            Vector2 { x: left, y: top },
             &layout,
             &res.solid_brush,
             D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
@@ -2697,12 +2697,12 @@ unsafe fn draw_d2d_cursor_halo(
                 .DrawRoundedRectangle(&inner_sq, &res.solid_brush, 1.0, ring_style);
         } else {
             let halo = D2D1_ELLIPSE {
-                point: Vector2 { X: cx, Y: cy },
+                point: Vector2 { x: cx, y: cy },
                 radiusX: rad,
                 radiusY: rad,
             };
             let inner_hair = D2D1_ELLIPSE {
-                point: Vector2 { X: cx, Y: cy },
+                point: Vector2 { x: cx, y: cy },
                 radiusX: (rad - ring_w * 0.65).max(4.0),
                 radiusY: (rad - ring_w * 0.65).max(4.0),
             };
@@ -2980,7 +2980,7 @@ unsafe fn draw_d2d_keycast_hud(
                     _ => top + row_h + 3.0 * sc,
                 };
                 let pip = D2D1_ELLIPSE {
-                    point: Vector2 { X: pip_x, Y: pip_y },
+                    point: Vector2 { x: pip_x, y: pip_y },
                     radiusX: 3.2 * sc,
                     radiusY: 3.2 * sc,
                 };
@@ -3003,8 +3003,8 @@ unsafe fn draw_d2d_keycast_hud(
                     res.set_brush_color(with_fade(pal.label_text));
                     res.d2d_ctx.DrawTextLayout(
                         Vector2 {
-                            X: cur_x - chip_gap,
-                            Y: chip_top,
+                            x: cur_x - chip_gap,
+                            y: chip_top,
                         },
                         pl,
                         &res.solid_brush,
@@ -3042,12 +3042,12 @@ unsafe fn draw_d2d_keycast_hud(
                     res.set_brush_color(with_fade(hi));
                     res.d2d_ctx.DrawLine(
                         Vector2 {
-                            X: cur_x + 3.0 * sc,
-                            Y: chip_top + 1.0,
+                            x: cur_x + 3.0 * sc,
+                            y: chip_top + 1.0,
                         },
                         Vector2 {
-                            X: cur_x + *chip_w - 3.0 * sc,
-                            Y: chip_top + 1.0,
+                            x: cur_x + *chip_w - 3.0 * sc,
+                            y: chip_top + 1.0,
                         },
                         &res.solid_brush,
                         1.0,
@@ -3060,8 +3060,8 @@ unsafe fn draw_d2d_keycast_hud(
                 res.set_brush_color(with_fade(pal.chip_text));
                 res.d2d_ctx.DrawTextLayout(
                     Vector2 {
-                        X: cur_x,
-                        Y: chip_top,
+                        x: cur_x,
+                        y: chip_top,
                     },
                     layout,
                     &res.solid_brush,
@@ -3075,8 +3075,8 @@ unsafe fn draw_d2d_keycast_hud(
                 res.set_brush_color(with_fade(pal.label_text));
                 res.d2d_ctx.DrawTextLayout(
                     Vector2 {
-                        X: cur_x,
-                        Y: top + (row_h - label_font_sz * 1.25) * 0.5,
+                        x: cur_x,
+                        y: top + (row_h - label_font_sz * 1.25) * 0.5,
                     },
                     layout,
                     &res.solid_brush,
@@ -3103,8 +3103,8 @@ unsafe fn draw_d2d_keycast_hud(
                 res.set_brush_color(with_fade(pal.repeat_text));
                 res.d2d_ctx.DrawTextLayout(
                     Vector2 {
-                        X: cur_x,
-                        Y: rep_top,
+                        x: cur_x,
+                        y: rep_top,
                     },
                     layout,
                     &res.solid_brush,
@@ -3230,7 +3230,7 @@ unsafe fn draw_d2d_text(
                         .DrawRoundedRectangle(&card, &res.solid_brush, 1.0, None);
                     res.set_brush_color(run.color);
                     res.d2d_ctx.DrawTextLayout(
-                        Vector2 { X: run.x, Y: run.y },
+                        Vector2 { x: run.x, y: run.y },
                         &run.layout,
                         &res.solid_brush,
                         D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
@@ -3300,8 +3300,8 @@ unsafe fn draw_d2d_text(
                     res.set_brush_color(base_text_color);
                     res.d2d_ctx.DrawTextLayout(
                         Vector2 {
-                            X: origin_x,
-                            Y: cur_y,
+                            x: origin_x,
+                            y: cur_y,
                         },
                         &layout,
                         &res.solid_brush,
@@ -3346,7 +3346,7 @@ unsafe fn draw_d2d_text(
                 }
                 res.set_brush_color(run.color);
                 res.d2d_ctx.DrawTextLayout(
-                    Vector2 { X: run.x, Y: run.y },
+                    Vector2 { x: run.x, y: run.y },
                     &run.layout,
                     &res.solid_brush,
                     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
@@ -3431,8 +3431,8 @@ unsafe fn draw_d2d_active_text_session(
         if !session.buffer.is_empty() {
             res.d2d_ctx.DrawTextLayout(
                 Vector2 {
-                    X: origin_x,
-                    Y: origin_y,
+                    x: origin_x,
+                    y: origin_y,
                 },
                 &layout,
                 &res.solid_brush,
@@ -3491,7 +3491,7 @@ unsafe fn draw_d2d_step_badge(
     }
     let r = step.radius_dip.clamp(6.0, 512.0);
     let circle = D2D1_ELLIPSE {
-        point: Vector2 { X: cx, Y: cy },
+        point: Vector2 { x: cx, y: cy },
         radiusX: r,
         radiusY: r,
     };
@@ -3529,8 +3529,8 @@ unsafe fn draw_d2d_step_badge(
         layout.SetFontSize(font_size, range)?;
         res.d2d_ctx.DrawTextLayout(
             Vector2 {
-                X: cx - box_dim * 0.5,
-                Y: cy - box_dim * 0.5,
+                x: cx - box_dim * 0.5,
+                y: cy - box_dim * 0.5,
             },
             &layout,
             &res.solid_brush,
@@ -3560,8 +3560,8 @@ unsafe fn draw_d2d_spotlight(
     let radius = (mon_h * radius_norm.clamp(0.0, 4.0)).max(72.0);
     let ring = D2D1_ELLIPSE {
         point: Vector2 {
-            X: sx * mon_w,
-            Y: sy * mon_h,
+            x: sx * mon_w,
+            y: sy * mon_h,
         },
         radiusX: radius,
         radiusY: radius,
@@ -3808,31 +3808,31 @@ mod tests {
         );
 
         let m = matrix_for_zoom(2.5, (0.25, 0.75), 1600.0, 800.0);
-        assert!((m.M11 - 2.5).abs() < 1e-4);
-        assert!((m.M22 - 2.5).abs() < 1e-4);
-        assert_eq!(m.M12, 0.0);
-        assert_eq!(m.M21, 0.0);
+        assert!((m.m11 - 2.5).abs() < 1e-4);
+        assert!((m.m22 - 2.5).abs() < 1e-4);
+        assert_eq!(m.m12, 0.0);
+        assert_eq!(m.m21, 0.0);
 
         let px = 0.25 * 1600.0;
         let py = 0.75 * 800.0;
-        let mapped_x = px * m.M11 + py * m.M21 + m.M31;
-        let mapped_y = px * m.M12 + py * m.M22 + m.M32;
+        let mapped_x = px * m.m11 + py * m.m21 + m.m31;
+        let mapped_y = px * m.m12 + py * m.m22 + m.m32;
         assert!((mapped_x - px).abs() < 1e-3);
         assert!((mapped_y - py).abs() < 1e-3);
 
         // Non-pivot point scales away from pivot by 2.5x
-        let ox = 0.0f32 * m.M11 + 0.0f32 * m.M21 + m.M31;
-        let oy = 0.0f32 * m.M12 + 0.0f32 * m.M22 + m.M32;
+        let ox = 0.0f32 * m.m11 + 0.0f32 * m.m21 + m.m31;
+        let oy = 0.0f32 * m.m12 + 0.0f32 * m.m22 + m.m32;
         assert!(((ox - px) - (0.0 - px) * 2.5).abs() < 1e-3);
         assert!(((oy - py) - (0.0 - py) * 2.5).abs() < 1e-3);
 
         // Clamping scale > 8.0 and out-of-range center_norm
         let clamped = matrix_for_zoom(12.0, (-1.0, 2.0), 1000.0, 500.0);
-        assert!((clamped.M11 - 8.0).abs() < 1e-4);
-        assert!((clamped.M22 - 8.0).abs() < 1e-4);
+        assert!((clamped.m11 - 8.0).abs() < 1e-4);
+        assert!((clamped.m22 - 8.0).abs() < 1e-4);
         // Pivot clamped to (0.0, 500.0)
-        let cx = 0.0f32 * clamped.M11 + clamped.M31;
-        let cy = 500.0f32 * clamped.M22 + clamped.M32;
+        let cx = 0.0f32 * clamped.m11 + clamped.m31;
+        let cy = 500.0f32 * clamped.m22 + clamped.m32;
         assert!(cx.abs() < 1e-3);
         assert!((cy - 500.0).abs() < 1e-3);
     }

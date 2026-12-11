@@ -1,6 +1,6 @@
 # CapInk Agent & Contributor Engineering Guide
 
-> **Repository:** [`CAPDESIS/CapInk`](https://github.com/CAPDESIS/CapInk) · **Canonical Website:** [`https://capink.pro/`](https://capink.pro/) · **License:** `MIT OR Apache-2.0` · **Rust MSRV:** `1.90` (Edition `2024`)
+> **Repository:** [`CAPDESIS/CapInk`](https://github.com/CAPDESIS/CapInk) · **Canonical Website:** [`https://capink.pro/`](https://capink.pro/) · **License:** `MIT OR Apache-2.0` · **Rust MSRV:** `1.95` (Edition `2024`)
 
 This guide defines the non-negotiable architecture, safety, localization, theming, hardware-scaling, web CSP, and verification rules for human contributors and AI coding agents working on CapInk.
 
