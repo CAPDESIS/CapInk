@@ -2491,7 +2491,7 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 17 0 R >>
 endobj
 17 0 obj
-<< /Length 8593 >>
+<< /Length 8399 >>
 stream
 0.85 0.88 0.93 RG 0.5 w 46 756.00 m 566.00 756.00 l S
 BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.2.1 - Manual Oficial de Usuario) Tj ET
@@ -2532,423 +2532,403 @@ BT
 (p50/p95/p99, PDF, Ed25519, SVG, OSC\) y reporta JSON.) Tj
 ET
 0.97 0.98 0.995 rg
-46.00 667.00 520.00 30.00 re f
+46.00 632.50 520.00 64.50 re f
 0.40 w
 0.85 0.88 0.93 RG
-46.00 667.00 520.00 30.00 re S
+46.00 632.50 520.00 64.50 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
 1 0 0 1 52.00 686.00 Tm
-(capink --check-env [--json]) Tj
+(capink --json) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 291.20 686.00 Tm
-(Inspecciona monitores, escalas DPI, frecuencia Hz, Wintab32, GPU) Tj
+(Con --smoke, --bench, --check-env, --activate, --account-status) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 291.20 674.50 Tm
-(Direct2D y perfil de hardware recomendado.) Tj
+(o --verify-update-manifest imprime el resultado como JSON. Los) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 291.20 663.00 Tm
+(modos --check-env, --diag-zip, --activate, --account-status y) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 291.20 651.50 Tm
+(--verify-update-manifest son excluyentes entre si y con) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 291.20 640.00 Tm
+(--smoke/--bench: combinarlos devuelve un error.) Tj
 ET
 0.40 w
 0.85 0.88 0.93 RG
-46.00 637.00 520.00 30.00 re S
+46.00 602.50 520.00 30.00 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 656.00 Tm
+1 0 0 1 52.00 621.50 Tm
+(capink --check-env [--json]) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 291.20 621.50 Tm
+(Inspecciona monitores, escalas DPI, frecuencia Hz, Wintab32, GPU) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 291.20 610.00 Tm
+(Direct2D y perfil de hardware recomendado.) Tj
+ET
+0.97 0.98 0.995 rg
+46.00 572.50 520.00 30.00 re f
+0.40 w
+0.85 0.88 0.93 RG
+46.00 572.50 520.00 30.00 re S
+BT
+/F2 8.6 Tf
+0.09 0.12 0.18 rg
+1 0 0 1 52.00 591.50 Tm
 (capink --config <ruta.json>) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 291.20 656.00 Tm
+1 0 0 1 291.20 591.50 Tm
 (Especifica una ruta personalizada de config.json para perfiles) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 291.20 644.50 Tm
+1 0 0 1 291.20 580.00 Tm
 (independientes o portables.) Tj
 ET
-0.97 0.98 0.995 rg
-46.00 607.00 520.00 30.00 re f
 0.40 w
 0.85 0.88 0.93 RG
-46.00 607.00 520.00 30.00 re S
+46.00 542.50 520.00 30.00 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 626.00 Tm
+1 0 0 1 52.00 561.50 Tm
 (capink --lang es --theme dark --profile auto --max-fps) Tj
 ET
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 614.50 Tm
+1 0 0 1 52.00 550.00 Tm
 (240 --monitor active) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 291.20 626.00 Tm
+1 0 0 1 291.20 561.50 Tm
 (Sobreescribe idioma, tema, perfil de rendimiento, FPS y monitor al) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 291.20 614.50 Tm
+1 0 0 1 291.20 550.00 Tm
 (arrancar.) Tj
 ET
+0.97 0.98 0.995 rg
+46.00 512.50 520.00 30.00 re f
 0.40 w
 0.85 0.88 0.93 RG
-46.00 577.00 520.00 30.00 re S
+46.00 512.50 520.00 30.00 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 596.00 Tm
+1 0 0 1 52.00 531.50 Tm
 (capink --diag-zip <ruta.zip>) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 291.20 596.00 Tm
+1 0 0 1 291.20 531.50 Tm
 (Exporta diagnóstico comprimido tras limpiar rutas de usuario,) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 291.20 584.50 Tm
+1 0 0 1 291.20 520.00 Tm
 (correos, auth_token y tokens CAPINK1.*.) Tj
 ET
-0.97 0.98 0.995 rg
-46.00 524.00 520.00 53.00 re f
 0.40 w
 0.85 0.88 0.93 RG
-46.00 524.00 520.00 53.00 re S
+46.00 459.50 520.00 53.00 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 566.00 Tm
+1 0 0 1 52.00 501.50 Tm
 (OSC 1.0 \(127.0.0.1:9001\)) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 291.20 566.00 Tm
+1 0 0 1 291.20 501.50 Tm
 (Rutas /capink/tool, /capink/cursor_highlight,) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 291.20 554.50 Tm
+1 0 0 1 291.20 490.00 Tm
 (/capink/camera/{toggle,shape,mirror}, /capink/keycast/toggle,) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 291.20 543.00 Tm
+1 0 0 1 291.20 478.50 Tm
 (/capink/keycast/style, /capink/keycast, /capink/timer/*,) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 291.20 531.50 Tm
+1 0 0 1 291.20 467.00 Tm
 (/capink/loupe/toggle, etc.) Tj
 ET
+0.97 0.98 0.995 rg
+46.00 429.50 520.00 30.00 re f
 0.40 w
 0.85 0.88 0.93 RG
-46.00 494.00 520.00 30.00 re S
+46.00 429.50 520.00 30.00 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 513.00 Tm
+1 0 0 1 52.00 448.50 Tm
 (TCP JSON-RPC \(127.0.0.1:9002\)) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 291.20 513.00 Tm
+1 0 0 1 291.20 448.50 Tm
 (Canal local endurecido \(8 KiB/línea, require_auth: true por defecto) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 291.20 501.50 Tm
+1 0 0 1 291.20 437.00 Tm
 (con SHA-256 en tiempo constante\) para Stream Deck.) Tj
 ET
-0.97 0.98 0.995 rg
-46.00 464.00 520.00 30.00 re f
 0.40 w
 0.85 0.88 0.93 RG
-46.00 464.00 520.00 30.00 re S
+46.00 399.50 520.00 30.00 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 483.00 Tm
+1 0 0 1 52.00 418.50 Tm
 (Plugin Stream Deck SDK v2 \(23 acciones\)) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 291.20 483.00 Tm
+1 0 0 1 291.20 418.50 Tm
 (Paquete com.capdesis.capink.sdPlugin listo para Elgato Stream) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 291.20 471.50 Tm
+1 0 0 1 291.20 407.00 Tm
 (Deck con soporte Node 20 RFC 6455.) Tj
 ET
 BT
 /F2 13.0 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 46.00 437.00 Tm
+1 0 0 1 46.00 372.50 Tm
 (10. Descarga, Compra de CapInk Pro, Activación y Auto-Updates) Tj
 ET
 0.31 0.49 1 rg
-46.00 431.00 520.00 1.40 re f
+46.00 366.50 520.00 1.40 re f
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 46.00 417.00 Tm
+1 0 0 1 46.00 352.50 Tm
 (CapInk opera bajo un modelo open-core honesto: todas las herramientas de dibujo, exportación PDF/PNG, atajos y) Tj
 ET
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 46.00 403.50 Tm
+1 0 0 1 46.00 339.00 Tm
 (API FFI son Open Source \(MIT / Apache-2.0\) sin funciones bloqueadas. Tanto las descargas gratuitas como las) Tj
 ET
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 46.00 390.00 Tm
+1 0 0 1 46.00 325.50 Tm
 (compras de CapInk Pro entregan el paquete completo con la aplicación junto con este Manual de Usuario) Tj
 ET
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 46.00 376.50 Tm
+1 0 0 1 46.00 312.00 Tm
 (\(CapInk-User-Manual.pdf + USER_MANUAL.md\).) Tj
 ET
 BT
 /F2 9.5 Tf
 0.31 0.49 1 rg
-1 0 0 1 50.00 359.00 Tm
+1 0 0 1 50.00 294.50 Tm
 (•) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 359.00 Tm
+1 0 0 1 61.00 294.50 Tm
 (Activar licencia Pro en el equipo: capink --activate <TOKEN_CAPINK1> --pubkey-hex <CLAVE_PUBLICA_64HEX>) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 346.00 Tm
+1 0 0 1 61.00 281.50 Tm
 ([--email tu@correo.com].) Tj
 ET
 BT
 /F2 9.5 Tf
 0.31 0.49 1 rg
-1 0 0 1 50.00 331.00 Tm
+1 0 0 1 50.00 266.50 Tm
 (•) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 331.00 Tm
+1 0 0 1 61.00 266.50 Tm
 (Consultar estado sin exponer tu token: capink --account-status --json \(nunca imprime el token completo\).) Tj
 ET
 BT
 /F2 9.5 Tf
 0.31 0.49 1 rg
-1 0 0 1 50.00 316.00 Tm
+1 0 0 1 50.00 251.50 Tm
 (•) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 316.00 Tm
+1 0 0 1 61.00 251.50 Tm
 (Verificar manifiesto de actualización firmado: capink --verify-update-manifest manifest.json --pubkey-hex) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 303.00 Tm
+1 0 0 1 61.00 238.50 Tm
 (<CLAVE_64HEX> --artifact paquete.zip.) Tj
 ET
 BT
 /F2 9.5 Tf
 0.31 0.49 1 rg
-1 0 0 1 50.00 288.00 Tm
+1 0 0 1 50.00 223.50 Tm
 (•) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 288.00 Tm
+1 0 0 1 61.00 223.50 Tm
 (Hoja de ruta v0.3+: Portal web en capink.pro con Checkout de Stripe, inicio de sesión en Cloudflare y distribución) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 275.00 Tm
+1 0 0 1 61.00 210.50 Tm
 (en Microsoft Store \(MSIX\), Apple App Store y Google Play entregando el mismo paquete App + Manual PDF.) Tj
 ET
 0.06 0.09 0.16 rg
-46.00 249.00 520.00 20.00 re f
+46.00 184.50 520.00 20.00 re f
 BT
 /F2 8.8 Tf
 1 1 1 rg
-1 0 0 1 52.00 255.00 Tm
+1 0 0 1 52.00 190.50 Tm
 (Modalidad) Tj
 ET
 BT
 /F2 8.8 Tf
 1 1 1 rg
-1 0 0 1 208.00 255.00 Tm
+1 0 0 1 208.00 190.50 Tm
 (Qué incluye la descarga / compra) Tj
 ET
 BT
 /F2 8.8 Tf
 1 1 1 rg
-1 0 0 1 327.60 255.00 Tm
+1 0 0 1 327.60 190.50 Tm
 (Canal de actualizaciones) Tj
 ET
 0.40 w
 0.85 0.88 0.93 RG
-46.00 157.50 520.00 87.50 re S
+46.00 93.00 520.00 87.50 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 234.00 Tm
+1 0 0 1 52.00 169.50 Tm
 (Open Source \($0 · MIT /) Tj
 ET
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 222.50 Tm
+1 0 0 1 52.00 158.00 Tm
 (Apache-2.0\)) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 234.00 Tm
+1 0 0 1 208.00 169.50 Tm
 (Archivo portátil) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 222.50 Tm
+1 0 0 1 208.00 158.00 Tm
 (ZIP/TAR.GZ con binario) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 211.00 Tm
+1 0 0 1 208.00 146.50 Tm
 (nativo capink,) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 199.50 Tm
+1 0 0 1 208.00 135.00 Tm
 (CapInk-User-Manual.pdf,) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 188.00 Tm
+1 0 0 1 208.00 123.50 Tm
 (USER_MANUAL.md,) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 176.50 Tm
+1 0 0 1 208.00 112.00 Tm
 (README.md, licencias y) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 165.00 Tm
+1 0 0 1 208.00 100.50 Tm
 (SHA256SUMS.txt.) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 234.00 Tm
+1 0 0 1 327.60 169.50 Tm
 (Actualizaciones manuales desde GitHub Releases o) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 222.50 Tm
+1 0 0 1 327.60 158.00 Tm
 (compilando desde el código fuente.) Tj
-ET
-0.97 0.98 0.995 rg
-46.00 93.00 520.00 64.50 re f
-0.40 w
-0.85 0.88 0.93 RG
-46.00 93.00 520.00 64.50 re S
-BT
-/F2 8.6 Tf
-0.09 0.12 0.18 rg
-1 0 0 1 52.00 146.50 Tm
-(CapInk Pro \($19 pago único\)) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 208.00 146.50 Tm
-(Paquete completo App +) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 208.00 135.00 Tm
-(CapInk-User-Manual.pdf +) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 208.00 123.50 Tm
-(licencia offline-first) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 208.00 112.00 Tm
-(Ed25519 CAPINK1 +) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 208.00 100.50 Tm
-(soporte prioritario.) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 146.50 Tm
-(Canal continuo de auto-actualizaciones firmadas) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 135.00 Tm
-(CAPINK-UPDATE-V1 verificadas con Ed25519 + SHA-256) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 123.50 Tm
-(en tiempo constante.) Tj
 ET
 0.85 0.88 0.93 RG 0.5 w 46 38.00 m 566.00 38.00 l S
 BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 26.00 Tm (CAPDESIS S.A. de C.V. · Open Source MIT/Apache-2.0 · Bundle App + Manual) Tj ET
@@ -2959,161 +2939,240 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 19 0 R >>
 endobj
 19 0 obj
-<< /Length 3738 >>
+<< /Length 4964 >>
 stream
 0.85 0.88 0.93 RG 0.5 w 46 756.00 m 566.00 756.00 l S
 BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.2.1 - Manual Oficial de Usuario) Tj ET
 BT /F3 8.0 Tf 0.31 0.49 1.00 rg 1 0 0 1 476.00 763.00 Tm (https://capink.pro) Tj ET
+0.06 0.09 0.16 rg
+46.00 731.00 520.00 20.00 re f
+BT
+/F2 8.8 Tf
+1 1 1 rg
+1 0 0 1 52.00 737.00 Tm
+(Modalidad) Tj
+ET
+BT
+/F2 8.8 Tf
+1 1 1 rg
+1 0 0 1 208.00 737.00 Tm
+(Qué incluye la descarga / compra) Tj
+ET
+BT
+/F2 8.8 Tf
+1 1 1 rg
+1 0 0 1 327.60 737.00 Tm
+(Canal de actualizaciones) Tj
+ET
+0.97 0.98 0.995 rg
+46.00 662.50 520.00 64.50 re f
+0.40 w
+0.85 0.88 0.93 RG
+46.00 662.50 520.00 64.50 re S
+BT
+/F2 8.6 Tf
+0.09 0.12 0.18 rg
+1 0 0 1 52.00 716.00 Tm
+(CapInk Pro \($19 pago único\)) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 208.00 716.00 Tm
+(Paquete completo App +) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 208.00 704.50 Tm
+(CapInk-User-Manual.pdf +) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 208.00 693.00 Tm
+(licencia offline-first) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 208.00 681.50 Tm
+(Ed25519 CAPINK1 +) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 208.00 670.00 Tm
+(soporte prioritario.) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 716.00 Tm
+(Canal continuo de auto-actualizaciones firmadas) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 704.50 Tm
+(CAPINK-UPDATE-V1 verificadas con Ed25519 + SHA-256) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 693.00 Tm
+(en tiempo constante.) Tj
+ET
 BT
 /F2 13.0 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 46.00 732.00 Tm
+1 0 0 1 46.00 635.50 Tm
 (11. Seguridad \(MITRE T1056.001\), Privacidad y Solución de Problemas) Tj
 ET
 0.31 0.49 1 rg
-46.00 726.00 520.00 1.40 re f
+46.00 629.50 520.00 1.40 re f
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 46.00 712.00 Tm
+1 0 0 1 46.00 615.50 Tm
 (Cada cambio en CAPDESIS/CapInk pasa por escaneo de secretos \(Gitleaks\), auditoría de dependencias sin CVEs) Tj
 ET
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 46.00 698.50 Tm
+1 0 0 1 46.00 602.00 Tm
 (\(cargo-audit y npm audit\), validación de rutas seguras \(bloqueo de symlinks y reparse points en config.json\) y) Tj
 ET
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 46.00 685.00 Tm
+1 0 0 1 46.00 588.50 Tm
 (cumplimiento verificable.) Tj
 ET
 BT
 /F2 9.5 Tf
 0.31 0.49 1 rg
-1 0 0 1 50.00 667.50 Tm
+1 0 0 1 50.00 571.00 Tm
 (•) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 667.50 Tm
+1 0 0 1 61.00 571.00 Tm
 (Cero keyloggers globales \(MITRE T1056.001 + T1125 limpio\): CapInk tiene prohibidas a nivel de CI las APIs) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 654.50 Tm
+1 0 0 1 61.00 558.00 Tm
 (SetWindowsHookEx, GetAsyncKeyState, GetKeyboardState y RegisterRawInputDevices. Todos los atajos) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 641.50 Tm
+1 0 0 1 61.00 545.00 Tm
 (globales usan RegisterHotKey acotado; KeyCast HUD muestra solo tus atajos propios de CapInk y rutas explícitas) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 628.50 Tm
+1 0 0 1 61.00 532.00 Tm
 (OSC.) Tj
 ET
 BT
 /F2 9.5 Tf
 0.31 0.49 1 rg
-1 0 0 1 50.00 613.50 Tm
+1 0 0 1 50.00 517.00 Tm
 (•) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 613.50 Tm
+1 0 0 1 61.00 517.00 Tm
 (Cámara Flotante con privacidad estricta \(MITRE T1125\): la cámara nunca se enciende automáticamente al abrir) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 600.50 Tm
+1 0 0 1 61.00 504.00 Tm
 (la app, rechaza comandos OSC /capink/camera/toggle sin token cuando require_auth está activo y cierra la sesión) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 587.50 Tm
+1 0 0 1 61.00 491.00 Tm
 (Media Foundation \(apagando el LED físico de webcam\) antes de destruir la ventana.) Tj
 ET
 BT
 /F2 9.5 Tf
 0.31 0.49 1 rg
-1 0 0 1 50.00 572.50 Tm
+1 0 0 1 50.00 476.00 Tm
 (•) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 572.50 Tm
+1 0 0 1 61.00 476.00 Tm
 (Scrubber de privacidad en 3 capas: ni Debug logs, ni diag.zip ni la salida de consola exponen rutas de usuario,) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 559.50 Tm
+1 0 0 1 61.00 463.00 Tm
 (correos electrónicos, auth_token ni tokens CAPINK1.*.) Tj
 ET
 BT
 /F2 9.5 Tf
 0.31 0.49 1 rg
-1 0 0 1 50.00 544.50 Tm
+1 0 0 1 50.00 448.00 Tm
 (•) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 544.50 Tm
+1 0 0 1 61.00 448.00 Tm
 (Si una figura tapa el fondo: verifica en Configuración -> Relleno de figuras o pulsa Ctrl+Shift+F para volver al) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 531.50 Tm
+1 0 0 1 61.00 435.00 Tm
 (contorno limpio por defecto.) Tj
 ET
 BT
 /F2 9.5 Tf
 0.31 0.49 1 rg
-1 0 0 1 50.00 516.50 Tm
+1 0 0 1 50.00 420.00 Tm
 (•) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 516.50 Tm
+1 0 0 1 61.00 420.00 Tm
 (Si el ratón queda atrapado dibujando: pulsa Ctrl+Shift+Space \(o Esc\) para volver al modo clic transparente y) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 503.50 Tm
+1 0 0 1 61.00 407.00 Tm
 (operar tus ventanas con normalidad.) Tj
 ET
 BT
 /F2 9.5 Tf
 0.31 0.49 1 rg
-1 0 0 1 50.00 488.50 Tm
+1 0 0 1 50.00 392.00 Tm
 (•) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 488.50 Tm
+1 0 0 1 61.00 392.00 Tm
 (Si necesitas soporte: abre el Manual de Usuario \(PDF\) desde la bandeja del sistema o adjunta un archivo generado) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 475.50 Tm
+1 0 0 1 61.00 379.00 Tm
 (con capink --diag-zip reporte.zip en el repositorio oficial https://github.com/CAPDESIS/CapInk.) Tj
 ET
 0.85 0.88 0.93 RG 0.5 w 46 38.00 m 566.00 38.00 l S
@@ -3144,11 +3203,11 @@ xref
 0000037175 00000 n 
 0000047182 00000 n 
 0000047330 00000 n 
-0000055975 00000 n 
-0000056123 00000 n 
-0000059913 00000 n 
+0000055781 00000 n 
+0000055929 00000 n 
+0000060945 00000 n 
 trailer
 << /Size 21 /Root 1 0 R /Info 20 0 R >>
 startxref
-60094
+61126
 %%EOF
