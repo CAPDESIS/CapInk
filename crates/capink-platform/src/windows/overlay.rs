@@ -47,7 +47,7 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmFlush, DwmSetWindowAttribute};
@@ -1140,31 +1140,11 @@ fn default_export_pdf_path() -> PathBuf {
     default_export_dir().join(format_export_pdf_filename(unix_secs))
 }
 
-fn unique_export_candidate(base: PathBuf) -> PathBuf {
-    if std::fs::symlink_metadata(&base).is_err() {
-        return base;
-    }
-    let stem = base
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("capink-export")
-        .to_owned();
-    let ext = base.extension().and_then(|e| e.to_str()).unwrap_or("");
-    for idx in 2..=99u32 {
-        let name = if ext.is_empty() {
-            format!("{stem}-{idx}")
-        } else {
-            format!("{stem}-{idx}.{ext}")
-        };
-        let candidate = base.with_file_name(name);
-        if std::fs::symlink_metadata(&candidate).is_err() {
-            return candidate;
-        }
-    }
-    base
+fn unique_export_candidate(base: PathBuf) -> Option<PathBuf> {
+    crate::export_io::unique_export_candidate(base)
 }
 
-fn resolve_export_pdf_path(dir_override: Option<&std::path::Path>) -> PathBuf {
+fn resolve_export_pdf_path(dir_override: Option<&std::path::Path>) -> Option<PathBuf> {
     let base = match dir_override {
         Some(dir) => {
             let unix_secs = SystemTime::now()
@@ -1192,7 +1172,7 @@ fn default_export_diag_zip_path() -> PathBuf {
     default_export_dir().join(format_export_diag_zip_filename(unix_secs))
 }
 
-fn resolve_export_diag_zip_path(dir_override: Option<&std::path::Path>) -> PathBuf {
+fn resolve_export_diag_zip_path(dir_override: Option<&std::path::Path>) -> Option<PathBuf> {
     let base = match dir_override {
         Some(dir) => {
             let unix_secs = SystemTime::now()
@@ -1212,7 +1192,7 @@ fn format_export_snapshot_png_filename(unix_secs: u64) -> String {
         .replacen(".pdf", ".png", 1)
 }
 
-fn resolve_export_snapshot_png_path(dir_override: Option<&std::path::Path>) -> PathBuf {
+fn resolve_export_snapshot_png_path(dir_override: Option<&std::path::Path>) -> Option<PathBuf> {
     let unix_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -1246,6 +1226,26 @@ impl Drop for ResetBoolOnDrop {
     }
 }
 
+/// Set by export worker threads when a write failed; the UI thread shows a HUD on next wakeup.
+static EXPORT_FAILURE_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Set when a settings write failed on any thread; the UI thread shows a HUD on next wakeup.
+static CONFIG_SAVE_FAILURE_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Records a settings save failure (stderr) and asks the UI thread to tell the user.
+pub(crate) fn report_config_save_failure(detail: &str) {
+    eprintln!("capink: settings save failed: {detail}");
+    CONFIG_SAVE_FAILURE_PENDING.store(true, Ordering::Release);
+    notify_overlay_wakeup();
+}
+
+/// Records an export failure (stderr) and asks the UI thread to tell the user.
+fn report_export_failure(detail: &str) {
+    eprintln!("capink: export failed: {detail}");
+    EXPORT_FAILURE_PENDING.store(true, Ordering::Release);
+    notify_overlay_wakeup();
+}
+
 fn dispatch_export_task(flag: &Arc<AtomicBool>, task: impl FnOnce() + Send + 'static) {
     if !try_begin_inflight(flag) {
         return;
@@ -1265,11 +1265,17 @@ fn dispatch_export_task(flag: &Arc<AtomicBool>, task: impl FnOnce() + Send + 'st
     }
 }
 
-fn sync_windows_autostart(enabled: bool) {
+/// Applies the per-user Run key. Returns `Err` with the Win32 failure so the caller can revert the
+/// persisted flag and tell the user instead of claiming autostart is on.
+fn sync_windows_autostart(enabled: bool) -> Result<(), String> {
     #[cfg(test)]
-    let _ = enabled;
+    {
+        let _ = enabled;
+        Ok(())
+    }
     #[cfg(not(test))]
     {
+        use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
         use windows::Win32::System::Registry::{
             HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegDeleteValueW,
             RegOpenKeyExW, RegSetValueExW,
@@ -1280,9 +1286,12 @@ fn sync_windows_autostart(enabled: bool) {
         // SAFETY: Opening per-user HKCU Run key with KEY_SET_VALUE access.
         let opened =
             unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey, Some(0), KEY_SET_VALUE, &mut hkey) };
-        if opened.is_ok() {
-            if enabled {
-                if let Ok(exe) = std::env::current_exe() {
+        if opened.is_err() {
+            return Err(format!("open HKCU Run key failed: {opened:?}"));
+        }
+        let result = if enabled {
+            match std::env::current_exe() {
+                Ok(exe) => {
                     let quoted = format!("\"{}\"", exe.display());
                     let wide = to_wide_z(&quoted);
                     // SAFETY: Passing UTF-16 byte slice of NUL-terminated command line to `RegSetValueExW`.
@@ -1290,21 +1299,39 @@ fn sync_windows_autostart(enabled: bool) {
                         std::slice::from_raw_parts(wide.as_ptr().cast::<u8>(), wide.len() * 2)
                     };
                     // SAFETY: Writing NUL-terminated UTF-16 executable path into opened `HKEY_CURRENT_USER` Run key.
-                    unsafe {
-                        let _ = RegSetValueExW(hkey, val_name, Some(0), REG_SZ, Some(bytes));
+                    let set =
+                        unsafe { RegSetValueExW(hkey, val_name, Some(0), REG_SZ, Some(bytes)) };
+                    if set.is_err() {
+                        Err(format!("write HKCU Run value failed: {set:?}"))
+                    } else {
+                        Ok(())
                     }
                 }
+                Err(e) => Err(format!("current_exe failed: {e}")),
+            }
+        } else {
+            // SAFETY: Deleting per-user Run value when autostart is disabled.
+            let del = unsafe { RegDeleteValueW(hkey, val_name) };
+            if del.is_err() && del != ERROR_FILE_NOT_FOUND {
+                Err(format!("delete HKCU Run value failed: {del:?}"))
             } else {
-                // SAFETY: Deleting per-user Run value when autostart is disabled.
-                unsafe {
-                    let _ = RegDeleteValueW(hkey, val_name);
-                }
+                Ok(())
             }
-            // SAFETY: Closing opened HKCU registry handle.
-            unsafe {
-                let _ = RegCloseKey(hkey);
-            }
+        };
+        // SAFETY: Closing opened HKCU registry handle.
+        unsafe {
+            let _ = RegCloseKey(hkey);
         }
+        result
+    }
+}
+
+/// Shows a localized failure HUD on the UI thread (no-op if the overlay state is borrowed).
+fn show_failure_hud(rc: &Rc<RefCell<OverlayState>>, key: UiKey) {
+    if let Ok(st) = rc.try_borrow() {
+        st.engine
+            .lock()
+            .push_action_hud(tr(st.locale, key), qpc_now_us());
     }
 }
 
@@ -1691,8 +1718,13 @@ fn export_diagnostics_from_tray(rc: &Rc<RefCell<OverlayState>>) {
         let settings_json =
             capink_diag::scrub_sensitive(&redact_json_auth_token_multiline(&raw_cfg));
         let logs_raw = collect_rolling_logs_for_diag(config_path.as_ref());
-        let out_path = resolve_export_diag_zip_path(dir_override.as_deref());
-        let _ = export_diag_zip(&out_path, &sys, &perf, &settings_json, &logs_raw);
+        let Some(out_path) = resolve_export_diag_zip_path(dir_override.as_deref()) else {
+            report_export_failure("diagnostics zip: no free file name");
+            return;
+        };
+        if let Err(e) = export_diag_zip(&out_path, &sys, &perf, &settings_json, &logs_raw) {
+            report_export_failure(&format!("diagnostics zip: {e}"));
+        }
     });
 }
 
@@ -2030,48 +2062,49 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
         keycast_cfg,
         camera_cfg,
     ) = snapshot;
-    let mut cfg = AppConfig::load_or_default(&path);
-    cfg.display.monitor_target = monitor_target;
-    cfg.toolbar.theme = theme;
-    cfg.toolbar.auto_hide_while_drawing = auto_hide_while_drawing;
-    cfg.canvas.cursor_ring = cursor_ring;
-    cfg.canvas.click_ripples = click_ripples;
-    cfg.canvas.presenter_hud = presenter_hud;
-    cfg.canvas.grid_style = grid_style;
-    cfg.canvas.spotlight.radius_norm = spot_r;
-    cfg.canvas.spotlight.follow_cursor = spot_follow;
-    cfg.canvas.spotlight.dim_opacity = spot_dim;
-    cfg.canvas.fading_ink.enabled = fading_enabled;
-    cfg.canvas.fading_ink.lifetime_ms = fading_ms;
-    cfg.canvas.auto_save_sessions = auto_save_sessions;
-    cfg.canvas.custom_board_color = custom_board_color;
-    cfg.canvas.loupe_scale = loupe_s;
-    cfg.canvas.cursor_highlight = cursor_highlight;
-    cfg.canvas.keycast = keycast_cfg;
-    cfg.camera = camera_cfg;
-    cfg.tools.base_pen_width_dip = base_pen_w;
-    cfg.tools.highlighter_width_dip = hl_w;
-    cfg.tools.laser_width_dip = laser_w;
-    cfg.tools.shape_width_dip = shape_w;
-    cfg.tools.shape_filled_default = shape_filled;
-    cfg.tools.default_stroke_style = stroke_style;
-    cfg.tools.rainbow_ink = rainbow_ink;
-    cfg.tools.eraser_radius_norm = eraser_r;
-    cfg.tools.text_font_size_dip = text_fs;
-    cfg.tools.text_font_family = text_font;
-    cfg.tools.text_bold = text_bold;
-    cfg.tools.text_italic = text_italic;
-    cfg.tools.text_background_pill = text_backdrop;
-    cfg.tools.step_badge_radius_dip = badge_r;
-    cfg.tools.per_tool_widths = per_tool_w;
-    cfg.system.language = language.canonical_tag().to_owned();
-    cfg.system.autostart = autostart;
-    cfg.accessibility.reduced_motion = motion_pref;
-    cfg.accessibility.high_contrast = high_contrast;
-    cfg.performance.profile = perf_profile;
-    cfg.performance.target_fps = target_fps;
-    cfg.sanitize();
-    let _ = cfg.save_atomic(&path);
+    if let Err(e) = AppConfig::update_locked(&path, |cfg| {
+        cfg.display.monitor_target = monitor_target;
+        cfg.toolbar.theme = theme;
+        cfg.toolbar.auto_hide_while_drawing = auto_hide_while_drawing;
+        cfg.canvas.cursor_ring = cursor_ring;
+        cfg.canvas.click_ripples = click_ripples;
+        cfg.canvas.presenter_hud = presenter_hud;
+        cfg.canvas.grid_style = grid_style;
+        cfg.canvas.spotlight.radius_norm = spot_r;
+        cfg.canvas.spotlight.follow_cursor = spot_follow;
+        cfg.canvas.spotlight.dim_opacity = spot_dim;
+        cfg.canvas.fading_ink.enabled = fading_enabled;
+        cfg.canvas.fading_ink.lifetime_ms = fading_ms;
+        cfg.canvas.auto_save_sessions = auto_save_sessions;
+        cfg.canvas.custom_board_color = custom_board_color;
+        cfg.canvas.loupe_scale = loupe_s;
+        cfg.canvas.cursor_highlight = cursor_highlight;
+        cfg.canvas.keycast = keycast_cfg;
+        cfg.camera = camera_cfg;
+        cfg.tools.base_pen_width_dip = base_pen_w;
+        cfg.tools.highlighter_width_dip = hl_w;
+        cfg.tools.laser_width_dip = laser_w;
+        cfg.tools.shape_width_dip = shape_w;
+        cfg.tools.shape_filled_default = shape_filled;
+        cfg.tools.default_stroke_style = stroke_style;
+        cfg.tools.rainbow_ink = rainbow_ink;
+        cfg.tools.eraser_radius_norm = eraser_r;
+        cfg.tools.text_font_size_dip = text_fs;
+        cfg.tools.text_font_family = text_font;
+        cfg.tools.text_bold = text_bold;
+        cfg.tools.text_italic = text_italic;
+        cfg.tools.text_background_pill = text_backdrop;
+        cfg.tools.step_badge_radius_dip = badge_r;
+        cfg.tools.per_tool_widths = per_tool_w;
+        cfg.system.language = language.canonical_tag().to_owned();
+        cfg.system.autostart = autostart;
+        cfg.accessibility.reduced_motion = motion_pref;
+        cfg.accessibility.high_contrast = high_contrast;
+        cfg.performance.profile = perf_profile;
+        cfg.performance.target_fps = target_fps;
+    }) {
+        report_config_save_failure(&e.to_string());
+    }
 }
 
 fn schedule_persist_overlay_settings(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
@@ -2339,7 +2372,14 @@ fn apply_settings_update(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
         )
     };
 
-    sync_windows_autostart(new_autostart);
+    if let Err(e) = sync_windows_autostart(new_autostart) {
+        eprintln!("capink: autostart update failed: {e}");
+        if let Ok(mut st) = rc.try_borrow_mut() {
+            st.autostart = !new_autostart;
+        }
+        persist_overlay_settings(rc);
+        show_failure_hud(rc, UiKey::HudAutostartFailed);
+    }
     if let Some(loc) = title_locale_opt {
         let title_w = to_wide_z(tr(loc, UiKey::WindowOverlayTitle));
         // SAFETY: Updating overlay window title after releasing borrows.
@@ -2635,8 +2675,14 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
                         height: bgra_snap.height,
                         rgba: bgra_snap.bgra,
                     };
-                    let out_path = resolve_export_snapshot_png_path(dir_override.as_deref());
-                    let _ = save_snapshot_png(&snap, &out_path);
+                    match resolve_export_snapshot_png_path(dir_override.as_deref()) {
+                        Some(out_path) => {
+                            if let Err(e) = save_snapshot_png(&snap, &out_path) {
+                                report_export_failure(&format!("snapshot png: {e}"));
+                            }
+                        }
+                        None => report_export_failure("snapshot png: no free file name"),
+                    }
                 });
             }
         }
@@ -2661,77 +2707,13 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
                 )
             };
             dispatch_export_task(&inflight, move || {
-                use std::io::Write as _;
                 let pdf = export_deck_to_pdf(&pdf_data.0, pdf_data.1, pdf_data.2);
-                let out_path = resolve_export_pdf_path(dir_override.as_deref());
-                if let Some(parent) = out_path.parent()
-                    && !parent.as_os_str().is_empty()
-                    && std::fs::symlink_metadata(parent).is_ok_and(|m| m.file_type().is_symlink())
-                {
+                let Some(out_path) = resolve_export_pdf_path(dir_override.as_deref()) else {
+                    report_export_failure("pdf: no free file name");
                     return;
-                }
-                if std::fs::symlink_metadata(&out_path).is_ok_and(|m| m.file_type().is_symlink()) {
-                    return;
-                }
-                static PDF_FILE_SEQ: AtomicU64 = AtomicU64::new(1);
-                let parent = out_path
-                    .parent()
-                    .filter(|p| !p.as_os_str().is_empty())
-                    .unwrap_or_else(|| Path::new("."));
-                let nonce = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_nanos();
-                let _ = capink_core::tmpsweep::sweep_export_tmp(parent);
-                let seq = PDF_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
-                let tmp = parent.join(format!(
-                    ".capink-pdf-{}-{nonce}-{seq}.tmp",
-                    std::process::id()
-                ));
-                let mut wrote_ok = false;
-                if let Ok(mut f) = std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&tmp)
-                    && f.write_all(&pdf)
-                        .and_then(|()| f.flush())
-                        .and_then(|()| f.sync_all())
-                        .is_ok()
-                {
-                    drop(f);
-                    for attempt in 0..16u64 {
-                        match std::fs::rename(&tmp, &out_path) {
-                            Ok(()) => {
-                                wrote_ok = true;
-                                break;
-                            }
-                            Err(err) => {
-                                let transient = err.kind() == std::io::ErrorKind::PermissionDenied
-                                    || matches!(err.raw_os_error(), Some(5 | 32));
-                                if transient && attempt < 15 {
-                                    std::thread::sleep(std::time::Duration::from_millis(
-                                        20 * (attempt + 1),
-                                    ));
-                                    continue;
-                                }
-                                break;
-                            }
-                        }
-                    }
-                    if !wrote_ok {
-                        let _ = std::fs::remove_file(&tmp);
-                        if !std::fs::symlink_metadata(&out_path)
-                            .is_ok_and(|m| m.file_type().is_symlink())
-                            && let Ok(mut direct) = std::fs::File::create(&out_path)
-                        {
-                            let _ = direct
-                                .write_all(&pdf)
-                                .and_then(|()| direct.flush())
-                                .and_then(|()| direct.sync_all());
-                        }
-                    }
-                } else {
-                    let _ = std::fs::remove_file(&tmp);
+                };
+                if let Err(e) = crate::export_io::write_file_atomic(&out_path, &pdf, "pdf") {
+                    report_export_failure(&format!("pdf: {e}"));
                 }
             });
         }
@@ -3272,8 +3254,14 @@ fn maybe_auto_save_session_png(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
                 height: bgra_snap.height,
                 rgba: bgra_snap.bgra,
             };
-            let out_path = resolve_export_snapshot_png_path(dir_override.as_deref());
-            let _ = save_snapshot_png(&snap, &out_path);
+            match resolve_export_snapshot_png_path(dir_override.as_deref()) {
+                Some(out_path) => {
+                    if let Err(e) = save_snapshot_png(&snap, &out_path) {
+                        report_export_failure(&format!("snapshot png: {e}"));
+                    }
+                }
+                None => report_export_failure("snapshot png: no free file name"),
+            }
         });
     }
 }
@@ -3629,7 +3617,13 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
                 st.autostart = !st.autostart;
                 st.autostart
             };
-            sync_windows_autostart(next_autostart);
+            if let Err(e) = sync_windows_autostart(next_autostart) {
+                eprintln!("capink: autostart update failed: {e}");
+                if let Ok(mut st) = rc.try_borrow_mut() {
+                    st.autostart = !next_autostart;
+                }
+                show_failure_hud(rc, UiKey::HudAutostartFailed);
+            }
             persist_overlay_settings(rc);
         }
         TrayAction::ToggleReducedMotion => {
@@ -4523,6 +4517,20 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             LRESULT(0)
         }
         WM_APP_SYNC_AND_RENDER => {
+            if EXPORT_FAILURE_PENDING.swap(false, Ordering::AcqRel)
+                && let Ok(st) = rc.try_borrow()
+            {
+                st.engine
+                    .lock()
+                    .push_action_hud(tr(st.locale, UiKey::HudExportFailed), qpc_now_us());
+            }
+            if CONFIG_SAVE_FAILURE_PENDING.swap(false, Ordering::AcqRel)
+                && let Ok(st) = rc.try_borrow()
+            {
+                st.engine
+                    .lock()
+                    .push_action_hud(tr(st.locale, UiKey::HudSettingsSaveFailed), qpc_now_us());
+            }
             sync_overlay_and_toolbar(hwnd, &rc);
             if wparam.0 != 0 && is_overlay_alive(hwnd) {
                 schedule_persist_overlay_settings(hwnd, &rc);
@@ -5126,6 +5134,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 };
                 let nx = (x / st.monitor.physical_width() as f32).clamp(0.0, 1.0);
                 let ny = (y / st.monitor.physical_height() as f32).clamp(0.0, 1.0);
+                let locale = st.locale;
                 let OverlayState {
                     engine,
                     surface,
@@ -5141,7 +5150,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         dirty = true;
                     }
                     if eng.keycast_config.enabled && eng.keycast_config.show_mouse_clicks {
-                        eng.push_keycap("Right Click", "", now_us);
+                        eng.push_keycap(tr(locale, UiKey::KeyCastRightClick), "", now_us);
                         dirty = true;
                     }
                     if dirty && let Some(surf) = surface.as_mut() {
@@ -5173,6 +5182,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 let ny = (y / st.monitor.physical_height() as f32).clamp(0.0, 1.0);
                 if msg == WM_MBUTTONDOWN {
                     let show_click = {
+                        let locale = st.locale;
                         let OverlayState {
                             engine,
                             surface,
@@ -5188,7 +5198,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                                 dirty = true;
                             }
                             if eng.keycast_config.enabled && eng.keycast_config.show_mouse_clicks {
-                                eng.push_keycap("Middle Click", "", now_us);
+                                eng.push_keycap(tr(locale, UiKey::KeyCastMiddleClick), "", now_us);
                                 dirty = true;
                             }
                             if dirty && let Some(surf) = surface.as_mut() {
@@ -5529,6 +5539,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 };
                 let mon_hz = st.monitor.refresh_rate_hz;
                 let tgt_fps = st.target_fps;
+                let locale = st.locale;
                 let OverlayState {
                     engine,
                     surface,
@@ -5544,7 +5555,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     let _ = eng.set_cursor_highlight_pos(Some((nx, ny)));
                 }
                 if matches!(phase, PointerPhase::Down) && eng.keycast_config.show_mouse_clicks {
-                    eng.push_keycap("Click", "", ts);
+                    eng.push_keycap(tr(locale, UiKey::KeyCastClick), "", ts);
                 }
                 eng.handle_pointer_with_all_mods(
                     PointerSource::Mouse,
@@ -5635,7 +5646,14 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     (true, false)
                 } else if delta != 0 && eng.overlay_visible && !eng.click_through {
                     if eng.keycast_config.show_mouse_clicks {
-                        let label = if delta > 0 { "Wheel ↑" } else { "Wheel ↓" };
+                        let label = tr(
+                            locale,
+                            if delta > 0 {
+                                UiKey::KeyCastWheelUp
+                            } else {
+                                UiKey::KeyCastWheelDown
+                            },
+                        );
                         eng.push_keycap(label, "", qpc_now_us());
                     }
                     if eng.loupe_enabled() {
@@ -7881,7 +7899,7 @@ mod tests {
         // 8. Export collision avoidance + cursor ring selective dirtying + loupe toggle cleanup
         let collision_base = temp_dir.join("capink-20261206-120000.pdf");
         std::fs::write(&collision_base, b"%PDF-1.4\n").unwrap();
-        let next_candidate = unique_export_candidate(collision_base.clone());
+        let next_candidate = unique_export_candidate(collision_base.clone()).unwrap();
         assert_ne!(next_candidate, collision_base);
         assert!(
             next_candidate

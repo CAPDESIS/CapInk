@@ -515,17 +515,37 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
                 let _ = AppendMenuW(hboard_menu, MF_SEPARATOR, 0, None);
                 let cbc = state.custom_board_color;
                 for (id, col, label) in [
-                    (IDM_BOARD_COLOR_SLATE, BOARD_COLOR_SLATE, "#1E293B Slate"),
-                    (IDM_BOARD_COLOR_NAVY, BOARD_COLOR_NAVY, "#0F172A Navy"),
-                    (IDM_BOARD_COLOR_FOREST, BOARD_COLOR_FOREST, "#0B2E24 Forest"),
-                    (IDM_BOARD_COLOR_WARM, BOARD_COLOR_WARM, "#1F1714 Studio"),
-                    (IDM_BOARD_COLOR_PAPER, BOARD_COLOR_PAPER, "#FAF7F2 Paper"),
+                    (
+                        IDM_BOARD_COLOR_SLATE,
+                        BOARD_COLOR_SLATE,
+                        format!("#1E293B {}", tr(loc, UiKey::BoardColorSlate)),
+                    ),
+                    (
+                        IDM_BOARD_COLOR_NAVY,
+                        BOARD_COLOR_NAVY,
+                        format!("#0F172A {}", tr(loc, UiKey::BoardColorNavy)),
+                    ),
+                    (
+                        IDM_BOARD_COLOR_FOREST,
+                        BOARD_COLOR_FOREST,
+                        format!("#0B2E24 {}", tr(loc, UiKey::BoardColorForest)),
+                    ),
+                    (
+                        IDM_BOARD_COLOR_WARM,
+                        BOARD_COLOR_WARM,
+                        format!("#1F1714 {}", tr(loc, UiKey::BoardColorStudio)),
+                    ),
+                    (
+                        IDM_BOARD_COLOR_PAPER,
+                        BOARD_COLOR_PAPER,
+                        format!("#FAF7F2 {}", tr(loc, UiKey::BoardColorPaper)),
+                    ),
                 ] {
                     append_str_item(
                         hboard_menu,
                         (cbc.r, cbc.g, cbc.b) == (col.r, col.g, col.b),
                         id,
-                        label,
+                        &label,
                     );
                 }
                 if let Ok(hgrid_menu) = CreatePopupMenu() {

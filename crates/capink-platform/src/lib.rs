@@ -1,5 +1,6 @@
 //! Cross-platform OS adapters for CapInk.
 
+pub(crate) mod export_io;
 pub mod linux;
 pub mod macos;
 pub mod traits;
@@ -1120,5 +1121,64 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn macos_pmset_output_maps_to_power_source() {
+        use capink_core::hardware::PowerSource;
+        let ac = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t100%; charged; 0:00 remaining present: true\n";
+        let bat = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t54%; discharging; 3:10 remaining present: true\n";
+        assert_eq!(macos::parse_pmset_power_source(ac), PowerSource::Ac);
+        assert_eq!(macos::parse_pmset_power_source(bat), PowerSource::Battery);
+        assert_eq!(macos::parse_pmset_power_source(""), PowerSource::Unknown);
+        assert_eq!(
+            macos::parse_pmset_power_source("Now drawing from 'Mystery'"),
+            PowerSource::Unknown
+        );
+    }
+
+    #[test]
+    fn linux_xrandr_listmonitors_yields_real_origins_primary_first() {
+        let raw = "Monitors: 3\n 0: +HDMI-1 1920/509x1080/286+0+0  HDMI-1\n 1: +*DP-1 2560/597x1440/336+1920+0  DP-1\n 2: +eDP-1 1280/300x720/170-1280+360  eDP-1\n";
+        let mons = linux::parse_xrandr_listmonitors(raw);
+        assert_eq!(mons.len(), 3);
+        assert_eq!(
+            (mons[0].x, mons[0].y, mons[0].width, mons[0].height),
+            (1920, 0, 2560, 1440)
+        );
+        assert_eq!((mons[1].x, mons[1].y), (0, 0));
+        assert_eq!((mons[2].x, mons[2].y, mons[2].width), (-1280, 360, 1280));
+        assert_eq!(mons[0].id, capink_core::MonitorId(1));
+        assert!(linux::parse_xrandr_listmonitors("Monitors: 0\n").is_empty());
+        assert!(linux::parse_xrandr_listmonitors("garbage 0: x").is_empty());
+    }
+
+    #[test]
+    fn linux_xrandr_listmonitors_tolerates_odd_output() {
+        // CRLF, no physical size, no primary, overflowing and malformed geometries, and a
+        // `Monitors:` header with a digit-free index must not panic or produce bogus monitors.
+        let raw = "Monitors: 6\r\n 0: +VIRTUAL1 1920x1080+0+0  VIRTUAL1\r\n 1: +DP-2 99999999999/1x1080/1+0+0  DP-2\n 2: +DP-3 1280/1x720/1+5000000000+0  DP-3\n 3: +DP-4 1280/1x720/1+  DP-4\n 4: +DP-5\n x: +DP-6 800/1x600/1+0+0  DP-6\n 5: +DP-7 0/0x0/0+0+0  DP-7\n\n 6: +DP-8 1024/1x768/1-0-0 DP-8\n";
+        let mons = linux::parse_xrandr_listmonitors(raw);
+        let geo: Vec<_> = mons.iter().map(|m| (m.x, m.y, m.width, m.height)).collect();
+        assert_eq!(geo, vec![(0, 0, 1920, 1080), (0, 0, 1024, 768)]);
+        assert_eq!(mons[0].id, capink_core::MonitorId(1));
+        assert_eq!(mons[1].id, capink_core::MonitorId(2));
+    }
+
+    #[test]
+    fn linux_monitor_layout_source_is_reported_and_fallback_is_flagged() {
+        let missing = std::env::temp_dir().join("capink-drm-missing-for-source-test");
+        let _ = std::fs::remove_dir_all(&missing);
+        let (mons, source) = linux::probe_linux_drm_monitors_checked(&missing);
+        assert_eq!(mons.len(), 1);
+        assert_eq!(source, linux::MonitorLayoutSource::FictionalFallback);
+        assert!(source.note().unwrap().contains("fictional"));
+        assert!(
+            linux::MonitorLayoutSource::DrmSynthesizedOrigins
+                .note()
+                .unwrap()
+                .contains("synthesized")
+        );
+        assert!(linux::MonitorLayoutSource::Xrandr.note().is_none());
     }
 }

@@ -2,9 +2,6 @@ use crate::PlatformError;
 use capink_render::encode_rgba_png;
 use std::mem::size_of;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static SNAP_FILE_SEQ: AtomicU64 = AtomicU64::new(1);
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
@@ -153,96 +150,11 @@ pub fn capture_screen_region(
 }
 
 pub fn save_snapshot_png(snapshot: &ScreenSnapshot, path: &Path) -> Result<(), PlatformError> {
-    use std::io::Write as _;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-        && let Ok(meta) = std::fs::symlink_metadata(parent)
-        && meta.file_type().is_symlink()
-    {
-        return Err(PlatformError::Os(
-            "refusing to write PNG snapshot under symlink directory".into(),
-        ));
-    }
-    if let Ok(meta) = std::fs::symlink_metadata(path)
-        && meta.file_type().is_symlink()
-    {
-        return Err(PlatformError::Os(
-            "refusing to write PNG snapshot through symlink".into(),
-        ));
-    }
     let png_bytes = encode_rgba_png(snapshot.width, snapshot.height, &snapshot.rgba)
         .map_err(|e| PlatformError::Os(e.to_string()))?;
-
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let _ = capink_core::tmpsweep::sweep_export_tmp(parent);
-    let seq = SNAP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = parent.join(format!(
-        ".capink-snap-{}-{nonce}-{seq}.tmp",
-        std::process::id()
-    ));
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .map_err(|e| PlatformError::Os(e.to_string()))?;
-    f.write_all(&png_bytes)
-        .and_then(|()| f.flush())
-        .and_then(|()| f.sync_all())
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            PlatformError::Os(e.to_string())
-        })?;
-    drop(f);
-    let mut last_err = None;
-    for attempt in 0..16u64 {
-        match std::fs::rename(&tmp, path) {
-            Ok(()) => return Ok(()),
-            Err(err) => {
-                let transient = err.kind() == std::io::ErrorKind::PermissionDenied
-                    || matches!(err.raw_os_error(), Some(5 | 32));
-                if transient && attempt < 15 {
-                    std::thread::sleep(std::time::Duration::from_millis(20 * (attempt + 1)));
-                    last_err = Some(err);
-                    continue;
-                }
-                let _ = std::fs::remove_file(&tmp);
-                if transient {
-                    last_err = Some(err);
-                    break;
-                }
-                return Err(PlatformError::Os(err.to_string()));
-            }
-        }
-    }
-    // AV/Defender may briefly hold `.tmp` without FILE_SHARE_DELETE during rename; fall back cleanly.
-    if let Ok(meta) = std::fs::symlink_metadata(path)
-        && meta.file_type().is_symlink()
-    {
-        return Err(PlatformError::Os(
-            "refusing to write PNG snapshot through symlink".into(),
-        ));
-    }
-    let mut direct = std::fs::File::create(path).map_err(|e| {
-        PlatformError::Os(
-            last_err
-                .map(|le| format!("{le}; fallback write failed: {e}"))
-                .unwrap_or_else(|| e.to_string()),
-        )
-    })?;
-    direct
-        .write_all(&png_bytes)
-        .and_then(|()| direct.flush())
-        .and_then(|()| direct.sync_all())
-        .map_err(|e| PlatformError::Os(e.to_string()))
+    // Temp file + rename only: a failed rename is an error, never an in-place partial overwrite.
+    // Tag "snap" keeps the temp name `.capink-snap-<pid>-<nonce>-<seq>.tmp` (stale-temp sweep pattern).
+    crate::export_io::write_file_atomic(path, &png_bytes, "snap")
 }
 
 /// Converts top-down RGBA8 pixels into bottom-up BGRA8 rows required by standard Windows `CF_DIB`.

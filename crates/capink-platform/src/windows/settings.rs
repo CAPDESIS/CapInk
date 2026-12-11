@@ -1600,8 +1600,14 @@ fn apply_and_save_settings(state: &mut SettingsState) {
         state.draft_cfg.toolbar.full_items = ToolbarConfig::default_full_items();
     }
 
-    if let Some(ref path) = state.config_path {
-        let _ = state.draft_cfg.save_atomic(path);
+    if let Some(ref path) = state.config_path
+        && let Err(e) = state.draft_cfg.save_locked(path)
+    {
+        eprintln!("capink: settings save failed: {e}");
+        state.status_text = tr(state.locale, UiKey::HudSettingsSaveFailed).to_owned();
+        state.status_is_error = true;
+        refresh_shortcuts_list_and_capture(state);
+        return;
     }
 
     *state.pending_apply.lock() = Some(PendingSettingsUpdate {
@@ -2922,14 +2928,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         ID_KEYCAST_PREVIEW,
         false,
     );
-    let scope_note = match loc {
-        Locale::Es => {
-            "Alcance seguro (sin hooks): muestra atajos globales CapInk, teclas en texto/lienzo activo, clics y Stream Deck."
-        }
-        Locale::En => {
-            "Privacy-safe scope (no global keylogger hooks): displays CapInk hotkeys, active-canvas keys, clicks & Stream Deck."
-        }
-    };
+    let scope_note = tr(loc, UiKey::KeyCastScopeNote);
     let _lbl_kc_scope = create_child_dpi(
         st,
         hinstance,

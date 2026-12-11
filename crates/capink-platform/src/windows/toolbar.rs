@@ -1341,29 +1341,29 @@ fn save_toolbar_config_snapshot(path: Option<&PathBuf>, tb_cfg: &ToolbarConfig) 
     let Some(path) = path else {
         return;
     };
-    let mut cfg = AppConfig::load_or_default(path);
-    cfg.toolbar = tb_cfg.clone();
-    cfg.sanitize();
-    let _ = cfg.save_atomic(path);
+    if let Err(e) = AppConfig::update_locked(path, |cfg| cfg.toolbar = tb_cfg.clone()) {
+        super::overlay::report_config_save_failure(&e.to_string());
+    }
 }
 
 fn save_toolbar_engine_widths(path: Option<&PathBuf>, eng: &CapInkEngine) {
     let Some(path) = path else {
         return;
     };
-    let mut cfg = AppConfig::load_or_default(path);
-    cfg.tools.base_pen_width_dip = eng.config.base_pen_width_dip;
-    cfg.tools.highlighter_width_dip = eng.config.highlighter_width_dip;
-    cfg.tools.laser_width_dip = eng.laser_width_dip();
-    cfg.tools.shape_width_dip = eng.shape_width_dip();
-    cfg.tools.eraser_radius_norm = eng.eraser_radius_norm();
-    cfg.tools.text_font_size_dip = eng.text_font_size_dip();
-    cfg.tools.step_badge_radius_dip = eng.step_badge_radius_dip();
-    cfg.tools.per_tool_widths = eng.per_tool_widths().clone();
-    cfg.canvas.spotlight.radius_norm = eng.spotlight_radius_norm();
-    cfg.canvas.loupe_scale = eng.loupe_scale;
-    cfg.sanitize();
-    let _ = cfg.save_atomic(path);
+    if let Err(e) = AppConfig::update_locked(path, |cfg| {
+        cfg.tools.base_pen_width_dip = eng.config.base_pen_width_dip;
+        cfg.tools.highlighter_width_dip = eng.config.highlighter_width_dip;
+        cfg.tools.laser_width_dip = eng.laser_width_dip();
+        cfg.tools.shape_width_dip = eng.shape_width_dip();
+        cfg.tools.eraser_radius_norm = eng.eraser_radius_norm();
+        cfg.tools.text_font_size_dip = eng.text_font_size_dip();
+        cfg.tools.step_badge_radius_dip = eng.step_badge_radius_dip();
+        cfg.tools.per_tool_widths = eng.per_tool_widths().clone();
+        cfg.canvas.spotlight.radius_norm = eng.spotlight_radius_norm();
+        cfg.canvas.loupe_scale = eng.loupe_scale;
+    }) {
+        super::overlay::report_config_save_failure(&e.to_string());
+    }
 }
 
 fn apply_toolbar_layout_change(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
@@ -1935,15 +1935,16 @@ fn save_toolbar_app_updates(
     let Some(path) = path else {
         return;
     };
-    let mut cfg = AppConfig::load_or_default(path);
-    cfg.toolbar = tb_cfg.clone();
-    cfg.system.language = lang.canonical_tag().to_owned();
-    cfg.accessibility.high_contrast = high_contrast;
-    if let Some(motion) = motion_pref {
-        cfg.accessibility.reduced_motion = motion;
+    if let Err(e) = AppConfig::update_locked(path, |cfg| {
+        cfg.toolbar = tb_cfg.clone();
+        cfg.system.language = lang.canonical_tag().to_owned();
+        cfg.accessibility.high_contrast = high_contrast;
+        if let Some(motion) = motion_pref {
+            cfg.accessibility.reduced_motion = motion;
+        }
+    }) {
+        super::overlay::report_config_save_failure(&e.to_string());
     }
-    cfg.sanitize();
-    let _ = cfg.save_atomic(path);
 }
 
 fn apply_toolbar_context_menu_selection(
@@ -1982,11 +1983,12 @@ fn apply_toolbar_context_menu_selection(
             let mut eng = st.engine.lock();
             eng.shape_filled = !eng.shape_filled;
             let val = eng.shape_filled;
-            if let Some(ref path) = st.config_path {
-                let mut cfg = AppConfig::load_or_default(path);
-                cfg.tools.shape_filled_default = val;
-                cfg.sanitize();
-                let _ = cfg.save_atomic(path);
+            if let Some(ref path) = st.config_path
+                && let Err(e) = AppConfig::update_locked(path, |cfg| {
+                    cfg.tools.shape_filled_default = val;
+                })
+            {
+                super::overlay::report_config_save_failure(&e.to_string());
             }
             (st.overlay_hwnd, val)
         };
