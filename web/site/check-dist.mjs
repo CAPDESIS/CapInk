@@ -1,0 +1,27 @@
+// Asserts served-HTML contracts for accessibility/SEO regressions. Run after `astro build`.
+import fs from "node:fs";
+import assert from "node:assert/strict";
+
+const html = fs.readFileSync(new URL("./dist/index.html", import.meta.url), "utf8");
+
+const panelTags = html.match(/<div[^>]*data-eng-panel="[^"]+"[^>]*>/g) ?? [];
+assert.ok(panelTags.length >= 4, "engineering panels must be rendered");
+for (const tag of panelTags) {
+  assert.ok(!/\shidden(\s|=|>)/.test(tag), `panel must not be hidden in served HTML: ${tag}`);
+}
+assert.ok(/data-js-only/.test(html), "tablist must be marked JS-only");
+assert.ok(!/<a[^>]*\shref="#"[^>]*>/.test(html), 'no anchors with empty fragment href="#"');
+assert.ok(/<a[^>]*href="\/"/.test(html), "logo links to the site root");
+assert.ok(!/<h3[^>]*data-i18n="footer_col_/.test(html), "footer column headings are not h3 under an h2 section");
+for (const key of ["xs", "s", "m", "l", "xl"]) {
+  assert.ok(
+    new RegExp(`data-i18n-aria-label="demo_width_${key}_aria"`).test(html),
+    `width preset ${key} needs a localized aria-label`,
+  );
+}
+assert.ok(/hreflang="es"/.test(html) && /hreflang="x-default"/.test(html), "hreflang alternates present");
+assert.ok(/id="meta-og-locale"/.test(html), "og:locale is script-updatable");
+assert.ok(/<canvas[^>]*id="ink-canvas"[^>]*role="application"/s.test(html) || /<canvas[^>]*role="application"[^>]*id="ink-canvas"/s.test(html), "canvas has an interactive role");
+const mobileLinks = html.match(/<a[^>]*class="[^"]*mobile-nav-link[^"]*"[^>]*>/g) ?? [];
+assert.ok(mobileLinks.length > 0 && mobileLinks.every((t) => t.includes("focus-visible:ring-2")), "mobile nav links have focus-visible styles");
+console.log("check-dist: served HTML contracts OK");

@@ -189,6 +189,12 @@ jobs:
             in-x86_64/libcapink_ffi-macos-x86_64.dylib \
             -output dist/libcapink_ffi-macos-universal.dylib
           chmod +x dist/capink-macos-universal
+          # Each thin slice is gated below 2.5 MiB; the universal binary holds two, so cap it at 2x.
+          UNIVERSAL_BYTES="$(wc -c < dist/capink-macos-universal | tr -d '[:space:]')"
+          if [ "${UNIVERSAL_BYTES}" -ge 5242880 ]; then
+            echo "ERROR: universal binary ${UNIVERSAL_BYTES} bytes exceeds 2 x 2.5 MiB (5,242,880 bytes)" >&2
+            exit 1
+          fi
           INFO="$(lipo -info dist/capink-macos-universal)"
           echo "$INFO"
           echo "$INFO" | grep -Fq "x86_64"

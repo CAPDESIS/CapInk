@@ -33,7 +33,7 @@ const SECTIONS = [
     id: "01",
     title: "1. Introducción, Arquitectura y Plataformas",
     paragraphs: [
-      "CapInk es una suite de anotación en pantalla de latencia ultrabaja diseñada para clases en vivo de programación, matemáticas, arquitectura de sistemas, tutoriales y transmisiones técnicas. Está programada en Rust nativo sin WebView, Chromium ni Electron, lo que permite un binario compacto (< 2.5 MiB) y cero repintados en reposo (0% CPU cuando no estás dibujando).",
+      "CapInk es una suite de anotación en pantalla de latencia ultrabaja diseñada para clases en vivo de programación, matemáticas, arquitectura de sistemas, tutoriales y transmisiones técnicas. Está programada en Rust nativo sin WebView, Chromium ni Electron, lo que permite un binario compacto (< 2.5 MiB por arquitectura; el binario universal de macOS contiene dos y pesa unos 3.0 MiB) y cero repintados en reposo (0% CPU cuando no estás dibujando).",
       "En Windows 10 y Windows 11 (x86_64 y arm64), CapInk utiliza Direct2D 1.1, DirectWrite y DirectComposition con respaldo de renderizador tiled multi-núcleo en CPU (hasta 64 hilos lógicos) para garantizar trazos fluidos desde 60 Hz hasta 480 Hz+.",
     ],
     table: {

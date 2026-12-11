@@ -268,3 +268,11 @@
     height: 44px;
   }
 }
+
+/* No-JS fallbacks: tab controls only make sense with JS; without it every panel is shown. */
+html:not([data-js]) [data-js-only] {
+  display: none;
+}
+html[data-js] [data-no-js-only] {
+  display: none;
+}

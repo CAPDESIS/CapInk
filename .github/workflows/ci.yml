@@ -388,6 +388,8 @@ jobs:
               setTimeout(() => { ws.close(); if (server.closeAllConnections) server.closeAllConnections(); server.close(); globalThis.WebSocket = prevWs; console.log("Verified Stream Deck Node 20 RFC 6455 fallback."); process.exit(0); }, 350);
             });
           '
+      - name: Verify Stream Deck bridge reconnect
+        run: node plugins/streamdeck/bridge.reconnect.test.js
       - name: Verify User Manual Markdown & PDF determinism
         run: node scripts/generate-manual.mjs --check
       - working-directory: web/site
@@ -395,6 +397,7 @@ jobs:
           npm ci
           npm audit --audit-level=moderate
           npm run build
+          node check-dist.mjs
           test -f dist/theme-init.js
           test -f dist/favicon.ico
           test -f dist/favicon.svg

@@ -140,6 +140,8 @@ const en = translations.en;
             <button
               type="button"
               data-width-preset={String(preset.width)}
+              aria-label={en[preset.labelKey]}
+              data-i18n-aria-label={preset.labelKey}
               aria-pressed={preset.active ? "true" : "false"}
               class:list={[
                 "width-preset-btn min-h-7 rounded-md px-2 text-[11px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]",
@@ -400,7 +402,7 @@ const en = translations.en;
     <canvas
       id="ink-canvas"
       tabindex="0"
-      role="img"
+      role="application"
       aria-label={en.canvas_aria_label}
       data-i18n-aria-label="canvas_aria_label"
       class="relative z-10 h-full w-full cursor-crosshair touch-none"

@@ -19,7 +19,7 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 7 0 R >>
 endobj
 7 0 obj
-<< /Length 7204 >>
+<< /Length 7118 >>
 stream
 0.06 0.09 0.16 rg
 46.00 660.00 520.00 92.00 re f
@@ -84,283 +84,277 @@ BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 46.00 529.00 Tm
-(WebView, Chromium ni Electron, lo que permite un binario compacto \(< 2.5 MiB\) y cero repintados en reposo \(0%) Tj
+(WebView, Chromium ni Electron, lo que permite un binario compacto \(< 2.5 MiB por arquitectura; el binario) Tj
 ET
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 46.00 515.50 Tm
-(CPU cuando no estás dibujando\).) Tj
+(universal de macOS contiene dos y pesa unos 3.0 MiB\) y cero repintados en reposo \(0% CPU cuando no estás) Tj
 ET
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 46.00 498.00 Tm
-(En Windows 10 y Windows 11 \(x86_64 y arm64\), CapInk utiliza Direct2D 1.1, DirectWrite y DirectComposition con) Tj
+1 0 0 1 46.00 502.00 Tm
+(dibujando\).) Tj
 ET
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 46.00 484.50 Tm
-(respaldo de renderizador tiled multi-núcleo en CPU \(hasta 64 hilos lógicos\) para garantizar trazos fluidos desde) Tj
+(En Windows 10 y Windows 11 \(x86_64 y arm64\), CapInk utiliza Direct2D 1.1, DirectWrite y DirectComposition con) Tj
 ET
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 46.00 471.00 Tm
+(respaldo de renderizador tiled multi-núcleo en CPU \(hasta 64 hilos lógicos\) para garantizar trazos fluidos desde) Tj
+ET
+BT
+/F1 9.8 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 46.00 457.50 Tm
 (60 Hz hasta 480 Hz+.) Tj
 ET
 0.06 0.09 0.16 rg
-46.00 446.50 520.00 20.00 re f
+46.00 433.00 520.00 20.00 re f
 BT
 /F2 8.8 Tf
 1 1 1 rg
-1 0 0 1 52.00 452.50 Tm
+1 0 0 1 52.00 439.00 Tm
 (Plataforma / Módulo) Tj
 ET
 BT
 /F2 8.8 Tf
 1 1 1 rg
-1 0 0 1 208.00 452.50 Tm
+1 0 0 1 208.00 439.00 Tm
 (Estado actual \(v0.2.1\)) Tj
 ET
 BT
 /F2 8.8 Tf
 1 1 1 rg
-1 0 0 1 327.60 452.50 Tm
+1 0 0 1 327.60 439.00 Tm
 (Capacidades principales) Tj
 ET
 0.40 w
 0.85 0.88 0.93 RG
-46.00 401.00 520.00 41.50 re S
+46.00 387.50 520.00 41.50 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 431.50 Tm
+1 0 0 1 52.00 418.00 Tm
 (Windows 10/11 \(x64 & ARM64\)) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 431.50 Tm
+1 0 0 1 208.00 418.00 Tm
 (Nativo GPU en vivo) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 431.50 Tm
+1 0 0 1 327.60 418.00 Tm
 (Overlay transparente Direct2D/DirectComposition,) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 420.00 Tm
+1 0 0 1 327.60 406.50 Tm
 (Freeze+Zoom, lápiz 240Hz+, Barra Sigilosa OBS, Bandeja) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 408.50 Tm
+1 0 0 1 327.60 395.00 Tm
 (y Ventana de Configuración.) Tj
 ET
 0.97 0.98 0.995 rg
-46.00 359.50 520.00 41.50 re f
+46.00 346.00 520.00 41.50 re f
 0.40 w
 0.85 0.88 0.93 RG
-46.00 359.50 520.00 41.50 re S
+46.00 346.00 520.00 41.50 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 390.00 Tm
+1 0 0 1 52.00 376.50 Tm
 (macOS \(Universal / ARM64 / x64\)) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 390.00 Tm
+1 0 0 1 208.00 376.50 Tm
 (Core / CLI / Bridge listos) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 390.00 Tm
+1 0 0 1 327.60 376.50 Tm
 (Motor vectorial, exportador PDF/PNG, OSC/TCP Stream) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 378.50 Tm
+1 0 0 1 327.60 365.00 Tm
 (Deck, licencia Ed25519 y suite P01-P09. Overlay) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 367.00 Tm
+1 0 0 1 327.60 353.50 Tm
 (Cocoa/Metal en v0.3+.) Tj
 ET
 0.40 w
 0.85 0.88 0.93 RG
-46.00 329.50 520.00 30.00 re S
+46.00 316.00 520.00 30.00 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 348.50 Tm
+1 0 0 1 52.00 335.00 Tm
 (Linux \(x86_64 & ARM64\)) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 348.50 Tm
+1 0 0 1 208.00 335.00 Tm
 (Core / CLI / Bridge listos) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 348.50 Tm
+1 0 0 1 327.60 335.00 Tm
 (Mismas capacidades Core/CLI/OSC/PDF/PNG compiladas) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 337.00 Tm
+1 0 0 1 327.60 323.50 Tm
 (con Full RELRO. Overlay nativo Wayland/XShape en v0.3+.) Tj
 ET
 0.97 0.98 0.995 rg
-46.00 299.50 520.00 30.00 re f
+46.00 286.00 520.00 30.00 re f
 0.40 w
 0.85 0.88 0.93 RG
-46.00 299.50 520.00 30.00 re S
+46.00 286.00 520.00 30.00 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 318.50 Tm
+1 0 0 1 52.00 305.00 Tm
 (Android & iOS / iPadOS) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 318.50 Tm
+1 0 0 1 208.00 305.00 Tm
 (FFI C-ABI listo \(40) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 307.00 Tm
+1 0 0 1 208.00 293.50 Tm
 (exports\)) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 318.50 Tm
+1 0 0 1 327.60 305.00 Tm
 (Biblioteca compartida capink-ffi + encabezado) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 307.00 Tm
+1 0 0 1 327.60 293.50 Tm
 (include/capink.h listos para Kotlin/JNI y Swift/PencilKit.) Tj
 ET
 0.94 0.96 1 rg
-46.00 240.00 520.00 49.50 re f
+46.00 226.50 520.00 49.50 re f
 0.31 0.49 1 rg
-46.00 240.00 3.50 49.50 re f
+46.00 226.50 3.50 49.50 re f
 BT
 /F1 9.1 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 57.00 276.50 Tm
+1 0 0 1 57.00 263.00 Tm
 (En v0.2.1, el overlay interactivo de pantalla completa se ejecuta de forma nativa en Windows 10/11; macOS y Linux) Tj
 ET
 BT
 /F1 9.1 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 57.00 264.00 Tm
+1 0 0 1 57.00 250.50 Tm
 (ejecutan el motor Core, exportación PDF/PNG, puente remoto Stream Deck y benchmark P01-P09 mientras los shells) Tj
 ET
 BT
 /F1 9.1 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 57.00 251.50 Tm
+1 0 0 1 57.00 238.00 Tm
 (nativos de ventana completan su desarrollo para v0.3+.) Tj
 ET
 BT
 /F2 13.0 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 46.00 213.00 Tm
+1 0 0 1 46.00 199.50 Tm
 (2. Instalación, Primer Arranque y Modo Ratón Normal) Tj
 ET
 0.31 0.49 1 rg
-46.00 207.00 520.00 1.40 re f
+46.00 193.50 520.00 1.40 re f
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 46.00 193.00 Tm
+1 0 0 1 46.00 179.50 Tm
 (El ejecutable capink.exe compila con subsistema GUI de Windows \(PE Subsystem = 2\), por lo que al abrirlo desde el) Tj
 ET
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 46.00 179.50 Tm
+1 0 0 1 46.00 166.00 Tm
 (Explorador, menú Inicio o acceso directo inicia directamente sin mostrar una consola de terminal detrás.) Tj
 ET
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 46.00 162.00 Tm
+1 0 0 1 46.00 148.50 Tm
 (Para alternar entre dibujar en pantalla y usar tu computadora normalmente con el ratón \(clic en ventanas, código) Tj
 ET
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 46.00 148.50 Tm
+1 0 0 1 46.00 135.00 Tm
 (o navegador\) sin tener que cerrar y volver a abrir CapInk, usa cualquiera de estas tres vías:) Tj
 ET
 BT
 /F2 9.5 Tf
 0.31 0.49 1 rg
-1 0 0 1 50.00 131.00 Tm
+1 0 0 1 50.00 117.50 Tm
 (•) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 131.00 Tm
+1 0 0 1 61.00 117.50 Tm
 (Atajo rápido para usar el mouse normal \(Clic Transparente\): Ctrl + Shift + Space. Púlsalo una vez para pasar) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 118.00 Tm
+1 0 0 1 61.00 104.50 Tm
 (clics al escritorio manteniendo tus trazos visibles; púlsalo otra vez para volver a dibujar al instante.) Tj
 ET
 BT
 /F2 9.5 Tf
 0.31 0.49 1 rg
-1 0 0 1 50.00 103.00 Tm
+1 0 0 1 50.00 89.50 Tm
 (•) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 103.00 Tm
+1 0 0 1 61.00 89.50 Tm
 (Tecla Esc mientras el lienzo está activo: activa el modo clic transparente o sale del modo dibujo según tu) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 90.00 Tm
+1 0 0 1 61.00 76.50 Tm
 (herramienta activa.) Tj
-ET
-BT
-/F2 9.5 Tf
-0.31 0.49 1 rg
-1 0 0 1 50.00 75.00 Tm
-(•) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 75.00 Tm
-(Mostrar u ocultar todo el overlay: Ctrl + Shift + D \(o clic en el icono de bandeja del sistema / botón) Tj
 ET
 0.85 0.88 0.93 RG 0.5 w 46 38.00 m 566.00 38.00 l S
 BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 26.00 Tm (CAPDESIS S.A. de C.V. · Open Source MIT/Apache-2.0 · Bundle App + Manual) Tj ET
@@ -371,522 +365,7 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 9 0 R >>
 endobj
 9 0 obj
-<< /Length 9232 >>
-stream
-0.85 0.88 0.93 RG 0.5 w 46 756.00 m 566.00 756.00 l S
-BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.2.1 - Manual Oficial de Usuario) Tj ET
-BT /F3 8.0 Tf 0.31 0.49 1.00 rg 1 0 0 1 476.00 763.00 Tm (https://capink.pro) Tj ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 738.00 Tm
-(Mostrar/Ocultar de la barra flotante\).) Tj
-ET
-BT
-/F2 9.5 Tf
-0.31 0.49 1 rg
-1 0 0 1 50.00 723.00 Tm
-(•) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 723.00 Tm
-(Si prefieres modo portable, descomprime el archivo ZIP de GitHub Releases en cualquier carpeta \(por ejemplo) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 710.00 Tm
-(C:\\Herramientas\\CapInk\\\) junto con este manual PDF y ejecuta capink.exe.) Tj
-ET
-BT
-/F2 13.0 Tf
-0.09 0.12 0.18 rg
-1 0 0 1 46.00 685.00 Tm
-(3. Las 13 Herramientas de Anotación y Control de Grosor) Tj
-ET
-0.31 0.49 1 rg
-46.00 679.00 520.00 1.40 re f
-BT
-/F1 9.8 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 46.00 665.00 Tm
-(CapInk incluye 13 herramientas diseñadas para explicar código, diagramas y flujos complejos sobre cualquier) Tj
-ET
-BT
-/F1 9.8 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 46.00 651.50 Tm
-(ventana o pizarra.) Tj
-ET
-BT
-/F2 9.5 Tf
-0.31 0.49 1 rg
-1 0 0 1 50.00 634.00 Tm
-(•) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 634.00 Tm
-(Ajuste continuo de grosor: usa Ctrl + Shift + [ para adelgazar el trazo y Ctrl + Shift + ] para engrosarlo en) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 621.00 Tm
-(tiempo real.) Tj
-ET
-BT
-/F2 9.5 Tf
-0.31 0.49 1 rg
-1 0 0 1 50.00 606.00 Tm
-(•) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 606.00 Tm
-(También puedes girar la rueda del ratón sobre el lienzo \(o usar la barra flotante / submenú XS..XL en la bandeja) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 593.00 Tm
-(del sistema\) para ajustar el tamaño de cada herramienta, el radio del Spotlight o el diámetro de la Lupa.) Tj
-ET
-0.06 0.09 0.16 rg
-46.00 567.00 520.00 20.00 re f
-BT
-/F2 8.8 Tf
-1 1 1 rg
-1 0 0 1 52.00 573.00 Tm
-(Herramienta) Tj
-ET
-BT
-/F2 8.8 Tf
-1 1 1 rg
-1 0 0 1 208.00 573.00 Tm
-(Atajo por defecto) Tj
-ET
-BT
-/F2 8.8 Tf
-1 1 1 rg
-1 0 0 1 327.60 573.00 Tm
-(Uso recomendado) Tj
-ET
-0.40 w
-0.85 0.88 0.93 RG
-46.00 533.00 520.00 30.00 re S
-BT
-/F2 8.6 Tf
-0.09 0.12 0.18 rg
-1 0 0 1 52.00 552.00 Tm
-(Pluma \(Pen\)) Tj
-ET
-BT
-/F3 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 208.00 552.00 Tm
-(Ctrl+Shift+P) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 552.00 Tm
-(Dibujo libre con suavizado One-Euro 240Hz+ y sensibilidad) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 540.50 Tm
-(de presión/inclinación.) Tj
-ET
-0.97 0.98 0.995 rg
-46.00 503.00 520.00 30.00 re f
-0.40 w
-0.85 0.88 0.93 RG
-46.00 503.00 520.00 30.00 re S
-BT
-/F2 8.6 Tf
-0.09 0.12 0.18 rg
-1 0 0 1 52.00 522.00 Tm
-(Resaltador \(Highlighter\)) Tj
-ET
-BT
-/F3 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 208.00 522.00 Tm
-(Ctrl+Shift+H) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 522.00 Tm
-(Subrayado translúcido para destacar líneas de código o) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 510.50 Tm
-(párrafos.) Tj
-ET
-0.40 w
-0.85 0.88 0.93 RG
-46.00 484.50 520.00 18.50 re S
-BT
-/F2 8.6 Tf
-0.09 0.12 0.18 rg
-1 0 0 1 52.00 492.00 Tm
-(Borrador de trazo) Tj
-ET
-BT
-/F3 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 208.00 492.00 Tm
-(Ctrl+Shift+E) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 492.00 Tm
-(Elimina trazos o figuras tocadas de forma precisa.) Tj
-ET
-0.97 0.98 0.995 rg
-46.00 454.50 520.00 30.00 re f
-0.40 w
-0.85 0.88 0.93 RG
-46.00 454.50 520.00 30.00 re S
-BT
-/F2 8.6 Tf
-0.09 0.12 0.18 rg
-1 0 0 1 52.00 473.50 Tm
-(Borrador de área \(EraserArea\)) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 208.00 473.50 Tm
-(Menú / Barra / OSC) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 473.50 Tm
-(Limpia trazos, figuras y texto dentro de un radio) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 462.00 Tm
-(ampliado de barrido.) Tj
-ET
-0.40 w
-0.85 0.88 0.93 RG
-46.00 424.50 520.00 30.00 re S
-BT
-/F2 8.6 Tf
-0.09 0.12 0.18 rg
-1 0 0 1 52.00 443.50 Tm
-(Flecha \(Arrow\)) Tj
-ET
-BT
-/F3 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 208.00 443.50 Tm
-(Ctrl+Shift+A) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 443.50 Tm
-(Conecta componentes, llamadas entre funciones y) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 432.00 Tm
-(diagramas.) Tj
-ET
-0.97 0.98 0.995 rg
-46.00 394.50 520.00 30.00 re f
-0.40 w
-0.85 0.88 0.93 RG
-46.00 394.50 520.00 30.00 re S
-BT
-/F2 8.6 Tf
-0.09 0.12 0.18 rg
-1 0 0 1 52.00 413.50 Tm
-(Rectángulo \(Rect\)) Tj
-ET
-BT
-/F3 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 208.00 413.50 Tm
-(Ctrl+Shift+R) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 413.50 Tm
-(Encierra bloques o módulos. Con contorno limpio por) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 402.00 Tm
-(defecto \(relleno opcional\).) Tj
-ET
-0.40 w
-0.85 0.88 0.93 RG
-46.00 376.00 520.00 18.50 re S
-BT
-/F2 8.6 Tf
-0.09 0.12 0.18 rg
-1 0 0 1 52.00 383.50 Tm
-(Óvalo / Elipse \(Ellipse\)) Tj
-ET
-BT
-/F3 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 208.00 383.50 Tm
-(Ctrl+Shift+O) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 383.50 Tm
-(Rodea nodos o conceptos clave; soporta fondo activable.) Tj
-ET
-0.97 0.98 0.995 rg
-46.00 357.50 520.00 18.50 re f
-0.40 w
-0.85 0.88 0.93 RG
-46.00 357.50 520.00 18.50 re S
-BT
-/F2 8.6 Tf
-0.09 0.12 0.18 rg
-1 0 0 1 52.00 365.00 Tm
-(Línea recta \(Line\)) Tj
-ET
-BT
-/F3 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 208.00 365.00 Tm
-(Ctrl+Shift+Alt+L) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 365.00 Tm
-(Trazos rectos precisos o diagramas técnicos.) Tj
-ET
-0.40 w
-0.85 0.88 0.93 RG
-46.00 304.50 520.00 53.00 re S
-BT
-/F2 8.6 Tf
-0.09 0.12 0.18 rg
-1 0 0 1 52.00 346.50 Tm
-(Bloque de Texto / Markdown) Tj
-ET
-BT
-/F3 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 208.00 346.50 Tm
-(Ctrl+Shift+T) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 346.50 Tm
-(Anota notas multi-línea o código con fuentes del sistema) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 335.00 Tm
-(\(DirectWrite\), Negrita \(Ctrl+B\), Cursiva \(Ctrl+I\),) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 323.50 Tm
-(Tarjeta de contraste \(Ctrl+K\), pegado Ctrl+V y doble clic) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 312.00 Tm
-(para re-editar con Undo/Redo.) Tj
-ET
-0.97 0.98 0.995 rg
-46.00 274.50 520.00 30.00 re f
-0.40 w
-0.85 0.88 0.93 RG
-46.00 274.50 520.00 30.00 re S
-BT
-/F2 8.6 Tf
-0.09 0.12 0.18 rg
-1 0 0 1 52.00 293.50 Tm
-(Paso numerado \(1, 2, 3\)) Tj
-ET
-BT
-/F3 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 208.00 293.50 Tm
-(Ctrl+Shift+1) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 293.50 Tm
-(Inserta insignias secuenciales automáticas para explicar) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 282.00 Tm
-(algoritmos paso a paso.) Tj
-ET
-0.40 w
-0.85 0.88 0.93 RG
-46.00 256.00 520.00 18.50 re S
-BT
-/F2 8.6 Tf
-0.09 0.12 0.18 rg
-1 0 0 1 52.00 263.50 Tm
-(Puntero Láser \(Laser\)) Tj
-ET
-BT
-/F3 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 208.00 263.50 Tm
-(Ctrl+Shift+L) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 263.50 Tm
-(Trazo temporal que se desvanece solo tras unos segundos.) Tj
-ET
-0.97 0.98 0.995 rg
-46.00 226.00 520.00 30.00 re f
-0.40 w
-0.85 0.88 0.93 RG
-46.00 226.00 520.00 30.00 re S
-BT
-/F2 8.6 Tf
-0.09 0.12 0.18 rg
-1 0 0 1 52.00 245.00 Tm
-(Foco \(Spotlight\)) Tj
-ET
-BT
-/F3 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 208.00 245.00 Tm
-(Ctrl+Shift+S) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 245.00 Tm
-(Oscurece el resto de la pantalla dejando iluminada el área) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 233.50 Tm
-(bajo el cursor.) Tj
-ET
-0.40 w
-0.85 0.88 0.93 RG
-46.00 196.00 520.00 30.00 re S
-BT
-/F2 8.6 Tf
-0.09 0.12 0.18 rg
-1 0 0 1 52.00 215.00 Tm
-(Mosaico Privacidad \(Redact\)) Tj
-ET
-BT
-/F3 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 208.00 215.00 Tm
-(Ctrl+Shift+Alt+R) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 215.00 Tm
-(Censura al instante tokens, contraseñas o datos sensibles) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 203.50 Tm
-(en vivo \(captura automática al primer trazo\) y en PDF.) Tj
-ET
-BT
-/F2 13.0 Tf
-0.09 0.12 0.18 rg
-1 0 0 1 46.00 169.00 Tm
-(4. Figuras: Relleno Opcional, Estilo de Trazo y Tecla Shift) Tj
-ET
-0.31 0.49 1 rg
-46.00 163.00 520.00 1.40 re f
-BT
-/F1 9.8 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 46.00 149.00 Tm
-(A diferencia de herramientas donde los rectángulos y elipses tapan el contenido con un fondo fijo, en CapInk las) Tj
-ET
-BT
-/F1 9.8 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 46.00 135.50 Tm
-(figuras inician solo con contorno \(shape_filled = false\) tanto en la aplicación Windows como en la demo interactiva) Tj
-ET
-BT
-/F1 9.8 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 46.00 122.00 Tm
-(de capink.pro.) Tj
-ET
-BT
-/F2 9.5 Tf
-0.31 0.49 1 rg
-1 0 0 1 50.00 104.50 Tm
-(•) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 104.50 Tm
-(Activar o quitar fondo en figuras: presiona Ctrl + Shift + F, haz clic en el botón Relleno \(ToggleFill\) de la barra) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 91.50 Tm
-(expandida, selecciona Relleno en Figuras en el menú de la bandeja o marca la casilla dentro de Configuración y) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 78.50 Tm
-(Atajos.) Tj
-ET
-0.85 0.88 0.93 RG 0.5 w 46 38.00 m 566.00 38.00 l S
-BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 26.00 Tm (CAPDESIS S.A. de C.V. · Open Source MIT/Apache-2.0 · Bundle App + Manual) Tj ET
-BT /F2 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 508.00 26.00 Tm (Página 2 / 7) Tj ET
-endstream
-endobj
-10 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 11 0 R >>
-endobj
-11 0 obj
-<< /Length 8837 >>
+<< /Length 9390 >>
 stream
 0.85 0.88 0.93 RG 0.5 w 46 756.00 m 566.00 756.00 l S
 BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.2.1 - Manual Oficial de Usuario) Tj ET
@@ -901,13 +380,13 @@ BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 61.00 738.00 Tm
-(Invertir relleno por trazo \(Alt + Arrastrar\): mantén presionada la tecla Alt mientras dibujas un rectángulo o) Tj
+(Mostrar u ocultar todo el overlay: Ctrl + Shift + D \(o clic en el icono de bandeja del sistema / botón) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 61.00 725.00 Tm
-(elipse para invertir temporalmente su relleno.) Tj
+(Mostrar/Ocultar de la barra flotante\).) Tj
 ET
 BT
 /F2 9.5 Tf
@@ -919,13 +398,900 @@ BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 61.00 710.00 Tm
-(Estilo de borde \(Sólido / Guiones / Punteado\): presiona Ctrl + Shift + Alt + D, haz clic en el botón Estilo de trazo) Tj
+(Si prefieres modo portable, descomprime el archivo ZIP de GitHub Releases en cualquier carpeta \(por ejemplo) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 61.00 697.00 Tm
+(C:\\Herramientas\\CapInk\\\) junto con este manual PDF y ejecuta capink.exe.) Tj
+ET
+BT
+/F2 13.0 Tf
+0.09 0.12 0.18 rg
+1 0 0 1 46.00 672.00 Tm
+(3. Las 13 Herramientas de Anotación y Control de Grosor) Tj
+ET
+0.31 0.49 1 rg
+46.00 666.00 520.00 1.40 re f
+BT
+/F1 9.8 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 46.00 652.00 Tm
+(CapInk incluye 13 herramientas diseñadas para explicar código, diagramas y flujos complejos sobre cualquier) Tj
+ET
+BT
+/F1 9.8 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 46.00 638.50 Tm
+(ventana o pizarra.) Tj
+ET
+BT
+/F2 9.5 Tf
+0.31 0.49 1 rg
+1 0 0 1 50.00 621.00 Tm
+(•) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 621.00 Tm
+(Ajuste continuo de grosor: usa Ctrl + Shift + [ para adelgazar el trazo y Ctrl + Shift + ] para engrosarlo en) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 608.00 Tm
+(tiempo real.) Tj
+ET
+BT
+/F2 9.5 Tf
+0.31 0.49 1 rg
+1 0 0 1 50.00 593.00 Tm
+(•) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 593.00 Tm
+(También puedes girar la rueda del ratón sobre el lienzo \(o usar la barra flotante / submenú XS..XL en la bandeja) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 580.00 Tm
+(del sistema\) para ajustar el tamaño de cada herramienta, el radio del Spotlight o el diámetro de la Lupa.) Tj
+ET
+0.06 0.09 0.16 rg
+46.00 554.00 520.00 20.00 re f
+BT
+/F2 8.8 Tf
+1 1 1 rg
+1 0 0 1 52.00 560.00 Tm
+(Herramienta) Tj
+ET
+BT
+/F2 8.8 Tf
+1 1 1 rg
+1 0 0 1 208.00 560.00 Tm
+(Atajo por defecto) Tj
+ET
+BT
+/F2 8.8 Tf
+1 1 1 rg
+1 0 0 1 327.60 560.00 Tm
+(Uso recomendado) Tj
+ET
+0.40 w
+0.85 0.88 0.93 RG
+46.00 520.00 520.00 30.00 re S
+BT
+/F2 8.6 Tf
+0.09 0.12 0.18 rg
+1 0 0 1 52.00 539.00 Tm
+(Pluma \(Pen\)) Tj
+ET
+BT
+/F3 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 208.00 539.00 Tm
+(Ctrl+Shift+P) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 539.00 Tm
+(Dibujo libre con suavizado One-Euro 240Hz+ y sensibilidad) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 527.50 Tm
+(de presión/inclinación.) Tj
+ET
+0.97 0.98 0.995 rg
+46.00 490.00 520.00 30.00 re f
+0.40 w
+0.85 0.88 0.93 RG
+46.00 490.00 520.00 30.00 re S
+BT
+/F2 8.6 Tf
+0.09 0.12 0.18 rg
+1 0 0 1 52.00 509.00 Tm
+(Resaltador \(Highlighter\)) Tj
+ET
+BT
+/F3 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 208.00 509.00 Tm
+(Ctrl+Shift+H) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 509.00 Tm
+(Subrayado translúcido para destacar líneas de código o) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 497.50 Tm
+(párrafos.) Tj
+ET
+0.40 w
+0.85 0.88 0.93 RG
+46.00 471.50 520.00 18.50 re S
+BT
+/F2 8.6 Tf
+0.09 0.12 0.18 rg
+1 0 0 1 52.00 479.00 Tm
+(Borrador de trazo) Tj
+ET
+BT
+/F3 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 208.00 479.00 Tm
+(Ctrl+Shift+E) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 479.00 Tm
+(Elimina trazos o figuras tocadas de forma precisa.) Tj
+ET
+0.97 0.98 0.995 rg
+46.00 441.50 520.00 30.00 re f
+0.40 w
+0.85 0.88 0.93 RG
+46.00 441.50 520.00 30.00 re S
+BT
+/F2 8.6 Tf
+0.09 0.12 0.18 rg
+1 0 0 1 52.00 460.50 Tm
+(Borrador de área \(EraserArea\)) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 208.00 460.50 Tm
+(Menú / Barra / OSC) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 460.50 Tm
+(Limpia trazos, figuras y texto dentro de un radio) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 449.00 Tm
+(ampliado de barrido.) Tj
+ET
+0.40 w
+0.85 0.88 0.93 RG
+46.00 411.50 520.00 30.00 re S
+BT
+/F2 8.6 Tf
+0.09 0.12 0.18 rg
+1 0 0 1 52.00 430.50 Tm
+(Flecha \(Arrow\)) Tj
+ET
+BT
+/F3 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 208.00 430.50 Tm
+(Ctrl+Shift+A) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 430.50 Tm
+(Conecta componentes, llamadas entre funciones y) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 419.00 Tm
+(diagramas.) Tj
+ET
+0.97 0.98 0.995 rg
+46.00 381.50 520.00 30.00 re f
+0.40 w
+0.85 0.88 0.93 RG
+46.00 381.50 520.00 30.00 re S
+BT
+/F2 8.6 Tf
+0.09 0.12 0.18 rg
+1 0 0 1 52.00 400.50 Tm
+(Rectángulo \(Rect\)) Tj
+ET
+BT
+/F3 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 208.00 400.50 Tm
+(Ctrl+Shift+R) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 400.50 Tm
+(Encierra bloques o módulos. Con contorno limpio por) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 389.00 Tm
+(defecto \(relleno opcional\).) Tj
+ET
+0.40 w
+0.85 0.88 0.93 RG
+46.00 363.00 520.00 18.50 re S
+BT
+/F2 8.6 Tf
+0.09 0.12 0.18 rg
+1 0 0 1 52.00 370.50 Tm
+(Óvalo / Elipse \(Ellipse\)) Tj
+ET
+BT
+/F3 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 208.00 370.50 Tm
+(Ctrl+Shift+O) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 370.50 Tm
+(Rodea nodos o conceptos clave; soporta fondo activable.) Tj
+ET
+0.97 0.98 0.995 rg
+46.00 344.50 520.00 18.50 re f
+0.40 w
+0.85 0.88 0.93 RG
+46.00 344.50 520.00 18.50 re S
+BT
+/F2 8.6 Tf
+0.09 0.12 0.18 rg
+1 0 0 1 52.00 352.00 Tm
+(Línea recta \(Line\)) Tj
+ET
+BT
+/F3 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 208.00 352.00 Tm
+(Ctrl+Shift+Alt+L) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 352.00 Tm
+(Trazos rectos precisos o diagramas técnicos.) Tj
+ET
+0.40 w
+0.85 0.88 0.93 RG
+46.00 291.50 520.00 53.00 re S
+BT
+/F2 8.6 Tf
+0.09 0.12 0.18 rg
+1 0 0 1 52.00 333.50 Tm
+(Bloque de Texto / Markdown) Tj
+ET
+BT
+/F3 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 208.00 333.50 Tm
+(Ctrl+Shift+T) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 333.50 Tm
+(Anota notas multi-línea o código con fuentes del sistema) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 322.00 Tm
+(\(DirectWrite\), Negrita \(Ctrl+B\), Cursiva \(Ctrl+I\),) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 310.50 Tm
+(Tarjeta de contraste \(Ctrl+K\), pegado Ctrl+V y doble clic) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 299.00 Tm
+(para re-editar con Undo/Redo.) Tj
+ET
+0.97 0.98 0.995 rg
+46.00 261.50 520.00 30.00 re f
+0.40 w
+0.85 0.88 0.93 RG
+46.00 261.50 520.00 30.00 re S
+BT
+/F2 8.6 Tf
+0.09 0.12 0.18 rg
+1 0 0 1 52.00 280.50 Tm
+(Paso numerado \(1, 2, 3\)) Tj
+ET
+BT
+/F3 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 208.00 280.50 Tm
+(Ctrl+Shift+1) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 280.50 Tm
+(Inserta insignias secuenciales automáticas para explicar) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 269.00 Tm
+(algoritmos paso a paso.) Tj
+ET
+0.40 w
+0.85 0.88 0.93 RG
+46.00 243.00 520.00 18.50 re S
+BT
+/F2 8.6 Tf
+0.09 0.12 0.18 rg
+1 0 0 1 52.00 250.50 Tm
+(Puntero Láser \(Laser\)) Tj
+ET
+BT
+/F3 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 208.00 250.50 Tm
+(Ctrl+Shift+L) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 250.50 Tm
+(Trazo temporal que se desvanece solo tras unos segundos.) Tj
+ET
+0.97 0.98 0.995 rg
+46.00 213.00 520.00 30.00 re f
+0.40 w
+0.85 0.88 0.93 RG
+46.00 213.00 520.00 30.00 re S
+BT
+/F2 8.6 Tf
+0.09 0.12 0.18 rg
+1 0 0 1 52.00 232.00 Tm
+(Foco \(Spotlight\)) Tj
+ET
+BT
+/F3 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 208.00 232.00 Tm
+(Ctrl+Shift+S) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 232.00 Tm
+(Oscurece el resto de la pantalla dejando iluminada el área) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 220.50 Tm
+(bajo el cursor.) Tj
+ET
+0.40 w
+0.85 0.88 0.93 RG
+46.00 183.00 520.00 30.00 re S
+BT
+/F2 8.6 Tf
+0.09 0.12 0.18 rg
+1 0 0 1 52.00 202.00 Tm
+(Mosaico Privacidad \(Redact\)) Tj
+ET
+BT
+/F3 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 208.00 202.00 Tm
+(Ctrl+Shift+Alt+R) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 202.00 Tm
+(Censura al instante tokens, contraseñas o datos sensibles) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 190.50 Tm
+(en vivo \(captura automática al primer trazo\) y en PDF.) Tj
+ET
+BT
+/F2 13.0 Tf
+0.09 0.12 0.18 rg
+1 0 0 1 46.00 156.00 Tm
+(4. Figuras: Relleno Opcional, Estilo de Trazo y Tecla Shift) Tj
+ET
+0.31 0.49 1 rg
+46.00 150.00 520.00 1.40 re f
+BT
+/F1 9.8 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 46.00 136.00 Tm
+(A diferencia de herramientas donde los rectángulos y elipses tapan el contenido con un fondo fijo, en CapInk las) Tj
+ET
+BT
+/F1 9.8 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 46.00 122.50 Tm
+(figuras inician solo con contorno \(shape_filled = false\) tanto en la aplicación Windows como en la demo interactiva) Tj
+ET
+BT
+/F1 9.8 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 46.00 109.00 Tm
+(de capink.pro.) Tj
+ET
+BT
+/F2 9.5 Tf
+0.31 0.49 1 rg
+1 0 0 1 50.00 91.50 Tm
+(•) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 91.50 Tm
+(Activar o quitar fondo en figuras: presiona Ctrl + Shift + F, haz clic en el botón Relleno \(ToggleFill\) de la barra) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 78.50 Tm
+(expandida, selecciona Relleno en Figuras en el menú de la bandeja o marca la casilla dentro de Configuración y) Tj
+ET
+0.85 0.88 0.93 RG 0.5 w 46 38.00 m 566.00 38.00 l S
+BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 26.00 Tm (CAPDESIS S.A. de C.V. · Open Source MIT/Apache-2.0 · Bundle App + Manual) Tj ET
+BT /F2 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 508.00 26.00 Tm (Página 2 / 7) Tj ET
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 11 0 R >>
+endobj
+11 0 obj
+<< /Length 8780 >>
+stream
+0.85 0.88 0.93 RG 0.5 w 46 756.00 m 566.00 756.00 l S
+BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.2.1 - Manual Oficial de Usuario) Tj ET
+BT /F3 8.0 Tf 0.31 0.49 1.00 rg 1 0 0 1 476.00 763.00 Tm (https://capink.pro) Tj ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 738.00 Tm
+(Atajos.) Tj
+ET
+BT
+/F2 9.5 Tf
+0.31 0.49 1 rg
+1 0 0 1 50.00 723.00 Tm
+(•) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 723.00 Tm
+(Invertir relleno por trazo \(Alt + Arrastrar\): mantén presionada la tecla Alt mientras dibujas un rectángulo o) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 710.00 Tm
+(elipse para invertir temporalmente su relleno.) Tj
+ET
+BT
+/F2 9.5 Tf
+0.31 0.49 1 rg
+1 0 0 1 50.00 695.00 Tm
+(•) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 695.00 Tm
+(Estilo de borde \(Sólido / Guiones / Punteado\): presiona Ctrl + Shift + Alt + D, haz clic en el botón Estilo de trazo) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 682.00 Tm
 (de la barra o elígelo en el submenú de la bandeja.) Tj
+ET
+BT
+/F2 9.5 Tf
+0.31 0.49 1 rg
+1 0 0 1 50.00 667.00 Tm
+(•) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 667.00 Tm
+(Restricción geométrica con Shift: mantén presionada la tecla Shift mientras arrastras para dibujar cuadrados) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 654.00 Tm
+(perfectos, círculos exactos o líneas y flechas alineadas cada 15 grados.) Tj
+ET
+BT
+/F2 13.0 Tf
+0.09 0.12 0.18 rg
+1 0 0 1 46.00 629.00 Tm
+(5. Pizarras, Multi-Página \(BoardDeck\), Congelar+Zoom y Efectos) Tj
+ET
+0.31 0.49 1 rg
+46.00 623.00 520.00 1.40 re f
+BT
+/F1 9.8 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 46.00 609.00 Tm
+(Convierte cualquier clase o demo en un pizarrón multi-página sin salir de tu flujo de trabajo:) Tj
+ET
+BT
+/F2 9.5 Tf
+0.31 0.49 1 rg
+1 0 0 1 50.00 591.50 Tm
+(•) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 591.50 Tm
+(Modos de pizarra y cuadrículas: alterna Transparente, Pizarra Blanca \(Ctrl+Shift+W\), Pizarra Negra) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 578.50 Tm
+(\(Ctrl+Shift+B\), Pizarra Color Personalizado \(Slate, Navy, Forest, Studio, Paper o color hex propio\) y fondos de) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 565.50 Tm
+(cuadrícula \(Lisa, Puntos, Renglones, Cuadrícula\) desde la barra, bandeja o Ajustes.) Tj
+ET
+BT
+/F2 9.5 Tf
+0.31 0.49 1 rg
+1 0 0 1 50.00 550.50 Tm
+(•) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 550.50 Tm
+(Múltiples páginas \(BoardDeck\) y Auto-Guardado PNG: crea páginas nuevas \(Ctrl+Shift+N\), navega entre ellas) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 537.50 Tm
+(\(Ctrl+Shift+PgUp / Ctrl+Shift+PgDn\) con historial independiente y activa el auto-guardado PNG automático) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 524.50 Tm
+(antes de limpiar u ocultar el lienzo.) Tj
+ET
+BT
+/F2 9.5 Tf
+0.31 0.49 1 rg
+1 0 0 1 50.00 509.50 Tm
+(•) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 509.50 Tm
+(Congelar + Zoom en vivo \(Freeze+Zoom\) y Difuminar en 1 clic: pulsa Ctrl+Shift+Alt+Z para congelar vía BitBlt) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 496.50 Tm
+(GDI, hacer zoom y moverte con el botón central; con Privacidad \(Redact\) el primer trazo captura el fondo) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 483.50 Tm
+(automáticamente sin tener que congelar antes.) Tj
+ET
+BT
+/F2 9.5 Tf
+0.31 0.49 1 rg
+1 0 0 1 50.00 468.50 Tm
+(•) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 468.50 Tm
+(Lupa 2.5x, Foco Inteligente y Temporizador: activa la Lupa \(Ctrl+Shift+M\), el Foco \(Spotlight\) con modo Foco) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 455.50 Tm
+(Sigue al Cursor y oscurecimiento 35%-85%, y el Temporizador MM:SS \(Ctrl+Shift+Alt+T\) con 0% CPU entre ticks.) Tj
+ET
+BT
+/F2 9.5 Tf
+0.31 0.49 1 rg
+1 0 0 1 50.00 440.50 Tm
+(•) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 440.50 Tm
+(Presenter Studio Pack \(Presentify + FaceScreen + KeyScreen\): Halo de Cursor click-through \(Ctrl+Shift+Alt+H;) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 427.50 Tm
+(forma Círculo o Cuadrado Suave, borde sólido o punteado, 4 colores y 3 tamaños\); Cámara Flotante Media) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 414.50 Tm
+(Foundation con apagado inmediato del LED físico \(Ctrl+Shift+Alt+V; 6 formas: Círculo, Cuadrado, Cuadrado) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 401.50 Tm
+(Suave, Óvalo Vertical, Retrato 3:4 y 16:9; zoom 1.0x-3.0x por Ctrl+Rueda/menú/OSC; 5 filtros de color incluyendo) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 388.50 Tm
+(B&N y Contraste Estudio; 4 aros de luz virtual; sombra suave; etiqueta de nombre; opacidad 35%-100%; y exclusión) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 375.50 Tm
+(de captura WDA_EXCLUDEFROMCAPTURE para OBS\); y KeyCast / KeyScreen \(Ctrl+Shift+Alt+K\) con 6) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 362.50 Tm
+(formatos visuales \(Teclas 3D, Cápsula Cristal, Tarjeta Clara, Burbuja Chat, Cinta Minimal y Alto Contraste\), 6) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 349.50 Tm
+(posiciones, escala 75%-160%, opacidad 45%-100%, 1-5 filas visibles, símbolos compactos, repeticiones x2 y clics) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 336.50 Tm
+(izq./der./central + rueda del ratón.) Tj
+ET
+BT
+/F2 9.5 Tf
+0.31 0.49 1 rg
+1 0 0 1 50.00 321.50 Tm
+(•) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 321.50 Tm
+(Alcance privado de KeyScreen y efectos universales: KeyScreen muestra atajos globales acotados de CapInk,) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 308.50 Tm
+(navegación y escritura sobre texto/lienzo activo, clics/rueda en el lienzo y comandos Stream Deck/OSC sin) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 295.50 Tm
+(instalar ningún keylogger global \(cero APIs bloqueadas por MITRE T1056.001\). Además, Auto-Borrado / Vaporizar) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 282.50 Tm
+(\(Ctrl+Shift+Alt+F, 1.5s-8.0s\) desvanece trazos, figuras, bloques de texto e insignias de pasos, junto con Tinta) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 269.50 Tm
+(Arcoíris \(Ctrl+Shift+Alt+C\), Ondas en clics izq./der./central y exportación a Portapapeles, PNG o PDF.) Tj
+ET
+BT
+/F2 13.0 Tf
+0.09 0.12 0.18 rg
+1 0 0 1 46.00 244.50 Tm
+(6. Ventana Nativa de Configuración y Atajos \(EN / ES\)) Tj
+ET
+0.31 0.49 1 rg
+46.00 238.50 520.00 1.40 re f
+BT
+/F1 9.8 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 46.00 224.50 Tm
+(CapInk integra una ventana nativa Win32 de Configuración y Atajos \(CapInkSettingsWindow\) que aplica cambios en) Tj
+ET
+BT
+/F1 9.8 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 46.00 211.00 Tm
+(vivo sin necesidad de reiniciar la aplicación.) Tj
+ET
+BT
+/F2 9.5 Tf
+0.31 0.49 1 rg
+1 0 0 1 50.00 193.50 Tm
+(•) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 193.50 Tm
+(Cómo abrirla: haz clic en el icono de Ajustes \(engranaje\) en la barra expandida, haz clic derecho sobre la barra ->) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 180.50 Tm
+(Configuración y Atajos..., o abre el menú de bandeja del sistema -> Configuración y Atajos...) Tj
+ET
+BT
+/F2 9.5 Tf
+0.31 0.49 1 rg
+1 0 0 1 50.00 165.50 Tm
+(•) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 165.50 Tm
+(Opciones generales, Cámara Flotante y KeyScreen \(diseño de 3 columnas sin solapamientos\): configura en vivo) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 152.50 Tm
+(Relleno, Estilo de trazo, Idioma \(EN/ES\), Tema, Fuentes DirectWrite, Auto-Borrado y duración \(1.5s-8.0s\), Tinta) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 139.50 Tm
+(Arcoíris, Auto-Guardado PNG, Foco Sigue al Cursor y oscurecimiento, Cuadrícula, Pizarra de color propio, Halo) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 126.50 Tm
+(\(forma Círculo/Cuadrado Suave, punteado, color\), la suite completa de Cámara Flotante \(6 formas, 5 filtros, 4) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 113.50 Tm
+(aros de luz, zoom 1x-3x, opacidad, tamaño, sombra, etiqueta personalizada y ocultar de OBS\) y KeyScreen \(6) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 100.50 Tm
+(formatos con vista previa redondeada 3D en vivo, posición, escala, opacidad y filas\).) Tj
+ET
+BT
+/F2 9.5 Tf
+0.31 0.49 1 rg
+1 0 0 1 50.00 85.50 Tm
+(•) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 85.50 Tm
+(Configuración de texto y tipografía: elige cualquier fuente instalada en Windows vía DirectWrite \(o entre 10) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 72.50 Tm
+(presets instantáneos como Segoe UI, Consolas, Cascadia Code, Georgia y Calibri\), ajusta tamaño en DIP, y activa) Tj
+ET
+0.85 0.88 0.93 RG 0.5 w 46 38.00 m 566.00 38.00 l S
+BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 26.00 Tm (CAPDESIS S.A. de C.V. · Open Source MIT/Apache-2.0 · Bundle App + Manual) Tj ET
+BT /F2 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 508.00 26.00 Tm (Página 3 / 7) Tj ET
+endstream
+endobj
+12 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 13 0 R >>
+endobj
+13 0 obj
+<< /Length 10488 >>
+stream
+0.85 0.88 0.93 RG 0.5 w 46 756.00 m 566.00 756.00 l S
+BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.2.1 - Manual Oficial de Usuario) Tj ET
+BT /F3 8.0 Tf 0.31 0.49 1.00 rg 1 0 0 1 476.00 763.00 Tm (https://capink.pro) Tj ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 738.00 Tm
+(Negrita, Cursiva o Tarjeta de fondo contrastada en tiempo real.) Tj
+ET
+BT
+/F2 9.5 Tf
+0.31 0.49 1 rg
+1 0 0 1 50.00 723.00 Tm
+(•) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 723.00 Tm
+(Edición avanzada y re-edición de texto: mientras escribes usa Ctrl+V \(pegar\), Arriba/Abajo \(navegar líneas\),) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 710.00 Tm
+(Ctrl+Retroceso \(borrar palabra\), Ctrl+B/I \(Negrita/Cursiva\), Ctrl+F \(ciclar fuente\) y Ctrl+K \(tarjeta de) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 697.00 Tm
+(contraste\). Haz doble clic sobre cualquier texto ya fijado para editarlo de nuevo con soporte completo Undo/Redo.) Tj
 ET
 BT
 /F2 9.5 Tf
@@ -937,971 +1303,590 @@ BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 61.00 682.00 Tm
-(Restricción geométrica con Shift: mantén presionada la tecla Shift mientras arrastras para dibujar cuadrados) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 669.00 Tm
-(perfectos, círculos exactos o líneas y flechas alineadas cada 15 grados.) Tj
-ET
-BT
-/F2 13.0 Tf
-0.09 0.12 0.18 rg
-1 0 0 1 46.00 644.00 Tm
-(5. Pizarras, Multi-Página \(BoardDeck\), Congelar+Zoom y Efectos) Tj
-ET
-0.31 0.49 1 rg
-46.00 638.00 520.00 1.40 re f
-BT
-/F1 9.8 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 46.00 624.00 Tm
-(Convierte cualquier clase o demo en un pizarrón multi-página sin salir de tu flujo de trabajo:) Tj
-ET
-BT
-/F2 9.5 Tf
-0.31 0.49 1 rg
-1 0 0 1 50.00 606.50 Tm
-(•) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 606.50 Tm
-(Modos de pizarra y cuadrículas: alterna Transparente, Pizarra Blanca \(Ctrl+Shift+W\), Pizarra Negra) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 593.50 Tm
-(\(Ctrl+Shift+B\), Pizarra Color Personalizado \(Slate, Navy, Forest, Studio, Paper o color hex propio\) y fondos de) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 580.50 Tm
-(cuadrícula \(Lisa, Puntos, Renglones, Cuadrícula\) desde la barra, bandeja o Ajustes.) Tj
-ET
-BT
-/F2 9.5 Tf
-0.31 0.49 1 rg
-1 0 0 1 50.00 565.50 Tm
-(•) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 565.50 Tm
-(Múltiples páginas \(BoardDeck\) y Auto-Guardado PNG: crea páginas nuevas \(Ctrl+Shift+N\), navega entre ellas) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 552.50 Tm
-(\(Ctrl+Shift+PgUp / Ctrl+Shift+PgDn\) con historial independiente y activa el auto-guardado PNG automático) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 539.50 Tm
-(antes de limpiar u ocultar el lienzo.) Tj
-ET
-BT
-/F2 9.5 Tf
-0.31 0.49 1 rg
-1 0 0 1 50.00 524.50 Tm
-(•) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 524.50 Tm
-(Congelar + Zoom en vivo \(Freeze+Zoom\) y Difuminar en 1 clic: pulsa Ctrl+Shift+Alt+Z para congelar vía BitBlt) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 511.50 Tm
-(GDI, hacer zoom y moverte con el botón central; con Privacidad \(Redact\) el primer trazo captura el fondo) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 498.50 Tm
-(automáticamente sin tener que congelar antes.) Tj
-ET
-BT
-/F2 9.5 Tf
-0.31 0.49 1 rg
-1 0 0 1 50.00 483.50 Tm
-(•) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 483.50 Tm
-(Lupa 2.5x, Foco Inteligente y Temporizador: activa la Lupa \(Ctrl+Shift+M\), el Foco \(Spotlight\) con modo Foco) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 470.50 Tm
-(Sigue al Cursor y oscurecimiento 35%-85%, y el Temporizador MM:SS \(Ctrl+Shift+Alt+T\) con 0% CPU entre ticks.) Tj
-ET
-BT
-/F2 9.5 Tf
-0.31 0.49 1 rg
-1 0 0 1 50.00 455.50 Tm
-(•) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 455.50 Tm
-(Presenter Studio Pack \(Presentify + FaceScreen + KeyScreen\): Halo de Cursor click-through \(Ctrl+Shift+Alt+H;) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 442.50 Tm
-(forma Círculo o Cuadrado Suave, borde sólido o punteado, 4 colores y 3 tamaños\); Cámara Flotante Media) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 429.50 Tm
-(Foundation con apagado inmediato del LED físico \(Ctrl+Shift+Alt+V; 6 formas: Círculo, Cuadrado, Cuadrado) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 416.50 Tm
-(Suave, Óvalo Vertical, Retrato 3:4 y 16:9; zoom 1.0x-3.0x por Ctrl+Rueda/menú/OSC; 5 filtros de color incluyendo) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 403.50 Tm
-(B&N y Contraste Estudio; 4 aros de luz virtual; sombra suave; etiqueta de nombre; opacidad 35%-100%; y exclusión) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 390.50 Tm
-(de captura WDA_EXCLUDEFROMCAPTURE para OBS\); y KeyCast / KeyScreen \(Ctrl+Shift+Alt+K\) con 6) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 377.50 Tm
-(formatos visuales \(Teclas 3D, Cápsula Cristal, Tarjeta Clara, Burbuja Chat, Cinta Minimal y Alto Contraste\), 6) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 364.50 Tm
-(posiciones, escala 75%-160%, opacidad 45%-100%, 1-5 filas visibles, símbolos compactos, repeticiones x2 y clics) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 351.50 Tm
-(izq./der./central + rueda del ratón.) Tj
-ET
-BT
-/F2 9.5 Tf
-0.31 0.49 1 rg
-1 0 0 1 50.00 336.50 Tm
-(•) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 336.50 Tm
-(Alcance privado de KeyScreen y efectos universales: KeyScreen muestra atajos globales acotados de CapInk,) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 323.50 Tm
-(navegación y escritura sobre texto/lienzo activo, clics/rueda en el lienzo y comandos Stream Deck/OSC sin) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 310.50 Tm
-(instalar ningún keylogger global \(cero APIs bloqueadas por MITRE T1056.001\). Además, Auto-Borrado / Vaporizar) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 297.50 Tm
-(\(Ctrl+Shift+Alt+F, 1.5s-8.0s\) desvanece trazos, figuras, bloques de texto e insignias de pasos, junto con Tinta) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 284.50 Tm
-(Arcoíris \(Ctrl+Shift+Alt+C\), Ondas en clics izq./der./central y exportación a Portapapeles, PNG o PDF.) Tj
-ET
-BT
-/F2 13.0 Tf
-0.09 0.12 0.18 rg
-1 0 0 1 46.00 259.50 Tm
-(6. Ventana Nativa de Configuración y Atajos \(EN / ES\)) Tj
-ET
-0.31 0.49 1 rg
-46.00 253.50 520.00 1.40 re f
-BT
-/F1 9.8 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 46.00 239.50 Tm
-(CapInk integra una ventana nativa Win32 de Configuración y Atajos \(CapInkSettingsWindow\) que aplica cambios en) Tj
-ET
-BT
-/F1 9.8 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 46.00 226.00 Tm
-(vivo sin necesidad de reiniciar la aplicación.) Tj
-ET
-BT
-/F2 9.5 Tf
-0.31 0.49 1 rg
-1 0 0 1 50.00 208.50 Tm
-(•) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 208.50 Tm
-(Cómo abrirla: haz clic en el icono de Ajustes \(engranaje\) en la barra expandida, haz clic derecho sobre la barra ->) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 195.50 Tm
-(Configuración y Atajos..., o abre el menú de bandeja del sistema -> Configuración y Atajos...) Tj
-ET
-BT
-/F2 9.5 Tf
-0.31 0.49 1 rg
-1 0 0 1 50.00 180.50 Tm
-(•) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 180.50 Tm
-(Opciones generales, Cámara Flotante y KeyScreen \(diseño de 3 columnas sin solapamientos\): configura en vivo) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 167.50 Tm
-(Relleno, Estilo de trazo, Idioma \(EN/ES\), Tema, Fuentes DirectWrite, Auto-Borrado y duración \(1.5s-8.0s\), Tinta) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 154.50 Tm
-(Arcoíris, Auto-Guardado PNG, Foco Sigue al Cursor y oscurecimiento, Cuadrícula, Pizarra de color propio, Halo) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 141.50 Tm
-(\(forma Círculo/Cuadrado Suave, punteado, color\), la suite completa de Cámara Flotante \(6 formas, 5 filtros, 4) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 128.50 Tm
-(aros de luz, zoom 1x-3x, opacidad, tamaño, sombra, etiqueta personalizada y ocultar de OBS\) y KeyScreen \(6) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 115.50 Tm
-(formatos con vista previa redondeada 3D en vivo, posición, escala, opacidad y filas\).) Tj
-ET
-BT
-/F2 9.5 Tf
-0.31 0.49 1 rg
-1 0 0 1 50.00 100.50 Tm
-(•) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 100.50 Tm
-(Configuración de texto y tipografía: elige cualquier fuente instalada en Windows vía DirectWrite \(o entre 10) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 87.50 Tm
-(presets instantáneos como Segoe UI, Consolas, Cascadia Code, Georgia y Calibri\), ajusta tamaño en DIP, y activa) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 74.50 Tm
-(Negrita, Cursiva o Tarjeta de fondo contrastada en tiempo real.) Tj
-ET
-0.85 0.88 0.93 RG 0.5 w 46 38.00 m 566.00 38.00 l S
-BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 26.00 Tm (CAPDESIS S.A. de C.V. · Open Source MIT/Apache-2.0 · Bundle App + Manual) Tj ET
-BT /F2 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 508.00 26.00 Tm (Página 3 / 7) Tj ET
-endstream
-endobj
-12 0 obj
-<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 13 0 R >>
-endobj
-13 0 obj
-<< /Length 10664 >>
-stream
-0.85 0.88 0.93 RG 0.5 w 46 756.00 m 566.00 756.00 l S
-BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.2.1 - Manual Oficial de Usuario) Tj ET
-BT /F3 8.0 Tf 0.31 0.49 1.00 rg 1 0 0 1 476.00 763.00 Tm (https://capink.pro) Tj ET
-BT
-/F2 9.5 Tf
-0.31 0.49 1 rg
-1 0 0 1 50.00 738.00 Tm
-(•) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 738.00 Tm
-(Edición avanzada y re-edición de texto: mientras escribes usa Ctrl+V \(pegar\), Arriba/Abajo \(navegar líneas\),) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 725.00 Tm
-(Ctrl+Retroceso \(borrar palabra\), Ctrl+B/I \(Negrita/Cursiva\), Ctrl+F \(ciclar fuente\) y Ctrl+K \(tarjeta de) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 712.00 Tm
-(contraste\). Haz doble clic sobre cualquier texto ya fijado para editarlo de nuevo con soporte completo Undo/Redo.) Tj
-ET
-BT
-/F2 9.5 Tf
-0.31 0.49 1 rg
-1 0 0 1 50.00 697.00 Tm
-(•) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 697.00 Tm
 (Editor visual de atajos: elige tu distribución \(US ANSI o LATAM AltGr-Safe\), selecciona cualquiera de las 41) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 684.00 Tm
+1 0 0 1 61.00 669.00 Tm
 (acciones configurables, haz clic en el cuadro de captura y presiona la nueva combinación \(54 teclas soportadas\).) Tj
 ET
 BT
 /F2 9.5 Tf
 0.31 0.49 1 rg
-1 0 0 1 50.00 669.00 Tm
+1 0 0 1 50.00 654.00 Tm
 (•) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 669.00 Tm
+1 0 0 1 61.00 654.00 Tm
 (Validación en tiempo real: mientras editas atajos en Configuración, los hotkeys globales del overlay se pausan) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 656.00 Tm
+1 0 0 1 61.00 641.00 Tm
 (automáticamente y CapInk bloquea colisiones con AltGr \(Ctrl+RAlt en LATAM\) o duplicados antes de guardar de) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 643.00 Tm
+1 0 0 1 61.00 628.00 Tm
 (forma atómica en config.json.) Tj
 ET
 BT
 /F2 13.0 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 46.00 618.00 Tm
+1 0 0 1 46.00 603.00 Tm
 (7. Referencia Completa de Atajos Mnemotécnicos por Defecto) Tj
 ET
 0.31 0.49 1 rg
-46.00 612.00 520.00 1.40 re f
+46.00 597.00 520.00 1.40 re f
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 46.00 598.00 Tm
+1 0 0 1 46.00 583.00 Tm
 (Todos los atajos por defecto usan Ctrl+Shift \(o Ctrl+Shift+Alt para acciones secundarias\) para seguir iniciales) Tj
 ET
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 46.00 584.50 Tm
+1 0 0 1 46.00 569.50 Tm
 (fáciles de recordar, respetar los atajos de editores como VS Code y evitar cualquier conflicto con AltGr en) Tj
 ET
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 46.00 571.00 Tm
+1 0 0 1 46.00 556.00 Tm
 (teclados de Latinoamérica.) Tj
 ET
 0.06 0.09 0.16 rg
-46.00 546.50 520.00 20.00 re f
+46.00 531.50 520.00 20.00 re f
 BT
 /F2 8.8 Tf
 1 1 1 rg
-1 0 0 1 52.00 552.50 Tm
+1 0 0 1 52.00 537.50 Tm
 (Acción) Tj
 ET
 BT
 /F2 8.8 Tf
 1 1 1 rg
-1 0 0 1 208.00 552.50 Tm
+1 0 0 1 208.00 537.50 Tm
 (Atajo por defecto) Tj
 ET
 BT
 /F2 8.8 Tf
 1 1 1 rg
-1 0 0 1 327.60 552.50 Tm
+1 0 0 1 327.60 537.50 Tm
 (Grupo) Tj
 ET
 0.40 w
 0.85 0.88 0.93 RG
-46.00 524.00 520.00 18.50 re S
+46.00 509.00 520.00 18.50 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 531.50 Tm
+1 0 0 1 52.00 516.50 Tm
 (Mostrar / Ocultar Overlay) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 531.50 Tm
+1 0 0 1 208.00 516.50 Tm
 (Ctrl+Shift+D) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 531.50 Tm
+1 0 0 1 327.60 516.50 Tm
 (Overlay) Tj
 ET
 0.97 0.98 0.995 rg
-46.00 494.00 520.00 30.00 re f
+46.00 479.00 520.00 30.00 re f
 0.40 w
 0.85 0.88 0.93 RG
-46.00 494.00 520.00 30.00 re S
+46.00 479.00 520.00 30.00 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 513.00 Tm
+1 0 0 1 52.00 498.00 Tm
 (Modo clic transparente \(usar ratón) Tj
 ET
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 501.50 Tm
+1 0 0 1 52.00 486.50 Tm
 (normal\)) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 513.00 Tm
+1 0 0 1 208.00 498.00 Tm
 (Ctrl+Shift+Space) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 513.00 Tm
+1 0 0 1 327.60 498.00 Tm
 (Overlay) Tj
 ET
 0.40 w
 0.85 0.88 0.93 RG
-46.00 464.00 520.00 30.00 re S
+46.00 449.00 520.00 30.00 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 483.00 Tm
+1 0 0 1 52.00 468.00 Tm
 (Ocultar / Mostrar barra en captura) Tj
 ET
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 471.50 Tm
+1 0 0 1 52.00 456.50 Tm
 (OBS) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 483.00 Tm
+1 0 0 1 208.00 468.00 Tm
 (Ctrl+Shift+V) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 483.00 Tm
+1 0 0 1 327.60 468.00 Tm
 (Overlay) Tj
 ET
 0.97 0.98 0.995 rg
-46.00 445.50 520.00 18.50 re f
+46.00 430.50 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
-46.00 445.50 520.00 18.50 re S
+46.00 430.50 520.00 18.50 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 453.00 Tm
+1 0 0 1 52.00 438.00 Tm
 (Congelar pantalla + Zoom) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 453.00 Tm
+1 0 0 1 208.00 438.00 Tm
 (Ctrl+Shift+Alt+Z) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 453.00 Tm
+1 0 0 1 327.60 438.00 Tm
 (Overlay) Tj
 ET
 0.40 w
 0.85 0.88 0.93 RG
-46.00 427.00 520.00 18.50 re S
+46.00 412.00 520.00 18.50 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 434.50 Tm
+1 0 0 1 52.00 419.50 Tm
 (Pluma \(Pen\)) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 434.50 Tm
+1 0 0 1 208.00 419.50 Tm
 (Ctrl+Shift+P) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 434.50 Tm
+1 0 0 1 327.60 419.50 Tm
 (Herramientas) Tj
 ET
 0.97 0.98 0.995 rg
-46.00 408.50 520.00 18.50 re f
+46.00 393.50 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
-46.00 408.50 520.00 18.50 re S
+46.00 393.50 520.00 18.50 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 416.00 Tm
+1 0 0 1 52.00 401.00 Tm
 (Resaltador \(Highlighter\)) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 416.00 Tm
+1 0 0 1 208.00 401.00 Tm
 (Ctrl+Shift+H) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 416.00 Tm
+1 0 0 1 327.60 401.00 Tm
 (Herramientas) Tj
 ET
 0.40 w
 0.85 0.88 0.93 RG
-46.00 390.00 520.00 18.50 re S
+46.00 375.00 520.00 18.50 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 397.50 Tm
+1 0 0 1 52.00 382.50 Tm
 (Borrador de trazo \(Eraser\)) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 397.50 Tm
+1 0 0 1 208.00 382.50 Tm
 (Ctrl+Shift+E) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 397.50 Tm
+1 0 0 1 327.60 382.50 Tm
 (Herramientas) Tj
 ET
 0.97 0.98 0.995 rg
-46.00 371.50 520.00 18.50 re f
+46.00 356.50 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
-46.00 371.50 520.00 18.50 re S
+46.00 356.50 520.00 18.50 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 379.00 Tm
+1 0 0 1 52.00 364.00 Tm
 (Flecha \(Arrow\)) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 379.00 Tm
+1 0 0 1 208.00 364.00 Tm
 (Ctrl+Shift+A) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 379.00 Tm
+1 0 0 1 327.60 364.00 Tm
 (Herramientas) Tj
 ET
 0.40 w
 0.85 0.88 0.93 RG
-46.00 353.00 520.00 18.50 re S
+46.00 338.00 520.00 18.50 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 360.50 Tm
+1 0 0 1 52.00 345.50 Tm
 (Rectángulo \(Rectangle\)) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 360.50 Tm
+1 0 0 1 208.00 345.50 Tm
 (Ctrl+Shift+R) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 360.50 Tm
+1 0 0 1 327.60 345.50 Tm
 (Herramientas) Tj
 ET
 0.97 0.98 0.995 rg
-46.00 334.50 520.00 18.50 re f
+46.00 319.50 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
-46.00 334.50 520.00 18.50 re S
+46.00 319.50 520.00 18.50 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 342.00 Tm
+1 0 0 1 52.00 327.00 Tm
 (Óvalo / Elipse \(Ellipse\)) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 342.00 Tm
+1 0 0 1 208.00 327.00 Tm
 (Ctrl+Shift+O) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 342.00 Tm
+1 0 0 1 327.60 327.00 Tm
 (Herramientas) Tj
 ET
 0.40 w
 0.85 0.88 0.93 RG
-46.00 316.00 520.00 18.50 re S
+46.00 301.00 520.00 18.50 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 323.50 Tm
+1 0 0 1 52.00 308.50 Tm
 (Línea \(Line\)) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 323.50 Tm
+1 0 0 1 208.00 308.50 Tm
 (Ctrl+Shift+Alt+L) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 323.50 Tm
+1 0 0 1 327.60 308.50 Tm
 (Herramientas) Tj
 ET
 0.97 0.98 0.995 rg
-46.00 297.50 520.00 18.50 re f
+46.00 282.50 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
-46.00 297.50 520.00 18.50 re S
+46.00 282.50 520.00 18.50 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 305.00 Tm
+1 0 0 1 52.00 290.00 Tm
 (Bloque de Texto / Markdown) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 305.00 Tm
+1 0 0 1 208.00 290.00 Tm
 (Ctrl+Shift+T) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 305.00 Tm
+1 0 0 1 327.60 290.00 Tm
 (Herramientas) Tj
 ET
 0.40 w
 0.85 0.88 0.93 RG
-46.00 279.00 520.00 18.50 re S
+46.00 264.00 520.00 18.50 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 286.50 Tm
+1 0 0 1 52.00 271.50 Tm
 (Paso numerado \(Step 1-2-3\)) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 286.50 Tm
+1 0 0 1 208.00 271.50 Tm
 (Ctrl+Shift+1) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 286.50 Tm
+1 0 0 1 327.60 271.50 Tm
 (Herramientas) Tj
 ET
 0.97 0.98 0.995 rg
-46.00 260.50 520.00 18.50 re f
+46.00 245.50 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
-46.00 260.50 520.00 18.50 re S
+46.00 245.50 520.00 18.50 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 268.00 Tm
+1 0 0 1 52.00 253.00 Tm
 (Puntero Láser \(Laser\)) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 268.00 Tm
+1 0 0 1 208.00 253.00 Tm
 (Ctrl+Shift+L) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 268.00 Tm
+1 0 0 1 327.60 253.00 Tm
 (Herramientas) Tj
 ET
 0.40 w
 0.85 0.88 0.93 RG
-46.00 242.00 520.00 18.50 re S
+46.00 227.00 520.00 18.50 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 249.50 Tm
+1 0 0 1 52.00 234.50 Tm
 (Foco \(Spotlight\)) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 249.50 Tm
+1 0 0 1 208.00 234.50 Tm
 (Ctrl+Shift+S) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 249.50 Tm
+1 0 0 1 327.60 234.50 Tm
 (Herramientas) Tj
 ET
 0.97 0.98 0.995 rg
-46.00 223.50 520.00 18.50 re f
+46.00 208.50 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
-46.00 223.50 520.00 18.50 re S
+46.00 208.50 520.00 18.50 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 231.00 Tm
+1 0 0 1 52.00 216.00 Tm
 (Mosaico Privacidad \(Redact\)) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 231.00 Tm
+1 0 0 1 208.00 216.00 Tm
 (Ctrl+Shift+Alt+R) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 231.00 Tm
+1 0 0 1 327.60 216.00 Tm
 (Herramientas) Tj
 ET
 0.40 w
 0.85 0.88 0.93 RG
-46.00 205.00 520.00 18.50 re S
+46.00 190.00 520.00 18.50 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 212.50 Tm
+1 0 0 1 52.00 197.50 Tm
 (Alternar relleno en figuras) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 212.50 Tm
+1 0 0 1 208.00 197.50 Tm
 (Ctrl+Shift+F) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 212.50 Tm
+1 0 0 1 327.60 197.50 Tm
 (Estilo / Efectos) Tj
 ET
 0.97 0.98 0.995 rg
-46.00 175.00 520.00 30.00 re f
+46.00 160.00 520.00 30.00 re f
 0.40 w
 0.85 0.88 0.93 RG
-46.00 175.00 520.00 30.00 re S
+46.00 160.00 520.00 30.00 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 194.00 Tm
+1 0 0 1 52.00 179.00 Tm
 (Ciclar fuente de texto \(10 presets) Tj
 ET
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 182.50 Tm
+1 0 0 1 52.00 167.50 Tm
 (+ sistema\)) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 194.00 Tm
+1 0 0 1 208.00 179.00 Tm
 (Ctrl+Shift+Alt+A) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 194.00 Tm
+1 0 0 1 327.60 179.00 Tm
 (Estilo / Efectos) Tj
 ET
 0.40 w
 0.85 0.88 0.93 RG
-46.00 156.50 520.00 18.50 re S
+46.00 141.50 520.00 18.50 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 164.00 Tm
+1 0 0 1 52.00 149.00 Tm
 (Alternar tarjeta de fondo en texto) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 164.00 Tm
+1 0 0 1 208.00 149.00 Tm
 (Ctrl+Shift+Alt+B) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 164.00 Tm
+1 0 0 1 327.60 149.00 Tm
 (Estilo / Efectos) Tj
 ET
 0.97 0.98 0.995 rg
-46.00 126.50 520.00 30.00 re f
+46.00 111.50 520.00 30.00 re f
 0.40 w
 0.85 0.88 0.93 RG
-46.00 126.50 520.00 30.00 re S
+46.00 111.50 520.00 30.00 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 145.50 Tm
+1 0 0 1 52.00 130.50 Tm
 (Ciclar estilo de trazo) Tj
 ET
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 134.00 Tm
+1 0 0 1 52.00 119.00 Tm
 (\(Sólido/Guión/Punto\)) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 145.50 Tm
+1 0 0 1 208.00 130.50 Tm
 (Ctrl+Shift+Alt+D) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 145.50 Tm
+1 0 0 1 327.60 130.50 Tm
 (Estilo / Efectos) Tj
 ET
 0.40 w
 0.85 0.88 0.93 RG
-46.00 108.00 520.00 18.50 re S
+46.00 93.00 520.00 18.50 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 115.50 Tm
+1 0 0 1 52.00 100.50 Tm
 (Siguiente color de paleta) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 115.50 Tm
+1 0 0 1 208.00 100.50 Tm
 (Ctrl+Shift+C) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 115.50 Tm
+1 0 0 1 327.60 100.50 Tm
 (Estilo / Efectos) Tj
 ET
 0.97 0.98 0.995 rg
-46.00 89.50 520.00 18.50 re f
+46.00 74.50 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
-46.00 89.50 520.00 18.50 re S
+46.00 74.50 520.00 18.50 re S
 BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 52.00 97.00 Tm
+1 0 0 1 52.00 82.00 Tm
 (Alternar tinta desvaneciente) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 208.00 97.00 Tm
+1 0 0 1 208.00 82.00 Tm
 (Ctrl+Shift+Alt+F) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 327.60 97.00 Tm
-(Estilo / Efectos) Tj
-ET
-0.40 w
-0.85 0.88 0.93 RG
-46.00 71.00 520.00 18.50 re S
-BT
-/F2 8.6 Tf
-0.09 0.12 0.18 rg
-1 0 0 1 52.00 78.50 Tm
-(Alternar tinta arcoíris) Tj
-ET
-BT
-/F3 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 208.00 78.50 Tm
-(Ctrl+Shift+Alt+C) Tj
-ET
-BT
-/F1 8.6 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 327.60 78.50 Tm
+1 0 0 1 327.60 82.00 Tm
 (Estilo / Efectos) Tj
 ET
 0.85 0.88 0.93 RG 0.5 w 46 38.00 m 566.00 38.00 l S
@@ -1913,7 +1898,7 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 15 0 R >>
 endobj
 15 0 obj
-<< /Length 9650 >>
+<< /Length 9955 >>
 stream
 0.85 0.88 0.93 RG 0.5 w 46 756.00 m 566.00 756.00 l S
 BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.2.1 - Manual Oficial de Usuario) Tj ET
@@ -1938,8 +1923,6 @@ BT
 1 0 0 1 327.60 737.00 Tm
 (Grupo) Tj
 ET
-0.97 0.98 0.995 rg
-46.00 708.50 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
 46.00 708.50 520.00 18.50 re S
@@ -1947,13 +1930,13 @@ BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
 1 0 0 1 52.00 716.00 Tm
-(Alternar Lupa 2.5x) Tj
+(Alternar tinta arcoíris) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 208.00 716.00 Tm
-(Ctrl+Shift+M) Tj
+(Ctrl+Shift+Alt+C) Tj
 ET
 BT
 /F1 8.6 Tf
@@ -1961,6 +1944,8 @@ BT
 1 0 0 1 327.60 716.00 Tm
 (Estilo / Efectos) Tj
 ET
+0.97 0.98 0.995 rg
+46.00 690.00 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
 46.00 690.00 520.00 18.50 re S
@@ -1968,13 +1953,13 @@ BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
 1 0 0 1 52.00 697.50 Tm
-(Alternar Temporizador) Tj
+(Alternar Lupa 2.5x) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 208.00 697.50 Tm
-(Ctrl+Shift+Alt+T) Tj
+(Ctrl+Shift+M) Tj
 ET
 BT
 /F1 8.6 Tf
@@ -1982,8 +1967,6 @@ BT
 1 0 0 1 327.60 697.50 Tm
 (Estilo / Efectos) Tj
 ET
-0.97 0.98 0.995 rg
-46.00 671.50 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
 46.00 671.50 520.00 18.50 re S
@@ -1991,20 +1974,22 @@ BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
 1 0 0 1 52.00 679.00 Tm
-(Alternar Halo de Cursor) Tj
+(Alternar Temporizador) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 208.00 679.00 Tm
-(Ctrl+Shift+Alt+H) Tj
+(Ctrl+Shift+Alt+T) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 327.60 679.00 Tm
-(Presenter Studio) Tj
+(Estilo / Efectos) Tj
 ET
+0.97 0.98 0.995 rg
+46.00 653.00 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
 46.00 653.00 520.00 18.50 re S
@@ -2012,13 +1997,13 @@ BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
 1 0 0 1 52.00 660.50 Tm
-(Alternar Cámara Flotante) Tj
+(Alternar Halo de Cursor) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 208.00 660.50 Tm
-(Ctrl+Shift+Alt+V) Tj
+(Ctrl+Shift+Alt+H) Tj
 ET
 BT
 /F1 8.6 Tf
@@ -2026,8 +2011,6 @@ BT
 1 0 0 1 327.60 660.50 Tm
 (Presenter Studio) Tj
 ET
-0.97 0.98 0.995 rg
-46.00 634.50 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
 46.00 634.50 520.00 18.50 re S
@@ -2035,13 +2018,13 @@ BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
 1 0 0 1 52.00 642.00 Tm
-(Alternar Visualizador KeyCast) Tj
+(Alternar Cámara Flotante) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 208.00 642.00 Tm
-(Ctrl+Shift+Alt+K) Tj
+(Ctrl+Shift+Alt+V) Tj
 ET
 BT
 /F1 8.6 Tf
@@ -2049,6 +2032,8 @@ BT
 1 0 0 1 327.60 642.00 Tm
 (Presenter Studio) Tj
 ET
+0.97 0.98 0.995 rg
+46.00 616.00 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
 46.00 616.00 520.00 18.50 re S
@@ -2056,22 +2041,20 @@ BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
 1 0 0 1 52.00 623.50 Tm
-(Alternar Pizarra Blanca) Tj
+(Alternar Visualizador KeyCast) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 208.00 623.50 Tm
-(Ctrl+Shift+W) Tj
+(Ctrl+Shift+Alt+K) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 327.60 623.50 Tm
-(Pizarra y Páginas) Tj
+(Presenter Studio) Tj
 ET
-0.97 0.98 0.995 rg
-46.00 597.50 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
 46.00 597.50 520.00 18.50 re S
@@ -2079,13 +2062,13 @@ BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
 1 0 0 1 52.00 605.00 Tm
-(Alternar Pizarra Negra) Tj
+(Alternar Pizarra Blanca) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 208.00 605.00 Tm
-(Ctrl+Shift+B) Tj
+(Ctrl+Shift+W) Tj
 ET
 BT
 /F1 8.6 Tf
@@ -2093,6 +2076,8 @@ BT
 1 0 0 1 327.60 605.00 Tm
 (Pizarra y Páginas) Tj
 ET
+0.97 0.98 0.995 rg
+46.00 579.00 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
 46.00 579.00 520.00 18.50 re S
@@ -2100,13 +2085,13 @@ BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
 1 0 0 1 52.00 586.50 Tm
-(Deshacer \(Undo\)) Tj
+(Alternar Pizarra Negra) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 208.00 586.50 Tm
-(Ctrl+Shift+Z) Tj
+(Ctrl+Shift+B) Tj
 ET
 BT
 /F1 8.6 Tf
@@ -2114,8 +2099,6 @@ BT
 1 0 0 1 327.60 586.50 Tm
 (Pizarra y Páginas) Tj
 ET
-0.97 0.98 0.995 rg
-46.00 560.50 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
 46.00 560.50 520.00 18.50 re S
@@ -2123,13 +2106,13 @@ BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
 1 0 0 1 52.00 568.00 Tm
-(Rehacer \(Redo\)) Tj
+(Deshacer \(Undo\)) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 208.00 568.00 Tm
-(Ctrl+Shift+Y) Tj
+(Ctrl+Shift+Z) Tj
 ET
 BT
 /F1 8.6 Tf
@@ -2137,6 +2120,8 @@ BT
 1 0 0 1 327.60 568.00 Tm
 (Pizarra y Páginas) Tj
 ET
+0.97 0.98 0.995 rg
+46.00 542.00 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
 46.00 542.00 520.00 18.50 re S
@@ -2144,13 +2129,13 @@ BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
 1 0 0 1 52.00 549.50 Tm
-(Limpiar pizarra actual) Tj
+(Rehacer \(Redo\)) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 208.00 549.50 Tm
-(Ctrl+Shift+X) Tj
+(Ctrl+Shift+Y) Tj
 ET
 BT
 /F1 8.6 Tf
@@ -2158,8 +2143,6 @@ BT
 1 0 0 1 327.60 549.50 Tm
 (Pizarra y Páginas) Tj
 ET
-0.97 0.98 0.995 rg
-46.00 523.50 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
 46.00 523.50 520.00 18.50 re S
@@ -2167,13 +2150,13 @@ BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
 1 0 0 1 52.00 531.00 Tm
-(Nueva página en blanco) Tj
+(Limpiar pizarra actual) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 208.00 531.00 Tm
-(Ctrl+Shift+N) Tj
+(Ctrl+Shift+X) Tj
 ET
 BT
 /F1 8.6 Tf
@@ -2181,6 +2164,8 @@ BT
 1 0 0 1 327.60 531.00 Tm
 (Pizarra y Páginas) Tj
 ET
+0.97 0.98 0.995 rg
+46.00 505.00 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
 46.00 505.00 520.00 18.50 re S
@@ -2188,13 +2173,13 @@ BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
 1 0 0 1 52.00 512.50 Tm
-(Página anterior) Tj
+(Nueva página en blanco) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 208.00 512.50 Tm
-(Ctrl+Shift+PgUp) Tj
+(Ctrl+Shift+N) Tj
 ET
 BT
 /F1 8.6 Tf
@@ -2202,8 +2187,6 @@ BT
 1 0 0 1 327.60 512.50 Tm
 (Pizarra y Páginas) Tj
 ET
-0.97 0.98 0.995 rg
-46.00 486.50 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
 46.00 486.50 520.00 18.50 re S
@@ -2211,13 +2194,13 @@ BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
 1 0 0 1 52.00 494.00 Tm
-(Página siguiente) Tj
+(Página anterior) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 208.00 494.00 Tm
-(Ctrl+Shift+PgDn) Tj
+(Ctrl+Shift+PgUp) Tj
 ET
 BT
 /F1 8.6 Tf
@@ -2225,6 +2208,8 @@ BT
 1 0 0 1 327.60 494.00 Tm
 (Pizarra y Páginas) Tj
 ET
+0.97 0.98 0.995 rg
+46.00 468.00 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
 46.00 468.00 520.00 18.50 re S
@@ -2232,22 +2217,20 @@ BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
 1 0 0 1 52.00 475.50 Tm
-(Captura al portapapeles) Tj
+(Página siguiente) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 208.00 475.50 Tm
-(Ctrl+Shift+Alt+S) Tj
+(Ctrl+Shift+PgDn) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 327.60 475.50 Tm
-(Captura y Export) Tj
+(Pizarra y Páginas) Tj
 ET
-0.97 0.98 0.995 rg
-46.00 449.50 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
 46.00 449.50 520.00 18.50 re S
@@ -2255,13 +2238,13 @@ BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
 1 0 0 1 52.00 457.00 Tm
-(Guardar instantánea PNG) Tj
+(Captura al portapapeles) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 208.00 457.00 Tm
-(Ctrl+Shift+Alt+P) Tj
+(Ctrl+Shift+Alt+S) Tj
 ET
 BT
 /F1 8.6 Tf
@@ -2269,6 +2252,8 @@ BT
 1 0 0 1 327.60 457.00 Tm
 (Captura y Export) Tj
 ET
+0.97 0.98 0.995 rg
+46.00 431.00 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
 46.00 431.00 520.00 18.50 re S
@@ -2276,13 +2261,13 @@ BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
 1 0 0 1 52.00 438.50 Tm
-(Exportar PDF multipágina) Tj
+(Guardar instantánea PNG) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 208.00 438.50 Tm
-(Ctrl+Shift+Alt+E) Tj
+(Ctrl+Shift+Alt+P) Tj
 ET
 BT
 /F1 8.6 Tf
@@ -2290,8 +2275,6 @@ BT
 1 0 0 1 327.60 438.50 Tm
 (Captura y Export) Tj
 ET
-0.97 0.98 0.995 rg
-46.00 412.50 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
 46.00 412.50 520.00 18.50 re S
@@ -2299,20 +2282,22 @@ BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
 1 0 0 1 52.00 420.00 Tm
-(Reducir grosor de trazo) Tj
+(Exportar PDF multipágina) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 208.00 420.00 Tm
-(Ctrl+Shift+[) Tj
+(Ctrl+Shift+Alt+E) Tj
 ET
 BT
 /F1 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 327.60 420.00 Tm
-(Grosor) Tj
+(Captura y Export) Tj
 ET
+0.97 0.98 0.995 rg
+46.00 394.00 520.00 18.50 re f
 0.40 w
 0.85 0.88 0.93 RG
 46.00 394.00 520.00 18.50 re S
@@ -2320,13 +2305,13 @@ BT
 /F2 8.6 Tf
 0.09 0.12 0.18 rg
 1 0 0 1 52.00 401.50 Tm
-(Aumentar grosor de trazo) Tj
+(Reducir grosor de trazo) Tj
 ET
 BT
 /F3 8.6 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 208.00 401.50 Tm
-(Ctrl+Shift+]) Tj
+(Ctrl+Shift+[) Tj
 ET
 BT
 /F1 8.6 Tf
@@ -2334,146 +2319,167 @@ BT
 1 0 0 1 327.60 401.50 Tm
 (Grosor) Tj
 ET
+0.40 w
+0.85 0.88 0.93 RG
+46.00 375.50 520.00 18.50 re S
+BT
+/F2 8.6 Tf
+0.09 0.12 0.18 rg
+1 0 0 1 52.00 383.00 Tm
+(Aumentar grosor de trazo) Tj
+ET
+BT
+/F3 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 208.00 383.00 Tm
+(Ctrl+Shift+]) Tj
+ET
+BT
+/F1 8.6 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 327.60 383.00 Tm
+(Grosor) Tj
+ET
 BT
 /F2 13.0 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 46.00 367.00 Tm
+1 0 0 1 46.00 348.50 Tm
 (8. Rendimiento 60-480Hz+, Multi-Monitor y Barra Sigilosa) Tj
 ET
 0.31 0.49 1 rg
-46.00 361.00 520.00 1.40 re f
+46.00 342.50 520.00 1.40 re f
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 46.00 347.00 Tm
+1 0 0 1 46.00 328.50 Tm
 (CapInk detecta automáticamente la frecuencia nativa de refresco de cada monitor mediante) Tj
 ET
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 46.00 333.50 Tm
+1 0 0 1 46.00 315.00 Tm
 (EnumDisplaySettingsW/DEVMODEW para adaptarse tanto a monitores estándar de 60 Hz como a paneles de 120) Tj
 ET
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 46.00 320.00 Tm
+1 0 0 1 46.00 301.50 Tm
 (Hz, 144 Hz, 240 Hz, 360 Hz y 480 Hz+.) Tj
 ET
 BT
 /F2 9.5 Tf
 0.31 0.49 1 rg
-1 0 0 1 50.00 302.50 Tm
+1 0 0 1 50.00 284.00 Tm
 (•) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 302.50 Tm
+1 0 0 1 61.00 284.00 Tm
 (Refresco configurable \(Frecuencia / FPS\): elige Auto \(coincide con los Hz del monitor activo\), 60, 120, 144, 240,) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 289.50 Tm
+1 0 0 1 61.00 271.00 Tm
 (360 o Sin límite desde el menú de bandeja o con el argumento --max-fps.) Tj
 ET
 BT
 /F2 9.5 Tf
 0.31 0.49 1 rg
-1 0 0 1 50.00 274.50 Tm
+1 0 0 1 50.00 256.00 Tm
 (•) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 274.50 Tm
+1 0 0 1 61.00 256.00 Tm
 (Perfiles de hardware: Auto \(recomendado\), Eco, Balanced, Performance y Ultra escalando el RenderWorkerPool) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 261.50 Tm
+1 0 0 1 61.00 243.00 Tm
 (paralelo según núcleos CPU, RAM, batería y adaptador DXGI \(NVIDIA / AMD / Intel / WARP\).) Tj
 ET
 BT
 /F2 9.5 Tf
 0.31 0.49 1 rg
-1 0 0 1 50.00 246.50 Tm
+1 0 0 1 50.00 228.00 Tm
 (•) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 246.50 Tm
+1 0 0 1 61.00 228.00 Tm
 (Multi-monitor y pantallas ultrawide: modo Todo el Escritorio \(AllMonitors\), Seguir Monitor Activo) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 233.50 Tm
+1 0 0 1 61.00 215.00 Tm
 (\(ActiveMonitor\) o Monitor Específico con márgenes ergonómicos automáticos en resoluciones 3440x1440 /) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 220.50 Tm
+1 0 0 1 61.00 202.00 Tm
 (5120x1440.) Tj
 ET
 BT
 /F2 9.5 Tf
 0.31 0.49 1 rg
-1 0 0 1 50.00 205.50 Tm
+1 0 0 1 50.00 187.00 Tm
 (•) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 205.50 Tm
+1 0 0 1 61.00 187.00 Tm
 (Stylus y Palm Rejection: soporta GetPointerPenInfoHistory y carga dinámica de Wintab32.dll con enrutado) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 192.50 Tm
+1 0 0 1 61.00 174.00 Tm
 (automático de borrador trasero \(PEN_FLAG_ERASER\) y bloqueo de palma de 350 ms tras levantar el lápiz.) Tj
 ET
 BT
 /F2 9.5 Tf
 0.31 0.49 1 rg
-1 0 0 1 50.00 177.50 Tm
+1 0 0 1 50.00 159.00 Tm
 (•) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 177.50 Tm
+1 0 0 1 61.00 159.00 Tm
 (Barra Sigilosa \(WDA_EXCLUDEFROMCAPTURE\): la barra de herramientas puede ocultarse ante OBS Studio,) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 164.50 Tm
+1 0 0 1 61.00 146.00 Tm
 (Zoom, Discord y Teams mientras tus trazos siguen visibles para tu audiencia.) Tj
 ET
 BT
 /F2 13.0 Tf
 0.09 0.12 0.18 rg
-1 0 0 1 46.00 139.50 Tm
+1 0 0 1 46.00 121.00 Tm
 (9. CLI, Automatización OSC/TCP y Stream Deck SDK v2) Tj
 ET
 0.31 0.49 1 rg
-46.00 133.50 520.00 1.40 re f
+46.00 115.00 520.00 1.40 re f
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 46.00 119.50 Tm
+1 0 0 1 46.00 101.00 Tm
 (Además de la interfaz gráfica, capink.exe ofrece opciones de línea de comandos para verificación reproducible,) Tj
 ET
 BT
 /F1 9.8 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 46.00 106.00 Tm
+1 0 0 1 46.00 87.50 Tm
 (diagnóstico seguro y automatización.) Tj
 ET
 0.85 0.88 0.93 RG 0.5 w 46 38.00 m 566.00 38.00 l S
@@ -3187,21 +3193,21 @@ xref
 0000000361 00000 n 
 0000000456 00000 n 
 0000000602 00000 n 
-0000007857 00000 n 
-0000008003 00000 n 
-0000017286 00000 n 
-0000017434 00000 n 
-0000026323 00000 n 
-0000026471 00000 n 
-0000037188 00000 n 
-0000037336 00000 n 
-0000047038 00000 n 
-0000047186 00000 n 
-0000055637 00000 n 
-0000055785 00000 n 
-0000060801 00000 n 
+0000007771 00000 n 
+0000007917 00000 n 
+0000017358 00000 n 
+0000017506 00000 n 
+0000026338 00000 n 
+0000026486 00000 n 
+0000037027 00000 n 
+0000037175 00000 n 
+0000047182 00000 n 
+0000047330 00000 n 
+0000055781 00000 n 
+0000055929 00000 n 
+0000060945 00000 n 
 trailer
 << /Size 21 /Root 1 0 R /Info 20 0 R >>
 startxref
-60982
+61126
 %%EOF

@@ -1029,6 +1029,84 @@ export function initDemoController(deps: DemoControllerDeps) {
     engine.startStroke(pos, e.pointerType);
   });
 
+  // Keyboard drawing (WCAG 2.1.1): arrows move a virtual pen, Space/Enter puts it down or lifts it.
+  const kb = { x: 0, y: 0, active: false, down: false };
+  const KB_STEP = 12;
+  function kbPos(): Point {
+    return { x: kb.x, y: kb.y, p: 0.6 };
+  }
+  canvasEl.addEventListener("focus", () => {
+    if (!kb.active) {
+      const rect = canvasEl.getBoundingClientRect();
+      kb.x = rect.width / 2;
+      kb.y = rect.height / 2;
+      kb.active = true;
+    }
+  });
+  canvasEl.addEventListener("blur", () => {
+    if (kb.down) {
+      engine.cancelStroke();
+      kb.down = false;
+    }
+  });
+  canvasEl.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const rect = canvasEl.getBoundingClientRect();
+    const step = e.shiftKey ? KB_STEP * 4 : KB_STEP;
+    let dx = 0;
+    let dy = 0;
+    if (e.key === "ArrowLeft") dx = -step;
+    else if (e.key === "ArrowRight") dx = step;
+    else if (e.key === "ArrowUp") dy = -step;
+    else if (e.key === "ArrowDown") dy = step;
+    if (dx !== 0 || dy !== 0) {
+      e.preventDefault();
+      kb.x = Math.min(Math.max(kb.x + dx, 0), rect.width);
+      kb.y = Math.min(Math.max(kb.y + dy, 0), rect.height);
+      if (kb.down) engine.moveStroke(kbPos(), "keyboard");
+      return;
+    }
+    if (e.key === "Escape" && kb.down) {
+      e.preventDefault();
+      e.stopPropagation();
+      engine.cancelStroke();
+      kb.down = false;
+      return;
+    }
+    if (e.key !== " " && e.key !== "Enter") return;
+    e.preventDefault();
+    const lang = translations[deps.getLang()];
+    if (engine.activeTool === "text") {
+      engine.openTextInputAt(kb.x, kb.y);
+      return;
+    }
+    if (engine.activeTool === "step") {
+      const item: DrawItem = {
+        kind: "step",
+        color: engine.activeColor,
+        width: engine.activeStrokeWidth,
+        x: kb.x,
+        y: kb.y,
+        num: engine.nextStepNumber(),
+      };
+      engine.items.push(item);
+      engine.updateDirtyTilesForBBox(engine.computeItemBBox(item));
+      engine.renderAll();
+      announceStatus(lang.sr_kb_placed);
+      return;
+    }
+    if (kb.down) {
+      engine.finishStroke(kbPos(), "keyboard");
+      kb.down = false;
+      announceStatus(lang.sr_kb_pen_up);
+    } else {
+      engine.commitPendingText();
+      engine.startStroke(kbPos(), "keyboard");
+      kb.down = true;
+      announceStatus(lang.sr_kb_pen_down);
+    }
+  });
+
   canvasEl.addEventListener("pointermove", (e) => {
     if (!e.isPrimary || !engine.drawing) return;
     engine.moveStroke(relPos(e), e.pointerType);
