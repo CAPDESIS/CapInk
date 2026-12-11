@@ -3413,14 +3413,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let missing = dir.join("nope.json");
         let pk = "00".repeat(32);
-        let err = verify_update_manifest_files(&missing, None, &pk).unwrap_err();
+        let err = verify_update_manifest_files(&missing, None, &pk, 1_760_000_100).unwrap_err();
         let msg = format!("{err:#}");
         assert!(msg.contains("nope.json"), "{msg}");
         assert!(msg.contains("cannot open update manifest"), "{msg}");
 
         let bad = dir.join("bad.json");
         std::fs::write(&bad, "{ not json").unwrap();
-        let err = verify_update_manifest_files(&bad, None, &pk).unwrap_err();
+        let err = verify_update_manifest_files(&bad, None, &pk, 1_760_000_100).unwrap_err();
         let msg = format!("{err:#}");
         assert!(msg.contains("bad.json"), "{msg}");
         assert!(msg.contains("not a valid CAPINK-UPDATE-V1"), "{msg}");
