@@ -457,6 +457,7 @@ export function initDemoController(deps: DemoControllerDeps) {
     const dict = translations[deps.getLang()];
     if (active) {
       demoEl.setAttribute("role", "dialog");
+      demoEl.removeAttribute("aria-labelledby");
       demoEl.setAttribute("aria-modal", "true");
       demoEl.setAttribute("aria-label", dict.demo_fs_dialog_aria);
       savedSiblingInert = [];
@@ -472,7 +473,8 @@ export function initDemoController(deps: DemoControllerDeps) {
         cur = parent;
       }
     } else {
-      demoEl.removeAttribute("role");
+      demoEl.setAttribute("role", "region");
+      demoEl.setAttribute("aria-labelledby", "demo-title");
       demoEl.removeAttribute("aria-modal");
       demoEl.removeAttribute("aria-label");
       for (const { el, prevInert } of savedSiblingInert) {

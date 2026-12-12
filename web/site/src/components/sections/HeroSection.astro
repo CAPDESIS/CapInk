@@ -19,64 +19,70 @@ const heroProofItems: readonly MetricItem[] = [
 ---
 <section class="hero-glow pt-8 pb-12 sm:pt-12 sm:pb-16">
   <Container>
-    <div class="mx-auto max-w-3xl text-center">
-      <Badge i18nKey="hero_badge" tone="success" />
-
-      <h1
-        data-i18n="hero_title"
-        class="mt-4 text-3xl font-bold tracking-tight text-[var(--text-primary)] sm:text-5xl sm:leading-[1.1]"
-      >
-        {en.hero_title}
-      </h1>
-
-      <p
-        data-i18n="hero_subtitle"
-        class="mx-auto mt-4 max-w-2xl text-base leading-relaxed text-[var(--text-secondary)] sm:text-lg"
-      >
-        {en.hero_subtitle}
-      </p>
-
-      <div class="mt-7 flex flex-wrap items-center justify-center gap-3">
-        <Button href={SITE.releasesUrl} variant="primary" external i18nKey="hero_cta_download">
-          <Icon slot="icon" name="download" />
-        </Button>
-        <Button href="#demo" variant="secondary" i18nKey="hero_cta_demo" />
+    <div class="grid items-center gap-6 md:grid-cols-2 lg:gap-12">
+      <div>
+        <Badge i18nKey="hero_badge" tone="brand" />
+        <h1
+          data-i18n="hero_title"
+          class="mt-4 max-w-[13ch] text-[clamp(2.6rem,6vw,4.75rem)] leading-[1.02] font-bold tracking-[-0.055em] text-balance text-[var(--text-primary)]"
+        >
+          {en.hero_title}
+        </h1>
+        <svg aria-hidden="true" viewBox="0 0 390 40" class="mt-1 w-4/5 max-w-96 text-[var(--accent-text)]">
+          <path d="M4 28Q101 4 258 17T354 11" stroke="currentColor" stroke-width="6" stroke-linecap="round" fill="none"/>
+          <path d="M36 30Q90 18 165 23T287 33" stroke="currentColor" stroke-width="3" stroke-linecap="round" fill="none" opacity=".5"/>
+          <path d="M352 15l8-11 8 8-12 7-6-1z M362 3l3-3h12l-8 10z" fill="currentColor"/>
+        </svg>
       </div>
 
-      <div class="mt-4 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs font-medium text-[var(--text-muted)]">
-        <a
-          href={SITE.manualPdfUrl}
-          download="CapInk-User-Manual.pdf"
-          class="inline-flex items-center gap-1.5 rounded py-1 text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+      <div>
+        <p
+          data-i18n="hero_subtitle"
+          class="max-w-[48ch] text-base leading-relaxed text-pretty text-[var(--text-secondary)] lg:text-lg"
         >
-          <Icon name="book" class="h-3.5 w-3.5" />
-          <span data-i18n="hero_cta_manual">{en.hero_cta_manual}</span>
-        </a>
-        <span class="text-[var(--border-strong)]" aria-hidden="true">·</span>
-        <a
-          href="#architecture"
-          data-i18n="hero_cta_tech"
-          class="rounded py-1 text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-        >
-          {en.hero_cta_tech}
-        </a>
-        <span class="text-[var(--border-strong)]" aria-hidden="true">·</span>
-        <a
-          href={SITE.repoUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          class="inline-flex items-center gap-1.5 rounded py-1 text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-        >
-          <Icon name="github" class="h-3.5 w-3.5" />
-          <span data-i18n="hero_cta_source">{en.hero_cta_source}</span>
-        </a>
+          {en.hero_subtitle}
+        </p>
+        <div class="mt-5 grid gap-2 sm:flex sm:flex-wrap">
+          <Button href={SITE.releasesUrl} variant="primary" external i18nKey="hero_cta_download">
+            <Icon slot="icon" name="download" />
+          </Button>
+          <Button href="#demo" variant="secondary" i18nKey="hero_cta_demo" />
+        </div>
+        <div class="mt-2 flex flex-wrap items-center gap-x-3 text-xs sm:gap-x-4 sm:text-sm font-medium">
+          <a href={SITE.manualPdfUrl} download="CapInk-User-Manual.pdf" class="resource">
+            <Icon name="book" class="h-4 w-4" />
+            <span data-i18n="hero_cta_manual">{en.hero_cta_manual}</span>
+          </a>
+          <a href="#architecture" data-i18n="hero_cta_tech" class="resource">
+            {en.hero_cta_tech}
+          </a>
+          <a href={SITE.repoUrl} target="_blank" rel="noopener noreferrer" class="resource">
+            <Icon name="github" class="h-4 w-4" />
+            <span data-i18n="hero_cta_source">{en.hero_cta_source}</span>
+          </a>
+        </div>
       </div>
     </div>
 
-    <div class="mt-8">
+    <div class="mt-5 sm:mt-8">
       <InteractiveDemo />
     </div>
 
     <MetricStrip items={heroProofItems} class="mt-8" />
   </Container>
 </section>
+
+<style>
+  .resource {
+    display: inline-flex;
+    min-height: 2.75rem;
+    align-items: center;
+    gap: .4rem;
+    color: var(--text-secondary);
+    text-underline-offset: .25em;
+  }
+  .resource:hover, .resource:focus-visible {
+    color: var(--accent-text);
+    text-decoration: underline;
+  }
+</style>

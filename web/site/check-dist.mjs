@@ -22,6 +22,11 @@ for (const key of ["xs", "s", "m", "l", "xl"]) {
 assert.ok(/hreflang="es"/.test(html) && /hreflang="x-default"/.test(html), "hreflang alternates present");
 assert.ok(/id="meta-og-locale"/.test(html), "og:locale is script-updatable");
 assert.ok(/<canvas[^>]*id="ink-canvas"[^>]*role="application"/s.test(html) || /<canvas[^>]*role="application"[^>]*id="ink-canvas"/s.test(html), "canvas has an interactive role");
+const demo = html.match(/<div[^>]*id="demo"[^>]*>/)?.[0];
+assert.ok(/<a[^>]*href="#demo"/.test(html), "the interactive canvas is linked");
+assert.ok(demo?.includes('tabindex="-1"'), "the jump link needs a focusable region");
+assert.ok(demo.includes('role="region"') && demo.includes('aria-labelledby="demo-title"'), "the canvas region has a heading");
+assert.match(html, /<h2[^>]*id="demo-title"[^>]*data-i18n="demo_title"[^>]*>[^<]*\S[^<]*<\/h2>/, "a localized heading labels the demo");
 const mobileLinks = html.match(/<a[^>]*class="[^"]*mobile-nav-link[^"]*"[^>]*>/g) ?? [];
 assert.ok(mobileLinks.length > 0 && mobileLinks.every((t) => t.includes("focus-visible:ring-2")), "mobile nav links have focus-visible styles");
 console.log("check-dist: served HTML contracts OK");
