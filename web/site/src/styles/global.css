@@ -199,6 +199,24 @@
     min-height: 0;
   }
 
+  /* Keep every tool reachable without letting wrapped controls squeeze out the canvas. */
+  #demo:is(:fullscreen, .demo-fs-fallback) .demo-controls {
+    max-block-size: 40dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  @media (max-height: 40rem) {
+    #demo:is(:fullscreen, .demo-fs-fallback) :is(.demo-intro, .demo-status) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  }
+
   #demo-width-range {
     accent-color: var(--accent);
   }
