@@ -1,7 +1,7 @@
 pub use crate::scene::RenderError;
 use crate::scene::{
-    ARROW_HEAD_RATIO, SurfaceRenderer, active_text_pill_colors, contrast_text_color,
-    keycast_palette, spotlight_alpha,
+    ARROW_HEAD_RATIO, SurfaceRenderer, active_text_pill_colors, arrowhead_legs,
+    contrast_text_color, keycast_palette, spotlight_alpha,
 };
 use capink_core::config::CursorHighlightShape;
 use capink_core::filter::pressure_radius_dip_with;
@@ -819,14 +819,8 @@ pub struct SoftwareTiledRenderer {
 /// Upper bound for a stroke width used in render radii and culling pads: the widest width any tool
 /// can create. Without it a corrupt width such as `f32::MAX` makes every culling pad cover the
 /// whole surface and defeats per-tile culling (#119).
-const MAX_STROKE_WIDTH_DIP: f32 = capink_core::model::MAX_STROKE_WIDTH_DIP;
-
 fn clamp_stroke_width_dip(width_dip: f32) -> f32 {
-    if width_dip.is_finite() {
-        width_dip.clamp(0.0, MAX_STROKE_WIDTH_DIP)
-    } else {
-        4.0
-    }
+    capink_core::model::clamp_width_dip(width_dip)
 }
 
 /// Test hook: address of the one engine whose next parallel frame must panic in a tile worker.
@@ -1943,17 +1937,18 @@ impl<S: PixelSurface> SurfacePainter<S> {
         if eff_col.a == 0 {
             return;
         }
+        let width_dip = clamp_stroke_width_dip(shape.width_dip);
         let bounds = if shape.bounds.is_valid() {
             shape.bounds
         } else {
             Aabb2D::from_points(shape.start.0, shape.start.1, shape.end.0, shape.end.1)
         };
         let arrow_pad = if shape.kind == ShapeKind::Arrow {
-            (shape.width_dip.max(0.0) * ARROW_HEAD_RATIO * dpi).max(12.0) * xform.scale
+            (width_dip * ARROW_HEAD_RATIO * dpi).max(12.0) * xform.scale
         } else {
             0.0
         };
-        let pad_px = (shape.width_dip.max(0.0) * 0.5 * dpi * xform.scale) + arrow_pad + 4.0;
+        let pad_px = (width_dip * 0.5 * dpi * xform.scale) + arrow_pad + 4.0;
         let (pad_nx, pad_ny) = xform.pad_px_to_doc_norm(pad_px);
         if !aabb_intersects_padded(bounds, doc_clip, pad_nx, pad_ny) {
             return;
@@ -1961,7 +1956,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
 
         let (x0, y0) = xform.map_norm_to_px(shape.start.0, shape.start.1);
         let (x1, y1) = xform.map_norm_to_px(shape.end.0, shape.end.1);
-        let r = (shape.width_dip.max(0.0) * 0.5 * dpi * xform.scale).max(1.2);
+        let r = (width_dip * 0.5 * dpi * xform.scale).max(1.2);
         if !x0.is_finite()
             || !y0.is_finite()
             || !x1.is_finite()
@@ -2000,41 +1995,12 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     clip,
                     true,
                 );
-                let dx = x1 - x0;
-                let dy = y1 - y0;
-                let len = (dx * dx + dy * dy).sqrt().max(1.0);
-                if !len.is_finite() {
+                let head = (width_dip * ARROW_HEAD_RATIO * dpi).max(12.0) * xform.scale;
+                let Some([a, b]) = arrowhead_legs((x1, y1), x1 - x0, y1 - y0, head) else {
                     return;
-                }
-                let ux = dx / len;
-                let uy = dy / len;
-                let head =
-                    (shape.width_dip.max(0.0) * ARROW_HEAD_RATIO * dpi).max(12.0) * xform.scale;
-                if !head.is_finite() {
-                    return;
-                }
-                let px = -uy;
-                let py = ux;
-                self.draw_capsule_clipped(
-                    x1,
-                    y1,
-                    x1 - ux * head + px * (head * 0.45),
-                    y1 - uy * head + py * (head * 0.45),
-                    r,
-                    eff_col,
-                    clip,
-                    true,
-                );
-                self.draw_capsule_clipped(
-                    x1,
-                    y1,
-                    x1 - ux * head - px * (head * 0.45),
-                    y1 - uy * head - py * (head * 0.45),
-                    r,
-                    eff_col,
-                    clip,
-                    true,
-                );
+                };
+                self.draw_capsule_clipped(x1, y1, a.0, a.1, r, eff_col, clip, true);
+                self.draw_capsule_clipped(x1, y1, b.0, b.1, r, eff_col, clip, true);
             }
             ShapeKind::Rect => {
                 let left = x0.min(x1);
@@ -2141,16 +2107,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 let top = y0.min(y1);
                 let bottom = y0.max(y1);
                 self.draw_redact_mosaic_clipped(
-                    left,
-                    top,
-                    right,
-                    bottom,
-                    shape.width_dip,
-                    eff_col.a,
-                    frozen,
-                    clip,
-                    dpi,
-                    xform,
+                    left, top, right, bottom, width_dip, eff_col.a, frozen, clip, dpi, xform,
                 );
             }
         }
@@ -5408,7 +5365,10 @@ mod tests {
 
     #[test]
     fn stroke_width_is_clamped_so_culling_pads_stay_finite() {
-        assert_eq!(clamp_stroke_width_dip(f32::MAX), MAX_STROKE_WIDTH_DIP);
+        assert_eq!(
+            clamp_stroke_width_dip(f32::MAX),
+            capink_core::model::MAX_STROKE_WIDTH_DIP
+        );
         assert_eq!(clamp_stroke_width_dip(-3.0), 0.0);
         assert_eq!(clamp_stroke_width_dip(f32::INFINITY), 4.0);
         assert_eq!(clamp_stroke_width_dip(f32::NAN), 4.0);
@@ -5466,6 +5426,78 @@ mod tests {
             "f32::MAX width flooded {painted} px of a 512x512 surface"
         );
         assert_eq!(huge, legit);
+    }
+
+    /// #186 through the real render path: a corner shape with `2e38`/`f32::MAX` width must paint
+    /// exactly like the widest width a user can create and stay inside its corner tiles.
+    #[test]
+    fn huge_shape_width_renders_like_max_legit_width_and_stays_in_corner() {
+        use capink_core::{BoardMode, MonitorId, MonitorRect};
+
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 512, 512, 1.0).unwrap();
+        let render_with = |width: f32, kind: ShapeKind| {
+            let mut eng = CapInkEngine::new(mon, EngineConfig::default());
+            eng.doc.mode = BoardMode::Transparent;
+            eng.doc.shapes.push(ShapeItem {
+                id: 1,
+                kind,
+                color: ColorRgba::CORAL_RED,
+                width_dip: width,
+                start: (0.02, 0.02),
+                end: (0.12, 0.10),
+                filled: false,
+                style: StrokeStyleKind::Solid,
+                opacity: 1.0,
+                bounds: Aabb2D::from_points(0.02, 0.02, 0.12, 0.10),
+                ..Default::default()
+            });
+            eng.mark_all_dirty();
+            let mut renderer = SoftwareTiledRenderer::new(512, 512);
+            renderer.set_max_threads(1);
+            renderer.render_incremental(&mut eng);
+            renderer.rgba_buf
+        };
+
+        for kind in [ShapeKind::Ellipse, ShapeKind::Arrow, ShapeKind::Rect] {
+            let legit = render_with(capink_core::model::MAX_STROKE_WIDTH_DIP, kind);
+            assert_eq!(render_with(2e38, kind), legit);
+            assert_eq!(render_with(f32::MAX, kind), legit);
+            let painted = legit.iter().skip(3).step_by(4).filter(|a| **a > 0).count();
+            assert!(
+                painted > 0 && painted < 512 * 512 / 4,
+                "kind={kind:?} painted {painted} px"
+            );
+            let far_tile_ink = (0..512u32)
+                .flat_map(|y| (0..512u32).map(move |x| (x, y)))
+                .filter(|&(x, y)| {
+                    (x >= 256 || y >= 256) && legit[((y * 512 + x) * 4 + 3) as usize] > 0
+                })
+                .count();
+            assert_eq!(far_tile_ink, 0, "kind={kind:?} touched far tile");
+        }
+    }
+
+    #[test]
+    fn loaded_json_extremes_render_like_clamped_legit_board() {
+        use capink_core::{BoardMode, MonitorId, MonitorRect};
+
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 512, 512, 1.0).unwrap();
+        let render_raw = |shape_w: &str, font: &str, radius: &str| {
+            let raw = format!(
+                r#"{{"schema_version":1,"monitor":{{"id":1,"x":0,"y":0,"width":512,"height":512,"dpi_scale":1.0}},"shapes":[{{"id":1,"kind":"Ellipse","color":{{"r":255,"g":90,"b":90,"a":255}},"width_dip":{shape_w},"start":[0.02,0.02],"end":[0.12,0.10],"filled":false}}],"texts":[{{"id":2,"color":{{"r":255,"g":255,"b":255,"a":255}},"pos":[0.5,0.5],"font_size_dip":{font},"markdown":"Hi"}}],"steps":[{{"id":3,"number":1,"pos":[0.8,0.8],"color":{{"r":79,"g":124,"b":255,"a":255}},"radius_dip":{radius}}}]}}"#
+            );
+            let mut eng = CapInkEngine::new(mon, EngineConfig::default());
+            eng.doc.mode = BoardMode::Transparent;
+            eng.load_json(&raw).unwrap();
+            let mut renderer = SoftwareTiledRenderer::new(512, 512);
+            renderer.set_max_threads(1);
+            let stats = renderer.render_incremental(&mut eng);
+            assert!(stats.repainted_tiles > 0);
+            renderer.rgba_buf
+        };
+        let legit = render_raw("128.0", "128.0", "64.0");
+        assert_eq!(render_raw("1e30", "1e30", "1e30"), legit);
+        assert_eq!(render_raw("2e38", "2e38", "2e38"), legit);
     }
 
     #[test]

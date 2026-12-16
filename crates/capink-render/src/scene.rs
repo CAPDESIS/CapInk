@@ -58,6 +58,36 @@ pub fn spotlight_alpha(dim_opacity: f32) -> u8 {
     (dim_opacity.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
+/// Computes the two arrowhead leg endpoints from `tip` along `(dx, dy)` with leg length `head`.
+/// Returns `None` instead of non-finite coordinates so callers never feed Inf/NaN to a renderer.
+#[inline]
+pub fn arrowhead_legs(tip: (f32, f32), dx: f32, dy: f32, head: f32) -> Option<[(f32, f32); 2]> {
+    if !tip.0.is_finite()
+        || !tip.1.is_finite()
+        || !dx.is_finite()
+        || !dy.is_finite()
+        || !head.is_finite()
+    {
+        return None;
+    }
+    let len = (dx * dx + dy * dy).sqrt().max(1.0);
+    if !len.is_finite() {
+        return None;
+    }
+    let (ux, uy) = (dx / len, dy / len);
+    let (px, py) = (-uy, ux);
+    let offset = head * 0.45;
+    let a = (
+        tip.0 - ux * head + px * offset,
+        tip.1 - uy * head + py * offset,
+    );
+    let b = (
+        tip.0 - ux * head - px * offset,
+        tip.1 - uy * head - py * offset,
+    );
+    (a.0.is_finite() && a.1.is_finite() && b.0.is_finite() && b.1.is_finite()).then_some([a, b])
+}
+
 /// Visual tokens for each selectable `KeyCastStyle` format, shared across D2D, software, and GDI preview.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct KeyCastPalette {
@@ -249,6 +279,26 @@ mod tests {
         assert_eq!(spotlight_alpha(2.0), 255);
         assert_eq!(spotlight_alpha(f32::NAN), 0);
         assert_eq!(spotlight_alpha(f32::INFINITY), 0);
+    }
+
+    #[test]
+    fn arrowhead_legs_stay_finite_for_clamped_width_and_reject_overflow() {
+        let width = capink_core::model::clamp_width_dip(2e38);
+        assert_eq!(width, capink_core::model::MAX_STROKE_WIDTH_DIP);
+        let head = (width * ARROW_HEAD_RATIO).max(12.0);
+        assert!(head.is_finite() && head <= 500.0);
+        let legs = arrowhead_legs((256.0, 128.0), -100.0, 50.0, head).unwrap();
+        assert!(legs.iter().all(|p| p.0.is_finite() && p.1.is_finite()));
+        assert!(
+            legs.iter()
+                .all(|p| p.0 > 0.0 && p.0 < 1024.0 && p.1 > -512.0 && p.1 < 1024.0)
+        );
+        // An unclamped huge head or non-finite input never reaches a renderer draw call.
+        assert!(arrowhead_legs((256.0, 128.0), -100.0, 50.0, 2e38 * ARROW_HEAD_RATIO).is_none());
+        assert!(arrowhead_legs((f32::NAN, 128.0), -100.0, 50.0, 12.0).is_none());
+        assert!(arrowhead_legs((256.0, 128.0), f32::INFINITY, 50.0, 12.0).is_none());
+        assert!(arrowhead_legs((256.0, 128.0), -100.0, 50.0, f32::INFINITY).is_none());
+        assert!(arrowhead_legs((f32::MAX, f32::MAX), -f32::MAX, -f32::MAX, f32::MAX).is_none());
     }
 
     #[test]

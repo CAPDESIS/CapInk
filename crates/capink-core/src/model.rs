@@ -3,13 +3,35 @@ use thiserror::Error;
 
 pub const CHUNK_SIZE: usize = 64;
 
-/// Widest stroke width (DIP) any tool can create (per-tool and config clamps stop at 128).
-/// Loaded documents and renderers clamp to it, so a corrupt width cannot flood every tile.
+/// Widest stroke or shape width (DIP) any tool can create (per-tool and config clamps stop at
+/// 128). Loaded documents and renderers clamp to it, so a corrupt width cannot flood every tile.
 pub const MAX_STROKE_WIDTH_DIP: f32 = 128.0;
+/// Smallest/largest legitimate text font size (DIP), matching `ToolsConfig` sanitization.
+pub const MIN_TEXT_FONT_SIZE_DIP: f32 = 8.0;
+pub const MAX_TEXT_FONT_SIZE_DIP: f32 = 128.0;
+/// Smallest/largest legitimate step badge radius (DIP), matching `ToolsConfig` sanitization.
+pub const MIN_STEP_RADIUS_DIP: f32 = 6.0;
+pub const MAX_STEP_RADIUS_DIP: f32 = 64.0;
 
 #[inline]
 fn finite_or(value: f32, fallback: f32) -> f32 {
     if value.is_finite() { value } else { fallback }
+}
+
+/// Clamps `value` into `min..=max`, falling back when non-finite (NaN/Inf).
+#[inline]
+pub fn clamp_finite_range(value: f32, fallback: f32, min: f32, max: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(min, max)
+    } else {
+        fallback
+    }
+}
+
+/// Bounds a shape/stroke width in DIP so culling pads and arrowheads stay finite.
+#[inline]
+pub fn clamp_width_dip(width_dip: f32) -> f32 {
+    clamp_finite_range(width_dip, 4.0, 0.0, MAX_STROKE_WIDTH_DIP)
 }
 
 #[derive(Debug, Error)]
