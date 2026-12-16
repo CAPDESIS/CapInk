@@ -1608,17 +1608,27 @@ fn apply_and_save_settings(state: &mut SettingsState) {
         reset_toolbar: state.reset_toolbar_pending,
     });
     state.reset_toolbar_pending = false;
-    state.status_text = tr(state.locale, UiKey::SettingsSavedOk).to_owned();
-    state.status_is_error = false;
-    refresh_shortcuts_list_and_capture(state);
 
     let ov = state.overlay_hwnd;
     // SAFETY: Notifying overlay HWND that validated settings are queued in `pending_apply`.
-    unsafe {
-        if IsWindow(Some(ov)).as_bool() {
-            let _ = PostMessageW(Some(ov), WM_APP_SETTINGS_APPLIED, WPARAM(0), LPARAM(0));
-        }
+    let notified = unsafe {
+        IsWindow(Some(ov)).as_bool()
+            && PostMessageW(Some(ov), WM_APP_SETTINGS_APPLIED, WPARAM(0), LPARAM(0)).is_ok()
+    };
+    if notified {
+        state.status_text = tr(state.locale, UiKey::SettingsSavedOk).to_owned();
+        state.status_is_error = false;
+    } else {
+        // Disk save succeeded and the update stays queued in `pending_apply`
+        // for the next Apply, but the overlay was not notified: reporting
+        // "saved" here would strand the queued update silently (#121).
+        eprintln!(
+            "capink: settings saved but overlay apply notification failed; update remains pending"
+        );
+        state.status_text = tr(state.locale, UiKey::SettingsErrApplyNotifyFailed).to_owned();
+        state.status_is_error = true;
     }
+    refresh_shortcuts_list_and_capture(state);
 }
 
 fn handle_captured_key(state: &mut SettingsState, vk: u32, is_altgr_hint: bool) {
@@ -4329,10 +4339,17 @@ mod tests {
                 handle_captured_key(&mut st, u32::from(VK_ESCAPE.0), false);
                 assert!(!st.capture_armed);
 
-                // Reset Toolbar + Apply & Save
+                // Reset Toolbar + Apply & Save. The harness overlay HWND is
+                // null, so the apply notification cannot land: the save must
+                // report the notify failure (not "saved") while the update
+                // stays queued in pending_apply for the next Apply (#121).
                 st.reset_toolbar_pending = true;
                 apply_and_save_settings(&mut st);
-                assert!(!st.status_is_error);
+                assert!(st.status_is_error);
+                assert_eq!(
+                    st.status_text,
+                    tr(Locale::Es, UiKey::SettingsErrApplyNotifyFailed)
+                );
             }
 
             let queued = pending
