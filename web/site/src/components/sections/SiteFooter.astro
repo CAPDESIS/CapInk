@@ -8,7 +8,7 @@ const en = translations.en;
 <footer class="site-footer border-t border-[var(--border-subtle)] bg-[var(--bg-page)] py-12">
   <Container>
     <div class="grid gap-10 sm:grid-cols-2 lg:grid-cols-12">
-      <div class="lg:col-span-6">
+      <div class="lg:col-span-4">
         <a
           href="/"
           class="inline-flex items-center gap-2.5 rounded-lg font-semibold tracking-tight text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
@@ -26,6 +26,9 @@ const en = translations.en;
         </p>
         <p data-i18n="footer_copy" class="mt-4 text-xs text-[var(--text-muted)]">
           {en.footer_copy}
+        </p>
+        <p data-i18n="footer_responsible" class="mt-1 text-xs text-[var(--text-muted)]">
+          {en.footer_responsible}
         </p>
       </div>
 
@@ -102,6 +105,56 @@ const en = translations.en;
               class="rounded hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               {en.footer_monetization}
+            </a>
+          </li>
+        </ul>
+      </div>
+
+      <div class="lg:col-span-2">
+        <h2 data-i18n="footer_col_legal" class="text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)]">
+          {en.footer_col_legal}
+        </h2>
+        <ul class="mt-3 space-y-2 text-xs text-[var(--text-secondary)]">
+          <li>
+            <a
+              href="https://capdesis.com/software/privacidad/"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-i18n="footer_privacy"
+              class="rounded hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            >
+              {en.footer_privacy}
+            </a>
+          </li>
+          <li>
+            <a
+              href="https://capdesis.com/software/terminos/"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-i18n="footer_terms"
+              class="rounded hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            >
+              {en.footer_terms}
+            </a>
+          </li>
+          <li>
+            <a
+              href="https://capdesis.com/software/reembolsos/"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-i18n="footer_refunds"
+              class="rounded hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            >
+              {en.footer_refunds}
+            </a>
+          </li>
+          <li>
+            <a
+              href="mailto:contacto@capdesis.com"
+              data-i18n="footer_support"
+              class="rounded hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            >
+              {en.footer_support}
             </a>
           </li>
         </ul>

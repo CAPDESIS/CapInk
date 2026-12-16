@@ -405,7 +405,7 @@ export const es: TranslationDict = {
   tier1_list_lead: "Incluido gratis",
   tier2_name: "Edición Pro · Actualizaciones Automáticas",
   tier2_badge: "Opcional para Apoyar",
-  tier2_price: "$19",
+  tier2_price: "$19 USD",
   tier2_price_unit: "pago único (sin suscripción)",
   tier2_desc:
     "La misma app completa más actualizaciones automáticas verificadas y soporte prioritario, mientras impulsas las versiones nativas para Mac, Linux y móvil.",
@@ -431,4 +431,10 @@ export const es: TranslationDict = {
   footer_github: "Repositorio en GitHub",
   footer_manual: "Manual de Usuario (PDF)",
   footer_monetization: "Docs de Actualizaciones y Licencias",
+  footer_col_legal: "Legal",
+  footer_privacy: "Aviso de Privacidad",
+  footer_terms: "Términos de Uso",
+  footer_refunds: "Política de Reembolsos",
+  footer_support: "Soporte y Derechos ARCO",
+  footer_responsible: "Operado por CAPDESIS S.A. de C.V.",
 };

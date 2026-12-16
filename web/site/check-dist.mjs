@@ -30,4 +30,23 @@ assert.ok(demo.includes('role="region"') && demo.includes('aria-labelledby="demo
 assert.match(html, /<h2[^>]*id="demo-title"[^>]*data-i18n="demo_title"[^>]*>[^<]*\S[^<]*<\/h2>/, "a localized heading labels the demo");
 const mobileLinks = html.match(/<a[^>]*class="[^"]*mobile-nav-link[^"]*"[^>]*>/g) ?? [];
 assert.ok(mobileLinks.length > 0 && mobileLinks.every((t) => t.includes("focus-visible:ring-2")), "mobile nav links have focus-visible styles");
+// Paid Pro tier must show the USD currency and ship legal/support footer
+// links (#191): schema.org declares priceCurrency USD, the visible price
+// must not be ambiguous with MXN in the Spanish view.
+assert.ok(html.includes("$19 USD"), "Pro tier price must show USD currency");
+for (const href of [
+  "https://capdesis.com/software/privacidad/",
+  "https://capdesis.com/software/terminos/",
+  "https://capdesis.com/software/reembolsos/",
+]) {
+  assert.ok(html.includes(`href="${href}"`), `footer legal link missing: ${href}`);
+}
+assert.ok(
+  html.includes('href="mailto:contacto@capdesis.com"'),
+  "footer support mailto missing",
+);
+assert.ok(
+  html.includes("CAPDESIS S.A. de C.V."),
+  "responsible operator identification missing from footer",
+);
 console.log("check-dist: served HTML contracts OK");
