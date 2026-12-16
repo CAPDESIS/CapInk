@@ -343,6 +343,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn camera_window_title_wiring_uses_localized_helper_not_literal() {
+        let camera_src = include_str!("windows/camera.rs");
+        let production = camera_src
+            .split("#[cfg(test)]")
+            .next()
+            .expect("camera.rs must keep production code before tests");
+        assert!(!production.contains("CapInk Camera"));
+        assert!(production.contains("camera_window_title(locale)"));
+    }
+
+    #[test]
     fn macos_and_linux_capability_probes_report_truthful_stub_flags() {
         let mac = macos::probe_capabilities();
         assert_eq!(mac.os, "macos");

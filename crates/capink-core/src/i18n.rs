@@ -1708,6 +1708,11 @@ pub const CAMERA_BUBBLE_SIZE_MAX_DIP: f32 = 440.0;
 /// Default camera bubble size (DIP) used when a non-finite size is provided.
 pub const CAMERA_BUBBLE_SIZE_DEFAULT_DIP: f32 = 220.0;
 
+/// Returns the localized window title for the floating camera bubble.
+pub const fn camera_window_title(locale: Locale) -> &'static str {
+    tr(locale, UiKey::MenuCameraBubble)
+}
+
 /// Menu label keys for the camera bubble presets (S/M/L/XL), in ascending order.
 pub const CAMERA_BUBBLE_SIZE_MENU_KEYS: [UiKey; 4] = [
     UiKey::MenuCameraSizeSmall,
@@ -1946,6 +1951,24 @@ mod tests {
             assert_eq!(camera_bubble_size_dip(idx), Some(size));
         }
         assert_eq!(camera_bubble_size_dip(4), None);
+    }
+
+    #[test]
+    fn camera_window_title_follows_active_locale() {
+        assert_eq!(
+            camera_window_title(Locale::En),
+            "Floating Camera (FaceScreen)"
+        );
+        assert_eq!(
+            camera_window_title(Locale::Es),
+            "Cámara Flotante (FaceScreen)"
+        );
+        for locale in [Locale::En, Locale::Es] {
+            assert_eq!(
+                camera_window_title(locale),
+                tr(locale, UiKey::MenuCameraBubble)
+            );
+        }
     }
 
     #[test]
