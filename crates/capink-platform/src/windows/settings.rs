@@ -1,6 +1,7 @@
 use super::monitors::work_rect_for_monitor;
 use super::toolbar::{ResolvedTheme, resolve_theme_from_config};
 use crate::PlatformError;
+use crate::wide::to_wide_z;
 use capink_core::config::{
     AppConfig, CameraFilter, CameraRingLight, CameraShape, CursorHighlightShape, KeyCastPosition,
     KeyCastStyle, ToolbarConfig, ToolbarTheme, format_keycast_token,
@@ -602,11 +603,6 @@ struct CaptureBoxState {
 #[inline]
 fn to_colorref(c: ColorRgba) -> COLORREF {
     COLORREF(u32::from(c.r) | (u32::from(c.g) << 8) | (u32::from(c.b) << 16))
-}
-
-#[inline]
-fn to_wide_z(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 /// Converts a Win32 virtual key (`VK_*`) into a platform-neutral CapInk `KeyCode`.
