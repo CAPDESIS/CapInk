@@ -275,7 +275,14 @@
   #demo-undo,
   #demo-clear,
   #demo-fullscreen,
-  .width-preset-btn {
+  .width-preset-btn,
+  #demo-font,
+  #demo-keycast-bar button,
+  .site-header .theme-btn,
+  .site-header .lang-btn,
+  .site-header-brand,
+  #mobile-menu-toggle {
+    min-width: 44px;
     min-height: 44px;
   }
 
@@ -284,6 +291,24 @@
   .color-swatch-btn {
     width: 44px;
     height: 44px;
+  }
+
+  #demo-width-range,
+  #canvas-text-input {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  #demo-width-range {
+    background-color: transparent;
+  }
+
+  .site-header nav a,
+  .site-footer a {
+    display: inline-flex;
+    align-items: center;
+    min-width: 44px;
+    min-height: 44px;
   }
 }
 
