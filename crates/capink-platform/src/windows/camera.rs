@@ -13,8 +13,8 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{
@@ -1262,9 +1262,49 @@ pub fn enumerate_video_devices() -> Vec<String> {
     names
 }
 
+/// Number of MediaFoundation capture workers currently alive. Tests use it
+/// to prove Drop/restart never overlap two workers on the same device (#125).
+static ACTIVE_CAPTURE_WORKERS: AtomicUsize = AtomicUsize::new(0);
+
+struct CaptureWorkerGuard;
+
+impl CaptureWorkerGuard {
+    fn new() -> Self {
+        ACTIVE_CAPTURE_WORKERS.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for CaptureWorkerGuard {
+    fn drop(&mut self) {
+        ACTIVE_CAPTURE_WORKERS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// `IMFMediaSource` handle shared between the capture worker and the
+/// control thread solely to publish the live source for shutdown.
+///
+/// SAFETY: Media Foundation objects are free-threaded; the only cross-thread
+/// operations performed through this wrapper are COM reference counting
+/// (`Clone`) and `MFShutdownObject` from `stop_and_join`. The interface
+/// does not opt into `Send` itself (raw vtable pointer field), hence the
+/// explicit assertion, scoped to this shutdown-only use.
+struct SharedMediaSource(IMFMediaSource);
+
+impl Clone for SharedMediaSource {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+// SAFETY: see `SharedMediaSource` doc comment.
+unsafe impl Send for SharedMediaSource {}
+
 struct MediaFoundationCapture {
     stop_flag: Arc<AtomicBool>,
-    done_signal: Arc<(Mutex<bool>, Condvar)>,
+    /// Live media source published by the worker so `stop_and_join` can shut
+    /// it down from the control thread, unblocking a pending `ReadSample`.
+    source_slot: Arc<Mutex<Option<SharedMediaSource>>>,
     join: Option<JoinHandle<()>>,
 }
 
@@ -1276,9 +1316,9 @@ impl MediaFoundationCapture {
         frame_slot: Arc<Mutex<CameraFrameSlot>>,
     ) -> Self {
         let stop_flag = Arc::new(AtomicBool::new(false));
-        let done_signal = Arc::new((Mutex::new(false), Condvar::new()));
+        let source_slot: Arc<Mutex<Option<SharedMediaSource>>> = Arc::new(Mutex::new(None));
         let stop_worker = Arc::clone(&stop_flag);
-        let done_worker = Arc::clone(&done_signal);
+        let source_worker = Arc::clone(&source_slot);
         let hwnd_raw = hwnd.0 as isize;
         let fps = target_fps.clamp(15, 60);
         let join = thread::Builder::new()
@@ -1290,42 +1330,43 @@ impl MediaFoundationCapture {
                     fps,
                     stop_worker,
                     frame_slot,
+                    source_worker,
                 );
-                let (lock, cv) = &*done_worker;
-                if let Ok(mut done) = lock.lock() {
-                    *done = true;
-                    cv.notify_all();
-                }
             })
             .ok();
         Self {
             stop_flag,
-            done_signal,
+            source_slot,
             join,
+        }
+    }
+
+    /// Requests the worker to stop and joins it before returning. The live
+    /// media source (when published) is shut down first so a worker blocked
+    /// in `ReadSample` wakes with an error instead of detaching; the handle
+    /// is always joined, so no worker can outlive this call and a following
+    /// `start` never overlaps a second worker on the same device (#125).
+    fn stop_and_join(&mut self) {
+        self.stop_flag.store(true, Ordering::SeqCst);
+        let published = self.source_slot.lock().ok().and_then(|slot| slot.clone());
+        if let Some(src) = published {
+            // SAFETY: `src` is a live IMFMediaSource published by the worker;
+            // shutting it down is the documented way to interrupt its
+            // blocking reads. The worker may race to shut it down too;
+            // MFShutdownObject is idempotent-safe and errors are ignored.
+            unsafe {
+                let _ = MFShutdownObject(&src.0);
+            }
+        }
+        if let Some(h) = self.join.take() {
+            let _ = h.join();
         }
     }
 }
 
 impl Drop for MediaFoundationCapture {
     fn drop(&mut self) {
-        self.stop_flag.store(true, Ordering::SeqCst);
-        let (lock, cv) = &*self.done_signal;
-        let exited = if let Ok(guard) = lock.lock() {
-            if *guard {
-                true
-            } else {
-                cv.wait_timeout_while(guard, Duration::from_millis(60), |done| !*done)
-                    .map(|(g, _)| *g)
-                    .unwrap_or(false)
-            }
-        } else {
-            false
-        };
-        if let Some(h) = self.join.take()
-            && exited
-        {
-            let _ = h.join();
-        }
+        self.stop_and_join();
     }
 }
 
@@ -1477,7 +1518,9 @@ fn capture_worker_loop(
     target_fps: u16,
     stop: Arc<AtomicBool>,
     slot: Arc<Mutex<CameraFrameSlot>>,
+    source_slot: Arc<Mutex<Option<SharedMediaSource>>>,
 ) {
+    let _worker_guard = CaptureWorkerGuard::new();
     // SAFETY: Worker-thread COM + Media Foundation initialization and deterministic shutdown on exit.
     unsafe {
         let com_hr = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -1527,6 +1570,14 @@ fn capture_worker_loop(
                                 if let Ok(r) = MFCreateSourceReaderFromMediaSource(&src, &ra) {
                                     reader = Some(r);
                                     media_source = Some(src);
+                                    // Publish for stop_and_join: shutting the
+                                    // source down interrupts a blocked
+                                    // ReadSample on the control thread (#125).
+                                    if let (Ok(mut published), Some(src)) =
+                                        (source_slot.lock(), &media_source)
+                                    {
+                                        *published = Some(SharedMediaSource(src.clone()));
+                                    }
                                 } else {
                                     let _ = MFShutdownObject(&src);
                                 }
@@ -1604,6 +1655,9 @@ fn capture_worker_loop(
             }
 
             drop(reader);
+            if let Ok(mut published) = source_slot.lock() {
+                let _ = published.take();
+            }
             if let Some(src) = media_source {
                 let _ = MFShutdownObject(&src);
                 drop(src);
@@ -2839,6 +2893,34 @@ mod tests {
     use capink_core::MonitorId;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, SendMessageW};
+
+    fn wait_for_active_workers(want: usize) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while ACTIVE_CAPTURE_WORKERS.load(Ordering::SeqCst) != want {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "active capture workers did not reach {want}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    // Drop must join the worker (never detach it), so a restart can never
+    // run two workers on the same device at once (#125). Runs without a
+    // camera: the worker loops on device enumeration until stopped.
+    #[test]
+    fn capture_drop_joins_worker_before_restart_no_overlap() {
+        let slot = Arc::new(Mutex::new(CameraFrameSlot::default()));
+        let first = MediaFoundationCapture::start(HWND::default(), 0, 30, Arc::clone(&slot));
+        wait_for_active_workers(1);
+        drop(first);
+        assert_eq!(ACTIVE_CAPTURE_WORKERS.load(Ordering::SeqCst), 0);
+
+        let second = MediaFoundationCapture::start(HWND::default(), 0, 30, slot);
+        wait_for_active_workers(1);
+        drop(second);
+        assert_eq!(ACTIVE_CAPTURE_WORKERS.load(Ordering::SeqCst), 0);
+    }
 
     #[test]
     fn pixel_converters_cover_rgb32_rgb24_nv12_yuy2_mirror_and_bounds() {
