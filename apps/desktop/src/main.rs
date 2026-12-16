@@ -436,8 +436,35 @@ fn main() -> Result<()> {
         }
         let settings_json = capink_diag::scrub_sensitive(&serde_json::to_string(&diag_cfg)?);
         let log_dir = capink_log_dir(&config_path);
+        let logger = match RollingLogger::new(log_dir.clone()) {
+            Ok(lg) => Some(Arc::new(lg)),
+            Err(err) => {
+                let detail = capink_diag::scrub_sensitive(&format!(
+                    "Could not initialize rolling logger in {}: {err}",
+                    log_dir.display()
+                ));
+                eprintln!("[capink] {}", detail.trim_end_matches(['\r', '\n']));
+                None
+            }
+        };
         let logs_raw = read_latest_rolling_log(&log_dir);
-        export_diag_zip(&zip_path, &sys, &ring.summary(), &settings_json, &logs_raw)?;
+        if let Err(err) =
+            export_diag_zip(&zip_path, &sys, &ring.summary(), &settings_json, &logs_raw)
+        {
+            let failure = capink_diag::scrub_sensitive(&format!(
+                "Failed to export diag zip to {}: {err}",
+                zip_path.display()
+            ));
+            if let Some(lg) = logger.as_ref()
+                && let Err(log_err) = lg.append_line("ERROR", &failure)
+            {
+                let detail = capink_diag::scrub_sensitive(&format!(
+                    "Could not record diag zip failure in rolling log: {log_err}"
+                ));
+                eprintln!("[capink] {}", detail.trim_end_matches(['\r', '\n']));
+            }
+            return Err(err.into());
+        }
         println!("Exported scrubbed diagnostics to {}", zip_path.display());
         return Ok(());
     }

@@ -188,6 +188,74 @@ fn cli_diag_zip_scrubs_config_tokens_and_rolling_logs() {
 }
 
 #[test]
+fn cli_diag_zip_failure_exits_nonzero_and_logs_scrubbed_error() {
+    let tmp = TempDirGuard::new("capink_cli_diag_zip_failure");
+    let cfg_path = tmp.0.join("config.json");
+    let log_dir = tmp.0.join("logs");
+    // Existing regular file as parent makes the destination fail even for privileged users.
+    let blocker = tmp.0.join("unwritable-secretuser999@example.com");
+    std::fs::write(&blocker, b"not a directory").unwrap();
+    let zip_path = blocker.join("diag.zip");
+
+    let out = capink_bin()
+        .arg("--diag-zip")
+        .arg(&zip_path)
+        .arg("--config")
+        .arg(&cfg_path)
+        .output()
+        .expect("failed to execute capink --diag-zip");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "diag zip failure must exit non-zero, status={}, stderr={stderr}",
+        out.status
+    );
+    assert!(
+        stderr.contains("I/O failure"),
+        "diag zip failure must still report an error on stderr, got: {stderr}"
+    );
+    assert!(!zip_path.exists(), "failed export must not leave diag.zip");
+
+    let mut log_files: Vec<_> = std::fs::read_dir(&log_dir)
+        .expect("diag zip failure must keep log directory readable")
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("capink-") && name.ends_with(".log"))
+        })
+        .collect();
+    log_files.sort();
+    assert_eq!(
+        log_files.len(),
+        1,
+        "diag zip failure must be persisted in a rolling log file: {log_files:?}"
+    );
+    let log_txt = std::fs::read_to_string(&log_files[0]).unwrap();
+    assert!(
+        log_txt.contains("[ERROR]"),
+        "missing ERROR level: {log_txt}"
+    );
+    assert!(
+        log_txt.contains("Failed to export diag zip"),
+        "missing failure entry: {log_txt}"
+    );
+    assert!(
+        log_txt.contains("I/O failure"),
+        "missing I/O error detail: {log_txt}"
+    );
+    assert!(
+        !log_txt.contains("secretuser999@example.com"),
+        "sensitive destination path leaked into rolling log: {log_txt}"
+    );
+    assert!(
+        log_txt.contains("<EMAIL>"),
+        "scrubbed destination marker missing: {log_txt}"
+    );
+}
+
+#[test]
 fn cli_smoke_json_passes_all_checks() {
     let out = capink_bin()
         .args(["--smoke", "--json"])
