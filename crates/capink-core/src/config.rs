@@ -1778,8 +1778,11 @@ pub fn sync_parent_dir(path: &Path) {
     }
 }
 
-/// Copies an existing config that `load_or_default` could not honor (corrupt JSON, oversized,
-/// or written by a newer schema) to a `.bak` sibling before a save overwrites it.
+/// Copies an existing config that `load_or_default` could not honor (corrupt JSON or written by
+/// a newer schema) to a `.bak` sibling before a save overwrites it.
+///
+/// Oversized configs are skipped: `load_or_default` rejects them without reading, and copying a
+/// multi-GiB file to `.oversized.bak` would duplicate it on disk before the save replaces it.
 fn preserve_unusable_original(path: &Path) {
     let Ok(meta) = fs::metadata(path) else {
         return;
@@ -1787,28 +1790,27 @@ fn preserve_unusable_original(path: &Path) {
     if !meta.is_file() {
         return;
     }
-    let reason = if meta.len() > AppConfig::MAX_CONFIG_BYTES {
-        Some("oversized".to_string())
-    } else {
-        match fs::read_to_string(path) {
-            Ok(raw) => match serde_json::from_str::<serde_json::Value>(&raw) {
-                Ok(v) => {
-                    let ver = v
-                        .get("schema_version")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(0);
-                    if ver > u64::from(AppConfig::CURRENT_SCHEMA_VERSION) {
-                        Some(format!("v{ver}"))
-                    } else if serde_json::from_value::<AppConfig>(v).is_err() {
-                        Some("corrupt".to_string())
-                    } else {
-                        None
-                    }
+    if meta.len() > AppConfig::MAX_CONFIG_BYTES {
+        return;
+    }
+    let reason = match fs::read_to_string(path) {
+        Ok(raw) => match serde_json::from_str::<serde_json::Value>(&raw) {
+            Ok(v) => {
+                let ver = v
+                    .get("schema_version")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                if ver > u64::from(AppConfig::CURRENT_SCHEMA_VERSION) {
+                    Some(format!("v{ver}"))
+                } else if serde_json::from_value::<AppConfig>(v).is_err() {
+                    Some("corrupt".to_string())
+                } else {
+                    None
                 }
-                Err(_) => Some("corrupt".to_string()),
-            },
-            Err(_) => Some("unreadable".to_string()),
-        }
+            }
+            Err(_) => Some("corrupt".to_string()),
+        },
+        Err(_) => Some("unreadable".to_string()),
     };
     if let Some(reason) = reason {
         let mut bak = path.as_os_str().to_os_string();
@@ -1900,14 +1902,31 @@ mod tests {
         let ver_bak = bak(&format!("v{}", AppConfig::CURRENT_SCHEMA_VERSION + 1));
         assert_eq!(std::fs::read_to_string(ver_bak).unwrap(), newer);
 
-        let big = vec![b' '; AppConfig::MAX_CONFIG_BYTES as usize + 1];
-        std::fs::write(&path, &big).unwrap();
+        // Oversized configs are rejected without reading and must never be copied to `.bak`:
+        // a sparse file above the cap must be replaced without duplicating it on disk.
+        let _ = std::fs::remove_file(&path);
+        {
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_len(AppConfig::MAX_CONFIG_BYTES * 4).unwrap();
+        }
         assert_eq!(AppConfig::load_or_default(&path), AppConfig::default());
         cfg.save_atomic(&path).unwrap();
-        assert_eq!(
-            std::fs::metadata(bak("oversized")).unwrap().len(),
-            big.len() as u64
+        assert!(
+            !bak("oversized").exists(),
+            "oversized config must not be backed up"
         );
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".bak"))
+            .collect();
+        assert!(
+            !leftovers.iter().any(|name| name.contains("oversized")),
+            "unexpected oversized backup: {leftovers:?}"
+        );
+        let saved = std::fs::metadata(&path).unwrap().len();
+        assert!(saved <= AppConfig::MAX_CONFIG_BYTES);
         assert_eq!(AppConfig::load_or_default(&path), AppConfig::default());
 
         let _ = std::fs::remove_dir_all(dir);
