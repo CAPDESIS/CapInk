@@ -166,7 +166,7 @@ For `web/site` or `plugins/streamdeck`:
 4. **Verify Full Gate:** Run `cargo fmt --all -- --check`, `cargo clippy`, `cargo test --workspace`, and `capink --smoke --bench --json` (confirming `P01–P09` pass and release size `< 2,621,440` bytes).
 
 <!-- capdesis-modulos:inicio -->
-## Módulos compartidos CAPDESIS — no reimplementar
+## Módulos compartidos CAPDESIS - no reimplementar
 Fuente única: `CAPDESIS/capdesis-fleet-modularization` `docs/fleet-modularization/MODULOS-COMPARTIDOS.md` (ADR 212). Si una capacidad no está aquí, no existe módulo: no inventes bloque. Este bloque lo regenera `scripts/modulos/sync_bloque_modulos.py`; no lo edites a mano.
 - **Pagos** `CAPDESIS/capdesis-billing` (`v0.16.0` (un solo tag para los cuatro ejes)): Go `github.com/CAPDESIS/capdesis-billing` (`billing`, `billing/stripe`, `billing/iap`, `billing/pricecheck`, `billing/webhookledger`); Dart `capdesis_billing` (`flutter/`); TS `@capdesis/billing-ts` (`ts/`); PHP `capdesis/capdesis-billing` (Composer VCS, raíz). Prohibido: Cliente HTTP propio contra Stripe, verificación de webhook propia, IAP propio, cálculo de precio en cliente. G2: `api.stripe.com`/`stripe-go`/`stripe-php` fuera de `capdesis-billing` falla en `enforce`.
 - **Correo** `CAPDESIS/capdesis-email` (`go/v0.1.0`; TS `ts-v0.1.0`): Go `github.com/CAPDESIS/capdesis-email/go` (`resend`, `emailx`, `svix`); TS `@capdesis/email` (`ts/`); PHP: sin eje (sin consumidor medido, D9). Prohibido: Cliente Resend propio, SMTP cliente en producción, verificador Svix propio, envío sin `Idempotency-Key`. G2: `api.resend.com`/`net/smtp`/`gomail`/`PHPMailer`/`nodemailer` fuera de `capdesis-email` falla en `enforce`.
