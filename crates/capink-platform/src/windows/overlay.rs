@@ -1247,6 +1247,24 @@ fn report_export_failure(detail: &str) {
     notify_overlay_wakeup();
 }
 
+/// Reports the outcome of copying a screenshot to the clipboard (#122):
+/// failure goes through the export-failure HUD path (stderr + pending HUD),
+/// success confirms with a dedicated HUD. Runs on the UI thread, so the
+/// success HUD can be pushed directly whenever the state is reachable.
+fn report_clipboard_result(rc: &RefCell<OverlayState>, result: &Result<(), PlatformError>) {
+    match result {
+        Ok(()) => {
+            if let Ok(st) = rc.try_borrow() {
+                let locale = st.locale;
+                st.engine
+                    .lock()
+                    .push_action_hud(tr(locale, UiKey::HudClipboardCopied), qpc_now_us());
+            }
+        }
+        Err(e) => report_export_failure(&format!("clipboard: {e}")),
+    }
+}
+
 fn dispatch_export_task(flag: &Arc<AtomicBool>, task: impl FnOnce() + Send + 'static) {
     if !try_begin_inflight(flag) {
         return;
@@ -2643,8 +2661,9 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
                         }
                     }
                 } else {
-                    let _ =
+                    let result =
                         copy_rgba_to_clipboard(bgra_snap.width, bgra_snap.height, &bgra_snap.bgra);
+                    report_clipboard_result(rc, &result);
                 }
             }
         }
@@ -7018,6 +7037,28 @@ mod tests {
         dispatch_tray_action(hwnd, &rc, TrayAction::Quit);
         assert!(!is_overlay_alive(hwnd));
         assert_eq!(OVERLAY_HWND.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn clipboard_result_reports_failure_hud_and_success_hud() {
+        let _lock = OVERLAY_TEST_LOCK.lock();
+        EXPORT_FAILURE_PENDING.store(false, Ordering::Release);
+        let (hwnd, rc, engine, _guard) =
+            create_hidden_test_overlay(Some(make_test_temp_dir("clipboard_feedback")));
+
+        // Failure (e.g. clipboard occupied): the export-failure HUD pends.
+        report_clipboard_result(&rc, &Err(PlatformError::Os("clipboard busy".to_string())));
+        assert!(EXPORT_FAILURE_PENDING.swap(false, Ordering::AcqRel));
+
+        // Success: the dedicated copied HUD becomes the active action HUD.
+        report_clipboard_result(&rc, &Ok(()));
+        let eng = engine.lock();
+        assert_eq!(
+            eng.active_action_hud(qpc_now_us()),
+            Some(tr(Locale::En, UiKey::HudClipboardCopied))
+        );
+        drop(eng);
+        dispatch_tray_action(hwnd, &rc, TrayAction::Quit);
     }
 
     #[test]
