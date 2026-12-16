@@ -1,4 +1,5 @@
 import { translations, type Lang, type ThemePref } from "../data/i18n";
+import { createMobileMenu } from "./mobileMenu";
 
 const LANG_STORAGE_KEY = "capink-lang";
 const THEME_STORAGE_KEY = "capink-theme";
@@ -23,7 +24,6 @@ export function prefersReducedMotion(): boolean {
 export interface AppPreferencesState {
   lang: Lang;
   themePref: ThemePref;
-  mobileMenuOpen: boolean;
 }
 
 export function detectInitialThemePref(): ThemePref {
@@ -58,7 +58,6 @@ export function initPreferences(hooks: {
   const state: AppPreferencesState = {
     lang: detectInitialLang(),
     themePref: detectInitialThemePref(),
-    mobileMenuOpen: false,
   };
 
   const mobileToggle = document.getElementById("mobile-menu-toggle") as HTMLButtonElement | null;
@@ -66,6 +65,23 @@ export function initPreferences(hooks: {
   const iconOpen = document.getElementById("mobile-menu-icon-open");
   const iconClose = document.getElementById("mobile-menu-icon-close");
   const textInput = document.getElementById("canvas-text-input") as HTMLInputElement | null;
+
+  const mobileMenu = createMobileMenu(
+    document,
+    window,
+    {
+      toggle: mobileToggle,
+      nav: mobileNav,
+      iconOpen,
+      iconClose,
+      links: Array.from(document.querySelectorAll<HTMLElement>(".mobile-nav-link")),
+    },
+    {
+      open: () => translations[state.lang].nav_menu_open,
+      close: () => translations[state.lang].nav_menu_close,
+    },
+    () => canTriggerAction("mobile-menu"),
+  );
 
   function applyTheme(pref: ThemePref, persist = true) {
     state.themePref = pref;
@@ -145,7 +161,7 @@ export function initPreferences(hooks: {
       btn.classList.toggle("text-[var(--text-secondary)]", !isActive);
     });
 
-    mobileToggle?.setAttribute("aria-label", state.mobileMenuOpen ? dict.nav_menu_close : dict.nav_menu_open);
+    mobileToggle?.setAttribute("aria-label", mobileMenu.isOpen() ? dict.nav_menu_close : dict.nav_menu_open);
 
     try {
       localStorage.setItem(LANG_STORAGE_KEY, lang);
@@ -153,18 +169,6 @@ export function initPreferences(hooks: {
       // Ignore storage restrictions
     }
     hooks.onLanguageChanged(lang);
-  }
-
-  function setMobileMenu(open: boolean) {
-    state.mobileMenuOpen = open;
-    mobileNav?.classList.toggle("hidden", !open);
-    iconOpen?.classList.toggle("hidden", open);
-    iconClose?.classList.toggle("hidden", !open);
-    mobileToggle?.setAttribute("aria-expanded", String(open));
-    mobileToggle?.setAttribute(
-      "aria-label",
-      open ? translations[state.lang].nav_menu_close : translations[state.lang].nav_menu_open
-    );
   }
 
   document.querySelectorAll<HTMLButtonElement>("[data-lang-btn]").forEach((btn) => {
@@ -195,26 +199,14 @@ export function initPreferences(hooks: {
     }
   }
 
-  mobileToggle?.addEventListener("click", () => {
-    if (!canTriggerAction("mobile-menu")) return;
-    setMobileMenu(!state.mobileMenuOpen);
-  });
-
-  document.querySelectorAll(".mobile-nav-link").forEach((link) => {
-    link.addEventListener("click", () => setMobileMenu(false));
-  });
-
   applyTheme(state.themePref, false);
   applyLanguage(state.lang);
 
   return {
     getLang: () => state.lang,
     getResolvedTheme: () => getResolvedTheme(state.themePref),
-    isMobileMenuOpen: () => state.mobileMenuOpen,
-    closeMobileMenu: () => {
-      setMobileMenu(false);
-      mobileToggle?.focus();
-    },
+    isMobileMenuOpen: () => mobileMenu.isOpen(),
+    closeMobileMenu: () => mobileMenu.closeAndFocusToggle(),
   };
 }
 
