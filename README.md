@@ -245,3 +245,19 @@ Dual-licensed under either:
 - Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
 
 at your option. Copyright (c) 2026 **CAPDESIS S.A. de C.V.**
+
+The dual-license SPDX expression `MIT OR Apache-2.0` is declared in `Cargo.toml`
+(`[workspace.package] license`). Both full license texts are kept at the repository
+root: `LICENSE-MIT` and `LICENSE-APACHE`. There is no separate root `LICENSE` file
+because neither option replaces the other.
+
+**GitHub license metadata note:** GitHub's license detector may report `Other`
+(`NOASSERTION`) for this dual-license layout until it recognizes the two separate
+license files as `MIT OR Apache-2.0`. That metadata does not change the license
+terms above. You can verify the declared SPDX expression in `Cargo.toml` and inspect
+the current GitHub metadata with:
+
+```bash
+gh api repos/CAPDESIS/CapInk/license --jq '.license.spdx_id' # may report NOASSERTION
+gh api repos/CAPDESIS/CapInk/contents/Cargo.toml --jq '.content' | base64 --decode | grep '^license'
+```
