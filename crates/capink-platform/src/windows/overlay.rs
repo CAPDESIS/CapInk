@@ -4288,13 +4288,14 @@ unsafe extern "system" fn overlay_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    catch_panic("overlay", || {
-        overlay_wnd_proc_inner(hwnd, msg, wparam, lparam)
-    })
-    .unwrap_or_else(|| {
-        // SAFETY: Fallback to default Win32 window procedure if an unexpected panic occurred inside WndProc.
-        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-    })
+    catch_panic(
+        "overlay",
+        || overlay_wnd_proc_inner(hwnd, msg, wparam, lparam),
+        || {
+            // SAFETY: Fallback to default Win32 window procedure if an unexpected panic occurred inside WndProc.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        },
+    )
 }
 
 fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {

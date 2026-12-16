@@ -18,38 +18,8 @@ fn payload_text(payload: &(dyn Any + Send)) -> &str {
         // SAFETY: `id` matched `String`, exactly the erased payload type.
         unsafe { &*(ptr as *const String) }.as_str()
     } else {
-        "<non-str>"
+        "?"
     }
-}
-
-/// Appends a sanitized, byte-bounded `raw` to `out` starting at `*pos`.
-///
-/// # Safety
-/// `out` must point to at least `*pos + raw.len().min(max) + 1` writable bytes.
-#[inline(never)]
-unsafe fn append_bounded(out: *mut u8, pos: &mut usize, raw: &str, max: usize) {
-    let bytes = raw.as_bytes();
-    let mut end = bytes.len().min(max);
-    while !raw.is_char_boundary(end) {
-        end -= 1;
-    }
-    let truncated = end < bytes.len();
-    let mut p = *pos;
-    for &byte in bytes.iter().take(end) {
-        // SAFETY: Caller guarantees capacity for `max + 1` bytes; `end <= max`.
-        unsafe {
-            *out.add(p) = if byte.is_ascii_control() { b' ' } else { byte };
-        }
-        p += 1;
-    }
-    if truncated {
-        // SAFETY: Caller guarantees 1 extra byte for the truncation marker.
-        unsafe {
-            *out.add(p) = b'~';
-        }
-        p += 1;
-    }
-    *pos = p;
 }
 
 #[cfg(windows)]
@@ -109,20 +79,51 @@ fn write_line(line: &[u8]) {
 }
 
 #[inline(never)]
-fn log_panic(context: &str, payload: &(dyn Any + Send)) {
+#[allow(improper_ctypes_definitions)]
+extern "C" fn log_panic(context: &str, payload: &(dyn Any + Send)) {
     let mut out = std::mem::MaybeUninit::<[u8; MAX_LINE_BYTES]>::uninit();
     let base = out.as_mut_ptr().cast::<u8>();
+    let raw_payload = payload_text(payload);
     let mut pos = 0usize;
-    // SAFETY: `pos` + bounded context (<=128+1) fits inside `MAX_LINE_BYTES`, leaving separator/payload/newline.
-    unsafe {
-        append_bounded(base, &mut pos, context, MAX_CONTEXT_BYTES);
-        *base.add(pos) = b':';
-        *base.add(pos + 1) = b' ';
+    let mut part = 0usize;
+    while part < 2 {
+        if part == 1 {
+            // SAFETY: Context (<=128+1) precedes the 2-byte separator and payload.
+            unsafe {
+                *base.add(pos) = b':';
+                *base.add(pos + 1) = b' ';
+            }
+            pos += 2;
+        }
+        let (raw, max) = if part == 0 {
+            (context, MAX_CONTEXT_BYTES)
+        } else {
+            (raw_payload, MAX_PAYLOAD_BYTES)
+        };
+        let bytes = raw.as_bytes();
+        let mut end = bytes.len().min(max);
+        while !raw.is_char_boundary(end) {
+            end -= 1;
+        }
+        // SAFETY: `MAX_LINE_BYTES` reserves context+max+marker for both parts and newline.
+        for &byte in bytes.iter().take(end) {
+            // SAFETY: `pos` stays within `MAX_LINE_BYTES` while writing the bounded part.
+            unsafe {
+                *base.add(pos) = if byte.is_ascii_control() { b' ' } else { byte };
+            }
+            pos += 1;
+        }
+        if end < bytes.len() {
+            // SAFETY: One marker byte is reserved after each bounded part.
+            unsafe {
+                *base.add(pos) = b'~';
+            }
+            pos += 1;
+        }
+        part += 1;
     }
-    pos += 2;
-    // SAFETY: `pos` + bounded payload (<=512+3) + newline fits inside `MAX_LINE_BYTES`.
+    // SAFETY: One final byte is reserved for the newline; `pos <= MAX_LINE_BYTES - 1`.
     let line = unsafe {
-        append_bounded(base, &mut pos, payload_text(payload), MAX_PAYLOAD_BYTES);
         *base.add(pos) = b'\n';
         pos += 1;
         std::slice::from_raw_parts(base, pos)
@@ -131,22 +132,21 @@ fn log_panic(context: &str, payload: &(dyn Any + Send)) {
 }
 
 /// Installs the process-wide panic hook: one sanitized, bounded stderr line with location + payload.
-#[inline(never)]
 pub fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
-        let context = info.location().map_or("?", |loc| loc.file());
+        let context = info.location().map_or("", |loc| loc.file());
         log_panic(context, info.payload());
     }));
 }
 
-/// Runs `f` under `catch_unwind`; on panic logs context + payload once and returns `None`.
+/// Runs `f` under `catch_unwind`; on panic logs context + payload once and returns `fallback()`.
 #[inline]
-pub fn catch_panic<T>(context: &str, f: impl FnOnce() -> T) -> Option<T> {
+pub fn catch_panic<T>(context: &str, f: impl FnOnce() -> T, fallback: impl FnOnce() -> T) -> T {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
-        Ok(value) => Some(value),
+        Ok(value) => value,
         Err(payload) => {
             log_panic(context, payload.as_ref());
-            None
+            fallback()
         }
     }
 }
@@ -192,7 +192,7 @@ mod tests {
         assert_eq!(owned_line, "overlay: owned boom\n");
         let code = 42u32;
         let (_, non_string) = with_capture(|| log_panic("overlay", &code));
-        assert_eq!(non_string, "overlay: <non-str>\n");
+        assert_eq!(non_string, "overlay: ?\n");
         let empty = String::new();
         let (_, empty_line) = with_capture(|| log_panic("", &empty));
         assert_eq!(empty_line, ": \n");
@@ -238,13 +238,13 @@ mod tests {
     #[test]
     fn catch_panic_preserves_values_and_logs_panics_once() {
         let _guard = PANIC_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let (result, captured) = with_capture(|| catch_panic("ok_ctx", || Some(7u8)));
-        assert_eq!(result, Some(Some(7)));
+        let (result, captured) = with_capture(|| catch_panic("ok_ctx", || Some(7u8), || None));
+        assert_eq!(result, Some(7));
         assert!(captured.is_empty());
 
         let (result, captured) =
-            with_capture(|| catch_panic("wnd_ctx", || -> u8 { panic!("boom {}", 7) }));
-        assert_eq!(result, None);
+            with_capture(|| catch_panic("wnd_ctx", || -> u8 { panic!("boom {}", 7) }, || 99));
+        assert_eq!(result, 99);
         assert_eq!(captured, "wnd_ctx: boom 7\n");
     }
 
