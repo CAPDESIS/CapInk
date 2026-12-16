@@ -4,6 +4,56 @@ import assert from "node:assert/strict";
 import "./check-touch-targets.mjs";
 
 const html = fs.readFileSync(new URL("./dist/index.html", import.meta.url), "utf8");
+const htaccessUrl = new URL("./dist/.htaccess", import.meta.url);
+assert.ok(fs.existsSync(htaccessUrl), "dist/.htaccess must be emitted for Hostinger/Apache");
+const htaccess = fs.readFileSync(htaccessUrl, "utf8");
+
+const rewriteBlock = htaccess.match(/<IfModule mod_rewrite\.c>([\s\S]*?)<\/IfModule>/)?.[1];
+assert.ok(rewriteBlock, ".htaccess must contain an active mod_rewrite block");
+const rewriteDirectives = rewriteBlock
+  .split(/\r?\n/)
+  .map((line) => line.trim())
+  .filter((line) => line.length > 0 && !line.startsWith("#"));
+const engineIndex = rewriteDirectives.indexOf("RewriteEngine On");
+assert.ok(engineIndex >= 0, ".htaccess must enable mod_rewrite with RewriteEngine On");
+const wwwIndex = rewriteDirectives.indexOf("RewriteCond %{HTTP_HOST} ^www\\.capink\\.pro$ [NC]");
+assert.ok(wwwIndex > engineIndex, ".htaccess must match the www.capink.pro host case-insensitively");
+assert.equal(
+  rewriteDirectives[wwwIndex + 1],
+  "RewriteRule ^(.*)$ https://capink.pro/$1 [R=301,L]",
+  "www.capink.pro must 301-redirect to https://capink.pro/ preserving path and query",
+);
+const httpsIndex = rewriteDirectives.indexOf("RewriteCond %{HTTPS} !=on");
+assert.ok(httpsIndex > engineIndex, ".htaccess must force HTTPS for direct plain-HTTP requests");
+assert.equal(
+  rewriteDirectives[httpsIndex + 1],
+  "RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]",
+  "HTTPS redirect must respect Cloudflare's X-Forwarded-Proto header to avoid loops",
+);
+assert.equal(
+  rewriteDirectives[httpsIndex + 2],
+  "RewriteRule ^(.*)$ https://capink.pro/$1 [R=301,L]",
+  "HTTP requests must 301-redirect to https://capink.pro/ preserving path and query",
+);
+for (const contract of [
+  "Content-Security-Policy \"default-src 'self'",
+  "frame-ancestors 'none'",
+  "Content-Security-Policy \"default-src 'self'; object-src 'self'; frame-ancestors 'none'; upgrade-insecure-requests\"",
+  "Strict-Transport-Security \"max-age=31536000; includeSubDomains; preload\"",
+  "X-Content-Type-Options \"nosniff\"",
+  "X-Frame-Options \"DENY\"",
+  "Referrer-Policy \"strict-origin-when-cross-origin\"",
+  "Permissions-Policy \"camera=(), microphone=(), geolocation=(), payment=(), usb=()\"",
+  '<FilesMatch "^index\\.html$">',
+  '<FilesMatch "\\.pdf$">',
+  '<FilesMatch "\\.[A-Za-z0-9_-]{6,}\\.(css|js)$">',
+  'Header set Cache-Control "no-cache, must-revalidate"',
+  'Header set Cache-Control "public, max-age=3600"',
+  'Header set Cache-Control "public, max-age=31536000, immutable"',
+  'Header set Content-Disposition "inline"',
+]) {
+  assert.ok(htaccess.includes(contract), `.htaccess must preserve security/cache contract: ${contract}`);
+}
 
 const panelTags = html.match(/<div[^>]*data-eng-panel="[^"]+"[^>]*>/g) ?? [];
 assert.ok(panelTags.length >= 4, "engineering panels must be rendered");
@@ -30,4 +80,4 @@ assert.ok(demo.includes('role="region"') && demo.includes('aria-labelledby="demo
 assert.match(html, /<h2[^>]*id="demo-title"[^>]*data-i18n="demo_title"[^>]*>[^<]*\S[^<]*<\/h2>/, "a localized heading labels the demo");
 const mobileLinks = html.match(/<a[^>]*class="[^"]*mobile-nav-link[^"]*"[^>]*>/g) ?? [];
 assert.ok(mobileLinks.length > 0 && mobileLinks.every((t) => t.includes("focus-visible:ring-2")), "mobile nav links have focus-visible styles");
-console.log("check-dist: served HTML contracts OK");
+console.log("check-dist: served HTML and .htaccess contracts OK");
