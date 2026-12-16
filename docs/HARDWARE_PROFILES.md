@@ -15,7 +15,7 @@ Hardware classification is implemented in pure safe Rust (`#![forbid(unsafe_code
   - `primary_gpu: Option<GpuAdapterInfo>` & `gpu_count: usize` — Primary display adapter metadata.
   - `power_source: PowerSource` (`Ac`, `Battery`, `Unknown`) & `battery_saver: bool`.
   - `total_display_megapixels: f32` — Aggregate pixel load across connected displays.
-  - `max_display_refresh_hz: u16` — Highest native display refresh rate detected across connected displays (`60–480 Hz+`).
+  - `max_display_refresh_hz: u16` — Highest native display refresh rate detected across connected displays (`30–1000 Hz`).
 
 ---
 
@@ -50,9 +50,9 @@ Hardware classification is implemented in pure safe Rust (`#![forbid(unsafe_code
 |---|---|---|---|---|---|---|
 | **`Auto`** | Resolves dynamically to one of the 4 tiers below | Inherited | Inherited | Inherited | Inherited | Inherited |
 | **`Eco`** | Battery / Battery Saver, `< 4` cores, `< 4,000 MiB` RAM, or `Software` GPU | `Q1Balanced` | `min(monitor_hz, 60)` (`~16_666 µs`) | `true` | `cores.min(2).max(1)` (`1–2`) | `false` |
-| **`Balanced`** | `>= 4` cores, `>= 4,000 MiB` RAM, non-software GPU | `Q2High` | Native `monitor_hz` (`60–480Hz+`, `1_000_000 / hz`) | `true` | `(cores / 2).clamp(1, 16).min(cores)` | `false` |
-| **`Performance`** | `>= 8` cores, `>= 8,000 MiB` RAM, `Integrated` / `Discrete` / `DiscreteHighVram` | `Q3Ultra` | Native `monitor_hz` (`60–480Hz+`, `1_000_000 / hz`) | `true` | `cores.saturating_sub(1).clamp(1, 32).min(cores)` | `true` |
-| **`Ultra`** | `>= 12` cores, `>= 16,000 MiB` RAM, `Discrete` / `DiscreteHighVram` | `Q3Ultra` | Native `monitor_hz` (`60–480Hz+`, `1_000_000 / hz`) | `false` | `cores.clamp(1, 64)` | `true` |
+| **`Balanced`** | `>= 4` cores, `>= 4,000 MiB` RAM, non-software GPU | `Q2High` | Native `monitor_hz` (`30–1000 Hz`, `1_000_000 / hz`) | `true` | `(cores / 2).clamp(1, 16).min(cores)` | `false` |
+| **`Performance`** | `>= 8` cores, `>= 8,000 MiB` RAM, `Integrated` / `Discrete` / `DiscreteHighVram` | `Q3Ultra` | Native `monitor_hz` (`30–1000 Hz`, `1_000_000 / hz`) | `true` | `cores.saturating_sub(1).clamp(1, 32).min(cores)` | `true` |
+| **`Ultra`** | `>= 12` cores, `>= 16,000 MiB` RAM, `Discrete` / `DiscreteHighVram` | `Q3Ultra` | Native `monitor_hz` (`30–1000 Hz`, `1_000_000 / hz`) | `false` | `cores.clamp(1, 64)` | `true` |
 
 ### Adaptive Refresh Rate & Custom FPS Limit (`target_fps` / `--max-fps`)
 - By default (`performance.target_fps = 0`, **"Auto (Match Monitor Hz)"**), CapInk queries each display's native refresh rate (`EnumDisplaySettingsW` on Windows -> `30–1000 Hz`) and scales `target_frame_budget_us`, animation timers (`4–33 ms`), and telemetry accordingly (`60 Hz`, `120 Hz`, `144 Hz`, `165 Hz`, `240 Hz`, `360 Hz`, `480 Hz+`).
