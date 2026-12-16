@@ -3454,9 +3454,27 @@ mod tests {
         assert_eq!(g.doc.texts[0].markdown, "h");
     }
 
+    /// Serializes the two tests below, which run in the same test process.
+    ///
+    /// `single_instance_lock_is_released_when_the_holder_process_dies` forks children through
+    /// `Command::spawn()`. A forked child inherits open file descriptors until `execve()` (the
+    /// close-on-exec flag only takes effect there), so it briefly shares the parent's open file
+    /// description of `capink.lock` and keeps the `flock` held even after the parent drops its
+    /// handle. Holding this guard in both tests prevents that cross-test fork/exec race.
+    #[cfg(not(target_os = "windows"))]
+    static SINGLE_INSTANCE_LOCK_TEST_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[cfg(not(target_os = "windows"))]
+    fn serialize_single_instance_lock_test() -> std::sync::MutexGuard<'static, ()> {
+        SINGLE_INSTANCE_LOCK_TEST_SERIAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     #[cfg(not(target_os = "windows"))]
     #[test]
     fn single_instance_lock_is_exclusive_until_the_holder_drops() {
+        let _serial = serialize_single_instance_lock_test();
         let dir = std::env::temp_dir().join(format!("capink_lock_{}", std::process::id()));
         let cfg = dir.join("config.json");
         let first = acquire_single_instance_lock(&cfg).unwrap();
@@ -3473,6 +3491,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn single_instance_lock_is_released_when_the_holder_process_dies() {
+        let _serial = serialize_single_instance_lock_test();
         // flock locks belong to the open file description, so a crashed instance (killed
         // without running destructors) must not leave a stale lock behind.
         let dir = std::env::temp_dir().join(format!("capink_lock_crash_{}", std::process::id()));
