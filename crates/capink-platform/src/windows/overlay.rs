@@ -18,9 +18,10 @@ use super::settings::{
     current_settings_hwnd,
 };
 pub use super::toolbar::{
-    EXEC_ACTION_CAPTURE_LOUPE, EXEC_ACTION_EXPORT_PDF, EXEC_ACTION_OPEN_SETTINGS, EXEC_ACTION_QUIT,
-    EXEC_ACTION_SAVE_PNG, EXEC_ACTION_SCREENSHOT, EXEC_ACTION_TOGGLE_CAMERA,
-    EXEC_ACTION_TOGGLE_FREEZE_ZOOM, EXEC_ACTION_TOGGLE_LOUPE, EXEC_ACTION_TOGGLE_OVERLAY,
+    EXEC_ACTION_CAPTURE_LOUPE, EXEC_ACTION_CLEAR_BOARD, EXEC_ACTION_EXPORT_PDF,
+    EXEC_ACTION_OPEN_SETTINGS, EXEC_ACTION_QUIT, EXEC_ACTION_SAVE_PNG, EXEC_ACTION_SCREENSHOT,
+    EXEC_ACTION_TOGGLE_CAMERA, EXEC_ACTION_TOGGLE_FREEZE_ZOOM, EXEC_ACTION_TOGGLE_LOUPE,
+    EXEC_ACTION_TOGGLE_OVERLAY,
 };
 use super::toolbar::{ToolbarWindow, resolve_locale_from_setting, resolve_reduced_motion};
 use super::toolbar::{WM_APP_EXEC_ACTION, WM_APP_SYNC_AND_RENDER, toolbar_dimensions_for};
@@ -4565,6 +4566,9 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 }
                 EXEC_ACTION_TOGGLE_CAMERA => {
                     dispatch_action(hwnd, &rc, Action::ToggleCameraBubble);
+                }
+                EXEC_ACTION_CLEAR_BOARD => {
+                    dispatch_action(hwnd, &rc, Action::ClearBoard);
                 }
                 EXEC_ACTION_OPEN_SETTINGS => {
                     open_settings_window(hwnd, &rc);

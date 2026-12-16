@@ -2473,6 +2473,21 @@ fn unique_temp_path(prefix: &str, ext: &str) -> PathBuf {
     std::env::temp_dir().join(format!("{prefix}-{ts}-{pid}-{seq}.{ext}"))
 }
 
+fn remote_export_temp_path(dir: &Path) -> PathBuf {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let _ = capink_core::tmpsweep::sweep_export_tmp(dir);
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    dir.join(capink_core::tmpsweep::export_pdf_tmp_name(
+        std::process::id(),
+        nonce,
+        seq,
+    ))
+}
+
 fn write_private_new_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut opts = std::fs::OpenOptions::new();
     opts.create_new(true).write(true);
@@ -2513,10 +2528,90 @@ fn render_headless_snapshot_png(
     Ok((w, h, png.len(), out_path))
 }
 
+#[cfg(any(target_os = "windows", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RemoteOverlayExecAction {
+    ClearBoard,
+    ExportPdf,
+    SaveSnapshotPng,
+    ScreenshotClipboard,
+    ToggleCameraBubble,
+    ToggleFreezeZoom,
+    ToggleLoupe,
+    ToggleOverlay,
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn remote_overlay_exec_action(cmd: &RemoteCommand) -> Option<RemoteOverlayExecAction> {
+    match cmd {
+        RemoteCommand::ClearBoard => Some(RemoteOverlayExecAction::ClearBoard),
+        RemoteCommand::ExportPdf => Some(RemoteOverlayExecAction::ExportPdf),
+        RemoteCommand::SaveSnapshotPng => Some(RemoteOverlayExecAction::SaveSnapshotPng),
+        RemoteCommand::ScreenshotClipboard => Some(RemoteOverlayExecAction::ScreenshotClipboard),
+        RemoteCommand::ToggleCameraBubble => Some(RemoteOverlayExecAction::ToggleCameraBubble),
+        RemoteCommand::ToggleFreezeZoom => Some(RemoteOverlayExecAction::ToggleFreezeZoom),
+        RemoteCommand::ToggleLoupe => Some(RemoteOverlayExecAction::ToggleLoupe),
+        RemoteCommand::ToggleOverlay => Some(RemoteOverlayExecAction::ToggleOverlay),
+        _ => None,
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn remote_overlay_dispatch_message(action: RemoteOverlayExecAction) -> &'static str {
+    match action {
+        RemoteOverlayExecAction::ClearBoard => "cleared",
+        RemoteOverlayExecAction::ExportPdf => "PDF export dispatched",
+        RemoteOverlayExecAction::SaveSnapshotPng => "snapshot PNG dispatched",
+        RemoteOverlayExecAction::ScreenshotClipboard => "screenshot copied to clipboard",
+        RemoteOverlayExecAction::ToggleCameraBubble => "camera_bubble toggled",
+        RemoteOverlayExecAction::ToggleFreezeZoom => "freeze+zoom toggled",
+        RemoteOverlayExecAction::ToggleLoupe => "loupe toggled",
+        RemoteOverlayExecAction::ToggleOverlay => "overlay toggled",
+    }
+}
+
+#[cfg(all(target_os = "windows", not(test)))]
+fn overlay_exec_action_code(action: RemoteOverlayExecAction) -> usize {
+    use capink_platform::windows::{
+        EXEC_ACTION_CLEAR_BOARD, EXEC_ACTION_EXPORT_PDF, EXEC_ACTION_SAVE_PNG,
+        EXEC_ACTION_SCREENSHOT, EXEC_ACTION_TOGGLE_CAMERA, EXEC_ACTION_TOGGLE_FREEZE_ZOOM,
+        EXEC_ACTION_TOGGLE_LOUPE, EXEC_ACTION_TOGGLE_OVERLAY,
+    };
+    match action {
+        RemoteOverlayExecAction::ClearBoard => EXEC_ACTION_CLEAR_BOARD,
+        RemoteOverlayExecAction::ExportPdf => EXEC_ACTION_EXPORT_PDF,
+        RemoteOverlayExecAction::SaveSnapshotPng => EXEC_ACTION_SAVE_PNG,
+        RemoteOverlayExecAction::ScreenshotClipboard => EXEC_ACTION_SCREENSHOT,
+        RemoteOverlayExecAction::ToggleCameraBubble => EXEC_ACTION_TOGGLE_CAMERA,
+        RemoteOverlayExecAction::ToggleFreezeZoom => EXEC_ACTION_TOGGLE_FREEZE_ZOOM,
+        RemoteOverlayExecAction::ToggleLoupe => EXEC_ACTION_TOGGLE_LOUPE,
+        RemoteOverlayExecAction::ToggleOverlay => EXEC_ACTION_TOGGLE_OVERLAY,
+    }
+}
+
+/// On Windows, hands overlay-aware commands to the live Win32 overlay UI thread so it performs
+/// stealth capture, async export and `auto_save_sessions` handling. Returns `None` when there is
+/// no active overlay (or outside Windows), letting the headless fallback run.
+fn try_dispatch_remote_overlay(cmd: &RemoteCommand) -> Option<&'static str> {
+    #[cfg(all(target_os = "windows", not(test)))]
+    {
+        let action = remote_overlay_exec_action(cmd)?;
+        if capink_platform::windows::notify_overlay_exec_action(overlay_exec_action_code(action)) {
+            return Some(remote_overlay_dispatch_message(action));
+        }
+    }
+    #[cfg(not(all(target_os = "windows", not(test))))]
+    let _ = cmd;
+    None
+}
+
 fn apply_remote_command(
     engine: &Arc<Mutex<CapInkEngine>>,
     cmd: RemoteCommand,
 ) -> Result<String, String> {
+    if let Some(msg) = try_dispatch_remote_overlay(&cmd) {
+        return Ok(msg.to_owned());
+    }
     if matches!(cmd, RemoteCommand::ScreenshotClipboard) {
         #[cfg(target_os = "windows")]
         {
@@ -2567,12 +2662,6 @@ fn apply_remote_command(
             })
         }
     } else if matches!(cmd, RemoteCommand::SaveSnapshotPng) {
-        #[cfg(all(target_os = "windows", not(test)))]
-        if capink_platform::windows::notify_overlay_exec_action(
-            capink_platform::windows::EXEC_ACTION_SAVE_PNG,
-        ) {
-            return Ok("snapshot PNG dispatched".to_owned());
-        }
         #[cfg(target_os = "windows")]
         {
             let mon = engine.lock().doc.monitor;
@@ -2626,7 +2715,7 @@ fn apply_remote_command(
             )
         };
         let pdf_bytes = export_deck_to_pdf(&pages, w, h);
-        let out_path = unique_temp_path("capink-export", "pdf");
+        let out_path = remote_export_temp_path(&std::env::temp_dir());
         write_private_new_file(&out_path, &pdf_bytes)
             .map(|()| {
                 format!(
@@ -2729,12 +2818,6 @@ fn apply_remote_command(
                 Ok(format!("board_mode={next:?}"))
             }
             RemoteCommand::ToggleFreezeZoom => {
-                #[cfg(target_os = "windows")]
-                if capink_platform::windows::notify_overlay_exec_action(
-                    capink_platform::windows::EXEC_ACTION_TOGGLE_FREEZE_ZOOM,
-                ) {
-                    return Ok("freeze+zoom toggled".to_owned());
-                }
                 let next = if eng.zoom_scale > 1.05 { 1.0 } else { 2.0 };
                 eng.set_zoom(next, (0.5, 0.5));
                 Ok(format!("zoom_scale={:.2}", eng.zoom_scale))
@@ -2780,12 +2863,6 @@ fn apply_remote_command(
                 Ok(format!("timer_secs={}", eng.timer.duration_secs))
             }
             RemoteCommand::ToggleLoupe => {
-                #[cfg(target_os = "windows")]
-                if capink_platform::windows::notify_overlay_exec_action(
-                    capink_platform::windows::EXEC_ACTION_TOGGLE_LOUPE,
-                ) {
-                    return Ok("loupe toggled".to_owned());
-                }
                 eng.toggle_loupe();
                 Ok(format!("loupe_enabled={}", eng.loupe_enabled()))
             }
@@ -2798,12 +2875,6 @@ fn apply_remote_command(
                 Ok(format!("cursor_highlight={on}"))
             }
             RemoteCommand::ToggleCameraBubble => {
-                #[cfg(target_os = "windows")]
-                if capink_platform::windows::notify_overlay_exec_action(
-                    capink_platform::windows::EXEC_ACTION_TOGGLE_CAMERA,
-                ) {
-                    return Ok("camera_bubble toggled".to_owned());
-                }
                 let on = eng.toggle_camera_bubble();
                 Ok(format!("camera_bubble={on}"))
             }
@@ -3156,6 +3227,100 @@ mod tests {
     }
 
     #[test]
+    fn remote_overlay_dispatch_maps_overlay_aware_commands() {
+        let cases = [
+            (
+                RemoteCommand::ClearBoard,
+                RemoteOverlayExecAction::ClearBoard,
+                "cleared",
+            ),
+            (
+                RemoteCommand::ExportPdf,
+                RemoteOverlayExecAction::ExportPdf,
+                "PDF export dispatched",
+            ),
+            (
+                RemoteCommand::SaveSnapshotPng,
+                RemoteOverlayExecAction::SaveSnapshotPng,
+                "snapshot PNG dispatched",
+            ),
+            (
+                RemoteCommand::ScreenshotClipboard,
+                RemoteOverlayExecAction::ScreenshotClipboard,
+                "screenshot copied to clipboard",
+            ),
+            (
+                RemoteCommand::ToggleCameraBubble,
+                RemoteOverlayExecAction::ToggleCameraBubble,
+                "camera_bubble toggled",
+            ),
+            (
+                RemoteCommand::ToggleFreezeZoom,
+                RemoteOverlayExecAction::ToggleFreezeZoom,
+                "freeze+zoom toggled",
+            ),
+            (
+                RemoteCommand::ToggleLoupe,
+                RemoteOverlayExecAction::ToggleLoupe,
+                "loupe toggled",
+            ),
+            (
+                RemoteCommand::ToggleOverlay,
+                RemoteOverlayExecAction::ToggleOverlay,
+                "overlay toggled",
+            ),
+        ];
+        for (cmd, expected_action, expected_message) in cases {
+            assert_eq!(
+                remote_overlay_exec_action(&cmd),
+                Some(expected_action),
+                "unexpected overlay action for {cmd:?}"
+            );
+            assert_eq!(
+                remote_overlay_dispatch_message(expected_action),
+                expected_message
+            );
+        }
+        for cmd in [
+            RemoteCommand::Ping,
+            RemoteCommand::Undo,
+            RemoteCommand::Redo,
+            RemoteCommand::NextPage,
+            RemoteCommand::ToggleClickThrough,
+            RemoteCommand::SetColor(ColorRgba::BLUE_ACCENT),
+        ] {
+            assert_eq!(remote_overlay_exec_action(&cmd), None);
+        }
+        // Test builds without a real Win32 overlay always fall back to the headless path.
+        assert_eq!(try_dispatch_remote_overlay(&RemoteCommand::ExportPdf), None);
+    }
+
+    #[test]
+    fn remote_export_temp_path_matches_tmpsweep_convention() {
+        let dir = std::env::temp_dir().join(format!(
+            "capink-remote-export-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = remote_export_temp_path(&dir);
+        let second = remote_export_temp_path(&dir);
+        assert_ne!(first, second);
+        for path in [&first, &second] {
+            assert_eq!(path.parent(), Some(dir.as_path()));
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap();
+            assert!(
+                capink_core::tmpsweep::is_export_tmp_name(name),
+                "remote ExportPdf temp file {name} is not covered by tmpsweep"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn smoke_and_bench_suite_passes_all_anti_false_positive_checks() {
         let report = run_smoke_and_bench(true, true).unwrap();
         for (name, ok, detail) in &report.checks {
@@ -3208,6 +3373,14 @@ mod tests {
         let Some(path_str) = pdf_msg.split(" to ").nth(1) else {
             panic!("missing exported PDF path in message: {pdf_msg}");
         };
+        let exported_name = std::path::Path::new(path_str)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap();
+        assert!(
+            capink_core::tmpsweep::is_export_tmp_name(exported_name),
+            "remote ExportPdf fallback temp {exported_name} must be tmpsweep-owned"
+        );
         let exported = std::fs::read(path_str).unwrap();
         assert!(exported.starts_with(b"%PDF-1.4"));
         let _ = std::fs::remove_file(path_str);
