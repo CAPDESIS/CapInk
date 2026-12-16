@@ -1,7 +1,7 @@
 name: Performance or Hardware Profile Report
 description: Report a frame-time regression, RSS footprint issue, multi-core scaling behavior, or GPU/profile advisory issue.
 title: "[Perf/Hardware]: "
-labels: ["performance", "hardware"]
+labels: ["performance"]
 body:
   - type: markdown
     attributes:
