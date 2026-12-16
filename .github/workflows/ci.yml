@@ -400,6 +400,7 @@ jobs:
         run: |
           npm ci
           npm audit --audit-level=moderate
+          npm test
           npm run build
           node check-dist.mjs
           test -f dist/theme-init.js
