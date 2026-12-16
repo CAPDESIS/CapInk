@@ -1230,6 +1230,13 @@ impl Drop for ResetBoolOnDrop {
 /// Set by export worker threads when a write failed; the UI thread shows a HUD on next wakeup.
 static EXPORT_FAILURE_PENDING: AtomicBool = AtomicBool::new(false);
 
+/// Set by the diagnostics export worker after a successful write; the UI
+/// thread shows a HUD confirming the export on next wakeup (#124). The full
+/// written path is recorded in the `report_export_success` log line: core
+/// HUD labels are `&'static str` (see `push_action_hud`), so the path
+/// itself cannot be embedded in the HUD label.
+static EXPORT_SUCCESS_PENDING: AtomicBool = AtomicBool::new(false);
+
 /// Set when a settings write failed on any thread; the UI thread shows a HUD on next wakeup.
 static CONFIG_SAVE_FAILURE_PENDING: AtomicBool = AtomicBool::new(false);
 
@@ -1245,6 +1252,19 @@ fn report_export_failure(detail: &str) {
     eprintln!("capink: export failed: {detail}");
     EXPORT_FAILURE_PENDING.store(true, Ordering::Release);
     notify_overlay_wakeup();
+}
+
+/// Records a successful diagnostics export (stderr) and asks the UI thread
+/// to confirm the written path with a HUD (#124).
+fn report_export_success(path: &Path) {
+    eprintln!("capink: diagnostics exported: {}", path.display());
+    EXPORT_SUCCESS_PENDING.store(true, Ordering::Release);
+    notify_overlay_wakeup();
+}
+
+/// Drains the pending diagnostics-export success flag, if set.
+fn drain_export_success_pending() -> bool {
+    EXPORT_SUCCESS_PENDING.swap(false, Ordering::AcqRel)
 }
 
 fn dispatch_export_task(flag: &Arc<AtomicBool>, task: impl FnOnce() + Send + 'static) {
@@ -1723,8 +1743,9 @@ fn export_diagnostics_from_tray(rc: &Rc<RefCell<OverlayState>>) {
             report_export_failure("diagnostics zip: no free file name");
             return;
         };
-        if let Err(e) = export_diag_zip(&out_path, &sys, &perf, &settings_json, &logs_raw) {
-            report_export_failure(&format!("diagnostics zip: {e}"));
+        match export_diag_zip(&out_path, &sys, &perf, &settings_json, &logs_raw) {
+            Ok(()) => report_export_success(&out_path),
+            Err(e) => report_export_failure(&format!("diagnostics zip: {e}")),
         }
     });
 }
@@ -4529,6 +4550,13 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     .lock()
                     .push_action_hud(tr(st.locale, UiKey::HudExportFailed), qpc_now_us());
             }
+            if drain_export_success_pending()
+                && let Ok(st) = rc.try_borrow()
+            {
+                st.engine
+                    .lock()
+                    .push_action_hud(tr(st.locale, UiKey::HudDiagnosticsExported), qpc_now_us());
+            }
             if CONFIG_SAVE_FAILURE_PENDING.swap(false, Ordering::AcqRel)
                 && let Ok(st) = rc.try_borrow()
             {
@@ -7018,6 +7046,42 @@ mod tests {
         dispatch_tray_action(hwnd, &rc, TrayAction::Quit);
         assert!(!is_overlay_alive(hwnd));
         assert_eq!(OVERLAY_HWND.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn export_diagnostics_success_confirms_path_and_failure_signals_only_failure() {
+        let _lock = OVERLAY_TEST_LOCK.lock();
+        // Start from a clean feedback slate (statics are process-global).
+        EXPORT_FAILURE_PENDING.store(false, Ordering::Release);
+        let _ = drain_export_success_pending();
+
+        // Success: zip written under the override dir and the success HUD
+        // flag pends for the UI thread (#124).
+        let temp_dir = make_test_temp_dir("diag_success");
+        let (hwnd, rc, _engine, _guard) = create_hidden_test_overlay(Some(temp_dir.clone()));
+        dispatch_tray_action(hwnd, &rc, TrayAction::ExportDiagnostics);
+        let zips: Vec<PathBuf> = std::fs::read_dir(&temp_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("zip"))
+            .collect();
+        assert_eq!(zips.len(), 1);
+        assert!(!EXPORT_FAILURE_PENDING.load(Ordering::Acquire));
+        assert!(drain_export_success_pending(), "success HUD pending");
+        assert!(!drain_export_success_pending());
+        dispatch_tray_action(hwnd, &rc, TrayAction::Quit);
+
+        // Failure: override points at a regular file, so joining the zip
+        // name under it cannot be written; only the failure HUD pends.
+        let blocker_dir = make_test_temp_dir("diag_failure");
+        let blocker = blocker_dir.join("not-a-directory");
+        std::fs::write(&blocker, b"x").unwrap();
+        let (hwnd, rc, _engine, _guard) = create_hidden_test_overlay(Some(blocker.clone()));
+        dispatch_tray_action(hwnd, &rc, TrayAction::ExportDiagnostics);
+        assert!(EXPORT_FAILURE_PENDING.swap(false, Ordering::AcqRel));
+        assert!(!drain_export_success_pending());
+        dispatch_tray_action(hwnd, &rc, TrayAction::Quit);
     }
 
     #[test]
