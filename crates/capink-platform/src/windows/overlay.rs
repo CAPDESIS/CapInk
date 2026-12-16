@@ -25,6 +25,7 @@ pub use super::toolbar::{
 use super::toolbar::{ToolbarWindow, resolve_locale_from_setting, resolve_reduced_motion};
 use super::toolbar::{WM_APP_EXEC_ACTION, WM_APP_SYNC_AND_RENDER, toolbar_dimensions_for};
 use super::tray::{TrayAction, TrayIcon, TrayMenuState, WM_APP_TRAY, create_embedded_app_icon};
+use crate::wide::to_wide_z;
 use crate::{CaptureVisibility, PlatformError, probe_hardware_spec};
 use capink_core::i18n::action_label;
 use capink_core::session::{HostEffect, apply_action};
@@ -1726,12 +1727,6 @@ fn export_diagnostics_from_tray(rc: &Rc<RefCell<OverlayState>>) {
             report_export_failure(&format!("diagnostics zip: {e}"));
         }
     });
-}
-
-fn to_wide_z(s: &str) -> Vec<u16> {
-    let mut wide: Vec<u16> = s.encode_utf16().collect();
-    wide.push(0);
-    wide
 }
 
 #[inline]

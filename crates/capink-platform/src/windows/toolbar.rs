@@ -1,3 +1,4 @@
+use crate::wide::to_wide_z;
 use crate::{CaptureVisibility, PlatformError};
 use capink_core::config::{MotionPreference, ToolbarTheme};
 use capink_core::debounce::{ActionDebouncer, DebounceKey};
@@ -146,13 +147,6 @@ fn monotonic_now_ms() -> u64 {
         .get_or_init(Instant::now)
         .elapsed()
         .as_millis() as u64
-}
-
-#[inline]
-fn to_wide_z(s: &str) -> Vec<u16> {
-    let mut w: Vec<u16> = s.encode_utf16().collect();
-    w.push(0);
-    w
 }
 
 #[inline]

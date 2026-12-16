@@ -1,4 +1,5 @@
 use crate::PlatformError;
+use crate::wide::to_wide_z;
 use capink_core::config::{
     AccountLicenseBadge, CameraBubbleConfig, CameraFilter, CameraRingLight, CameraShape,
     CursorHighlightConfig, CursorHighlightShape, KeyCastConfig, KeyCastPosition, KeyCastStyle,
@@ -385,13 +386,6 @@ pub struct TrayIcon {
     nid: NOTIFYICONDATAW,
     added: bool,
     custom_hicon: Option<HICON>,
-}
-
-#[inline]
-fn to_wide_z(s: &str) -> Vec<u16> {
-    let mut w: Vec<u16> = s.encode_utf16().collect();
-    w.push(0);
-    w
 }
 
 fn account_badge_label(loc: Locale, badge: AccountLicenseBadge) -> &'static str {
