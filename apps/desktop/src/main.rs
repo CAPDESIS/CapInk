@@ -12,7 +12,7 @@ use capink_core::{
     resolve_effective_target_fps,
 };
 use capink_diag::{
-    DiagSystemInfo, RollingLogger, TelemetryRing, build_diag_zip_bytes, export_diag_zip,
+    DiagSystemInfo, LogLevel, RollingLogger, TelemetryRing, build_diag_zip_bytes, export_diag_zip,
 };
 use capink_license::{
     LicenseChannel, LicenseError, LicensePayload, LicenseTier, SignedUpdateManifest, UpdatePolicy,
@@ -892,6 +892,69 @@ fn capink_log_dir(config_path: &Path) -> PathBuf {
         return parent.join("logs");
     }
     PathBuf::from("logs")
+}
+
+fn fallback_log_dir() -> PathBuf {
+    // %TEMP% is already per-user on Windows; keep a user suffix on shared Unix /tmp.
+    #[cfg(windows)]
+    {
+        std::env::temp_dir().join("capink-logs")
+    }
+    #[cfg(not(windows))]
+    {
+        let user = std::env::var("USER")
+            .or_else(|_| std::env::var("USERNAME"))
+            .unwrap_or_default();
+        let mut name = String::from("capink-logs-");
+        name.extend(
+            user.chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+                .take(32),
+        );
+        if name.len() == 12 {
+            name.push_str("user");
+        }
+        std::env::temp_dir().join(name)
+    }
+}
+
+fn fallback_dir_is_private(dir: &Path) -> bool {
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            // symlink_metadata does not follow links, so is_dir() rejects symlinks too.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                meta.is_dir() && meta.permissions().mode() & 0o077 == 0
+            }
+            #[cfg(not(unix))]
+            {
+                meta.is_dir()
+            }
+        }
+        Err(err) => err.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+fn init_rolling_logger(
+    primary_dir: PathBuf,
+    fallback_dir: impl FnOnce() -> PathBuf,
+) -> Option<Arc<RollingLogger>> {
+    match RollingLogger::new(primary_dir) {
+        Ok(logger) => Some(Arc::new(logger)),
+        Err(err) => {
+            let fallback_dir = fallback_dir();
+            if fallback_dir_is_private(&fallback_dir)
+                && let Ok(logger) = RollingLogger::new(fallback_dir)
+            {
+                eprintln!("[capink] Using fallback rolling logger");
+                Some(Arc::new(logger))
+            } else {
+                eprintln!("[capink] Could not initialize rolling logger: {err}");
+                None
+            }
+        }
+    }
 }
 
 fn read_latest_rolling_log(log_dir: &Path) -> String {
@@ -2319,11 +2382,12 @@ fn log_append_failure_should_report(consecutive_failures: u64) -> bool {
             && consecutive_failures.is_multiple_of(LOG_APPEND_FAILURE_REPORT_EVERY))
 }
 
-fn format_log_append_failure(level: &str, err: &dyn std::fmt::Display, failures: u64) -> String {
-    let clean_level: String = capink_diag::scrub_sensitive(level)
-        .chars()
-        .map(|c| if matches!(c, '\r' | '\n') { ' ' } else { c })
-        .collect();
+fn format_log_append_failure(
+    level: LogLevel,
+    err: &dyn std::fmt::Display,
+    failures: u64,
+) -> String {
+    let clean_level = level.as_str();
     let clean_err = capink_diag::scrub_sensitive(&err.to_string()).replace(['\r', '\n'], " ");
     if failures > 1 {
         format!(
@@ -2354,7 +2418,7 @@ fn emit_log_line_failure(line: &str) {
     eprintln!("{line}");
 }
 
-fn log_line(logger: Option<&Arc<RollingLogger>>, level: &str, message: &str) {
+fn log_line(logger: Option<&Arc<RollingLogger>>, level: LogLevel, message: &str) {
     if let Some(lg) = logger {
         match lg.append_line(level, message) {
             Ok(()) => LOG_APPEND_FAILURE_COUNT.store(0, Ordering::Relaxed),
@@ -2391,7 +2455,7 @@ fn spawn_control_listeners(
                 );
                 log_line(
                     logger,
-                    "WARN",
+                    LogLevel::Warn,
                     &format!(
                         "Refusing to bind unauthenticated OSC listener on non-loopback address {ip} while require_auth=true"
                     ),
@@ -2406,7 +2470,7 @@ fn spawn_control_listeners(
                         eprintln!("[capink] OSC control listener bound on {bound}");
                         log_line(
                             logger,
-                            "INFO",
+                            LogLevel::Info,
                             &format!("OSC control listener bound on {bound}"),
                         );
                         let eng_osc = Arc::clone(&engine);
@@ -2438,7 +2502,7 @@ fn spawn_control_listeners(
                                     Err(err) => {
                                         log_line(
                                             osc_logger.as_ref(),
-                                            "ERROR",
+                                            LogLevel::Error,
                                             &format!("OSC UDP recv_from stopped: {err}"),
                                         );
                                         break;
@@ -2451,7 +2515,7 @@ fn spawn_control_listeners(
                         eprintln!("[capink] Failed to bind OSC UDP listener on {addr}: {err}");
                         log_line(
                             logger,
-                            "ERROR",
+                            LogLevel::Error,
                             &format!("Failed to bind OSC UDP listener on {addr}: {err}"),
                         );
                     }
@@ -2464,7 +2528,7 @@ fn spawn_control_listeners(
                 );
                 log_line(
                     logger,
-                    "ERROR",
+                    LogLevel::Error,
                     &format!("Invalid OSC bind address {}: {err}", net_cfg.osc_bind_addr),
                 );
             }
@@ -2482,7 +2546,7 @@ fn spawn_control_listeners(
                 );
                 log_line(
                     logger,
-                    "WARN",
+                    LogLevel::Warn,
                     &format!(
                         "Refusing to bind TCP control listener on non-loopback address {ip} without require_auth and non-empty auth_token"
                     ),
@@ -2497,7 +2561,7 @@ fn spawn_control_listeners(
                         eprintln!("[capink] TCP control listener bound on {bound}");
                         log_line(
                             logger,
-                            "INFO",
+                            LogLevel::Info,
                             &format!("TCP control listener bound on {bound}"),
                         );
                         let eng_tcp = Arc::clone(&engine);
@@ -2534,7 +2598,7 @@ fn spawn_control_listeners(
                                     Err(err) => {
                                         log_line(
                                             tcp_logger.as_ref(),
-                                            "WARN",
+                                            LogLevel::Warn,
                                             &format!("TCP accept error: {err}"),
                                         );
                                         std::thread::sleep(Duration::from_millis(50));
@@ -2547,7 +2611,7 @@ fn spawn_control_listeners(
                         eprintln!("[capink] Failed to bind TCP control listener on {addr}: {err}");
                         log_line(
                             logger,
-                            "ERROR",
+                            LogLevel::Error,
                             &format!("Failed to bind TCP control listener on {addr}: {err}"),
                         );
                     }
@@ -2560,7 +2624,7 @@ fn spawn_control_listeners(
                 );
                 log_line(
                     logger,
-                    "ERROR",
+                    LogLevel::Error,
                     &format!("Invalid TCP bind address {}: {err}", net_cfg.tcp_bind_addr),
                 );
             }
@@ -3034,17 +3098,7 @@ fn init_interactive_session(
     config_path: &Path,
     app_config: &AppConfig,
 ) -> Result<InteractiveSessionInit> {
-    let log_dir = capink_log_dir(config_path);
-    let logger = match RollingLogger::new(log_dir.clone()) {
-        Ok(lg) => Some(Arc::new(lg)),
-        Err(err) => {
-            eprintln!(
-                "[capink] Could not initialize rolling logger in {}: {err}",
-                log_dir.display()
-            );
-            None
-        }
-    };
+    let logger = init_rolling_logger(capink_log_dir(config_path), fallback_log_dir);
 
     if !config_path.exists()
         && let Err(err) = app_config.save_atomic(config_path)
@@ -3055,7 +3109,7 @@ fn init_interactive_session(
         );
         log_line(
             logger.as_ref(),
-            "WARN",
+            LogLevel::Warn,
             &format!(
                 "Could not persist initial config to {}: {err}",
                 config_path.display()
@@ -3086,7 +3140,7 @@ fn init_interactive_session(
 
     log_line(
         logger.as_ref(),
-        "INFO",
+        LogLevel::Info,
         &format!(
             "CapInk {} starting (monitor={}x{}@{:.2}x, config={})",
             env!("CARGO_PKG_VERSION"),
@@ -3106,7 +3160,7 @@ fn init_interactive_session(
         eprintln!("[capink] Invalid hotkey override in config; using layout defaults: {err}");
         log_line(
             logger.as_ref(),
-            "WARN",
+            LogLevel::Warn,
             &format!("Invalid hotkey override in config; using layout defaults: {err}"),
         );
         let fallback = HotkeyProfile::default_for(app_config.hotkeys.layout);
@@ -3189,10 +3243,10 @@ fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()>
             Some(config_path.to_path_buf()),
         );
         match &res {
-            Ok(()) => log_line(logger.as_ref(), "INFO", "CapInk exited cleanly"),
+            Ok(()) => log_line(logger.as_ref(), LogLevel::Info, "CapInk exited cleanly"),
             Err(err) => log_line(
                 logger.as_ref(),
-                "ERROR",
+                LogLevel::Error,
                 &format!("CapInk overlay event loop exited with error: {err}"),
             ),
         }
@@ -3222,7 +3276,7 @@ fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()>
         };
         log_line(
             logger.as_ref(),
-            "INFO",
+            LogLevel::Info,
             &format!("Headless/control bridge ready (OSC={osc_status}, TCP={tcp_status})"),
         );
         println!(
@@ -4275,7 +4329,7 @@ mod tests {
         let logger = RollingLogger::new(log_dir.clone()).unwrap();
         logger
             .append_line(
-                "INFO",
+                LogLevel::Info,
                 r"loaded C:\Users\alice\config.json for alice@example.com",
             )
             .unwrap();
@@ -4309,16 +4363,16 @@ mod tests {
         std::fs::write(&log_dir, b"not a directory").unwrap();
 
         // None logger and successful appends remain silent.
-        assert!(capture_log_failures(|| log_line(None, "INFO", "ignored")).is_empty());
+        assert!(capture_log_failures(|| log_line(None, LogLevel::Info, "ignored")).is_empty());
         assert!(
-            capture_log_failures(|| log_line(Some(&good_logger), "INFO", "healthy line"))
+            capture_log_failures(|| log_line(Some(&good_logger), LogLevel::Info, "healthy line"))
                 .is_empty()
         );
 
         LOG_APPEND_FAILURE_COUNT.store(0, Ordering::SeqCst);
         let sensitive = "CAPINK1.secret-payload alice@example.com auth_token=hunter2";
         let reported = capture_log_failures(|| {
-            log_line(Some(&logger), "INFO", sensitive);
+            log_line(Some(&logger), LogLevel::Info, sensitive);
         });
         assert_eq!(
             reported.len(),
@@ -4358,11 +4412,13 @@ mod tests {
         ));
         assert!(!log_append_failure_should_report(0));
 
-        let first = format_log_append_failure("INFO", &"disk full", 1);
+        let first = format_log_append_failure(LogLevel::Info, &"disk full", 1);
         assert!(first.contains("Rolling log append failed"));
+        assert!(first.contains("level=INFO"));
         assert!(first.contains("disk full"));
         assert!(first.contains("suppressed"));
-        let burst = format_log_append_failure("WARN", &"disk full", 100);
+        let burst = format_log_append_failure(LogLevel::Warn, &"disk full", 100);
+        assert!(burst.contains("level=WARN"));
         assert!(burst.contains("100 consecutive failures"));
     }
 
@@ -4823,6 +4879,126 @@ mod tests {
         assert!(log_txt.contains("Invalid hotkey override in config"));
         assert!(log_txt.contains("OSC control listener bound"));
         assert!(log_txt.contains("TCP control listener bound"));
+    }
+
+    #[test]
+    fn init_rolling_logger_primary_works_unchanged_and_scrubs() {
+        let temp = TempDirGuard::new("capink_logger_primary");
+        let primary = temp.0.join("logs");
+        let fallback = temp.0.join("fallback_logs");
+
+        let logger = init_rolling_logger(primary.clone(), || fallback.clone())
+            .expect("primary logger must initialize");
+        assert!(!fallback.exists(), "fallback dir must not be created");
+
+        log_line(
+            Some(&logger),
+            LogLevel::Info,
+            "primary ok mail=alice@example.com tok=CAPINK1.secret-payload",
+        );
+        let log_txt = read_latest_rolling_log(&primary);
+        assert!(log_txt.contains("primary ok"));
+        assert_login_scrubbed(&log_txt);
+    }
+
+    #[test]
+    fn init_rolling_logger_falls_back_when_primary_unusable() {
+        let temp = TempDirGuard::new("capink_logger_fallback");
+        let primary = temp.0.join("logs");
+        std::fs::write(&primary, b"not a directory").unwrap();
+        let fallback = temp.0.join("fallback_logs");
+
+        let logger = init_rolling_logger(primary.clone(), || fallback.clone())
+            .expect("fallback logger must initialize");
+        assert!(fallback.is_dir(), "fallback dir must be created");
+
+        log_line(
+            Some(&logger),
+            LogLevel::Warn,
+            "fallback survives mail=alice@example.com tok=CAPINK1.secret-payload",
+        );
+        let log_txt = read_latest_rolling_log(&fallback);
+        assert!(log_txt.contains("fallback survives"));
+        assert_login_scrubbed(&log_txt);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let dir_mode = std::fs::metadata(&fallback).unwrap().permissions().mode() & 0o777;
+            assert_eq!(dir_mode, 0o700, "fallback dir must stay private");
+            let mut files: Vec<_> = std::fs::read_dir(&fallback)
+                .unwrap()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.starts_with("capink-") && name.ends_with(".log"))
+                })
+                .collect();
+            files.sort();
+            assert_eq!(files.len(), 1);
+            let file_mode = std::fs::metadata(&files[0]).unwrap().permissions().mode() & 0o777;
+            assert_eq!(file_mode, 0o600, "fallback log file must stay private");
+        }
+    }
+
+    #[test]
+    fn init_rolling_logger_returns_none_when_primary_and_fallback_fail() {
+        let temp = TempDirGuard::new("capink_logger_both_fail");
+        let primary = temp.0.join("logs");
+        let fallback = temp.0.join("fallback_logs");
+        std::fs::write(&primary, b"not a directory").unwrap();
+        std::fs::write(&fallback, b"not a directory either").unwrap();
+
+        let logger = init_rolling_logger(primary, || fallback);
+        assert!(logger.is_none());
+        // Existing production call sites tolerate a None logger without panicking.
+        log_line(
+            logger.as_ref(),
+            LogLevel::Info,
+            "dropped when no logger is available",
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn init_rolling_logger_rejects_symlinked_fallback_dir() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let temp = TempDirGuard::new("capink_logger_symlink");
+        let primary = temp.0.join("logs");
+        std::fs::write(&primary, b"not a directory").unwrap();
+        let target = temp.0.join("target_logs");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let fallback = temp.0.join("fallback_logs");
+        std::os::unix::fs::symlink(&target, &fallback).unwrap();
+
+        assert!(init_rolling_logger(primary, || fallback).is_none());
+        assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn init_rolling_logger_rejects_permissive_existing_fallback_dir() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let temp = TempDirGuard::new("capink_logger_perms");
+        let primary = temp.0.join("logs");
+        std::fs::write(&primary, b"not a directory").unwrap();
+        let fallback = temp.0.join("fallback_logs");
+        std::fs::create_dir_all(&fallback).unwrap();
+        std::fs::set_permissions(&fallback, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(init_rolling_logger(primary, || fallback.clone()).is_none());
+        assert_eq!(std::fs::read_dir(&fallback).unwrap().count(), 0);
+    }
+
+    fn assert_login_scrubbed(log_txt: &str) {
+        assert!(!log_txt.contains("alice@example.com"));
+        assert!(!log_txt.contains("secret-payload"));
+        assert!(!log_txt.contains("CAPINK1.secret"));
     }
 
     #[test]

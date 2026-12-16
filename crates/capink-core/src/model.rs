@@ -215,6 +215,33 @@ impl ColorRgba {
     }
 }
 
+/// Canonical perceived-luma threshold (`0..=255`): colors with `luma > 160` are bright
+/// (dark ink/text on them), colors at or below `160` are dark (light ink/text on them).
+pub const BRIGHT_LUMA_THRESHOLD: f32 = 160.0;
+
+/// Canonical perceived luma (`0.299*R + 0.587*G + 0.114*B`, alpha ignored) in `0..=255`.
+/// Shared by renderers, PDF export, and toolbar chrome so contrast decisions stay identical.
+#[inline]
+pub fn perceived_luma(c: ColorRgba) -> f32 {
+    0.299 * f32::from(c.r) + 0.587 * f32::from(c.g) + 0.114 * f32::from(c.b)
+}
+
+/// Returns `true` when the color is brighter than the canonical threshold (`luma > 160`).
+#[inline]
+pub fn is_bright_color(c: ColorRgba) -> bool {
+    perceived_luma(c) > BRIGHT_LUMA_THRESHOLD
+}
+
+/// Chooses `INK_BLACK` on bright backgrounds (`luma > 160`) and `CHALK_WHITE` on dark ones.
+#[inline]
+pub fn contrast_text_color(bg: ColorRgba) -> ColorRgba {
+    if is_bright_color(bg) {
+        ColorRgba::INK_BLACK
+    } else {
+        ColorRgba::CHALK_WHITE
+    }
+}
+
 /// Logical identifier for an attached display.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MonitorId(pub u32);
@@ -1724,5 +1751,30 @@ mod tests {
         let step = StepBadgeItem::default();
         assert!((step.opacity - 1.0).abs() < 1e-6);
         assert_ne!(BoardMode::CustomColor, BoardMode::Transparent);
+    }
+
+    #[test]
+    fn perceived_luma_canonical_values_and_bright_threshold_boundaries() {
+        assert_eq!(BRIGHT_LUMA_THRESHOLD, 160.0);
+        // Primary channels use the canonical 0.299/0.587/0.114 BT.601 weights.
+        assert!((perceived_luma(ColorRgba::new(255, 0, 0, 255)) - 76.245).abs() < 1e-4);
+        assert!((perceived_luma(ColorRgba::new(0, 255, 0, 255)) - 149.685).abs() < 1e-4);
+        assert!((perceived_luma(ColorRgba::new(0, 0, 255, 255)) - 29.07).abs() < 1e-4);
+        // Alpha is ignored; opaque and translucent grays share the same luma.
+        assert_eq!(perceived_luma(ColorRgba::new(163, 163, 163, 255)), 163.0);
+        assert_eq!(perceived_luma(ColorRgba::new(163, 163, 163, 0)), 163.0);
+        // Boundary: luma == 160 is dark, 161 and gray 163 are bright.
+        assert_eq!(perceived_luma(ColorRgba::new(160, 160, 160, 255)), 160.0);
+        assert!(!is_bright_color(ColorRgba::new(160, 160, 160, 255)));
+        assert!(is_bright_color(ColorRgba::new(161, 161, 161, 255)));
+        assert!(is_bright_color(ColorRgba::new(163, 163, 163, 255)));
+        assert_eq!(
+            contrast_text_color(ColorRgba::new(160, 160, 160, 255)),
+            ColorRgba::CHALK_WHITE
+        );
+        assert_eq!(
+            contrast_text_color(ColorRgba::new(163, 163, 163, 255)),
+            ColorRgba::INK_BLACK
+        );
     }
 }
