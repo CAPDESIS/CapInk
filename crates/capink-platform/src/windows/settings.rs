@@ -425,40 +425,80 @@ struct SettingsColors {
     input_bg: COLORREF,
     text: COLORREF,
     accent: COLORREF,
+    error_fg: COLORREF,
+    theme: ResolvedTheme,
     bg_brush: HBRUSH,
     input_brush: HBRUSH,
     divider_brush: HBRUSH,
-    dark_mode: bool,
+}
+
+/// Returns `(bg, input_bg, text, accent, divider, error_fg)` for a resolved Settings theme.
+/// Error foregrounds are chosen per theme to keep >= 4.5:1 against `bg`.
+const fn settings_theme_colors(
+    resolved: ResolvedTheme,
+) -> (COLORREF, COLORREF, COLORREF, COLORREF, COLORREF, COLORREF) {
+    match resolved {
+        ResolvedTheme::Light => (
+            COLORREF(0x00F9F5F1), // #F1F5F9
+            COLORREF(0x00FFFFFF), // #FFFFFF
+            COLORREF(0x002A170F), // #0F172A
+            COLORREF(0x00EB6325), // #2563EB
+            COLORREF(0x00E1D8CE), // #CED8E1
+            COLORREF(0x001C1CB9), // #B91C1C error (5.91:1 on #F1F5F9)
+        ),
+        ResolvedTheme::HighContrast => (
+            COLORREF(0x00000000), // #000000
+            COLORREF(0x00000000), // #000000
+            COLORREF(0x00FFFFFF), // #FFFFFF
+            COLORREF(0x0000FFFF), // #FFFF00
+            COLORREF(0x00FFFFFF), // #FFFFFF
+            COLORREF(0x00FFFFFF), // #FFFFFF error (21:1 on #000000)
+        ),
+        ResolvedTheme::Dark => (
+            COLORREF(0x001D1410), // #10141D
+            COLORREF(0x002B1E18), // #181E2B
+            COLORREF(0x00FCF8F5), // #F5F8FC
+            COLORREF(0x00FF7C4F), // #4F7CFF
+            COLORREF(0x004A382E), // #2E384A
+            COLORREF(0x00A5A5FC), // #FCA5A5 error (9.71:1 on #10141D)
+        ),
+    }
+}
+
+/// Returns `(bg, border, fg)` for the `CapInkHotkeyCapture` control.
+/// Unarmed borders meet >= 3.0:1 against both the control fill and the dialog background;
+/// HighContrast uses the Windows high-contrast white-on-black scheme.
+const fn capture_box_colors(armed: bool, theme: ResolvedTheme) -> (COLORREF, COLORREF, COLORREF) {
+    if armed {
+        (
+            COLORREF(0x00442D1E), // #1E2D44
+            COLORREF(0x00F6823B), // #3B82F6 focus border (>= 3.0:1 in every theme)
+            COLORREF(0x00FFFFFF), // #FFFFFF
+        )
+    } else {
+        match theme {
+            ResolvedTheme::Light => (
+                COLORREF(0x00FFFFFF), // #FFFFFF
+                COLORREF(0x008B7464), // #64748B border (4.76:1 on #FFFFFF, 4.34:1 on #F1F5F9)
+                COLORREF(0x001E293B), // existing dark text
+            ),
+            ResolvedTheme::HighContrast => (
+                COLORREF(0x00000000), // #000000
+                COLORREF(0x00FFFFFF), // #FFFFFF border on #000000
+                COLORREF(0x00FFFFFF), // #FFFFFF
+            ),
+            ResolvedTheme::Dark => (
+                COLORREF(0x0033241D), // #1D2433
+                COLORREF(0x00B8A394), // #94A3B8 border (6.06:1 on #1D2433, 7.19:1 on #10141D)
+                COLORREF(0x00F8FAFC), // existing near-white text
+            ),
+        }
+    }
 }
 
 impl SettingsColors {
     fn for_theme(resolved: ResolvedTheme) -> Self {
-        let (bg, input_bg, text, accent, divider, dark_mode) = match resolved {
-            ResolvedTheme::Light => (
-                COLORREF(0x00F9F5F1),
-                COLORREF(0x00FFFFFF),
-                COLORREF(0x002A170F),
-                COLORREF(0x00EB6325),
-                COLORREF(0x00E1D8CE),
-                false,
-            ),
-            ResolvedTheme::HighContrast => (
-                COLORREF(0x00000000),
-                COLORREF(0x00000000),
-                COLORREF(0x00FFFFFF),
-                COLORREF(0x0000FFFF),
-                COLORREF(0x00FFFFFF),
-                true,
-            ),
-            ResolvedTheme::Dark => (
-                COLORREF(0x001D1410),
-                COLORREF(0x002B1E18),
-                COLORREF(0x00FCF8F5),
-                COLORREF(0x00FF7C4F),
-                COLORREF(0x004A382E),
-                true,
-            ),
-        };
+        let (bg, input_bg, text, accent, divider, error_fg) = settings_theme_colors(resolved);
         // SAFETY: Creating solid GDI brushes owned by `SettingsState` and freed on `Drop`.
         let (bg_brush, input_brush, divider_brush) = unsafe {
             (
@@ -472,10 +512,11 @@ impl SettingsColors {
             input_bg,
             text,
             accent,
+            error_fg,
+            theme: resolved,
             bg_brush,
             input_brush,
             divider_brush,
-            dark_mode,
         }
     }
 }
@@ -592,7 +633,7 @@ impl Drop for SettingsState {
 struct CaptureBoxState {
     armed: bool,
     text: String,
-    dark_mode: bool,
+    theme: ResolvedTheme,
     font: Option<HFONT>,
 }
 
@@ -769,7 +810,7 @@ fn refresh_shortcuts_list_and_capture(state: &mut SettingsState) {
             .binding_label(sel_action)
             .unwrap_or_else(|| "-".to_owned())
     };
-    let dark_mode = state.colors.dark_mode;
+    let theme = state.colors.theme;
     let status_text = state.status_text.clone();
 
     let Some(ctrl) = state.controls.as_ref() else {
@@ -800,7 +841,7 @@ fn refresh_shortcuts_list_and_capture(state: &mut SettingsState) {
             ctrl.capture_box,
             state.capture_armed,
             selected_binding_text,
-            dark_mode,
+            theme,
         );
 
         let w_status = to_wide_z(&status_text);
@@ -809,7 +850,7 @@ fn refresh_shortcuts_list_and_capture(state: &mut SettingsState) {
     }
 }
 
-fn set_capture_box_state(hwnd: HWND, armed: bool, text: String, dark_mode: bool) {
+fn set_capture_box_state(hwnd: HWND, armed: bool, text: String, theme: ResolvedTheme) {
     // SAFETY: Reading custom control `GWLP_USERDATA` Box pointer created in `capture_wnd_proc`.
     unsafe {
         let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut CaptureBoxState;
@@ -817,7 +858,7 @@ fn set_capture_box_state(hwnd: HWND, armed: bool, text: String, dark_mode: bool)
             let st = &mut *ptr;
             st.armed = armed;
             st.text = text;
-            st.dark_mode = dark_mode;
+            st.theme = theme;
         }
         let _ = InvalidateRect(Some(hwnd), None, false);
     }
@@ -3040,7 +3081,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         let mut box_st = Some(Box::new(CaptureBoxState {
             armed: false,
             text: String::new(),
-            dark_mode: st.colors.dark_mode,
+            theme: st.colors.theme,
             font: st.font_regular,
         }));
         CreateWindowExW(
@@ -3543,25 +3584,7 @@ unsafe fn capture_box_wnd_proc_inner(
                 let _ = GetClientRect(hwnd, &mut rc);
                 if !ptr.is_null() {
                     let st = &*ptr;
-                    let (bg, border, fg) = if st.armed {
-                        (
-                            COLORREF(0x00442D1E),
-                            COLORREF(0x00FF9466),
-                            COLORREF(0x00FFFFFF),
-                        )
-                    } else if st.dark_mode {
-                        (
-                            COLORREF(0x0033241D),
-                            COLORREF(0x006E594F),
-                            COLORREF(0x00F8FAFC),
-                        )
-                    } else {
-                        (
-                            COLORREF(0x00FFFFFF),
-                            COLORREF(0x00B8A89A),
-                            COLORREF(0x001E293B),
-                        )
-                    };
+                    let (bg, border, fg) = capture_box_colors(st.armed, st.theme);
                     let bg_br = CreateSolidBrush(bg);
                     let bd_br = CreateSolidBrush(border);
                     FillRect(hdc, &rc, bg_br);
@@ -3855,7 +3878,7 @@ unsafe fn settings_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     .is_some_and(|c| c.lbl_status == ctrl_hwnd);
                 let fg = if is_status && !st.status_text.is_empty() {
                     if st.status_is_error {
-                        COLORREF(0x006B6BFF)
+                        st.colors.error_fg
                     } else {
                         st.colors.accent
                     }
@@ -3951,8 +3974,8 @@ unsafe fn settings_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                             let action = Action::ALL_CONFIGURABLE[st.selected_action_idx];
                             let prof = current_resolved_profile(&st);
                             let txt = prof.binding_label(action).unwrap_or_else(|| "-".to_owned());
-                            let dark = st.colors.dark_mode;
-                            set_capture_box_state(capture_box, false, txt, dark);
+                            let theme = st.colors.theme;
+                            set_capture_box_state(capture_box, false, txt, theme);
                         }
                     }
                 }
@@ -4159,6 +4182,61 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn settings_error_text_and_hotkey_capture_meet_wcag_aa_contrast() {
+        use capink_render::wcag_contrast_ratio;
+
+        fn colorref_rgb(color: COLORREF) -> ColorRgba {
+            ColorRgba::new(
+                (color.0 & 0xFF) as u8,
+                ((color.0 >> 8) & 0xFF) as u8,
+                ((color.0 >> 16) & 0xFF) as u8,
+                255,
+            )
+        }
+
+        for theme in [
+            ResolvedTheme::Light,
+            ResolvedTheme::Dark,
+            ResolvedTheme::HighContrast,
+        ] {
+            let (bg, _input_bg, _text, _accent, _divider, error_fg) = settings_theme_colors(theme);
+            let error_ratio = wcag_contrast_ratio(colorref_rgb(error_fg), colorref_rgb(bg));
+            assert!(
+                error_ratio >= 4.5,
+                "{theme:?} Settings error text contrast {error_ratio:.2} < 4.5"
+            );
+
+            for armed in [false, true] {
+                let (box_bg, border, fg) = capture_box_colors(armed, theme);
+                let border_on_fill =
+                    wcag_contrast_ratio(colorref_rgb(border), colorref_rgb(box_bg));
+                assert!(
+                    border_on_fill >= 3.0,
+                    "{theme:?} armed={armed} capture border on fill contrast {border_on_fill:.2} < 3.0"
+                );
+                let border_on_dialog = wcag_contrast_ratio(colorref_rgb(border), colorref_rgb(bg));
+                assert!(
+                    border_on_dialog >= 3.0,
+                    "{theme:?} armed={armed} capture border on dialog contrast {border_on_dialog:.2} < 3.0"
+                );
+                let text_ratio = wcag_contrast_ratio(colorref_rgb(fg), colorref_rgb(box_bg));
+                assert!(
+                    text_ratio >= 4.5,
+                    "{theme:?} armed={armed} capture text contrast {text_ratio:.2} < 4.5"
+                );
+            }
+        }
+
+        // HighContrast must use the Windows high-contrast white-on-black scheme, not dark palette.
+        let (hc_bg, _, _, _, _, hc_error) = settings_theme_colors(ResolvedTheme::HighContrast);
+        assert_eq!(hc_bg.0, 0x00000000);
+        assert_eq!(hc_error.0, 0x00FFFFFF);
+        let (hc_box_bg, hc_border, _) = capture_box_colors(false, ResolvedTheme::HighContrast);
+        assert_eq!(hc_box_bg.0, 0x00000000);
+        assert_eq!(hc_border.0, 0x00FFFFFF);
     }
 
     #[test]

@@ -29,6 +29,42 @@ fn perceived_luma(c: ColorRgba) -> f32 {
     0.299 * f32::from(c.r) + 0.587 * f32::from(c.g) + 0.114 * f32::from(c.b)
 }
 
+#[inline]
+fn wcag_linear_channel(channel: u8) -> f64 {
+    let s = f64::from(channel) / 255.0;
+    if s <= 0.04045 {
+        s / 12.92
+    } else {
+        ((s + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// WCAG 2.1 relative luminance for an opaque sRGB color (alpha ignored).
+#[inline]
+pub fn wcag_relative_luminance(color: ColorRgba) -> f64 {
+    0.2126 * wcag_linear_channel(color.r)
+        + 0.7152 * wcag_linear_channel(color.g)
+        + 0.0722 * wcag_linear_channel(color.b)
+}
+
+/// WCAG 2.1 contrast ratio between two opaque sRGB colors (`1.0..=21.0`).
+#[inline]
+pub fn wcag_contrast_ratio(a: ColorRgba, b: ColorRgba) -> f64 {
+    let la = wcag_relative_luminance(a);
+    let lb = wcag_relative_luminance(b);
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// Alpha-composites a straight-alpha sRGB foreground over an opaque background.
+#[inline]
+pub fn composite_over(fg: ColorRgba, bg: ColorRgba) -> ColorRgba {
+    let alpha = f64::from(fg.a) / 255.0;
+    let mix = |f: u8, b: u8| -> u8 {
+        (f64::from(f) * alpha + f64::from(b) * (1.0 - alpha)).round() as u8
+    };
+    ColorRgba::new(mix(fg.r, bg.r), mix(fg.g, bg.g), mix(fg.b, bg.b), 255)
+}
+
 /// Chooses `INK_BLACK` on bright backgrounds (`luma > 160`) and `CHALK_WHITE` on dark ones.
 #[inline]
 pub fn contrast_text_color(bg: ColorRgba) -> ColorRgba {
@@ -102,7 +138,9 @@ pub const fn keycast_palette(style: KeyCastStyle) -> KeyCastPalette {
             chip_text: ColorRgba::new(0xF8, 0xFA, 0xFC, 255),
             chip_radius: 6.0,
             label_text: ColorRgba::new(0xCB, 0xD5, 0xE1, 245),
-            repeat_bg: ColorRgba::new(0x4F, 0x7C, 0xFF, 240),
+            // Cobalt #2563EB matches ToolbarPalette::active_accent; white text stays >= 4.5:1
+            // both solid (5.17:1) and composited at alpha 240 over a white desktop (4.68:1).
+            repeat_bg: ColorRgba::new(0x25, 0x63, 0xEB, 240),
             repeat_text: ColorRgba::new(0xFF, 0xFF, 0xFF, 255),
             row_height_base: 38.0,
             inline_plus_sep: false,
@@ -177,8 +215,10 @@ pub const fn keycast_palette(style: KeyCastStyle) -> KeyCastPalette {
             chip_top_highlight: None,
             chip_text: ColorRgba::new(0xF8, 0xFA, 0xFC, 255),
             chip_radius: 4.0,
-            label_text: ColorRgba::new(0x94, 0xA3, 0xB8, 240),
-            repeat_bg: ColorRgba::new(0x63, 0x66, 0xF1, 240),
+            // Slate-300 label and cobalt repeat badge stay >= 4.5:1 over both the solid tape
+            // and the alpha-composited backdrop on a white desktop.
+            label_text: ColorRgba::new(0xCB, 0xD5, 0xE1, 240),
+            repeat_bg: ColorRgba::new(0x25, 0x63, 0xEB, 240),
             repeat_text: ColorRgba::new(0xFF, 0xFF, 0xFF, 255),
             row_height_base: 28.0,
             inline_plus_sep: true,
@@ -275,6 +315,81 @@ mod tests {
                     "style palettes {i} and {j} must be visually distinct"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn wcag_helpers_match_reference_extremes_and_alpha_compositing() {
+        let white = ColorRgba::new(0xFF, 0xFF, 0xFF, 255);
+        let black = ColorRgba::new(0x00, 0x00, 0x00, 255);
+        assert!((wcag_contrast_ratio(white, black) - 21.0).abs() < 1e-9);
+        assert!((wcag_contrast_ratio(white, white) - 1.0).abs() < 1e-9);
+        assert_eq!(
+            composite_over(ColorRgba::new(0x12, 0x34, 0x56, 0), white),
+            white
+        );
+        assert_eq!(
+            composite_over(ColorRgba::new(0x12, 0x34, 0x56, 255), white),
+            ColorRgba::new(0x12, 0x34, 0x56, 255)
+        );
+        // #2563EB at alpha 245 over a white desktop composites to #2E69EC.
+        let cobalt_over_white = composite_over(ColorRgba::new(0x25, 0x63, 0xEB, 245), white);
+        assert_eq!(cobalt_over_white, ColorRgba::new(0x2E, 0x69, 0xEC, 255));
+    }
+
+    #[test]
+    fn keycast_palettes_meet_wcag_aa_on_solid_and_white_desktop_backdrops() {
+        let white = ColorRgba::new(0xFF, 0xFF, 0xFF, 255);
+        for style in KeyCastStyle::ALL {
+            let pal = keycast_palette(style);
+            let name = format!("{style:?}");
+
+            // Repeat badge text (x2..xN, 10px small text) solid and alpha-composited.
+            let repeat_solid = wcag_contrast_ratio(pal.repeat_text, pal.repeat_bg);
+            assert!(
+                repeat_solid >= 4.5,
+                "{name} repeat badge solid contrast {repeat_solid:.2} < 4.5"
+            );
+            let repeat_over_white = composite_over(pal.repeat_bg, white);
+            let repeat_on_white = wcag_contrast_ratio(
+                composite_over(pal.repeat_text, repeat_over_white),
+                repeat_over_white,
+            );
+            assert!(
+                repeat_on_white >= 4.5,
+                "{name} repeat badge over white desktop contrast {repeat_on_white:.2} < 4.5"
+            );
+            let outer_over_white = composite_over(pal.outer_bg, white);
+            let repeat_over_card = composite_over(pal.repeat_bg, outer_over_white);
+            let repeat_on_card = wcag_contrast_ratio(
+                composite_over(pal.repeat_text, repeat_over_card),
+                repeat_over_card,
+            );
+            assert!(
+                repeat_on_card >= 4.5,
+                "{name} repeat badge over translucent card/white contrast {repeat_on_card:.2} < 4.5"
+            );
+
+            // Label text (11px small text) solid and on the translucent outer card over white.
+            let label_solid_plain = wcag_contrast_ratio(pal.label_text, pal.outer_bg);
+            assert!(
+                label_solid_plain >= 4.5,
+                "{name} label solid contrast {label_solid_plain:.2} < 4.5"
+            );
+            let label_solid_blended =
+                wcag_contrast_ratio(composite_over(pal.label_text, pal.outer_bg), pal.outer_bg);
+            assert!(
+                label_solid_blended >= 4.5,
+                "{name} label alpha-blended solid contrast {label_solid_blended:.2} < 4.5"
+            );
+            let label_on_white = wcag_contrast_ratio(
+                composite_over(pal.label_text, outer_over_white),
+                outer_over_white,
+            );
+            assert!(
+                label_on_white >= 4.5,
+                "{name} label over white desktop contrast {label_on_white:.2} < 4.5"
+            );
         }
     }
 }
