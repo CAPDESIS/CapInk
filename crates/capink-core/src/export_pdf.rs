@@ -1,7 +1,8 @@
 use crate::filter::pressure_radius_dip;
 use crate::model::{
     BoardDocument, BoardMode, ColorRgba, FontGenericCategory, GridStyle, MarkdownLine, ShapeKind,
-    StrokeStyleKind, ToolKind, classify_font_family, parse_markdown_lines,
+    StrokeStyleKind, ToolKind, classify_font_family, contrast_text_color, is_bright_color,
+    parse_markdown_lines,
 };
 
 #[inline]
@@ -525,15 +526,7 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
         push_circle_path(&mut stream, cx, cy, r, r);
         stream.push_str("f\n");
 
-        let luma = 0.299 * f32::from(step.color.r)
-            + 0.587 * f32::from(step.color.g)
-            + 0.114 * f32::from(step.color.b);
-        let text_color = if luma > 160.0 {
-            ColorRgba::INK_BLACK
-        } else {
-            ColorRgba::CHALK_WHITE
-        };
-        push_rgb_fill(&mut stream, text_color);
+        push_rgb_fill(&mut stream, contrast_text_color(step.color));
         let label = step.number.to_string();
         let font_size = (r * 1.15).max(8.0);
         let approx_w = (label.len() as f32) * font_size * 0.52;
@@ -592,10 +585,8 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
             let pad_y = size * 0.35;
             let card_w = (max_chars as f32 * size * 0.62 + pad_x * 2.0).max(size * 4.0);
             let card_h = (parsed.lines.len() as f32 * size * 1.35 + pad_y * 2.0).max(size * 1.4);
-            let lum = 0.2126 * f32::from(text.color.r)
-                + 0.7152 * f32::from(text.color.g)
-                + 0.0722 * f32::from(text.color.b);
-            if lum >= 145.0 {
+            // Bright text (canonical luma > 160) gets a dark backdrop card; darker text gets a light one.
+            if is_bright_color(text.color) {
                 stream.push_str("0.043 0.067 0.125 rg\n");
             } else {
                 stream.push_str("0.973 0.980 0.988 rg\n");
@@ -1655,5 +1646,52 @@ mod tests {
         let whiteboard = grid_pdf_for(BoardMode::Whiteboard, ColorRgba::new(20, 30, 40, 255));
         assert!(whiteboard.contains(LIGHT_GRID));
         assert!(!whiteboard.contains(DARK_GRID));
+    }
+
+    #[test]
+    fn pdf_step_badge_and_text_card_use_canonical_perceived_luma_threshold() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 480, 1.0).unwrap();
+        let gray160 = ColorRgba::new(160, 160, 160, 255);
+        let gray163 = ColorRgba::new(163, 163, 163, 255);
+
+        let badge_pdf = |color: ColorRgba| -> String {
+            let mut doc = BoardDocument::new(mon);
+            doc.steps.push(StepBadgeItem {
+                id: 1,
+                number: 1,
+                pos: (0.5, 0.5),
+                color,
+                ..Default::default()
+            });
+            String::from_utf8_lossy(&export_board_to_pdf(&doc, 640.0, 480.0)).into_owned()
+        };
+        // Gray 163 (>160) gets INK_BLACK digits; gray 160 (<=160) keeps CHALK_WHITE digits.
+        let bright_step = badge_pdf(gray163);
+        assert!(bright_step.contains("0.067 0.094 0.153 rg\nBT /F1 16.1 Tf"));
+        assert!(!bright_step.contains("0.973 0.980 0.988 rg\nBT /F1 16.1 Tf"));
+        let dark_step = badge_pdf(gray160);
+        assert!(dark_step.contains("0.973 0.980 0.988 rg\nBT /F1 16.1 Tf"));
+        assert!(!dark_step.contains("0.067 0.094 0.153 rg\nBT /F1 16.1 Tf"));
+
+        let card_pdf = |color: ColorRgba| -> String {
+            let mut doc = BoardDocument::new(mon);
+            doc.texts.push(TextItem {
+                id: 1,
+                color,
+                pos: (0.1, 0.2),
+                font_size_dip: 18.0,
+                background_pill: true,
+                markdown: "Card".to_owned(),
+                ..Default::default()
+            });
+            String::from_utf8_lossy(&export_board_to_pdf(&doc, 640.0, 480.0)).into_owned()
+        };
+        // Bright text (gray 163) gets the dark backdrop card; gray 160 gets the light one.
+        let bright_card = card_pdf(gray163);
+        assert!(bright_card.contains("0.043 0.067 0.125 rg\n"));
+        assert!(!bright_card.contains("0.973 0.980 0.988 rg\n"));
+        let dark_card = card_pdf(gray160);
+        assert!(dark_card.contains("0.973 0.980 0.988 rg\n"));
+        assert!(!dark_card.contains("0.043 0.067 0.125 rg\n"));
     }
 }
