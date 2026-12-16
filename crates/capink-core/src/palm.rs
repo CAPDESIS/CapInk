@@ -43,9 +43,16 @@ pub enum PalmDecision {
 pub struct PalmRejectionState {
     config: PalmRejectionConfig,
     pen_in_proximity: bool,
-    pen_down: bool,
+    /// Pen contacts currently down, tracked by contact id so one Up cannot release the others.
+    down_contacts: [u32; MAX_PEN_CONTACTS],
+    down_count: usize,
     last_pen_event_us: Option<u64>,
+    /// Instant the pen left proximity; the post-lift guard is measured from here.
+    proximity_exit_us: Option<u64>,
 }
+
+/// Maximum simultaneous pen contacts tracked (hardware exposes far fewer).
+const MAX_PEN_CONTACTS: usize = 8;
 
 impl Default for PalmRejectionState {
     fn default() -> Self {
@@ -58,8 +65,30 @@ impl PalmRejectionState {
         Self {
             config,
             pen_in_proximity: false,
-            pen_down: false,
+            down_contacts: [0; MAX_PEN_CONTACTS],
+            down_count: 0,
             last_pen_event_us: None,
+            proximity_exit_us: None,
+        }
+    }
+
+    fn pen_down(&self) -> bool {
+        self.down_count > 0
+    }
+
+    fn set_contact(&mut self, contact_id: u32, down: bool) {
+        let live = &self.down_contacts[..self.down_count];
+        let pos = live.iter().position(|c| *c == contact_id);
+        match (down, pos) {
+            (true, None) if self.down_count < MAX_PEN_CONTACTS => {
+                self.down_contacts[self.down_count] = contact_id;
+                self.down_count += 1;
+            }
+            (false, Some(i)) => {
+                self.down_contacts[i] = self.down_contacts[self.down_count - 1];
+                self.down_count -= 1;
+            }
+            _ => {}
         }
     }
 
@@ -75,12 +104,16 @@ impl PalmRejectionState {
         self.pen_in_proximity = in_proximity;
         if in_proximity {
             self.last_pen_event_us = Some(timestamp_us);
+            self.proximity_exit_us = None;
         } else {
-            self.pen_down = false;
+            self.down_count = 0;
+            self.proximity_exit_us = Some(timestamp_us);
         }
     }
 
     /// Evaluates whether an incoming pointer event should draw, erase, or be rejected as palm/touch.
+    ///
+    /// Callers without per-contact identity are treated as a single pen contact (id 0).
     pub fn evaluate(
         &mut self,
         source: PointerSource,
@@ -88,10 +121,24 @@ impl PalmRejectionState {
         is_down_or_active: bool,
         timestamp_us: u64,
     ) -> PalmDecision {
+        self.evaluate_contact(source, button, is_down_or_active, timestamp_us, 0)
+    }
+
+    /// Same as [`Self::evaluate`] but with a pen contact id: the mouse stays rejected until
+    /// every pen contact that went down has gone up (or the pen leaves proximity).
+    pub fn evaluate_contact(
+        &mut self,
+        source: PointerSource,
+        button: PenButton,
+        is_down_or_active: bool,
+        timestamp_us: u64,
+        contact_id: u32,
+    ) -> PalmDecision {
         match source {
             PointerSource::Pen => {
                 self.pen_in_proximity = true;
-                self.pen_down = is_down_or_active;
+                self.proximity_exit_us = None;
+                self.set_contact(contact_id, is_down_or_active);
                 self.last_pen_event_us = Some(timestamp_us);
                 match button {
                     PenButton::EraserTip => PalmDecision::AllowErase,
@@ -102,10 +149,10 @@ impl PalmRejectionState {
                 if self.config.strict_stylus_only {
                     return PalmDecision::RejectPalm;
                 }
-                if self.pen_in_proximity || self.pen_down {
+                if self.pen_in_proximity || self.pen_down() {
                     return PalmDecision::RejectPalm;
                 }
-                if let Some(last_pen) = self.last_pen_event_us {
+                if let Some(last_pen) = self.proximity_exit_us.or(self.last_pen_event_us) {
                     let guard_us = self.config.post_lift_guard_ms.saturating_mul(1_000);
                     if timestamp_us.saturating_sub(last_pen) < guard_us {
                         return PalmDecision::RejectPalm;
@@ -114,7 +161,7 @@ impl PalmRejectionState {
                 PalmDecision::AllowDraw
             }
             PointerSource::Mouse => {
-                if self.pen_down {
+                if self.pen_down() {
                     // Prevent mouse jitter generated concurrently by certain drivers during active pen stroke.
                     return PalmDecision::RejectPalm;
                 }
@@ -233,6 +280,52 @@ mod tests {
         palm.set_pen_proximity(false, 20_000);
         assert_eq!(
             palm.evaluate(PointerSource::Mouse, PenButton::Primary, true, 21_000),
+            PalmDecision::AllowDraw
+        );
+    }
+
+    #[test]
+    fn mouse_stays_rejected_until_every_pen_contact_is_up() {
+        let mut palm = PalmRejectionState::default();
+        for id in [1, 2] {
+            assert_eq!(
+                palm.evaluate_contact(PointerSource::Pen, PenButton::Primary, true, 10_000, id),
+                PalmDecision::AllowDraw
+            );
+        }
+        // One contact lifts; the other is still down one second later.
+        palm.evaluate_contact(PointerSource::Pen, PenButton::Primary, false, 20_000, 1);
+        assert_eq!(
+            palm.evaluate(PointerSource::Mouse, PenButton::Primary, true, 1_020_000),
+            PalmDecision::RejectPalm
+        );
+        palm.evaluate_contact(PointerSource::Pen, PenButton::Primary, false, 1_030_000, 2);
+        // Pen still hovering: the 100 ms proximity guard has passed.
+        assert_eq!(
+            palm.evaluate(PointerSource::Mouse, PenButton::Primary, true, 1_200_000),
+            PalmDecision::AllowDraw
+        );
+    }
+
+    #[test]
+    fn post_lift_guard_is_measured_from_proximity_exit() {
+        let mut palm = PalmRejectionState::new(PalmRejectionConfig {
+            strict_stylus_only: false,
+            post_lift_guard_ms: 350,
+        });
+        palm.set_pen_proximity(true, 1_000);
+        // Pen hovers for 10 s without events, then leaves.
+        palm.set_pen_proximity(false, 10_000_000);
+        assert_eq!(
+            palm.evaluate(PointerSource::Touch, PenButton::Primary, true, 10_200_000),
+            PalmDecision::RejectPalm
+        );
+        assert_eq!(
+            palm.evaluate(PointerSource::Touch, PenButton::Primary, true, 10_349_999),
+            PalmDecision::RejectPalm
+        );
+        assert_eq!(
+            palm.evaluate(PointerSource::Touch, PenButton::Primary, true, 10_350_000),
             PalmDecision::AllowDraw
         );
     }

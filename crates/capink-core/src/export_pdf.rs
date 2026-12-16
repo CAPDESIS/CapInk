@@ -1,7 +1,8 @@
 use crate::filter::pressure_radius_dip;
 use crate::model::{
     BoardDocument, BoardMode, ColorRgba, FontGenericCategory, GridStyle, MarkdownLine, ShapeKind,
-    StrokeStyleKind, ToolKind, classify_font_family, parse_markdown_lines,
+    StrokeStyleKind, ToolKind, classify_font_family, contrast_text_color, is_bright_color,
+    parse_markdown_lines,
 };
 
 #[inline]
@@ -191,12 +192,33 @@ fn push_circle_path(stream: &mut String, cx: f32, cy: f32, rx: f32, ry: f32) {
     );
 }
 
-fn render_grid(stream: &mut String, mode: BoardMode, grid: GridStyle, w: f32, h: f32) {
+#[inline]
+fn is_dark_grid_background(mode: BoardMode, custom_board_color: ColorRgba) -> bool {
+    match mode {
+        BoardMode::Blackboard => true,
+        BoardMode::CustomColor => {
+            u32::from(custom_board_color.r) * 299
+                + u32::from(custom_board_color.g) * 587
+                + u32::from(custom_board_color.b) * 114
+                < 128_000
+        }
+        BoardMode::Whiteboard | BoardMode::Transparent | BoardMode::FrozenScreen => false,
+    }
+}
+
+fn render_grid(
+    stream: &mut String,
+    mode: BoardMode,
+    custom_board_color: ColorRgba,
+    grid: GridStyle,
+    w: f32,
+    h: f32,
+) {
     if grid == GridStyle::Blank {
         return;
     }
     let spacing = 24.0_f32;
-    let is_dark = matches!(mode, BoardMode::Blackboard);
+    let is_dark = is_dark_grid_background(mode, custom_board_color);
     if is_dark {
         stream.push_str("0.220 0.260 0.340 RG 0.220 0.260 0.340 rg\n");
     } else {
@@ -259,7 +281,14 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
         BoardMode::Transparent | BoardMode::FrozenScreen => {}
     }
 
-    render_grid(&mut stream, doc.mode, doc.grid, w, h);
+    render_grid(
+        &mut stream,
+        doc.mode,
+        doc.custom_board_color,
+        doc.grid,
+        w,
+        h,
+    );
     stream.push_str("1 J 1 j [] 0 d\n");
 
     let mut alpha_levels: Vec<u8> = vec![255];
@@ -379,7 +408,7 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
             && push_alpha_state(
                 &mut stream,
                 shape.color,
-                1.0,
+                shape.opacity,
                 &mut alpha_levels,
                 &mut last_alpha,
             )
@@ -467,7 +496,8 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
 
     // Step badges (numbered filled circles)
     for step in &doc.steps {
-        if !step.pos.0.is_finite()
+        if step.color.a == 0
+            || !step.pos.0.is_finite()
             || !step.pos.1.is_finite()
             || !step.radius_dip.is_finite()
             || !step.opacity.is_finite()
@@ -480,20 +510,23 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
         if !cx.is_finite() || !cy.is_finite() {
             continue;
         }
+        if push_alpha_state(
+            &mut stream,
+            step.color,
+            step.opacity,
+            &mut alpha_levels,
+            &mut last_alpha,
+        )
+        .is_none()
+        {
+            continue;
+        }
         let r = step.radius_dip.clamp(6.0, 1024.0);
         push_rgb_fill(&mut stream, step.color);
         push_circle_path(&mut stream, cx, cy, r, r);
         stream.push_str("f\n");
 
-        let luma = 0.299 * f32::from(step.color.r)
-            + 0.587 * f32::from(step.color.g)
-            + 0.114 * f32::from(step.color.b);
-        let text_color = if luma > 160.0 {
-            ColorRgba::INK_BLACK
-        } else {
-            ColorRgba::CHALK_WHITE
-        };
-        push_rgb_fill(&mut stream, text_color);
+        push_rgb_fill(&mut stream, contrast_text_color(step.color));
         let label = step.number.to_string();
         let font_size = (r * 1.15).max(8.0);
         let approx_w = (label.len() as f32) * font_size * 0.52;
@@ -552,10 +585,8 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
             let pad_y = size * 0.35;
             let card_w = (max_chars as f32 * size * 0.62 + pad_x * 2.0).max(size * 4.0);
             let card_h = (parsed.lines.len() as f32 * size * 1.35 + pad_y * 2.0).max(size * 1.4);
-            let lum = 0.2126 * f32::from(text.color.r)
-                + 0.7152 * f32::from(text.color.g)
-                + 0.0722 * f32::from(text.color.b);
-            if lum >= 145.0 {
+            // Bright text (canonical luma > 160) gets a dark backdrop card; darker text gets a light one.
+            if is_bright_color(text.color) {
                 stream.push_str("0.043 0.067 0.125 rg\n");
             } else {
                 stream.push_str("0.973 0.980 0.988 rg\n");
@@ -1283,6 +1314,255 @@ mod tests {
         let _ = shaft_and_head;
     }
 
+    fn extract_pdf_content_stream(pdf: &[u8]) -> String {
+        let text = String::from_utf8_lossy(pdf);
+        let marker = ">>\nstream\n";
+        let start = text.find(marker).expect("missing pdf content stream") + marker.len();
+        let end = text[start..]
+            .find("\nendstream")
+            .expect("missing endstream")
+            + start;
+        text[start..end].to_owned()
+    }
+
+    #[test]
+    fn pdf_shapes_apply_opacity_and_skip_transparent_shapes() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1000, 500, 1.0).unwrap();
+        let mut doc = BoardDocument::new(mon);
+
+        // Opaque baseline shape
+        doc.shapes.push(ShapeItem {
+            id: 1,
+            kind: ShapeKind::Rect,
+            color: ColorRgba::new(0x11, 0x22, 0x33, 0xFF),
+            width_dip: 2.0,
+            start: (0.10, 0.10),
+            end: (0.20, 0.20),
+            filled: true,
+            opacity: 1.0,
+            ..Default::default()
+        });
+        // Translucent shape: 255 * 0.5 = 128 (0x80)
+        doc.shapes.push(ShapeItem {
+            id: 2,
+            kind: ShapeKind::Rect,
+            color: ColorRgba::new(0xEF, 0x44, 0x44, 0xFF),
+            width_dip: 2.0,
+            start: (0.30, 0.30),
+            end: (0.40, 0.40),
+            filled: true,
+            opacity: 0.5,
+            ..Default::default()
+        });
+        // Fading shape: 255 * 0.25 = 64 (0x40)
+        doc.shapes.push(ShapeItem {
+            id: 3,
+            kind: ShapeKind::Rect,
+            color: ColorRgba::new(0x22, 0xC5, 0x5E, 0xFF),
+            width_dip: 2.0,
+            start: (0.50, 0.50),
+            end: (0.60, 0.60),
+            filled: true,
+            fading: true,
+            opacity: 0.25,
+            ..Default::default()
+        });
+        // Opaque shape after translucent ones must restore full opacity
+        doc.shapes.push(ShapeItem {
+            id: 4,
+            kind: ShapeKind::Rect,
+            color: ColorRgba::new(0x11, 0x22, 0x33, 0xFF),
+            width_dip: 2.0,
+            start: (0.80, 0.10),
+            end: (0.90, 0.20),
+            filled: true,
+            opacity: 1.0,
+            ..Default::default()
+        });
+        // Fully transparent color (color.a == 0) is omitted
+        doc.shapes.push(ShapeItem {
+            id: 5,
+            kind: ShapeKind::Rect,
+            color: ColorRgba::new(0x11, 0x22, 0x33, 0x00),
+            width_dip: 2.0,
+            start: (0.10, 0.70),
+            end: (0.20, 0.80),
+            filled: true,
+            opacity: 1.0,
+            ..Default::default()
+        });
+        // Quantizes to alpha 0 (color.a == 1, opacity == 0.1) and is omitted
+        doc.shapes.push(ShapeItem {
+            id: 6,
+            kind: ShapeKind::Rect,
+            color: ColorRgba::new(0x11, 0x22, 0x33, 0x01),
+            width_dip: 2.0,
+            start: (0.30, 0.70),
+            end: (0.40, 0.80),
+            filled: true,
+            opacity: 0.1,
+            ..Default::default()
+        });
+        // Existing opacity <= 0.01 skip is preserved
+        doc.shapes.push(ShapeItem {
+            id: 7,
+            kind: ShapeKind::Rect,
+            color: ColorRgba::new(0x11, 0x22, 0x33, 0xFF),
+            width_dip: 2.0,
+            start: (0.50, 0.70),
+            end: (0.60, 0.80),
+            filled: true,
+            opacity: 0.005,
+            ..Default::default()
+        });
+
+        let pdf = export_board_to_pdf(&doc, 1000.0, 500.0);
+        let pdf_text = String::from_utf8_lossy(&pdf);
+        let content = extract_pdf_content_stream(&pdf);
+
+        assert!(pdf_text.contains("/GAFF << /Type /ExtGState /ca 1.000 /CA 1.000 >>"));
+        assert!(pdf_text.contains("/GA80 << /Type /ExtGState /ca 0.502 /CA 0.502 >>"));
+        assert!(pdf_text.contains("/GA40 << /Type /ExtGState /ca 0.251 /CA 0.251 >>"));
+        assert!(!pdf_text.contains("/GA00"));
+
+        let opaque_first = content
+            .find("100.00 400.00 100.00 50.00 re B")
+            .expect("opaque shape");
+        let ga80 = content.find("/GA80 gs").expect("translucent shape alpha");
+        let translucent = content
+            .find("300.00 300.00 100.00 50.00 re B")
+            .expect("translucent shape");
+        let ga40 = content.find("/GA40 gs").expect("fading shape alpha");
+        let fading = content
+            .find("500.00 200.00 100.00 50.00 re B")
+            .expect("fading shape");
+        let restore = content.find("/GAFF gs").expect("opaque restore");
+        let opaque_last = content
+            .find("800.00 400.00 100.00 50.00 re B")
+            .expect("opaque shape after translucent");
+        assert!(opaque_first < ga80);
+        assert!(ga80 < translucent && translucent < ga40);
+        assert!(ga40 < fading && fading < restore);
+        assert!(restore < opaque_last);
+
+        // Transparent, quantized-zero, and <= 0.01 shapes emit no drawing
+        assert!(!content.contains("100.00 100.00 100.00 50.00 re B"));
+        assert!(!content.contains("300.00 100.00 100.00 50.00 re B"));
+        assert!(!content.contains("500.00 100.00 100.00 50.00 re B"));
+    }
+
+    #[test]
+    fn pdf_step_badges_apply_opacity_and_skip_transparent_color() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1000, 500, 1.0).unwrap();
+        let mut doc = BoardDocument::new(mon);
+
+        // Badge 7 translucent: 255 * 0.4 = 102 (0x66)
+        doc.steps.push(StepBadgeItem {
+            id: 1,
+            number: 7,
+            pos: (0.5, 0.5),
+            color: ColorRgba::new(0x4F, 0x7C, 0xFF, 0xFF),
+            radius_dip: 14.0,
+            opacity: 0.4,
+            ..Default::default()
+        });
+        // Badge 8 fully transparent color (color.a == 0) is omitted
+        doc.steps.push(StepBadgeItem {
+            id: 2,
+            number: 8,
+            pos: (0.2, 0.2),
+            color: ColorRgba::new(0x4F, 0x7C, 0xFF, 0x00),
+            radius_dip: 14.0,
+            opacity: 1.0,
+            ..Default::default()
+        });
+        // Badge 9 quantizes to alpha 0 (color.a == 1, opacity == 0.1) and is omitted
+        doc.steps.push(StepBadgeItem {
+            id: 3,
+            number: 9,
+            pos: (0.35, 0.35),
+            color: ColorRgba::new(0x4F, 0x7C, 0xFF, 0x01),
+            radius_dip: 14.0,
+            opacity: 0.1,
+            ..Default::default()
+        });
+        // Badge 10 opacity <= 0.01 is omitted
+        doc.steps.push(StepBadgeItem {
+            id: 4,
+            number: 10,
+            pos: (0.65, 0.65),
+            color: ColorRgba::new(0x4F, 0x7C, 0xFF, 0xFF),
+            radius_dip: 14.0,
+            opacity: 0.005,
+            ..Default::default()
+        });
+        // Opaque text after badge requires alpha restore to /GAFF
+        doc.texts.push(TextItem {
+            id: 5,
+            color: ColorRgba::INK_BLACK,
+            pos: (0.1, 0.1),
+            font_size_dip: 16.0,
+            markdown: "After".to_owned(),
+            bounds: Aabb2D::EMPTY,
+            ..Default::default()
+        });
+
+        let pdf = export_board_to_pdf(&doc, 1000.0, 500.0);
+        let pdf_text = String::from_utf8_lossy(&pdf);
+        let content = extract_pdf_content_stream(&pdf);
+
+        assert!(pdf_text.contains("/GA66 << /Type /ExtGState /ca 0.400 /CA 0.400 >>"));
+        assert!(!pdf_text.contains("/GA00"));
+        assert!(!pdf_text.contains("/GA01"));
+
+        let ga66 = content.find("/GA66 gs").expect("badge alpha state");
+        let badge_circle = content.find("514.00 250.00 m").expect("badge circle path");
+        let badge_label = content.find("(7) Tj").expect("badge label");
+        let restore = content
+            .find("/GAFF gs")
+            .expect("opaque restore after badge");
+        let after = content.find("(After) Tj").expect("following text");
+        assert!(ga66 < badge_circle);
+        assert!(badge_circle < badge_label);
+        assert!(badge_label < restore && restore < after);
+        assert!(
+            !content[ga66..badge_label].contains("/GAFF gs"),
+            "badge number must share the translucent alpha state with the circle"
+        );
+
+        // Skipped badges emit neither label nor circle path
+        assert!(!content.contains("(8) Tj"));
+        assert!(!content.contains("(9) Tj"));
+        assert!(!content.contains("(10) Tj"));
+        assert!(!content.contains("214.00 400.00 m"));
+        assert!(!content.contains("364.00 325.00 m"));
+        assert!(!content.contains("664.00 175.00 m"));
+    }
+
+    #[test]
+    fn pdf_step_badge_restores_opaque_alpha_at_end_of_stream() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1000, 500, 1.0).unwrap();
+        let mut doc = BoardDocument::new(mon);
+        doc.steps.push(StepBadgeItem {
+            id: 1,
+            number: 3,
+            pos: (0.5, 0.5),
+            color: ColorRgba::AMBER,
+            radius_dip: 14.0,
+            opacity: 0.4,
+            ..Default::default()
+        });
+
+        let pdf = export_board_to_pdf(&doc, 1000.0, 500.0);
+        let content = extract_pdf_content_stream(&pdf);
+        let ga66 = content.find("/GA66 gs").expect("badge alpha state");
+        let label_end = content.find("(3) Tj ET").expect("badge label");
+        assert!(ga66 < label_end);
+        assert!(!content[..label_end].contains("/GAFF gs"));
+        assert!(content[label_end..].contains("/GAFF gs"));
+        assert!(content.trim_end().ends_with("/GAFF gs"));
+    }
+
     #[test]
     fn pdf_maps_font_families_bold_italic_and_backdrop_cards() {
         let mon = MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap();
@@ -1318,5 +1598,100 @@ mod tests {
         assert!(text.contains("BT /F3BI 18.0 Tf"));
         assert!(text.contains("BT /F2I 16.0 Tf"));
         assert!(text.contains("0.043 0.067 0.125 rg\n"));
+    }
+
+    const DARK_GRID: &str = "0.220 0.260 0.340 RG 0.220 0.260 0.340 rg\n";
+    const LIGHT_GRID: &str = "0.820 0.850 0.900 RG 0.780 0.810 0.860 rg\n";
+
+    fn grid_pdf_for(mode: BoardMode, custom_board_color: ColorRgba) -> String {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 480, 1.0).unwrap();
+        let mut doc = BoardDocument::new(mon);
+        doc.mode = mode;
+        doc.custom_board_color = custom_board_color;
+        doc.grid = GridStyle::Ruled;
+        String::from_utf8_lossy(&export_board_to_pdf(&doc, 640.0, 480.0)).into_owned()
+    }
+
+    #[test]
+    fn pdf_grid_uses_dark_color_for_dark_custom_board() {
+        let pdf = grid_pdf_for(BoardMode::CustomColor, ColorRgba::new(20, 30, 40, 255));
+        assert!(
+            pdf.contains(DARK_GRID),
+            "dark custom board should emit dark grid"
+        );
+        assert!(!pdf.contains(LIGHT_GRID));
+
+        // Default custom board color (22, 48, 38, 255) is dark per renderer luminance threshold.
+        let default_pdf = grid_pdf_for(BoardMode::CustomColor, ColorRgba::new(22, 48, 38, 255));
+        assert!(default_pdf.contains(DARK_GRID));
+        assert!(!default_pdf.contains(LIGHT_GRID));
+    }
+
+    #[test]
+    fn pdf_grid_uses_light_color_for_light_custom_board() {
+        let pdf = grid_pdf_for(BoardMode::CustomColor, ColorRgba::new(245, 240, 220, 255));
+        assert!(
+            pdf.contains(LIGHT_GRID),
+            "light custom board should emit light grid"
+        );
+        assert!(!pdf.contains(DARK_GRID));
+    }
+
+    #[test]
+    fn pdf_grid_preserves_blackboard_and_whiteboard_colors() {
+        let blackboard = grid_pdf_for(BoardMode::Blackboard, ColorRgba::new(245, 240, 220, 255));
+        assert!(blackboard.contains(DARK_GRID));
+        assert!(!blackboard.contains(LIGHT_GRID));
+
+        let whiteboard = grid_pdf_for(BoardMode::Whiteboard, ColorRgba::new(20, 30, 40, 255));
+        assert!(whiteboard.contains(LIGHT_GRID));
+        assert!(!whiteboard.contains(DARK_GRID));
+    }
+
+    #[test]
+    fn pdf_step_badge_and_text_card_use_canonical_perceived_luma_threshold() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 480, 1.0).unwrap();
+        let gray160 = ColorRgba::new(160, 160, 160, 255);
+        let gray163 = ColorRgba::new(163, 163, 163, 255);
+
+        let badge_pdf = |color: ColorRgba| -> String {
+            let mut doc = BoardDocument::new(mon);
+            doc.steps.push(StepBadgeItem {
+                id: 1,
+                number: 1,
+                pos: (0.5, 0.5),
+                color,
+                ..Default::default()
+            });
+            String::from_utf8_lossy(&export_board_to_pdf(&doc, 640.0, 480.0)).into_owned()
+        };
+        // Gray 163 (>160) gets INK_BLACK digits; gray 160 (<=160) keeps CHALK_WHITE digits.
+        let bright_step = badge_pdf(gray163);
+        assert!(bright_step.contains("0.067 0.094 0.153 rg\nBT /F1 16.1 Tf"));
+        assert!(!bright_step.contains("0.973 0.980 0.988 rg\nBT /F1 16.1 Tf"));
+        let dark_step = badge_pdf(gray160);
+        assert!(dark_step.contains("0.973 0.980 0.988 rg\nBT /F1 16.1 Tf"));
+        assert!(!dark_step.contains("0.067 0.094 0.153 rg\nBT /F1 16.1 Tf"));
+
+        let card_pdf = |color: ColorRgba| -> String {
+            let mut doc = BoardDocument::new(mon);
+            doc.texts.push(TextItem {
+                id: 1,
+                color,
+                pos: (0.1, 0.2),
+                font_size_dip: 18.0,
+                background_pill: true,
+                markdown: "Card".to_owned(),
+                ..Default::default()
+            });
+            String::from_utf8_lossy(&export_board_to_pdf(&doc, 640.0, 480.0)).into_owned()
+        };
+        // Bright text (gray 163) gets the dark backdrop card; gray 160 gets the light one.
+        let bright_card = card_pdf(gray163);
+        assert!(bright_card.contains("0.043 0.067 0.125 rg\n"));
+        assert!(!bright_card.contains("0.973 0.980 0.988 rg\n"));
+        let dark_card = card_pdf(gray160);
+        assert!(dark_card.contains("0.973 0.980 0.988 rg\n"));
+        assert!(!dark_card.contains("0.043 0.067 0.125 rg\n"));
     }
 }

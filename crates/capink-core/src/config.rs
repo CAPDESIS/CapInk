@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use thiserror::Error;
 
@@ -1554,6 +1555,9 @@ impl AppConfig {
         }
     }
 
+    /// Largest config file `load_or_default` will read; bigger files are treated as unusable.
+    pub const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+
     /// Clamps and validates every field in place so out-of-range or NaN values are safe.
     pub fn sanitize(&mut self) {
         self.schema_version = Self::CURRENT_SCHEMA_VERSION;
@@ -1575,7 +1579,13 @@ impl AppConfig {
     /// Loads config from `path`, falling back to `Self::default()` if missing or malformed,
     /// recovering unaffected sections if only one section fails to parse, and always runs `sanitize()`.
     pub fn load_or_default(path: impl AsRef<Path>) -> Self {
-        let Ok(raw) = fs::read_to_string(path.as_ref()) else {
+        let path = path.as_ref();
+        if let Ok(meta) = fs::metadata(path)
+            && meta.len() > Self::MAX_CONFIG_BYTES
+        {
+            return Self::default();
+        }
+        let Ok(raw) = fs::read_to_string(path) else {
             return Self::default();
         };
         let mut cfg = match serde_json::from_str::<Self>(&raw) {
@@ -1624,6 +1634,48 @@ impl AppConfig {
         cfg
     }
 
+    /// Load -> modify -> save under an exclusive lock (in-process mutex plus an OS advisory lock on
+    /// `<path>.lock`) so concurrent writers (settings window, toolbar, overlay) cannot lose each
+    /// other's updates. Returns the save error instead of swallowing it.
+    pub fn update_locked(
+        path: impl AsRef<Path>,
+        mutate: impl FnOnce(&mut AppConfig),
+    ) -> Result<(), ConfigError> {
+        static IN_PROCESS_LOCK: Mutex<()> = Mutex::new(());
+        let path = path.as_ref();
+        let _guard = IN_PROCESS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
+            ensure_not_symlink(parent)?;
+        }
+        let mut lock_os = path.as_os_str().to_os_string();
+        lock_os.push(".lock");
+        let lock_path = PathBuf::from(lock_os);
+        ensure_not_symlink(&lock_path)?;
+        let lock_file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock_path)?;
+        lock_file.lock()?;
+
+        let mut cfg = Self::load_or_default(path);
+        mutate(&mut cfg);
+        cfg.sanitize();
+        let result = cfg.save_atomic(path);
+        let _ = lock_file.unlock();
+        result
+    }
+
+    /// Replaces the whole config file under the same lock as [`Self::update_locked`].
+    pub fn save_locked(&self, path: impl AsRef<Path>) -> Result<(), ConfigError> {
+        let snapshot = self.clone();
+        Self::update_locked(path, move |cfg| *cfg = snapshot)
+    }
+
     /// Atomically saves a sanitized copy of this config using a unique temp file -> `sync_all()` -> `rename`.
     pub fn save_atomic(&self, path: impl AsRef<Path>) -> Result<(), ConfigError> {
         static SAVE_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -1643,6 +1695,7 @@ impl AppConfig {
         }
 
         ensure_not_symlink(path)?;
+        preserve_unusable_original(path);
 
         let mut clean = self.clone();
         clean.sanitize();
@@ -1701,7 +1754,74 @@ impl AppConfig {
             let _ = fs::remove_file(&tmp_path);
             return Err(err.into());
         }
+        sync_parent_dir(path);
         Ok(())
+    }
+}
+
+/// Flushes the parent directory entry so a completed rename survives power loss (unix only;
+/// Windows cannot open a directory for sync and ignores the error).
+pub fn sync_parent_dir(path: &Path) {
+    #[cfg(unix)]
+    {
+        let parent = match path.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        if let Ok(dir) = fs::File::open(parent) {
+            let _ = dir.sync_all();
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
+/// Copies an existing config that `load_or_default` could not honor (corrupt JSON or written by
+/// a newer schema) to a `.bak` sibling before a save overwrites it.
+///
+/// Oversized configs are skipped: `load_or_default` rejects them without reading, and copying a
+/// multi-GiB file to `.oversized.bak` would duplicate it on disk before the save replaces it.
+fn preserve_unusable_original(path: &Path) {
+    let Ok(meta) = fs::metadata(path) else {
+        return;
+    };
+    if !meta.is_file() {
+        return;
+    }
+    if meta.len() > AppConfig::MAX_CONFIG_BYTES {
+        return;
+    }
+    let reason = match fs::read_to_string(path) {
+        Ok(raw) => match serde_json::from_str::<serde_json::Value>(&raw) {
+            Ok(v) => {
+                let ver = v
+                    .get("schema_version")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                if ver > u64::from(AppConfig::CURRENT_SCHEMA_VERSION) {
+                    Some(format!("v{ver}"))
+                } else if serde_json::from_value::<AppConfig>(v).is_err() {
+                    Some("corrupt".to_string())
+                } else {
+                    None
+                }
+            }
+            Err(_) => Some("corrupt".to_string()),
+        },
+        Err(_) => Some("unreadable".to_string()),
+    };
+    if let Some(reason) = reason {
+        let mut bak = path.as_os_str().to_os_string();
+        bak.push(format!(".{reason}.bak"));
+        let bak = PathBuf::from(bak);
+        if ensure_not_symlink(&bak).is_ok() && fs::copy(path, &bak).is_ok() {
+            eprintln!(
+                "capink: preserved unusable config ({reason}) at {}",
+                bak.display()
+            );
+        }
     }
 }
 
@@ -1749,6 +1869,67 @@ mod tests {
             .unwrap_or_else(std::env::temp_dir);
         base.join(format!("capink_cfg_test_{nonce}_{name}"))
             .join("config.json")
+    }
+
+    #[test]
+    fn save_preserves_unusable_originals_and_never_backs_up_a_healthy_config() {
+        let path = temp_config_path("preserve");
+        let dir = path.parent().unwrap().to_path_buf();
+        let bak = |reason: &str| dir.join(format!("config.json.{reason}.bak"));
+        let cfg = AppConfig::default();
+
+        cfg.save_atomic(&path).unwrap();
+        cfg.save_atomic(&path).unwrap();
+        assert!(
+            !bak("corrupt").exists(),
+            "healthy config must not be backed up"
+        );
+
+        std::fs::write(&path, "{ not json").unwrap();
+        assert_eq!(AppConfig::load_or_default(&path), AppConfig::default());
+        cfg.save_atomic(&path).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(bak("corrupt")).unwrap(),
+            "{ not json"
+        );
+
+        let newer = format!(
+            r#"{{"schema_version":{}}}"#,
+            AppConfig::CURRENT_SCHEMA_VERSION + 1
+        );
+        std::fs::write(&path, &newer).unwrap();
+        cfg.save_atomic(&path).unwrap();
+        let ver_bak = bak(&format!("v{}", AppConfig::CURRENT_SCHEMA_VERSION + 1));
+        assert_eq!(std::fs::read_to_string(ver_bak).unwrap(), newer);
+
+        // Oversized configs are rejected without reading and must never be copied to `.bak`:
+        // a sparse file above the cap must be replaced without duplicating it on disk.
+        let _ = std::fs::remove_file(&path);
+        {
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_len(AppConfig::MAX_CONFIG_BYTES * 4).unwrap();
+        }
+        assert_eq!(AppConfig::load_or_default(&path), AppConfig::default());
+        cfg.save_atomic(&path).unwrap();
+        assert!(
+            !bak("oversized").exists(),
+            "oversized config must not be backed up"
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".bak"))
+            .collect();
+        assert!(
+            !leftovers.iter().any(|name| name.contains("oversized")),
+            "unexpected oversized backup: {leftovers:?}"
+        );
+        let saved = std::fs::metadata(&path).unwrap().len();
+        assert!(saved <= AppConfig::MAX_CONFIG_BYTES);
+        assert_eq!(AppConfig::load_or_default(&path), AppConfig::default());
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -2326,6 +2507,102 @@ mod tests {
         assert!((cfg.canvas.spotlight.dim_opacity - 0.15).abs() < 1e-6);
         assert_eq!(cfg.canvas.custom_board_color.a, 255);
         assert!(!cfg.canvas.spotlight.follow_cursor);
+    }
+
+    #[test]
+    fn update_locked_does_not_lose_concurrent_updates() {
+        let dir = std::env::temp_dir().join(format!(
+            "capink-cfg-lock-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        AppConfig::default().save_atomic(&path).unwrap();
+
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let p = path.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..5 {
+                        AppConfig::update_locked(&p, |c| c.performance.max_worker_threads += 1)
+                            .unwrap();
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(
+            AppConfig::load_or_default(&path)
+                .performance
+                .max_worker_threads,
+            40
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_locked_waits_for_another_holder_of_the_os_file_lock() {
+        // Another process holding `<path>.lock` is simulated by a separate open file description,
+        // which the in-process mutex knows nothing about.
+        let dir = std::env::temp_dir().join(format!(
+            "capink-cfg-oslock-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        AppConfig::default().save_atomic(&path).unwrap();
+        let foreign = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join("settings.json.lock"))
+            .unwrap();
+        foreign.lock().unwrap();
+
+        let p = path.clone();
+        let writer = std::thread::spawn(move || {
+            AppConfig::update_locked(&p, |c| c.performance.max_worker_threads = 7).unwrap();
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(
+            !writer.is_finished(),
+            "update_locked ignored the OS file lock"
+        );
+        assert_ne!(
+            AppConfig::load_or_default(&path)
+                .performance
+                .max_worker_threads,
+            7
+        );
+        foreign.unlock().unwrap();
+        writer.join().unwrap();
+        assert_eq!(
+            AppConfig::load_or_default(&path)
+                .performance
+                .max_worker_threads,
+            7
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_locked_reports_save_failure() {
+        let dir = std::env::temp_dir().join(format!("capink-cfg-lock-fail-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("settings.json").join("child")).unwrap();
+        // The target is a non-empty directory, so the atomic rename must fail and be reported.
+        assert!(AppConfig::update_locked(dir.join("settings.json"), |_| {}).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use crate::wide::to_wide_z;
 use crate::{CaptureVisibility, PlatformError};
 use capink_core::config::{MotionPreference, ToolbarTheme};
 use capink_core::debounce::{ActionDebouncer, DebounceKey};
@@ -8,11 +9,11 @@ pub use capink_core::toolbar::{
     build_slots, button_tooltip_for_slot, button_tooltip_for_slot_localized,
     compute_responsive_toolbar_layout, compute_responsive_toolbar_layout_oriented,
     compute_toolbar_origin_for_dims, compute_toolbar_origin_in_rect,
-    compute_toolbar_origin_responsive, effective_scale, hit_test_slot_index,
-    hit_test_slot_index_layout, hit_test_slot_index_oriented, is_divider_before, is_tool_slot,
-    item_matches_tool, lerp_color, scale_px_with, slot_bounds_px, slot_bounds_px_layout,
-    slot_left_px, slot_left_px_layout, slot_rect_px_oriented, tool_slot_index,
-    toolbar_dimensions_for, toolbar_dimensions_for_scale,
+    compute_toolbar_origin_responsive, effective_scale, highlighter_swatch_color,
+    hit_test_slot_index, hit_test_slot_index_layout, hit_test_slot_index_oriented,
+    is_divider_before, is_tool_slot, item_matches_tool, lerp_color, scale_px_with, slot_bounds_px,
+    slot_bounds_px_layout, slot_left_px, slot_left_px_layout, slot_rect_px_oriented,
+    tool_slot_index, toolbar_dimensions_for, toolbar_dimensions_for_scale,
 };
 use capink_core::{
     AppConfig, BoardMode, CapInkEngine, ColorRgba, HostEffect, HotkeyProfile, KeyboardLayout,
@@ -149,13 +150,6 @@ fn monotonic_now_ms() -> u64 {
 }
 
 #[inline]
-fn to_wide_z(s: &str) -> Vec<u16> {
-    let mut w: Vec<u16> = s.encode_utf16().collect();
-    w.push(0);
-    w
-}
-
-#[inline]
 pub(crate) fn resolve_theme_from_config(theme: ToolbarTheme, force_hc: bool) -> ResolvedTheme {
     if force_hc {
         return ResolvedTheme::HighContrast;
@@ -201,7 +195,7 @@ struct CachedIconGeometries {
 
 impl CachedIconGeometries {
     fn build(factory: &ID2D1Factory) -> Self {
-        let v = |x: f32, y: f32| Vector2 { X: x, Y: y };
+        let v = |x: f32, y: f32| Vector2 { x, y };
         // SAFETY: Building unit-DIP path geometries centered at `(0, 0)` once per D2D1Factory.
         unsafe {
             Self {
@@ -1341,29 +1335,29 @@ fn save_toolbar_config_snapshot(path: Option<&PathBuf>, tb_cfg: &ToolbarConfig) 
     let Some(path) = path else {
         return;
     };
-    let mut cfg = AppConfig::load_or_default(path);
-    cfg.toolbar = tb_cfg.clone();
-    cfg.sanitize();
-    let _ = cfg.save_atomic(path);
+    if let Err(e) = AppConfig::update_locked(path, |cfg| cfg.toolbar = tb_cfg.clone()) {
+        super::overlay::report_config_save_failure(&e.to_string());
+    }
 }
 
 fn save_toolbar_engine_widths(path: Option<&PathBuf>, eng: &CapInkEngine) {
     let Some(path) = path else {
         return;
     };
-    let mut cfg = AppConfig::load_or_default(path);
-    cfg.tools.base_pen_width_dip = eng.config.base_pen_width_dip;
-    cfg.tools.highlighter_width_dip = eng.config.highlighter_width_dip;
-    cfg.tools.laser_width_dip = eng.laser_width_dip();
-    cfg.tools.shape_width_dip = eng.shape_width_dip();
-    cfg.tools.eraser_radius_norm = eng.eraser_radius_norm();
-    cfg.tools.text_font_size_dip = eng.text_font_size_dip();
-    cfg.tools.step_badge_radius_dip = eng.step_badge_radius_dip();
-    cfg.tools.per_tool_widths = eng.per_tool_widths().clone();
-    cfg.canvas.spotlight.radius_norm = eng.spotlight_radius_norm();
-    cfg.canvas.loupe_scale = eng.loupe_scale;
-    cfg.sanitize();
-    let _ = cfg.save_atomic(path);
+    if let Err(e) = AppConfig::update_locked(path, |cfg| {
+        cfg.tools.base_pen_width_dip = eng.config.base_pen_width_dip;
+        cfg.tools.highlighter_width_dip = eng.config.highlighter_width_dip;
+        cfg.tools.laser_width_dip = eng.laser_width_dip();
+        cfg.tools.shape_width_dip = eng.shape_width_dip();
+        cfg.tools.eraser_radius_norm = eng.eraser_radius_norm();
+        cfg.tools.text_font_size_dip = eng.text_font_size_dip();
+        cfg.tools.step_badge_radius_dip = eng.step_badge_radius_dip();
+        cfg.tools.per_tool_widths = eng.per_tool_widths().clone();
+        cfg.canvas.spotlight.radius_norm = eng.spotlight_radius_norm();
+        cfg.canvas.loupe_scale = eng.loupe_scale;
+    }) {
+        super::overlay::report_config_save_failure(&e.to_string());
+    }
 }
 
 fn apply_toolbar_layout_change(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
@@ -1935,15 +1929,16 @@ fn save_toolbar_app_updates(
     let Some(path) = path else {
         return;
     };
-    let mut cfg = AppConfig::load_or_default(path);
-    cfg.toolbar = tb_cfg.clone();
-    cfg.system.language = lang.canonical_tag().to_owned();
-    cfg.accessibility.high_contrast = high_contrast;
-    if let Some(motion) = motion_pref {
-        cfg.accessibility.reduced_motion = motion;
+    if let Err(e) = AppConfig::update_locked(path, |cfg| {
+        cfg.toolbar = tb_cfg.clone();
+        cfg.system.language = lang.canonical_tag().to_owned();
+        cfg.accessibility.high_contrast = high_contrast;
+        if let Some(motion) = motion_pref {
+            cfg.accessibility.reduced_motion = motion;
+        }
+    }) {
+        super::overlay::report_config_save_failure(&e.to_string());
     }
-    cfg.sanitize();
-    let _ = cfg.save_atomic(path);
 }
 
 fn apply_toolbar_context_menu_selection(
@@ -1982,11 +1977,12 @@ fn apply_toolbar_context_menu_selection(
             let mut eng = st.engine.lock();
             eng.shape_filled = !eng.shape_filled;
             let val = eng.shape_filled;
-            if let Some(ref path) = st.config_path {
-                let mut cfg = AppConfig::load_or_default(path);
-                cfg.tools.shape_filled_default = val;
-                cfg.sanitize();
-                let _ = cfg.save_atomic(path);
+            if let Some(ref path) = st.config_path
+                && let Err(e) = AppConfig::update_locked(path, |cfg| {
+                    cfg.tools.shape_filled_default = val;
+                })
+            {
+                super::overlay::report_config_save_failure(&e.to_string());
             }
             (st.overlay_hwnd, val)
         };
@@ -3157,12 +3153,12 @@ fn paint_toolbar_d2d(st: &mut ToolbarState, snap: ToolbarPaintSnapshot) -> (bool
                     ToolbarOrientation::Horizontal => {
                         rt.DrawLine(
                             Vector2 {
-                                X: left,
-                                Y: 7.0 * s,
+                                x: left,
+                                y: 7.0 * s,
                             },
                             Vector2 {
-                                X: left,
-                                Y: h_f - 7.0 * s,
+                                x: left,
+                                y: h_f - 7.0 * s,
                             },
                             &brush,
                             1.0 * s,
@@ -3171,10 +3167,10 @@ fn paint_toolbar_d2d(st: &mut ToolbarState, snap: ToolbarPaintSnapshot) -> (bool
                     }
                     ToolbarOrientation::Vertical => {
                         rt.DrawLine(
-                            Vector2 { X: 7.0 * s, Y: top },
+                            Vector2 { x: 7.0 * s, y: top },
                             Vector2 {
-                                X: w_f - 7.0 * s,
-                                Y: top,
+                                x: w_f - 7.0 * s,
+                                y: top,
                             },
                             &brush,
                             1.0 * s,
@@ -3308,12 +3304,12 @@ fn paint_toolbar_d2d(st: &mut ToolbarState, snap: ToolbarPaintSnapshot) -> (bool
             let pt_press = st.anim.press_t.get(i).copied().unwrap_or(0.0);
             let k = s * (1.0 - 0.08 * pt_press);
             rt.SetTransform(&Matrix3x2 {
-                M11: k,
-                M12: 0.0,
-                M21: 0.0,
-                M22: k,
-                M31: cx,
-                M32: cy,
+                m11: k,
+                m12: 0.0,
+                m21: 0.0,
+                m22: k,
+                m31: cx,
+                m32: cy,
             });
 
             let is_active_tool = !snap.click_through
@@ -3379,7 +3375,7 @@ unsafe fn draw_slot_icon_d2d(
     snap: ToolbarPaintSnapshot,
     pal: &ToolbarPalette,
 ) {
-    let pt = |dx: f32, dy: f32| Vector2 { X: dx, Y: dy };
+    let pt = |dx: f32, dy: f32| Vector2 { x: dx, y: dy };
 
     // SAFETY: Caller holds an active BeginDraw/EndDraw frame on `rt` with unit-DIP transform centered at slot center.
     unsafe {
@@ -3422,19 +3418,8 @@ unsafe fn draw_slot_icon_d2d(
                         rt.DrawGeometry(geom, brush, 1.6, stroke_style);
                     }
                     rt.DrawLine(pt(-5.5, 4.5), pt(-1.5, 4.5), brush, 2.0, stroke_style);
-                    let hl_swatch = if pal.theme == ResolvedTheme::Light {
-                        let luma = (0.299 * snap.active_color.r as f32
-                            + 0.587 * snap.active_color.g as f32
-                            + 0.114 * snap.active_color.b as f32)
-                            / 255.0;
-                        if luma > 0.65 {
-                            lerp_color(snap.active_color, pal.fg_bright, 0.28)
-                        } else {
-                            snap.active_color
-                        }
-                    } else {
-                        snap.active_color
-                    };
+                    let hl_swatch =
+                        highlighter_swatch_color(snap.active_color, pal.fg_bright, pal.theme);
                     brush.SetColor(&d2d_color(hl_swatch, 0.98));
                     rt.DrawLine(pt(-5.0, 7.0), pt(5.5, 7.0), brush, 2.0, stroke_style);
                 }
@@ -4015,7 +4000,7 @@ unsafe fn build_undo_arc_geometry(
     mirror_x: bool,
 ) -> Option<ID2D1PathGeometry> {
     let sx = if mirror_x { -1.0 } else { 1.0 };
-    let pt = |dx: f32, dy: f32| Vector2 { X: dx * sx, Y: dy };
+    let pt = |dx: f32, dy: f32| Vector2 { x: dx * sx, y: dy };
     // SAFETY: Caller supplies a valid D2D1Factory; PathGeometry is populated with quadratic curves and closed.
     unsafe {
         let geom = factory.CreatePathGeometry().ok()?;
@@ -4036,7 +4021,7 @@ unsafe fn build_undo_arc_geometry(
 }
 
 unsafe fn build_eye_geometry(factory: &ID2D1Factory) -> Option<ID2D1PathGeometry> {
-    let pt = |dx: f32, dy: f32| Vector2 { X: dx, Y: dy };
+    let pt = |dx: f32, dy: f32| Vector2 { x: dx, y: dy };
     // SAFETY: Caller supplies a valid D2D1Factory; PathGeometry builds an almond eye silhouette cleanly.
     unsafe {
         let geom = factory.CreatePathGeometry().ok()?;
@@ -4061,7 +4046,7 @@ unsafe fn build_double_chevron_geometry(
     left_pointing: bool,
 ) -> Option<ID2D1PathGeometry> {
     let sx = if left_pointing { -1.0 } else { 1.0 };
-    let pt = |dx: f32, dy: f32| Vector2 { X: dx * sx, Y: dy };
+    let pt = |dx: f32, dy: f32| Vector2 { x: dx * sx, y: dy };
     // SAFETY: Caller supplies a valid D2D1Factory; PathGeometry builds crisp double chevron (`»` / `«`).
     unsafe {
         let geom = factory.CreatePathGeometry().ok()?;

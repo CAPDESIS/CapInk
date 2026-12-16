@@ -28,6 +28,7 @@ export interface DemoSwatchDef {
 export interface WidthPresetDef {
   label: "XS" | "S" | "M" | "L" | "XL";
   width: number;
+  labelKey: TranslationKey;
   active?: boolean;
 }
 
@@ -53,11 +54,11 @@ export const DEMO_SWATCHES: readonly DemoSwatchDef[] = [
 ];
 
 export const WIDTH_PRESETS: readonly WidthPresetDef[] = [
-  { label: "XS", width: 2 },
-  { label: "S", width: 4, active: true },
-  { label: "M", width: 8 },
-  { label: "L", width: 14 },
-  { label: "XL", width: 24 },
+  { label: "XS", width: 2, labelKey: "demo_width_xs_aria" },
+  { label: "S", width: 4, labelKey: "demo_width_s_aria", active: true },
+  { label: "M", width: 8, labelKey: "demo_width_m_aria" },
+  { label: "L", width: 14, labelKey: "demo_width_l_aria" },
+  { label: "XL", width: 24, labelKey: "demo_width_xl_aria" },
 ];
 
 export type DemoFontId = "sans" | "mono" | "serif" | "hand" | "impact";

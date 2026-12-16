@@ -1,4 +1,5 @@
 use crate::PlatformError;
+use crate::wide::to_wide_z;
 use capink_core::config::{
     AccountLicenseBadge, CameraBubbleConfig, CameraFilter, CameraRingLight, CameraShape,
     CursorHighlightConfig, CursorHighlightShape, KeyCastConfig, KeyCastPosition, KeyCastStyle,
@@ -6,7 +7,8 @@ use capink_core::config::{
 };
 use capink_core::hardware::{PerformanceProfile, TARGET_FPS_AUTO, TARGET_FPS_UNCAPPED};
 use capink_core::i18n::{
-    LanguageSetting, Locale, UiKey, format_monitor_label, format_refresh_auto_label,
+    LanguageSetting, Locale, UiKey, camera_bubble_size_dip, camera_bubble_size_menu_labels,
+    camera_bubble_size_preset_index, format_monitor_label, format_refresh_auto_label,
     keycast_style_label, tr,
 };
 use capink_core::model::GridStyle;
@@ -175,6 +177,7 @@ const IDM_CAMERA_SIZE_SMALL: usize = 4326;
 const IDM_CAMERA_SIZE_MEDIUM: usize = 4327;
 const IDM_CAMERA_SIZE_LARGE: usize = 4328;
 const IDM_CAMERA_CORNER: usize = 4329;
+const IDM_CAMERA_SIZE_XL: usize = 4330;
 const IDM_CAMERA_DEVICE_BASE: usize = 4340;
 const IDM_CAMERA_NO_DEVICE: usize = 4349;
 const MAX_TRAY_CAMERAS: usize = 8;
@@ -385,13 +388,6 @@ pub struct TrayIcon {
     custom_hicon: Option<HICON>,
 }
 
-#[inline]
-fn to_wide_z(s: &str) -> Vec<u16> {
-    let mut w: Vec<u16> = s.encode_utf16().collect();
-    w.push(0);
-    w
-}
-
 fn account_badge_label(loc: Locale, badge: AccountLicenseBadge) -> &'static str {
     match badge {
         AccountLicenseBadge::OssManual => tr(loc, UiKey::AccountBadgeOssManual),
@@ -515,17 +511,37 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
                 let _ = AppendMenuW(hboard_menu, MF_SEPARATOR, 0, None);
                 let cbc = state.custom_board_color;
                 for (id, col, label) in [
-                    (IDM_BOARD_COLOR_SLATE, BOARD_COLOR_SLATE, "#1E293B Slate"),
-                    (IDM_BOARD_COLOR_NAVY, BOARD_COLOR_NAVY, "#0F172A Navy"),
-                    (IDM_BOARD_COLOR_FOREST, BOARD_COLOR_FOREST, "#0B2E24 Forest"),
-                    (IDM_BOARD_COLOR_WARM, BOARD_COLOR_WARM, "#1F1714 Studio"),
-                    (IDM_BOARD_COLOR_PAPER, BOARD_COLOR_PAPER, "#FAF7F2 Paper"),
+                    (
+                        IDM_BOARD_COLOR_SLATE,
+                        BOARD_COLOR_SLATE,
+                        format!("#1E293B {}", tr(loc, UiKey::BoardColorSlate)),
+                    ),
+                    (
+                        IDM_BOARD_COLOR_NAVY,
+                        BOARD_COLOR_NAVY,
+                        format!("#0F172A {}", tr(loc, UiKey::BoardColorNavy)),
+                    ),
+                    (
+                        IDM_BOARD_COLOR_FOREST,
+                        BOARD_COLOR_FOREST,
+                        format!("#0B2E24 {}", tr(loc, UiKey::BoardColorForest)),
+                    ),
+                    (
+                        IDM_BOARD_COLOR_WARM,
+                        BOARD_COLOR_WARM,
+                        format!("#1F1714 {}", tr(loc, UiKey::BoardColorStudio)),
+                    ),
+                    (
+                        IDM_BOARD_COLOR_PAPER,
+                        BOARD_COLOR_PAPER,
+                        format!("#FAF7F2 {}", tr(loc, UiKey::BoardColorPaper)),
+                    ),
                 ] {
                     append_str_item(
                         hboard_menu,
                         (cbc.r, cbc.g, cbc.b) == (col.r, col.g, col.b),
                         id,
-                        label,
+                        &label,
                     );
                 }
                 if let Ok(hgrid_menu) = CreatePopupMenu() {
@@ -945,23 +961,31 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
                 );
                 let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
                 let cs = state.camera.size_dip;
+                let cam_size_idx = camera_bubble_size_preset_index(cs);
+                let cam_size_labels = camera_bubble_size_menu_labels(loc);
                 append_str_item(
                     hcamera_menu,
-                    cs < 190.0,
+                    cam_size_idx == 0,
                     IDM_CAMERA_SIZE_SMALL,
-                    tr(loc, UiKey::MenuCameraSizeSmall),
+                    cam_size_labels[0],
                 );
                 append_str_item(
                     hcamera_menu,
-                    (190.0..=260.0).contains(&cs),
+                    cam_size_idx == 1,
                     IDM_CAMERA_SIZE_MEDIUM,
-                    tr(loc, UiKey::MenuCameraSizeMedium),
+                    cam_size_labels[1],
                 );
                 append_str_item(
                     hcamera_menu,
-                    cs > 260.0,
+                    cam_size_idx == 2,
                     IDM_CAMERA_SIZE_LARGE,
-                    tr(loc, UiKey::MenuCameraSizeLarge),
+                    cam_size_labels[2],
+                );
+                append_str_item(
+                    hcamera_menu,
+                    cam_size_idx == 3,
+                    IDM_CAMERA_SIZE_XL,
+                    cam_size_labels[3],
                 );
                 append_str_item(
                     hcamera_menu,
@@ -1685,9 +1709,10 @@ pub(crate) fn map_menu_id_to_action(cmd_id: usize) -> Option<TrayAction> {
         IDM_KEYCAST_ROWS_3 => Some(TrayAction::SetKeyCastMaxVisible(3)),
         IDM_KEYCAST_ROWS_4 => Some(TrayAction::SetKeyCastMaxVisible(4)),
         IDM_KEYCAST_ROWS_5 => Some(TrayAction::SetKeyCastMaxVisible(5)),
-        IDM_CAMERA_SIZE_SMALL => Some(TrayAction::SetCameraSize(160.0)),
-        IDM_CAMERA_SIZE_MEDIUM => Some(TrayAction::SetCameraSize(220.0)),
-        IDM_CAMERA_SIZE_LARGE => Some(TrayAction::SetCameraSize(300.0)),
+        IDM_CAMERA_SIZE_SMALL => camera_bubble_size_dip(0).map(TrayAction::SetCameraSize),
+        IDM_CAMERA_SIZE_MEDIUM => camera_bubble_size_dip(1).map(TrayAction::SetCameraSize),
+        IDM_CAMERA_SIZE_LARGE => camera_bubble_size_dip(2).map(TrayAction::SetCameraSize),
+        IDM_CAMERA_SIZE_XL => camera_bubble_size_dip(3).map(TrayAction::SetCameraSize),
         IDM_CAMERA_CORNER => Some(TrayAction::CycleCameraCorner),
         id if (IDM_CAMERA_DEVICE_BASE..IDM_CAMERA_DEVICE_BASE + MAX_TRAY_CAMERAS).contains(&id) => {
             Some(TrayAction::SetCameraDevice(
@@ -2141,6 +2166,22 @@ mod tests {
             assert_eq!(
                 map_menu_id_to_action(IDM_CAMERA_DEVICE_BASE),
                 Some(TrayAction::SetCameraDevice(0))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_CAMERA_SIZE_SMALL),
+                Some(TrayAction::SetCameraSize(160.0))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_CAMERA_SIZE_MEDIUM),
+                Some(TrayAction::SetCameraSize(220.0))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_CAMERA_SIZE_LARGE),
+                Some(TrayAction::SetCameraSize(300.0))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_CAMERA_SIZE_XL),
+                Some(TrayAction::SetCameraSize(380.0))
             );
             assert_eq!(
                 map_menu_id_to_action(IDM_BOARD_CUSTOM_COLOR),

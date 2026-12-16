@@ -5,14 +5,24 @@ import { translations } from "../../data/i18n";
 
 const en = translations.en;
 ---
-<div id="demo" class="demo-frame min-w-0 max-w-full overflow-hidden">
+<div
+  id="demo"
+  role="region"
+  aria-labelledby="demo-title"
+  tabindex="-1"
+  class="demo-frame min-w-0 max-w-full overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)]"
+>
+  <div class="demo-intro flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-[var(--border-subtle)] bg-[var(--surface-control)] px-3 py-3 sm:px-4">
+    <h2 id="demo-title" data-i18n="demo_title" class="font-semibold tracking-tight text-[var(--text-primary)]">{en.demo_title}</h2>
+    <p data-i18n="demo_instruction" class="text-sm text-[var(--text-secondary)]">{en.demo_instruction}</p>
+  </div>
   <!-- Integrated Single-Frame Header Controls (zero nested card wrappers) -->
-  <div class="border-b border-[var(--border-subtle)] text-xs">
+  <div class="demo-controls border-b border-[var(--border-subtle)] text-xs">
     <!-- Row 1: Primary Tool Pill Track + Canvas Utilities -->
     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2 sm:px-4">
       <div
         id="tool-pill-track"
-        class="tool-pill-track relative flex min-w-0 flex-1 flex-nowrap items-center gap-0.5 overflow-x-auto whitespace-nowrap"
+        class="tool-pill-track relative flex min-w-0 flex-1 max-lg:basis-full flex-nowrap items-center gap-0.5 overflow-x-auto whitespace-nowrap"
         role="toolbar"
         aria-label={en.toolbar_aria_label}
         data-i18n-aria-label="toolbar_aria_label"
@@ -42,7 +52,7 @@ const en = translations.en;
         ))}
       </div>
 
-      <div class="flex shrink-0 flex-wrap items-center gap-1 border-t border-[var(--border-subtle)] pt-1.5 lg:border-t-0 lg:border-l lg:pl-2 lg:pt-0">
+      <div class="flex max-w-full flex-wrap items-center gap-1 border-t border-[var(--border-subtle)] pt-1.5 lg:border-t-0 lg:border-l lg:pl-2 lg:pt-0">
         <button
           id="demo-undo"
           type="button"
@@ -75,7 +85,7 @@ const en = translations.en;
         >
           <Icon id="demo-fs-enter-icon" name="fullscreen" class="h-3.5 w-3.5" />
           <Icon id="demo-fs-exit-icon" name="fullscreenExit" class="hidden h-3.5 w-3.5" />
-          <span id="demo-fullscreen-label" data-i18n="demo_fullscreen">{en.demo_fullscreen}</span>
+          <span id="demo-fullscreen-label" class="max-[380px]:sr-only" data-i18n="demo_fullscreen">{en.demo_fullscreen}</span>
         </button>
       </div>
     </div>
@@ -140,6 +150,8 @@ const en = translations.en;
             <button
               type="button"
               data-width-preset={String(preset.width)}
+              aria-label={en[preset.labelKey]}
+              data-i18n-aria-label={preset.labelKey}
               aria-pressed={preset.active ? "true" : "false"}
               class:list={[
                 "width-preset-btn min-h-7 rounded-md px-2 text-[11px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]",
@@ -400,7 +412,7 @@ const en = translations.en;
     <canvas
       id="ink-canvas"
       tabindex="0"
-      role="img"
+      role="application"
       aria-label={en.canvas_aria_label}
       data-i18n-aria-label="canvas_aria_label"
       class="relative z-10 h-full w-full cursor-crosshair touch-none"
@@ -507,7 +519,7 @@ const en = translations.en;
   </div>
 
   <!-- Slim Integrated Bottom Hint + Telemetry Strip -->
-  <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-t border-[var(--border-subtle)] px-3 py-2 text-[11px] text-[var(--text-muted)] sm:px-4">
+  <div class="demo-status flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-t border-[var(--border-subtle)] px-3 py-2 text-[11px] text-[var(--text-muted)] sm:px-4">
     <span data-i18n="demo_hint" class="text-[11px] font-medium text-[var(--text-secondary)]">
       {en.demo_hint}
     </span>

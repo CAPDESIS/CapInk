@@ -1,7 +1,7 @@
 pub use crate::scene::RenderError;
 use crate::scene::{
-    ARROW_HEAD_RATIO, SurfaceRenderer, active_text_pill_colors, contrast_text_color,
-    keycast_palette, spotlight_alpha,
+    ARROW_HEAD_RATIO, SurfaceRenderer, active_text_pill_colors, arrowhead_legs,
+    contrast_text_color, keycast_palette, spotlight_alpha,
 };
 use capink_core::config::CursorHighlightShape;
 use capink_core::filter::pressure_radius_dip_with;
@@ -729,7 +729,9 @@ impl RenderWorkerPool {
         }
     }
 
-    fn dispatch<T: Sync>(&mut self, total_workers: usize, ctx: &T, run_fn: fn(*const ())) {
+    /// Runs `run_fn` on the pool. Returns `false` if any worker (or the caller) panicked, so the
+    /// caller can fall back instead of aborting the whole frame.
+    fn dispatch<T: Sync>(&mut self, total_workers: usize, ctx: &T, run_fn: fn(*const ())) -> bool {
         struct WaitGuard<'a>(&'a PoolShared);
         impl Drop for WaitGuard<'_> {
             fn drop(&mut self) {
@@ -784,9 +786,7 @@ impl RenderWorkerPool {
             guard.job = None;
             guard.panicked
         };
-        if panicked {
-            panic!("software tile worker panicked");
-        }
+        !panicked
     }
 }
 
@@ -813,7 +813,19 @@ pub struct SoftwareTiledRenderer {
     dirty_buf: Vec<DirtyTile>,
     max_threads: usize,
     worker_pool: RenderWorkerPool,
+    tile_panic_count: u64,
 }
+
+/// Upper bound for a stroke width used in render radii and culling pads: the widest width any tool
+/// can create. Without it a corrupt width such as `f32::MAX` makes every culling pad cover the
+/// whole surface and defeats per-tile culling (#119).
+fn clamp_stroke_width_dip(width_dip: f32) -> f32 {
+    capink_core::model::clamp_width_dip(width_dip)
+}
+
+/// Test hook: address of the one engine whose next parallel frame must panic in a tile worker.
+#[cfg(test)]
+static TEST_PANIC_ENGINE_ADDR: AtomicUsize = AtomicUsize::new(0);
 
 impl SoftwareTiledRenderer {
     pub fn new(width: u32, height: u32) -> Self {
@@ -830,7 +842,13 @@ impl SoftwareTiledRenderer {
             dirty_buf: Vec::with_capacity(64),
             max_threads: default_threads,
             worker_pool: RenderWorkerPool::new(),
+            tile_panic_count: 0,
         }
+    }
+
+    /// Number of frames in which a parallel tile worker panicked and the frame was repainted serially.
+    pub const fn tile_panic_count(&self) -> u64 {
+        self.tile_panic_count
     }
 
     pub const fn max_threads(&self) -> usize {
@@ -952,6 +970,18 @@ impl SoftwareTiledRenderer {
             fn run_tile_worker_raw(raw: *const ()) {
                 // SAFETY: `raw` is a valid `&TileJobCtx` pinned on the stack for the duration of `dispatch`.
                 let ctx = unsafe { &*raw.cast::<TileJobCtx<'_>>() };
+                #[cfg(test)]
+                if TEST_PANIC_ENGINE_ADDR
+                    .compare_exchange(
+                        ctx.engine as *const CapInkEngine as usize,
+                        0,
+                        Ordering::SeqCst,
+                        Ordering::SeqCst,
+                    )
+                    .is_ok()
+                {
+                    panic!("injected tile worker panic");
+                }
                 let mut local_px = 0usize;
                 loop {
                     let idx = ctx.cursor.fetch_add(1, Ordering::Relaxed);
@@ -997,9 +1027,50 @@ impl SoftwareTiledRenderer {
                 mon_w_dip,
                 mon_h_dip,
             };
-            self.worker_pool
+            let parallel_ok = self
+                .worker_pool
                 .dispatch(workers, &ctx, run_tile_worker_raw);
-            pixels.load(Ordering::Relaxed)
+            if parallel_ok {
+                pixels.load(Ordering::Relaxed)
+            } else {
+                // A tile worker panicked: repaint every dirty tile serially (each tile is cleared
+                // before painting, so this is idempotent). A tile that still panics is dropped
+                // (left cleared) instead of taking the whole render down.
+                self.tile_panic_count += 1;
+                let mut repainted_px = 0usize;
+                for tile in &dirty {
+                    let rect = tile.to_pixel_rect(self.width, self.height);
+                    if rect.width == 0 || rect.height == 0 {
+                        continue;
+                    }
+                    let mut painter = SurfacePainter {
+                        surface: SliceSurface {
+                            width: self.width,
+                            height: self.height,
+                            rgba_buf: &mut self.rgba_buf,
+                        },
+                    };
+                    let ok = catch_unwind(AssertUnwindSafe(|| {
+                        painter.paint_tile(
+                            rect,
+                            engine,
+                            tier,
+                            pressure_params,
+                            spotlight_radius_norm,
+                            spotlight_dim_alpha,
+                            dpi,
+                            xform,
+                            mon_w_dip,
+                            mon_h_dip,
+                        );
+                    }))
+                    .is_ok();
+                    if ok {
+                        repainted_px += (rect.width as usize) * (rect.height as usize);
+                    }
+                }
+                repainted_px
+            }
         };
 
         let repainted_tiles = dirty.len();
@@ -1384,7 +1455,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
             return;
         }
 
-        let max_pad_px = (stroke.base_width_dip.max(0.0)
+        let max_pad_px = (clamp_stroke_width_dip(stroke.base_width_dip)
             * 0.5
             * 1.25
             * dpi
@@ -1412,10 +1483,10 @@ impl<S: PixelSurface> SurfacePainter<S> {
             }
             let (px, py) = xform.map_norm_to_px(p.x, p.y);
             let r = if stroke.tool == ToolKind::Highlighter {
-                (stroke.base_width_dip * 0.5 * dpi * xform.scale).max(1.0)
+                (clamp_stroke_width_dip(stroke.base_width_dip) * 0.5 * dpi * xform.scale).max(1.0)
             } else {
                 (pressure_radius_dip_with(
-                    stroke.base_width_dip,
+                    clamp_stroke_width_dip(stroke.base_width_dip),
                     p,
                     pressure_params.0,
                     pressure_params.1,
@@ -1582,7 +1653,8 @@ impl<S: PixelSurface> SurfacePainter<S> {
         let clip_x1 = (clip.x + clip.width) as f32;
         let clip_y1 = (clip.y + clip.height) as f32;
         let fixed_r = if flat_width {
-            (base_width_dip * 0.5 * dpi * xform.scale).max(1.0) * radius_mult
+            (clamp_stroke_width_dip(base_width_dip) * 0.5 * dpi * xform.scale).max(1.0)
+                * radius_mult
         } else {
             0.0
         };
@@ -1626,7 +1698,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 fixed_r
             } else {
                 (pressure_radius_dip_with(
-                    base_width_dip,
+                    clamp_stroke_width_dip(base_width_dip),
                     p1,
                     pressure_params.0,
                     pressure_params.1,
@@ -1865,17 +1937,18 @@ impl<S: PixelSurface> SurfacePainter<S> {
         if eff_col.a == 0 {
             return;
         }
+        let width_dip = clamp_stroke_width_dip(shape.width_dip);
         let bounds = if shape.bounds.is_valid() {
             shape.bounds
         } else {
             Aabb2D::from_points(shape.start.0, shape.start.1, shape.end.0, shape.end.1)
         };
         let arrow_pad = if shape.kind == ShapeKind::Arrow {
-            (shape.width_dip.max(0.0) * ARROW_HEAD_RATIO * dpi).max(12.0) * xform.scale
+            (width_dip * ARROW_HEAD_RATIO * dpi).max(12.0) * xform.scale
         } else {
             0.0
         };
-        let pad_px = (shape.width_dip.max(0.0) * 0.5 * dpi * xform.scale) + arrow_pad + 4.0;
+        let pad_px = (width_dip * 0.5 * dpi * xform.scale) + arrow_pad + 4.0;
         let (pad_nx, pad_ny) = xform.pad_px_to_doc_norm(pad_px);
         if !aabb_intersects_padded(bounds, doc_clip, pad_nx, pad_ny) {
             return;
@@ -1883,7 +1956,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
 
         let (x0, y0) = xform.map_norm_to_px(shape.start.0, shape.start.1);
         let (x1, y1) = xform.map_norm_to_px(shape.end.0, shape.end.1);
-        let r = (shape.width_dip.max(0.0) * 0.5 * dpi * xform.scale).max(1.2);
+        let r = (width_dip * 0.5 * dpi * xform.scale).max(1.2);
         if !x0.is_finite()
             || !y0.is_finite()
             || !x1.is_finite()
@@ -1922,41 +1995,12 @@ impl<S: PixelSurface> SurfacePainter<S> {
                     clip,
                     true,
                 );
-                let dx = x1 - x0;
-                let dy = y1 - y0;
-                let len = (dx * dx + dy * dy).sqrt().max(1.0);
-                if !len.is_finite() {
+                let head = (width_dip * ARROW_HEAD_RATIO * dpi).max(12.0) * xform.scale;
+                let Some([a, b]) = arrowhead_legs((x1, y1), x1 - x0, y1 - y0, head) else {
                     return;
-                }
-                let ux = dx / len;
-                let uy = dy / len;
-                let head =
-                    (shape.width_dip.max(0.0) * ARROW_HEAD_RATIO * dpi).max(12.0) * xform.scale;
-                if !head.is_finite() {
-                    return;
-                }
-                let px = -uy;
-                let py = ux;
-                self.draw_capsule_clipped(
-                    x1,
-                    y1,
-                    x1 - ux * head + px * (head * 0.45),
-                    y1 - uy * head + py * (head * 0.45),
-                    r,
-                    eff_col,
-                    clip,
-                    true,
-                );
-                self.draw_capsule_clipped(
-                    x1,
-                    y1,
-                    x1 - ux * head - px * (head * 0.45),
-                    y1 - uy * head - py * (head * 0.45),
-                    r,
-                    eff_col,
-                    clip,
-                    true,
-                );
+                };
+                self.draw_capsule_clipped(x1, y1, a.0, a.1, r, eff_col, clip, true);
+                self.draw_capsule_clipped(x1, y1, b.0, b.1, r, eff_col, clip, true);
             }
             ShapeKind::Rect => {
                 let left = x0.min(x1);
@@ -2063,16 +2107,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
                 let top = y0.min(y1);
                 let bottom = y0.max(y1);
                 self.draw_redact_mosaic_clipped(
-                    left,
-                    top,
-                    right,
-                    bottom,
-                    shape.width_dip,
-                    eff_col.a,
-                    frozen,
-                    clip,
-                    dpi,
-                    xform,
+                    left, top, right, bottom, width_dip, eff_col.a, frozen, clip, dpi, xform,
                 );
             }
         }
@@ -5326,6 +5361,185 @@ mod tests {
         assert_eq!(s1, s32);
         assert_eq!(r1.rgba_buf, r4.rgba_buf);
         assert_eq!(r1.rgba_buf, r32.rgba_buf);
+    }
+
+    #[test]
+    fn stroke_width_is_clamped_so_culling_pads_stay_finite() {
+        assert_eq!(
+            clamp_stroke_width_dip(f32::MAX),
+            capink_core::model::MAX_STROKE_WIDTH_DIP
+        );
+        assert_eq!(clamp_stroke_width_dip(-3.0), 0.0);
+        assert_eq!(clamp_stroke_width_dip(f32::INFINITY), 4.0);
+        assert_eq!(clamp_stroke_width_dip(f32::NAN), 4.0);
+        assert_eq!(clamp_stroke_width_dip(12.0), 12.0);
+        // The pad derived from an absurd width is bounded and finite.
+        let pad = clamp_stroke_width_dip(f32::MAX) * 0.5 * 1.25 * 2.0 * 8.0 + 4.0;
+        assert!(pad.is_finite() && pad < 100_000.0);
+    }
+
+    /// #119 through the real render path: a corner highlighter/pen pile with `f32::MAX` width must
+    /// paint exactly like the widest width a user can create, not flood every tile.
+    #[test]
+    fn huge_stroke_width_renders_like_max_legit_width_through_render_path() {
+        use capink_core::{BoardMode, MonitorId, MonitorRect};
+
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 512, 512, 1.0).unwrap();
+        let render_with = |width: f32| {
+            let mut eng = CapInkEngine::new(mon, EngineConfig::default());
+            eng.doc.mode = BoardMode::Transparent;
+            for i in 0..200u64 {
+                let tool = if i % 2 == 0 {
+                    ToolKind::Highlighter
+                } else {
+                    ToolKind::Pen
+                };
+                let mut stroke = Stroke {
+                    id: i + 1,
+                    tool,
+                    color: ColorRgba::BLUE_ACCENT,
+                    base_width_dip: width,
+                    points: vec![
+                        PointSample::new(0.0, 0.0, 1.0, 0),
+                        PointSample::new(0.01, 0.01, 1.0, 1_000),
+                    ],
+                    fading: false,
+                    opacity: 1.0,
+                    created_at_us: 0,
+                    ..Default::default()
+                };
+                stroke.recompute_bounds();
+                eng.doc.strokes.push(stroke);
+            }
+            eng.mark_all_dirty();
+            let mut renderer = SoftwareTiledRenderer::new(512, 512);
+            renderer.set_max_threads(1);
+            renderer.render_incremental(&mut eng);
+            renderer.rgba_buf
+        };
+
+        let legit = render_with(capink_core::model::MAX_STROKE_WIDTH_DIP);
+        let huge = render_with(f32::MAX);
+        let painted = huge.iter().skip(3).step_by(4).filter(|a| **a > 0).count();
+        assert!(
+            painted < 512 * 512 / 8,
+            "f32::MAX width flooded {painted} px of a 512x512 surface"
+        );
+        assert_eq!(huge, legit);
+    }
+
+    /// #186 through the real render path: a corner shape with `2e38`/`f32::MAX` width must paint
+    /// exactly like the widest width a user can create and stay inside its corner tiles.
+    #[test]
+    fn huge_shape_width_renders_like_max_legit_width_and_stays_in_corner() {
+        use capink_core::{BoardMode, MonitorId, MonitorRect};
+
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 512, 512, 1.0).unwrap();
+        let render_with = |width: f32, kind: ShapeKind| {
+            let mut eng = CapInkEngine::new(mon, EngineConfig::default());
+            eng.doc.mode = BoardMode::Transparent;
+            eng.doc.shapes.push(ShapeItem {
+                id: 1,
+                kind,
+                color: ColorRgba::CORAL_RED,
+                width_dip: width,
+                start: (0.02, 0.02),
+                end: (0.12, 0.10),
+                filled: false,
+                style: StrokeStyleKind::Solid,
+                opacity: 1.0,
+                bounds: Aabb2D::from_points(0.02, 0.02, 0.12, 0.10),
+                ..Default::default()
+            });
+            eng.mark_all_dirty();
+            let mut renderer = SoftwareTiledRenderer::new(512, 512);
+            renderer.set_max_threads(1);
+            renderer.render_incremental(&mut eng);
+            renderer.rgba_buf
+        };
+
+        for kind in [ShapeKind::Ellipse, ShapeKind::Arrow, ShapeKind::Rect] {
+            let legit = render_with(capink_core::model::MAX_STROKE_WIDTH_DIP, kind);
+            assert_eq!(render_with(2e38, kind), legit);
+            assert_eq!(render_with(f32::MAX, kind), legit);
+            let painted = legit.iter().skip(3).step_by(4).filter(|a| **a > 0).count();
+            assert!(
+                painted > 0 && painted < 512 * 512 / 4,
+                "kind={kind:?} painted {painted} px"
+            );
+            let far_tile_ink = (0..512u32)
+                .flat_map(|y| (0..512u32).map(move |x| (x, y)))
+                .filter(|&(x, y)| {
+                    (x >= 256 || y >= 256) && legit[((y * 512 + x) * 4 + 3) as usize] > 0
+                })
+                .count();
+            assert_eq!(far_tile_ink, 0, "kind={kind:?} touched far tile");
+        }
+    }
+
+    #[test]
+    fn loaded_json_extremes_render_like_clamped_legit_board() {
+        use capink_core::{BoardMode, MonitorId, MonitorRect};
+
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 512, 512, 1.0).unwrap();
+        let render_raw = |shape_w: &str, font: &str, radius: &str| {
+            let raw = format!(
+                r#"{{"schema_version":1,"monitor":{{"id":1,"x":0,"y":0,"width":512,"height":512,"dpi_scale":1.0}},"shapes":[{{"id":1,"kind":"Ellipse","color":{{"r":255,"g":90,"b":90,"a":255}},"width_dip":{shape_w},"start":[0.02,0.02],"end":[0.12,0.10],"filled":false}}],"texts":[{{"id":2,"color":{{"r":255,"g":255,"b":255,"a":255}},"pos":[0.5,0.5],"font_size_dip":{font},"markdown":"Hi"}}],"steps":[{{"id":3,"number":1,"pos":[0.8,0.8],"color":{{"r":79,"g":124,"b":255,"a":255}},"radius_dip":{radius}}}]}}"#
+            );
+            let mut eng = CapInkEngine::new(mon, EngineConfig::default());
+            eng.doc.mode = BoardMode::Transparent;
+            eng.load_json(&raw).unwrap();
+            let mut renderer = SoftwareTiledRenderer::new(512, 512);
+            renderer.set_max_threads(1);
+            let stats = renderer.render_incremental(&mut eng);
+            assert!(stats.repainted_tiles > 0);
+            renderer.rgba_buf
+        };
+        let legit = render_raw("128.0", "128.0", "64.0");
+        assert_eq!(render_raw("1e30", "1e30", "1e30"), legit);
+        assert_eq!(render_raw("2e38", "2e38", "2e38"), legit);
+    }
+
+    #[test]
+    fn tile_worker_panic_falls_back_to_serial_repaint_instead_of_aborting() {
+        use capink_core::{
+            BoardMode, MonitorId, MonitorRect, PenButton, PointerPhase, PointerSource,
+        };
+
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap();
+        let make_scene = || {
+            let mut eng = CapInkEngine::new(mon, capink_core::EngineConfig::default());
+            eng.doc.mode = BoardMode::Blackboard;
+            for (phase, x, y, t) in [
+                (PointerPhase::Down, 0.1, 0.2, 0),
+                (PointerPhase::Move, 0.85, 0.78, 10_000),
+                (PointerPhase::Up, 0.92, 0.84, 20_000),
+            ] {
+                eng.handle_pointer(
+                    PointerSource::Pen,
+                    PenButton::Primary,
+                    phase,
+                    capink_core::PointSample::new(x, y, 0.7, t),
+                );
+            }
+            eng.mark_all_dirty();
+            eng
+        };
+
+        let mut reference_engine = make_scene();
+        let mut reference = SoftwareTiledRenderer::new(1280, 720);
+        reference.set_max_threads(1);
+        reference.render_incremental(&mut reference_engine);
+
+        let mut engine = make_scene();
+        let mut renderer = SoftwareTiledRenderer::new(1280, 720);
+        renderer.set_max_threads(4);
+        TEST_PANIC_ENGINE_ADDR.store(&engine as *const CapInkEngine as usize, Ordering::SeqCst);
+        let stats = renderer.render_incremental(&mut engine);
+
+        assert_eq!(renderer.tile_panic_count(), 1);
+        assert!(stats.repainted_tiles >= 15);
+        assert_eq!(renderer.rgba_buf, reference.rgba_buf);
     }
 
     #[test]

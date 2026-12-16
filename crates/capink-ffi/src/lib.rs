@@ -47,6 +47,40 @@ unsafe fn read_bounded_cstr<'a>(ptr: *const c_char, max_bytes: usize) -> Option<
     std::str::from_utf8(bytes).ok()
 }
 
+/// C-ABI tool ids (`CapInkToolId` in `capink.h`) mapped to core tools. This table is the single
+/// source of truth: the core `ToolKind` declaration order is NOT the ABI order, so no code may
+/// cast between the two by ordinal. `tool_table_matches_header` pins it to `capink.h`.
+pub(crate) const TOOL_ABI_TABLE: [(i64, ToolKind); 13] = [
+    (0, ToolKind::Pen),
+    (1, ToolKind::Highlighter),
+    (2, ToolKind::EraserStroke),
+    (3, ToolKind::EraserArea),
+    (4, ToolKind::Arrow),
+    (5, ToolKind::Rect),
+    (6, ToolKind::Ellipse),
+    (7, ToolKind::Line),
+    (8, ToolKind::TextBlock),
+    (9, ToolKind::StepBadge),
+    (10, ToolKind::Laser),
+    (11, ToolKind::Spotlight),
+    (12, ToolKind::Redact),
+];
+
+fn tool_from_abi_id(id: i64) -> Option<ToolKind> {
+    TOOL_ABI_TABLE
+        .iter()
+        .find_map(|(abi, tool)| (*abi == id).then_some(*tool))
+}
+
+/// Addresses of engine handles created by `capink_engine_new` and not yet freed. Lets
+/// `capink_engine_free` ignore a second free (or a pointer that never came from this library)
+/// instead of aborting the host process.
+static LIVE_HANDLES: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+/// Outstanding PDF buffers as `(address, length)`. `capink_bytes_free` takes the length from
+/// here and ignores the caller-supplied one, so a wrong `len` can no longer corrupt the heap.
+static LIVE_BYTES: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
+
 /// Opaque thread-safe handle to a `CapInkEngine` instance.
 pub struct CapInkHandle {
     engine: Mutex<CapInkEngine>,
@@ -79,18 +113,38 @@ pub unsafe extern "C" fn capink_engine_new(
         let boxed = Box::new(CapInkHandle {
             engine: Mutex::new(CapInkEngine::new(mon, EngineConfig::default())),
         });
-        Box::into_raw(boxed)
+        let raw = Box::into_raw(boxed);
+        LIVE_HANDLES.lock().push(raw as usize);
+        raw
     }))
     .unwrap_or(std::ptr::null_mut())
 }
 
+/// Frees a handle. Safe to call with `NULL`, and a second free of the same pointer (or a pointer
+/// this library never returned) is ignored. The handle must not be used by any thread while or
+/// after it is freed, and once freed its address may be reused by a later `capink_engine_new`.
+///
 /// # Safety
-/// `handle` must be null or a pointer created by `capink_engine_new` that has not yet been freed.
+/// `handle` must be null or a pointer created by `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_free(handle: *mut CapInkHandle) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        if !handle.is_null() {
-            // SAFETY: Pointer was allocated via `Box::into_raw` in `capink_engine_new`.
+        if handle.is_null() {
+            return;
+        }
+        let was_live = {
+            let mut live = LIVE_HANDLES.lock();
+            match live.iter().position(|addr| *addr == handle as usize) {
+                Some(i) => {
+                    live.swap_remove(i);
+                    true
+                }
+                None => false,
+            }
+        };
+        if was_live {
+            // SAFETY: Pointer was allocated via `Box::into_raw` in `capink_engine_new` and was
+            // still registered, so it has not been freed before.
             drop(unsafe { Box::from_raw(handle) });
         }
     }));
@@ -108,9 +162,9 @@ pub unsafe extern "C" fn capink_engine_free(handle: *mut CapInkHandle) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_pointer_event(
     handle: *mut CapInkHandle,
-    source: u8,
+    source: i32,
     is_eraser_tip: u8,
-    phase: u8,
+    phase: i32,
     nx: f32,
     ny: f32,
     pressure: f32,
@@ -206,26 +260,13 @@ pub unsafe extern "C" fn capink_engine_redo(handle: *mut CapInkHandle) -> bool {
 /// # Safety
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn capink_engine_set_tool(handle: *mut CapInkHandle, tool_id: u8) -> i32 {
+pub unsafe extern "C" fn capink_engine_set_tool(handle: *mut CapInkHandle, tool_id: i32) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
         if handle.is_null() {
             return -1;
         }
-        let tool = match tool_id {
-            0 => ToolKind::Pen,
-            1 => ToolKind::Highlighter,
-            2 => ToolKind::EraserStroke,
-            3 => ToolKind::EraserArea,
-            4 => ToolKind::Arrow,
-            5 => ToolKind::Rect,
-            6 => ToolKind::Ellipse,
-            7 => ToolKind::Line,
-            8 => ToolKind::TextBlock,
-            9 => ToolKind::StepBadge,
-            10 => ToolKind::Laser,
-            11 => ToolKind::Spotlight,
-            12 => ToolKind::Redact,
-            _ => return -2,
+        let Some(tool) = tool_from_abi_id(i64::from(tool_id)) else {
+            return -2;
         };
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
         let mut eng = unsafe { &(*handle).engine }.lock();
@@ -334,21 +375,8 @@ pub unsafe extern "C" fn capink_engine_set_tool_width(
         if !width_dip.is_finite() || !(0.5..=128.0).contains(&width_dip) {
             return -2;
         }
-        let tool = match tool_id {
-            0 => ToolKind::Pen,
-            1 => ToolKind::Highlighter,
-            2 => ToolKind::EraserStroke,
-            3 => ToolKind::EraserArea,
-            4 => ToolKind::Arrow,
-            5 => ToolKind::Rect,
-            6 => ToolKind::Ellipse,
-            7 => ToolKind::Line,
-            8 => ToolKind::TextBlock,
-            9 => ToolKind::StepBadge,
-            10 => ToolKind::Laser,
-            11 => ToolKind::Spotlight,
-            12 => ToolKind::Redact,
-            _ => return -2,
+        let Some(tool) = tool_from_abi_id(i64::from(tool_id)) else {
+            return -2;
         };
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
         let mut engine = unsafe { &(*handle).engine }.lock();
@@ -370,7 +398,7 @@ pub unsafe extern "C" fn capink_engine_set_tool_width(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_set_stroke_style(
     handle: *mut CapInkHandle,
-    style: u8,
+    style: i32,
     shape_filled: u8,
 ) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
@@ -533,13 +561,14 @@ pub unsafe extern "C" fn capink_engine_toggle_rainbow_ink(handle: *mut CapInkHan
     .unwrap_or(-1)
 }
 
-/// Sets board mode (`0=Transparent`, `1=Whiteboard`, `2=Blackboard`, `3=FrozenScreen`).
+/// Sets board mode (`0=Transparent`, `1=Whiteboard`, `2=Blackboard`, `3=FrozenScreen`,
+/// `4=CustomColor`).
 /// Returns `0` on success, `-1` on null/panic, `-2` on invalid `mode`.
 ///
 /// # Safety
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn capink_engine_set_board_mode(handle: *mut CapInkHandle, mode: u8) -> i32 {
+pub unsafe extern "C" fn capink_engine_set_board_mode(handle: *mut CapInkHandle, mode: i32) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
         if handle.is_null() {
             return -1;
@@ -567,7 +596,7 @@ pub unsafe extern "C" fn capink_engine_set_board_mode(handle: *mut CapInkHandle,
 /// # Safety
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn capink_engine_set_grid_style(handle: *mut CapInkHandle, grid: u8) -> i32 {
+pub unsafe extern "C" fn capink_engine_set_grid_style(handle: *mut CapInkHandle, grid: i32) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
         if handle.is_null() {
             return -1;
@@ -773,6 +802,9 @@ pub unsafe extern "C" fn capink_engine_export_pdf(
         let boxed: Box<[u8]> = pdf.into_boxed_slice();
         let len = boxed.len();
         let raw_slice = Box::into_raw(boxed);
+        LIVE_BYTES
+            .lock()
+            .push((raw_slice.cast::<u8>() as usize, len));
         // SAFETY: `out_len` is verified non-null and caller guarantees it is writable.
         unsafe { *out_len = len };
         raw_slice.cast::<u8>()
@@ -780,16 +812,28 @@ pub unsafe extern "C" fn capink_engine_export_pdf(
     .unwrap_or(std::ptr::null_mut())
 }
 
-/// Frees a byte buffer previously returned by `capink_engine_export_pdf`.
+/// Frees a byte buffer previously returned by `capink_engine_export_pdf`. The allocation length is
+/// tracked internally, so `_len` is accepted for source compatibility but never trusted; a pointer
+/// that is unknown or already freed is ignored.
 ///
 /// # Safety
-/// `ptr` must be null or a pointer returned by `capink_engine_export_pdf` with its matching `len`.
+/// `ptr` must be null or a pointer returned by `capink_engine_export_pdf`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn capink_bytes_free(ptr: *mut u8, len: usize) {
+pub unsafe extern "C" fn capink_bytes_free(ptr: *mut u8, _len: usize) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        if !ptr.is_null() {
+        if ptr.is_null() {
+            return;
+        }
+        let tracked_len = {
+            let mut live = LIVE_BYTES.lock();
+            live.iter()
+                .position(|(addr, _)| *addr == ptr as usize)
+                .map(|i| live.swap_remove(i).1)
+        };
+        if let Some(len) = tracked_len {
             let raw_slice = std::ptr::slice_from_raw_parts_mut(ptr, len);
-            // SAFETY: Pointer and `len` came from `Box::into_raw` on `Box<[u8]>` in `capink_engine_export_pdf`.
+            // SAFETY: Pointer and tracked length came from `Box::into_raw` on `Box<[u8]>` in
+            // `capink_engine_export_pdf` and the entry was still registered (not yet freed).
             drop(unsafe { Box::from_raw(raw_slice) });
         }
     }));
@@ -990,6 +1034,124 @@ mod tests {
         LicenseChannel, LicensePayload, LicenseTier, public_key_from_seed, sign_token,
     };
     use std::ffi::CStr;
+
+    #[test]
+    fn tool_table_matches_header() {
+        let header = include_str!("../include/capink.h");
+        let mut seen = 0;
+        for (id, tool) in TOOL_ABI_TABLE {
+            let name = format!("{tool:?}");
+            let line = header
+                .lines()
+                .find(|l| {
+                    l.trim_start().starts_with("CAPINK_TOOL_") && l.contains(&format!("= {id},"))
+                })
+                .unwrap_or_else(|| panic!("no CAPINK_TOOL_* constant with value {id} in capink.h"));
+            let c_name = line
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .trim_start_matches("CAPINK_TOOL_");
+            assert_eq!(
+                c_name.replace('_', "").to_lowercase(),
+                name.to_lowercase(),
+                "id {id}"
+            );
+            seen += 1;
+        }
+        let declared = header
+            .lines()
+            .filter(|l| l.trim_start().starts_with("CAPINK_TOOL_"))
+            .count();
+        assert_eq!(
+            declared, seen,
+            "capink.h declares tools missing from TOOL_ABI_TABLE"
+        );
+        // ABI order differs from core declaration order for Line/Arrow; the table must not be an ordinal cast.
+        assert_eq!(tool_from_abi_id(4), Some(ToolKind::Arrow));
+        assert_eq!(tool_from_abi_id(7), Some(ToolKind::Line));
+        assert_eq!(tool_from_abi_id(13), None);
+        assert_eq!(tool_from_abi_id(-1), None);
+    }
+
+    #[test]
+    fn header_declares_enum_params_as_int32() {
+        let header = include_str!("../include/capink.h");
+        for decl in [
+            "int32_t source,",
+            "int32_t phase,",
+            "capink_engine_set_tool(CapInkHandle *handle, int32_t tool_id)",
+            "int32_t style,",
+            "capink_engine_set_board_mode(CapInkHandle *handle, int32_t mode)",
+            "capink_engine_set_grid_style(CapInkHandle *handle, int32_t grid)",
+        ] {
+            assert!(header.contains(decl), "capink.h is missing `{decl}`");
+        }
+        for stale in [
+            "uint8_t source",
+            "uint8_t phase",
+            "uint8_t tool_id",
+            "uint8_t style",
+            "uint8_t mode",
+            "uint8_t grid",
+        ] {
+            assert!(!header.contains(stale), "capink.h still declares `{stale}`");
+        }
+    }
+
+    #[test]
+    fn enum_arguments_wider_than_u8_are_rejected_not_truncated() {
+        // SAFETY: handle is created and freed within the test.
+        unsafe {
+            let h = capink_engine_new(800, 600, 1.0);
+            assert!(!h.is_null());
+            // 256 would truncate to 0 (a valid value) through a uint8_t parameter.
+            assert_eq!(capink_engine_set_tool(h, 256), -2);
+            assert_eq!(capink_engine_set_tool(h, -1), -2);
+            assert_eq!(capink_engine_set_board_mode(h, 256), -2);
+            assert_eq!(capink_engine_set_grid_style(h, 257), -2);
+            assert_eq!(capink_engine_set_stroke_style(h, 256, 0), -2);
+            assert_eq!(
+                capink_engine_pointer_event(h, 256, 0, 0, 0.5, 0.5, 1.0, 0.0, 0.0, 1),
+                -2
+            );
+            assert_eq!(
+                capink_engine_pointer_event(h, 0, 0, 258, 0.5, 0.5, 1.0, 0.0, 0.0, 1),
+                -2
+            );
+            capink_engine_free(h);
+        }
+    }
+
+    #[test]
+    fn double_free_and_foreign_pointers_are_ignored() {
+        // SAFETY: only pointers returned by the library, plus one never-dereferenced fake address.
+        unsafe {
+            let h = capink_engine_new(800, 600, 1.0);
+            assert!(!h.is_null());
+            capink_engine_free(h);
+            capink_engine_free(h);
+            capink_engine_free(0x10 as *mut CapInkHandle);
+            assert!(!LIVE_HANDLES.lock().contains(&(h as usize)));
+        }
+    }
+
+    #[test]
+    fn bytes_free_ignores_wrong_len_and_double_free() {
+        // SAFETY: handle and buffer come from the library; the wrong length is never trusted.
+        unsafe {
+            let h = capink_engine_new(800, 600, 1.0);
+            let mut len = 0usize;
+            let p = capink_engine_export_pdf(h, &mut len);
+            assert!(!p.is_null() && len > 0);
+            assert!(LIVE_BYTES.lock().contains(&(p as usize, len)));
+            capink_bytes_free(p, len + 4096);
+            assert!(!LIVE_BYTES.lock().iter().any(|(a, _)| *a == p as usize));
+            capink_bytes_free(p, len);
+            capink_bytes_free(0x10 as *mut u8, 5);
+            capink_engine_free(h);
+        }
+    }
 
     #[test]
     fn version_is_expected_semver() {
@@ -1539,7 +1701,7 @@ mod tests {
                 ToolKind::Redact,
             ];
             for (id, expected) in expected_tools.iter().enumerate() {
-                assert_eq!(capink_engine_set_tool(h, id as u8), 0);
+                assert_eq!(capink_engine_set_tool(h, id as i32), 0);
                 assert_eq!((*h).engine.lock().active_tool, *expected);
             }
             assert_eq!(capink_engine_set_tool(h, 13), -2);
@@ -1584,9 +1746,9 @@ mod tests {
             }
 
             for (style_id, expected_style) in [
-                (0u8, StrokeStyleKind::Solid),
-                (1u8, StrokeStyleKind::Dashed),
-                (2u8, StrokeStyleKind::Dotted),
+                (0i32, StrokeStyleKind::Solid),
+                (1i32, StrokeStyleKind::Dashed),
+                (2i32, StrokeStyleKind::Dotted),
             ] {
                 assert_eq!(capink_engine_set_stroke_style(h, style_id, 1), 0);
                 let eng = (*h).engine.lock();
@@ -1598,11 +1760,11 @@ mod tests {
 
             // Board mode & grid style
             for (m_id, expected_mode) in [
-                (0u8, BoardMode::Transparent),
-                (1u8, BoardMode::Whiteboard),
-                (2u8, BoardMode::Blackboard),
-                (3u8, BoardMode::FrozenScreen),
-                (4u8, BoardMode::CustomColor),
+                (0i32, BoardMode::Transparent),
+                (1i32, BoardMode::Whiteboard),
+                (2i32, BoardMode::Blackboard),
+                (3i32, BoardMode::FrozenScreen),
+                (4i32, BoardMode::CustomColor),
             ] {
                 assert_eq!(capink_engine_set_board_mode(h, m_id), 0);
                 assert_eq!((*h).engine.lock().doc.mode, expected_mode);
@@ -1610,10 +1772,10 @@ mod tests {
             assert_eq!(capink_engine_set_board_mode(h, 5), -2);
 
             for (g_id, expected_grid) in [
-                (0u8, GridStyle::Blank),
-                (1u8, GridStyle::Dots),
-                (2u8, GridStyle::Ruled),
-                (3u8, GridStyle::Grid),
+                (0i32, GridStyle::Blank),
+                (1i32, GridStyle::Dots),
+                (2i32, GridStyle::Ruled),
+                (3i32, GridStyle::Grid),
             ] {
                 assert_eq!(capink_engine_set_grid_style(h, g_id), 0);
                 assert_eq!((*h).engine.lock().doc.grid, expected_grid);
@@ -1849,7 +2011,7 @@ mod tests {
                                 0.0,
                                 tid * 20_000 + step * 500,
                             );
-                            let tool = ((tid + step) % 13) as u8;
+                            let tool = ((tid + step) % 13) as i32;
                             assert_eq!(capink_engine_set_tool(h, tool), 0);
                             assert!(capink_engine_toggle_shape_filled(h) >= 0);
                             assert!(capink_engine_cycle_stroke_style(h) >= 0);

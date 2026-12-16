@@ -19,7 +19,7 @@ Minimalist geometric brand artwork engineered for high clarity across DPI scales
 - `capink.ico` — 6-frame Windows ICO container (`16, 24, 32, 48, 64, 256`)
 - `capink.icns` — Apple ICNS bundle (`icp4` 16px, `icp5` 32px, `ic11` 32px@2x, `ic12` 64px@2x, `ic13` 256px@2x, `ic14` 512px@2x, `ic07` 128px, `ic08` 256px, `ic09` 512px, `ic10` 1024px)
 - `plugins/streamdeck/com.capdesis.capink.sdPlugin/` — category/plugin icons plus 23 action icons (`20x20` + `@2x`, `72x72` + `@2x` state icons & Trash Can `clear` glyph)
-- `web/site/public/` — `favicon.ico` (16/32/48 ICO), `apple-touch-icon.png` (180x180), `og-preview.svg`, and `og-preview.png` (1200x630 Open Graph raster card)
+- `web/site/public/` — `favicon.ico` (16/32/48 ICO, ~15 KB; distinct from the full app `capink.ico`), `apple-touch-icon.png` (180x180), `og-preview.svg`, and `og-preview.png` (1200x630 Open Graph raster card)
 
 ## Regenerate
 

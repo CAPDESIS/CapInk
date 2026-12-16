@@ -21,7 +21,7 @@
 
 ## 1. Introducción, Arquitectura y Plataformas
 
-CapInk es una suite de anotación en pantalla de latencia ultrabaja diseñada para clases en vivo de programación, matemáticas, arquitectura de sistemas, tutoriales y transmisiones técnicas. Está programada en Rust nativo sin WebView, Chromium ni Electron, lo que permite un binario compacto (< 2.5 MiB) y cero repintados en reposo (0% CPU cuando no estás dibujando).
+CapInk es una suite de anotación en pantalla de latencia ultrabaja diseñada para clases en vivo de programación, matemáticas, arquitectura de sistemas, tutoriales y transmisiones técnicas. Está programada en Rust nativo sin WebView, Chromium ni Electron, lo que permite un binario compacto (< 2.5 MiB por arquitectura; el binario universal de macOS contiene dos y pesa unos 3.0 MiB) y cero repintados en reposo (0% CPU cuando no estás dibujando).
 
 En Windows 10 y Windows 11 (x86_64 y arm64), CapInk utiliza Direct2D 1.1, DirectWrite y DirectComposition con respaldo de renderizador tiled multi-núcleo en CPU (hasta 64 hilos lógicos) para garantizar trazos fluidos desde 60 Hz hasta 480 Hz+.
 
@@ -180,6 +180,7 @@ Además de la interfaz gráfica, capink.exe ofrece opciones de línea de comando
 | Parámetro CLI / Endpoint | Función |
 | --- | --- |
 | capink --smoke --bench --json | Ejecuta la suite determinista P01-P09 (memoria RSS, latencia p50/p95/p99, PDF, Ed25519, SVG, OSC) y reporta JSON. |
+| capink --json | Con --smoke, --bench, --check-env, --activate, --account-status o --verify-update-manifest imprime el resultado como JSON. Los modos --check-env, --diag-zip, --activate, --account-status y --verify-update-manifest son excluyentes entre si y con --smoke/--bench: combinarlos devuelve un error. |
 | capink --check-env [--json] | Inspecciona monitores, escalas DPI, frecuencia Hz, Wintab32, GPU Direct2D y perfil de hardware recomendado. |
 | capink --config <ruta.json> | Especifica una ruta personalizada de config.json para perfiles independientes o portables. |
 | capink --lang es --theme dark --profile auto --max-fps 240 --monitor active | Sobreescribe idioma, tema, perfil de rendimiento, FPS y monitor al arrancar. |
@@ -194,9 +195,10 @@ Además de la interfaz gráfica, capink.exe ofrece opciones de línea de comando
 
 CapInk opera bajo un modelo open-core honesto: todas las herramientas de dibujo, exportación PDF/PNG, atajos y API FFI son Open Source (MIT / Apache-2.0) sin funciones bloqueadas. Tanto las descargas gratuitas como las compras de CapInk Pro entregan el paquete completo con la aplicación junto con este Manual de Usuario (CapInk-User-Manual.pdf + USER_MANUAL.md).
 
-- Activar licencia Pro en el equipo: capink --activate <TOKEN_CAPINK1> --pubkey-hex <CLAVE_PUBLICA_64HEX> [--email tu@correo.com].
+- Activar licencia Pro en el equipo: capink --activate <TOKEN_CAPINK1> [--email tu@correo.com].
 - Consultar estado sin exponer tu token: capink --account-status --json (nunca imprime el token completo).
-- Verificar manifiesto de actualización firmado: capink --verify-update-manifest manifest.json --pubkey-hex <CLAVE_64HEX> --artifact paquete.zip.
+- Verificar manifiesto de actualización firmado: capink --verify-update-manifest manifest.json [--artifact paquete.zip].
+- Clave pública de verificación: las builds release verifican licencias y manifiestos únicamente contra la clave pública Ed25519 embebida en el binario al compilar; no se indica ninguna clave por línea de comandos y una build sin clave embebida falla cerrada (sin Pro). El flag --pubkey-hex (y las variables CAPINK_LICENSE_PUBKEY_HEX / CAPINK_UPDATE_PUBKEY_HEX) solo se aceptan en builds debug para desarrollo y pruebas; en release --pubkey-hex se rechaza con error y las variables de entorno se ignoran.
 - Hoja de ruta v0.3+: Portal web en capink.pro con Checkout de Stripe, inicio de sesión en Cloudflare y distribución en Microsoft Store (MSIX), Apple App Store y Google Play entregando el mismo paquete App + Manual PDF.
 
 | Modalidad | Qué incluye la descarga / compra | Canal de actualizaciones |

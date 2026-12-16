@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(all(not(test), target_os = "windows"), windows_subsystem = "windows")]
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use capink_core::{
     AccountLicenseBadge, Action, AppConfig, BoardMode, CapInkEngine, ColorRgba, EngineConfig,
     HardwareProfileSpec, HardwareRecommendation, HotkeyProfile, KeyboardLayout, LanguageSetting,
@@ -12,11 +12,11 @@ use capink_core::{
     resolve_effective_target_fps,
 };
 use capink_diag::{
-    DiagSystemInfo, RollingLogger, TelemetryRing, build_diag_zip_bytes, export_diag_zip,
+    DiagSystemInfo, LogLevel, RollingLogger, TelemetryRing, build_diag_zip_bytes, export_diag_zip,
 };
 use capink_license::{
-    LicenseChannel, LicenseError, LicensePayload, LicenseTier, SignedUpdateManifest, parse_hex_32,
-    public_key_from_seed, sign_token, verify_manifest, verify_token,
+    LicenseChannel, LicenseError, LicensePayload, LicenseTier, SignedUpdateManifest, UpdatePolicy,
+    parse_hex_32, public_key_from_seed, sign_token, verify_manifest_with_policy, verify_token,
 };
 use capink_platform::{
     PlatformCapabilities, current_process_rss_kb, probe_hardware_spec, probe_platform_capabilities,
@@ -50,18 +50,24 @@ const MAX_DIAG_LOG_TAIL_BYTES: usize = 1024 * 1024;
 #[command(
     name = "capink",
     version,
-    about = "CapInk - Ultra-low-latency native Rust screen annotation overlay"
+    about = "CapInk - Ultra-low-latency native Rust screen annotation overlay",
+    group(
+        clap::ArgGroup::new("mode")
+            .args(["check_env", "diag_zip", "activate", "account_status", "verify_update_manifest"])
+            .multiple(false)
+    )
 )]
 struct Cli {
     /// Run deterministic anti-false-positive verification suite (P01–P09 + protocols + exports).
-    #[arg(long)]
+    #[arg(long, conflicts_with = "mode")]
     smoke: bool,
 
     /// Run real incremental dirty-tile and 10k-segment rendering benchmark.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "mode")]
     bench: bool,
 
-    /// Output `--smoke` / `--bench` / `--check-env` report in JSON format.
+    /// Print the result as JSON for `--smoke`, `--bench`, `--check-env`, `--activate`,
+    /// `--account-status` and `--verify-update-manifest`.
     #[arg(long)]
     json: bool,
 
@@ -114,7 +120,7 @@ struct Cli {
     verify_update_manifest: Option<PathBuf>,
 
     /// Optional update artifact binary whose SHA-256 must match the verified manifest.
-    #[arg(long)]
+    #[arg(long, requires = "verify_update_manifest")]
     artifact: Option<PathBuf>,
 
     /// 64-character hex Ed25519 public key for `--activate`, `--account-status`, or `--verify-update-manifest`.
@@ -322,6 +328,8 @@ fn main() -> Result<()> {
 
     let cli = Cli::parse();
     let config_path = cli.config.clone().unwrap_or_else(AppConfig::default_path);
+    // Drop orphaned `config.json.<pid>.<seq>.tmp` files left by a crash mid-save.
+    let _ = capink_core::tmpsweep::sweep_config_tmp(&config_path);
     let mut app_config = AppConfig::load_or_default(&config_path);
     apply_cli_overrides(&mut app_config, &cli);
 
@@ -400,7 +408,15 @@ fn main() -> Result<()> {
 
     if let Some(zip_path) = cli.diag_zip {
         let caps = probe_platform_capabilities();
-        let ring = TelemetryRing::new(64, 16_000);
+        let ring =
+            collect_diag_telemetry(caps.monitors.first().copied().unwrap_or(MonitorRect::new(
+                MonitorId(1),
+                0,
+                0,
+                1920,
+                1080,
+                1.0,
+            )?));
         let sys = DiagSystemInfo {
             app_version: env!("CARGO_PKG_VERSION").to_owned(),
             os: caps.os,
@@ -462,7 +478,10 @@ fn main() -> Result<()> {
         let now_unix = app_config.account.observe_time(wall_unix);
         if now_unix > previous_seen {
             // Best-effort persistence of the anti-rollback floor; status stays read-only otherwise.
-            let _ = app_config.save_atomic(&config_path);
+            // Locked merge of only this field so a running GUI's settings are not overwritten.
+            let _ = AppConfig::update_locked(&config_path, |cfg| {
+                cfg.account.observe_time(now_unix);
+            });
         }
         let pk_hex =
             resolve_optional_pubkey_hex(cli.pubkey_hex.as_deref(), "CAPINK_LICENSE_PUBKEY_HEX")?;
@@ -473,20 +492,24 @@ fn main() -> Result<()> {
         if cli.json {
             println!("{}", serde_json::to_string_pretty(&report)?);
         } else {
-            println!("CapInk Account & Updates:");
-            println!("  Status: {:?}", report.badge);
-            println!("  Update Channel: {:?}", report.update_channel);
-            println!("  Auto-Check Updates: {}", report.auto_check_updates);
-            println!("  Account Email: {}", report.masked_email);
-            println!("  Token Configured: {}", report.token_configured);
+            print!("{}", format_account_status_human(&report));
         }
         return Ok(());
     }
 
     if let Some(ref manifest_path) = cli.verify_update_manifest {
         let pk_hex = resolve_cli_pubkey_hex(cli.pubkey_hex.as_deref(), "CAPINK_UPDATE_PUBKEY_HEX")?;
-        let manifest =
-            verify_update_manifest_files(manifest_path, cli.artifact.as_deref(), &pk_hex)?;
+        let wall_unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let now_unix = app_config.account.observe_time(wall_unix);
+        let manifest = verify_update_manifest_files(
+            manifest_path,
+            cli.artifact.as_deref(),
+            &pk_hex,
+            now_unix,
+        )?;
         if cli.json {
             println!("{}", serde_json::to_string_pretty(&manifest)?);
         } else {
@@ -546,6 +569,54 @@ struct AccountStatusReport {
     masked_email: String,
     token_configured: bool,
     in_grace_period: bool,
+    /// License expiry from the cryptographically verified payload (`None` when perpetual or
+    /// unverified). Additive JSON field; existing keys are unchanged.
+    expires_at_unix: Option<u64>,
+}
+
+/// Formats Unix seconds as `YYYY-MM-DD HH:MM:SS UTC` (proleptic Gregorian calendar).
+fn format_unix_utc(unix_secs: u64) -> String {
+    let days = unix_secs / 86_400;
+    let secs_of_day = unix_secs % 86_400;
+    // Howard Hinnant's civil_from_days algorithm, shifted to Unix epoch day 0.
+    let z = days as i64 + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let second = secs_of_day % 60;
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
+}
+
+/// Renders the human `--account-status` output. Shows tier, whether the license is in its
+/// offline grace period, and the verified expiry when present, while masking the email and
+/// never printing the raw license token.
+fn format_account_status_human(report: &AccountStatusReport) -> String {
+    let tier = report
+        .tier
+        .map(|tier| format!("{tier:?}"))
+        .unwrap_or_else(|| "(none)".to_owned());
+    let grace = if report.in_grace_period { "yes" } else { "no" };
+    let expires = match (report.tier, report.expires_at_unix) {
+        (Some(_), Some(ts)) => format_unix_utc(ts),
+        (Some(_), None) => "never (perpetual)".to_owned(),
+        (None, _) => "unknown (no verified license)".to_owned(),
+    };
+    format!(
+        "CapInk Account & Updates:\n  Status: {:?}\n  Tier: {tier}\n  Update Channel: {:?}\n  Auto-Check Updates: {}\n  Account Email: {}\n  Token Configured: {}\n  In Grace Period: {grace}\n  Expires At: {expires}\n",
+        report.badge,
+        report.update_channel,
+        report.auto_check_updates,
+        report.masked_email,
+        report.token_configured,
+    )
 }
 
 fn mask_email(raw: &str) -> String {
@@ -632,7 +703,16 @@ fn activate_license_into_config(
     app_config.account.update_channel = UpdateChannel::ProAutoUpdate;
     app_config.account.auto_check_updates = true;
     app_config.sanitize();
-    app_config.save_atomic(config_path)?;
+    // Locked merge of only the account fields this command owns, so a running GUI's settings are
+    // not overwritten by this process's startup snapshot.
+    let account = app_config.account.clone();
+    AppConfig::update_locked(config_path, |cfg| {
+        cfg.account.license_token = account.license_token.clone();
+        cfg.account.email = account.email.clone();
+        cfg.account.update_channel = account.update_channel;
+        cfg.account.auto_check_updates = account.auto_check_updates;
+        cfg.account.observe_time(account.last_seen_unix);
+    })?;
     Ok(AccountStatusReport {
         badge: if verified.in_grace_period {
             AccountLicenseBadge::ProGrace
@@ -645,6 +725,7 @@ fn activate_license_into_config(
         masked_email: mask_email(&app_config.account.email),
         token_configured: true,
         in_grace_period: verified.in_grace_period,
+        expires_at_unix: verified.payload.expires_at_unix,
     })
 }
 
@@ -657,6 +738,7 @@ fn build_account_status_report(
     let token_configured = !tok.is_empty();
     let mut tier = None;
     let mut in_grace_period = false;
+    let mut expires_at_unix = None;
     let badge = if !token_configured {
         AccountLicenseBadge::OssManual
     } else if let Some(pk_hex) = pubkey_hex {
@@ -667,6 +749,7 @@ fn build_account_status_report(
             Some(v) => {
                 tier = Some(v.payload.tier);
                 in_grace_period = v.in_grace_period;
+                expires_at_unix = v.payload.expires_at_unix;
                 if v.in_grace_period {
                     AccountLicenseBadge::ProGrace
                 } else {
@@ -687,55 +770,115 @@ fn build_account_status_report(
         masked_email: mask_email(&app_config.account.email),
         token_configured,
         in_grace_period,
+        expires_at_unix,
     }
+}
+
+/// HTTPS hosts a signed update manifest may point its download at.
+const UPDATE_ALLOWED_HOSTS: &[&str] = &["capink.pro", "github.com"];
+
+/// Renders a short real incremental-stroke workload on this host so a one-shot `--diag-zip`
+/// export carries measured frame timings (`sample_count > 0`) instead of an empty ring.
+fn collect_diag_telemetry(mon: MonitorRect) -> TelemetryRing {
+    let mut eng = CapInkEngine::new(mon, EngineConfig::default());
+    let mut renderer = SoftwareTiledRenderer::new(mon.physical_width(), mon.physical_height());
+    let _ = renderer.render_incremental(&mut eng);
+    eng.handle_pointer(
+        PointerSource::Pen,
+        PenButton::Primary,
+        PointerPhase::Down,
+        PointSample::new(0.25, 0.25, 0.6, 0),
+    );
+    let _ = renderer.render_incremental(&mut eng);
+    let mut ring = TelemetryRing::new(64, 16_000);
+    for step in 1..=32u64 {
+        let t0 = Instant::now();
+        let offset = (step as f32) * 0.005;
+        eng.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Move,
+            PointSample::new(0.25 + offset, 0.25 + offset * 0.5, 0.7, step * 8_333),
+        );
+        let _ = renderer.render_incremental(&mut eng);
+        ring.record_frame_us(t0.elapsed().as_micros() as u64);
+    }
+    ring
 }
 
 fn verify_update_manifest_files(
     manifest_path: &Path,
     artifact_path: Option<&Path>,
     pubkey_hex: &str,
+    now_unix: u64,
 ) -> Result<SignedUpdateManifest> {
     const MAX_MANIFEST_BYTES: usize = 256 * 1024;
-    const MAX_ARTIFACT_BYTES: u64 = 256 * 1024 * 1024;
-    let mfile = std::fs::File::open(manifest_path)?;
+    const MAX_ARTIFACT_BYTES: u64 = capink_license::MAX_ARTIFACT_VERIFY_BYTES;
+    let mfile = std::fs::File::open(manifest_path).with_context(|| {
+        format!(
+            "cannot open update manifest '{}' (check that the file exists and is readable)",
+            manifest_path.display()
+        )
+    })?;
     let mut raw = String::new();
     mfile
         .take((MAX_MANIFEST_BYTES + 1) as u64)
-        .read_to_string(&mut raw)?;
+        .read_to_string(&mut raw)
+        .with_context(|| {
+            format!(
+                "cannot read update manifest '{}' as UTF-8 text",
+                manifest_path.display()
+            )
+        })?;
     anyhow::ensure!(
         raw.len() <= MAX_MANIFEST_BYTES,
         "update manifest exceeds 256 KiB limit"
     );
-    let manifest: SignedUpdateManifest = serde_json::from_str(&raw)?;
+    let manifest: SignedUpdateManifest = serde_json::from_str(&raw).with_context(|| {
+        format!(
+            "update manifest '{}' is not a valid CAPINK-UPDATE-V1 JSON document",
+            manifest_path.display()
+        )
+    })?;
     let pk = parse_hex_32(pubkey_hex).map_err(|e| anyhow::anyhow!("invalid --pubkey-hex: {e}"))?;
-    verify_manifest(&manifest, &pk)
+    let policy = UpdatePolicy {
+        allowed_hosts: UPDATE_ALLOWED_HOSTS,
+        now_unix: Some(now_unix),
+        max_age_secs: Some(capink_license::DEFAULT_MANIFEST_MAX_AGE_SECS),
+        ..UpdatePolicy::default()
+    };
+    verify_manifest_with_policy(&manifest, &pk, &policy)
         .map_err(|e| anyhow::anyhow!("manifest verification failed: {e}"))?;
     if let Some(art_path) = artifact_path {
-        let mut afile = std::fs::File::open(art_path)?;
-        let expected = parse_hex_32(&manifest.sha256_hex)
-            .map_err(|e| anyhow::anyhow!("manifest sha256_hex invalid: {e}"))?;
-        let mut hasher = sha2::Sha256::new();
-        let mut buf = [0u8; 64 * 1024];
-        let mut total_read = 0u64;
-        loop {
-            let n = afile.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            total_read = total_read.saturating_add(n as u64);
-            anyhow::ensure!(
-                total_read <= MAX_ARTIFACT_BYTES,
-                "artifact exceeds 256 MiB verification cap"
-            );
-            hasher.update(&buf[..n]);
-        }
-        let actual: [u8; 32] = hasher.finalize().into();
-        anyhow::ensure!(
-            actual.ct_eq(&expected).unwrap_u8() == 1,
-            "artifact SHA-256 verification failed"
-        );
+        verify_update_artifact_file(art_path, &manifest.sha256_hex, MAX_ARTIFACT_BYTES)?;
     }
     Ok(manifest)
+}
+
+/// Streams the artifact through the `capink-license` bounded SHA-256 verifier, preserving the
+/// CLI's path-qualified open error and stable user-facing failure messages.
+fn verify_update_artifact_file(
+    art_path: &Path,
+    expected_sha256_hex: &str,
+    max_bytes: u64,
+) -> Result<()> {
+    let mut afile = std::fs::File::open(art_path)
+        .with_context(|| format!("cannot open update artifact '{}'", art_path.display()))?;
+    capink_license::verify_artifact_reader(&mut afile, expected_sha256_hex, max_bytes).map_err(
+        |err| match err {
+            capink_license::UpdateError::InvalidHex(reason) => {
+                anyhow::anyhow!("manifest sha256_hex invalid: invalid hex digest: {reason}")
+            }
+            capink_license::UpdateError::ArtifactTooLarge { .. } => {
+                anyhow::anyhow!("artifact exceeds 256 MiB verification cap")
+            }
+            capink_license::UpdateError::HashMismatch => {
+                anyhow::anyhow!("artifact SHA-256 verification failed")
+            }
+            capink_license::UpdateError::ArtifactIo(msg) => anyhow::anyhow!("{msg}"),
+            other => anyhow::anyhow!("{other}"),
+        },
+    )
 }
 
 fn capink_log_dir(config_path: &Path) -> PathBuf {
@@ -749,6 +892,69 @@ fn capink_log_dir(config_path: &Path) -> PathBuf {
         return parent.join("logs");
     }
     PathBuf::from("logs")
+}
+
+fn fallback_log_dir() -> PathBuf {
+    // %TEMP% is already per-user on Windows; keep a user suffix on shared Unix /tmp.
+    #[cfg(windows)]
+    {
+        std::env::temp_dir().join("capink-logs")
+    }
+    #[cfg(not(windows))]
+    {
+        let user = std::env::var("USER")
+            .or_else(|_| std::env::var("USERNAME"))
+            .unwrap_or_default();
+        let mut name = String::from("capink-logs-");
+        name.extend(
+            user.chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+                .take(32),
+        );
+        if name.len() == 12 {
+            name.push_str("user");
+        }
+        std::env::temp_dir().join(name)
+    }
+}
+
+fn fallback_dir_is_private(dir: &Path) -> bool {
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            // symlink_metadata does not follow links, so is_dir() rejects symlinks too.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                meta.is_dir() && meta.permissions().mode() & 0o077 == 0
+            }
+            #[cfg(not(unix))]
+            {
+                meta.is_dir()
+            }
+        }
+        Err(err) => err.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+fn init_rolling_logger(
+    primary_dir: PathBuf,
+    fallback_dir: impl FnOnce() -> PathBuf,
+) -> Option<Arc<RollingLogger>> {
+    match RollingLogger::new(primary_dir) {
+        Ok(logger) => Some(Arc::new(logger)),
+        Err(err) => {
+            let fallback_dir = fallback_dir();
+            if fallback_dir_is_private(&fallback_dir)
+                && let Ok(logger) = RollingLogger::new(fallback_dir)
+            {
+                eprintln!("[capink] Using fallback rolling logger");
+                Some(Arc::new(logger))
+            } else {
+                eprintln!("[capink] Could not initialize rolling logger: {err}");
+                None
+            }
+        }
+    }
 }
 
 fn read_latest_rolling_log(log_dir: &Path) -> String {
@@ -2161,7 +2367,7 @@ fn handle_osc_datagram(
     handle_osc_datagram_with_cooldown(buf, engine, net_cfg, None)
 }
 
-fn log_line(logger: Option<&Arc<RollingLogger>>, level: &str, message: &str) {
+fn log_line(logger: Option<&Arc<RollingLogger>>, level: LogLevel, message: &str) {
     if let Some(lg) = logger {
         let _ = lg.append_line(level, message);
     }
@@ -2190,7 +2396,7 @@ fn spawn_control_listeners(
                 );
                 log_line(
                     logger,
-                    "WARN",
+                    LogLevel::Warn,
                     &format!(
                         "Refusing to bind unauthenticated OSC listener on non-loopback address {ip} while require_auth=true"
                     ),
@@ -2205,7 +2411,7 @@ fn spawn_control_listeners(
                         eprintln!("[capink] OSC control listener bound on {bound}");
                         log_line(
                             logger,
-                            "INFO",
+                            LogLevel::Info,
                             &format!("OSC control listener bound on {bound}"),
                         );
                         let eng_osc = Arc::clone(&engine);
@@ -2237,7 +2443,7 @@ fn spawn_control_listeners(
                                     Err(err) => {
                                         log_line(
                                             osc_logger.as_ref(),
-                                            "ERROR",
+                                            LogLevel::Error,
                                             &format!("OSC UDP recv_from stopped: {err}"),
                                         );
                                         break;
@@ -2250,7 +2456,7 @@ fn spawn_control_listeners(
                         eprintln!("[capink] Failed to bind OSC UDP listener on {addr}: {err}");
                         log_line(
                             logger,
-                            "ERROR",
+                            LogLevel::Error,
                             &format!("Failed to bind OSC UDP listener on {addr}: {err}"),
                         );
                     }
@@ -2263,7 +2469,7 @@ fn spawn_control_listeners(
                 );
                 log_line(
                     logger,
-                    "ERROR",
+                    LogLevel::Error,
                     &format!("Invalid OSC bind address {}: {err}", net_cfg.osc_bind_addr),
                 );
             }
@@ -2281,7 +2487,7 @@ fn spawn_control_listeners(
                 );
                 log_line(
                     logger,
-                    "WARN",
+                    LogLevel::Warn,
                     &format!(
                         "Refusing to bind TCP control listener on non-loopback address {ip} without require_auth and non-empty auth_token"
                     ),
@@ -2296,7 +2502,7 @@ fn spawn_control_listeners(
                         eprintln!("[capink] TCP control listener bound on {bound}");
                         log_line(
                             logger,
-                            "INFO",
+                            LogLevel::Info,
                             &format!("TCP control listener bound on {bound}"),
                         );
                         let eng_tcp = Arc::clone(&engine);
@@ -2333,7 +2539,7 @@ fn spawn_control_listeners(
                                     Err(err) => {
                                         log_line(
                                             tcp_logger.as_ref(),
-                                            "WARN",
+                                            LogLevel::Warn,
                                             &format!("TCP accept error: {err}"),
                                         );
                                         std::thread::sleep(Duration::from_millis(50));
@@ -2346,7 +2552,7 @@ fn spawn_control_listeners(
                         eprintln!("[capink] Failed to bind TCP control listener on {addr}: {err}");
                         log_line(
                             logger,
-                            "ERROR",
+                            LogLevel::Error,
                             &format!("Failed to bind TCP control listener on {addr}: {err}"),
                         );
                     }
@@ -2359,7 +2565,7 @@ fn spawn_control_listeners(
                 );
                 log_line(
                     logger,
-                    "ERROR",
+                    LogLevel::Error,
                     &format!("Invalid TCP bind address {}: {err}", net_cfg.tcp_bind_addr),
                 );
             }
@@ -2606,7 +2812,8 @@ fn apply_remote_command(
                 Ok(format!("overlay_visible={}", eng.overlay_visible))
             }
             RemoteCommand::ToggleClickThrough => {
-                eng.click_through = !eng.click_through;
+                let next = !eng.click_through;
+                eng.set_click_through(next);
                 Ok(format!("click_through={}", eng.click_through))
             }
             RemoteCommand::ToggleToolbarCapture => {
@@ -2789,8 +2996,8 @@ fn apply_remote_command(
             | RemoteCommand::SaveSnapshotPng
             | RemoteCommand::ExportPdf => unreachable!(),
             RemoteCommand::SetTool(t) => {
-                eng.active_tool = t;
-                eng.click_through = false;
+                // Goes through the engine helper so an open text session is committed first.
+                eng.set_active_tool(t);
                 Ok(format!("tool={t:?}"))
             }
             RemoteCommand::SetColor(c) => {
@@ -2832,17 +3039,7 @@ fn init_interactive_session(
     config_path: &Path,
     app_config: &AppConfig,
 ) -> Result<InteractiveSessionInit> {
-    let log_dir = capink_log_dir(config_path);
-    let logger = match RollingLogger::new(log_dir.clone()) {
-        Ok(lg) => Some(Arc::new(lg)),
-        Err(err) => {
-            eprintln!(
-                "[capink] Could not initialize rolling logger in {}: {err}",
-                log_dir.display()
-            );
-            None
-        }
-    };
+    let logger = init_rolling_logger(capink_log_dir(config_path), fallback_log_dir);
 
     if !config_path.exists()
         && let Err(err) = app_config.save_atomic(config_path)
@@ -2853,7 +3050,7 @@ fn init_interactive_session(
         );
         log_line(
             logger.as_ref(),
-            "WARN",
+            LogLevel::Warn,
             &format!(
                 "Could not persist initial config to {}: {err}",
                 config_path.display()
@@ -2884,7 +3081,7 @@ fn init_interactive_session(
 
     log_line(
         logger.as_ref(),
-        "INFO",
+        LogLevel::Info,
         &format!(
             "CapInk {} starting (monitor={}x{}@{:.2}x, config={})",
             env!("CARGO_PKG_VERSION"),
@@ -2904,7 +3101,7 @@ fn init_interactive_session(
         eprintln!("[capink] Invalid hotkey override in config; using layout defaults: {err}");
         log_line(
             logger.as_ref(),
-            "WARN",
+            LogLevel::Warn,
             &format!("Invalid hotkey override in config; using layout defaults: {err}"),
         );
         let fallback = HotkeyProfile::default_for(app_config.hotkeys.layout);
@@ -2917,6 +3114,40 @@ fn init_interactive_session(
     Ok((engine, logger, bound_addrs))
 }
 
+/// Takes an exclusive advisory lock on `<config dir>/capink.lock` (same contract as the Windows
+/// mutex guard): `Ok(Some(file))` keeps the lock while alive, `Ok(None)` means another instance holds it.
+#[cfg(not(target_os = "windows"))]
+fn acquire_single_instance_lock(config_path: &Path) -> Result<Option<std::fs::File>> {
+    let dir = config_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(std::env::temp_dir);
+    std::fs::create_dir_all(&dir)
+        .with_context(|| format!("cannot create config directory '{}'", dir.display()))?;
+    let lock_path = dir.join("capink.lock");
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    let file = opts
+        .open(&lock_path)
+        .with_context(|| format!("cannot open lock file '{}'", lock_path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(err)) => Err(err).with_context(|| {
+            format!(
+                "cannot lock '{}' for single-instance guard",
+                lock_path.display()
+            )
+        }),
+    }
+}
+
 fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()> {
     #[cfg(target_os = "windows")]
     let _instance_guard = match capink_platform::windows::acquire_single_instance_guard()? {
@@ -2924,6 +3155,22 @@ fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()>
         None => {
             eprintln!("[capink] Another CapInk instance is already running.");
             return Ok(());
+        }
+    };
+    // Fail open: a lock that cannot be created (read-only config dir, filesystem without
+    // `flock`) must not stop the app from starting; only a lock held by a live instance does.
+    #[cfg(not(target_os = "windows"))]
+    let _instance_guard = match acquire_single_instance_lock(config_path) {
+        Ok(Some(g)) => Some(g),
+        Ok(None) => {
+            eprintln!("[capink] Another CapInk instance is already running.");
+            return Ok(());
+        }
+        Err(err) => {
+            eprintln!(
+                "[capink] single-instance lock unavailable ({err:#}); continuing without it."
+            );
+            None
         }
     };
 
@@ -2937,10 +3184,10 @@ fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()>
             Some(config_path.to_path_buf()),
         );
         match &res {
-            Ok(()) => log_line(logger.as_ref(), "INFO", "CapInk exited cleanly"),
+            Ok(()) => log_line(logger.as_ref(), LogLevel::Info, "CapInk exited cleanly"),
             Err(err) => log_line(
                 logger.as_ref(),
-                "ERROR",
+                LogLevel::Error,
                 &format!("CapInk overlay event loop exited with error: {err}"),
             ),
         }
@@ -2970,7 +3217,7 @@ fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()>
         };
         log_line(
             logger.as_ref(),
-            "INFO",
+            LogLevel::Info,
             &format!("Headless/control bridge ready (OSC={osc_status}, TCP={tcp_status})"),
         );
         println!(
@@ -3194,9 +3441,6 @@ mod tests {
             "--smoke",
             "--bench",
             "--json",
-            "--check-env",
-            "--diag-zip",
-            "diag.zip",
             "--config",
             "capink.json",
         ])
@@ -3204,12 +3448,256 @@ mod tests {
         assert!(full.smoke);
         assert!(full.bench);
         assert!(full.json);
-        assert!(full.check_env);
-        assert_eq!(full.diag_zip, Some(PathBuf::from("diag.zip")));
         assert_eq!(full.config, Some(PathBuf::from("capink.json")));
+        let env = Cli::try_parse_from(["capink", "--check-env", "--json"]).unwrap();
+        assert!(env.check_env && env.json);
+        let zip = Cli::try_parse_from(["capink", "--diag-zip", "diag.zip"]).unwrap();
+        assert_eq!(zip.diag_zip, Some(PathBuf::from("diag.zip")));
 
         assert!(Cli::try_parse_from(["capink", "--unknown-flag"]).is_err());
         assert!(Cli::try_parse_from(["capink", "--diag-zip"]).is_err());
+    }
+
+    #[test]
+    fn cli_rejects_contradictory_modes_instead_of_picking_one_silently() {
+        for args in [
+            vec!["capink", "--smoke", "--activate", "tok"],
+            vec!["capink", "--check-env", "--activate", "tok"],
+            vec!["capink", "--bench", "--check-env"],
+            vec!["capink", "--check-env", "--account-status"],
+            vec!["capink", "--diag-zip", "a.zip", "--account-status"],
+            vec!["capink", "--artifact", "a.bin"],
+        ] {
+            let err = Cli::try_parse_from(args.clone()).expect_err(&format!("{args:?}"));
+            assert!(
+                matches!(
+                    err.kind(),
+                    clap::error::ErrorKind::ArgumentConflict
+                        | clap::error::ErrorKind::MissingRequiredArgument
+                ),
+                "{args:?}: {err}"
+            );
+        }
+        assert!(Cli::try_parse_from(["capink", "--smoke", "--bench", "--json"]).is_ok());
+        assert!(
+            Cli::try_parse_from([
+                "capink",
+                "--verify-update-manifest",
+                "m.json",
+                "--artifact",
+                "a.bin"
+            ])
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn cli_parse_errors_name_the_argument_and_suggest_the_closest_flag() {
+        let err = Cli::try_parse_from(["capink", "--activte", "x"]).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("--activte"), "{msg}");
+        assert!(msg.contains("--activate"), "no suggestion in: {msg}");
+    }
+
+    #[test]
+    fn json_help_lists_every_json_capable_mode() {
+        let help = <Cli as clap::CommandFactory>::command()
+            .render_long_help()
+            .to_string();
+        for mode in ["--activate", "--account-status", "--verify-update-manifest"] {
+            let line = help.split("--json").nth(1).unwrap_or("");
+            assert!(line.contains(mode), "--json help omits {mode}: {help}");
+        }
+    }
+
+    #[test]
+    fn verify_manifest_errors_name_the_path_and_reason() {
+        let dir = std::env::temp_dir().join(format!("capink_vm_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let missing = dir.join("nope.json");
+        let pk = "00".repeat(32);
+        let err = verify_update_manifest_files(&missing, None, &pk, 1_760_000_100).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("nope.json"), "{msg}");
+        assert!(msg.contains("cannot open update manifest"), "{msg}");
+
+        let bad = dir.join("bad.json");
+        std::fs::write(&bad, "{ not json").unwrap();
+        let err = verify_update_manifest_files(&bad, None, &pk, 1_760_000_100).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("bad.json"), "{msg}");
+        assert!(msg.contains("not a valid CAPINK-UPDATE-V1"), "{msg}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn verify_update_artifact_file_bounds_size_and_preserves_messages() {
+        let dir = std::env::temp_dir().join(format!("capink_va_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let art = dir.join("artifact.bin");
+        let data = vec![0x5au8; 4096];
+        std::fs::write(&art, &data).unwrap();
+        let sha_hex = sha2::Sha256::digest(&data)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+
+        // Exact cap boundary succeeds; one byte less rejects with the legacy message.
+        verify_update_artifact_file(&art, &sha_hex, data.len() as u64).unwrap();
+        let err = verify_update_artifact_file(&art, &sha_hex, data.len() as u64 - 1)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, "artifact exceeds 256 MiB verification cap");
+
+        let mut tampered = data.clone();
+        tampered[0] ^= 0xff;
+        std::fs::write(&art, &tampered).unwrap();
+        let err = verify_update_artifact_file(&art, &sha_hex, u64::MAX)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, "artifact SHA-256 verification failed");
+
+        let err = verify_update_artifact_file(&art, "not-hex", u64::MAX)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            err,
+            "manifest sha256_hex invalid: invalid hex digest: expected 64 hex chars"
+        );
+
+        let missing = dir.join("missing.bin");
+        let err = verify_update_artifact_file(&missing, &sha_hex, u64::MAX)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("cannot open update artifact"), "{err}");
+        assert!(err.contains("missing.bin"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn diag_telemetry_collects_real_frame_samples() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap();
+        let summary = collect_diag_telemetry(mon).summary();
+        assert!(summary.sample_count > 0);
+        assert!(summary.max_us > 0);
+    }
+
+    #[test]
+    fn remote_set_tool_commits_an_open_text_session() {
+        let eng = test_engine();
+        {
+            let mut g = eng.lock();
+            g.active_tool = ToolKind::TextBlock;
+            g.begin_text_edit((0.3, 0.3));
+            g.text_insert_char('h');
+        }
+        apply_remote_command(&eng, RemoteCommand::SetTool(ToolKind::Pen)).unwrap();
+        let g = eng.lock();
+        assert_eq!(
+            g.doc.texts.len(),
+            1,
+            "text session was dropped, not committed"
+        );
+        assert_eq!(g.doc.texts[0].markdown, "h");
+    }
+
+    /// Serializes the two tests below, which run in the same test process.
+    ///
+    /// `single_instance_lock_is_released_when_the_holder_process_dies` forks children through
+    /// `Command::spawn()`. A forked child inherits open file descriptors until `execve()` (the
+    /// close-on-exec flag only takes effect there), so it briefly shares the parent's open file
+    /// description of `capink.lock` and keeps the `flock` held even after the parent drops its
+    /// handle. Holding this guard in both tests prevents that cross-test fork/exec race.
+    #[cfg(not(target_os = "windows"))]
+    static SINGLE_INSTANCE_LOCK_TEST_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[cfg(not(target_os = "windows"))]
+    fn serialize_single_instance_lock_test() -> std::sync::MutexGuard<'static, ()> {
+        SINGLE_INSTANCE_LOCK_TEST_SERIAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn single_instance_lock_is_exclusive_until_the_holder_drops() {
+        let _serial = serialize_single_instance_lock_test();
+        let dir = std::env::temp_dir().join(format!("capink_lock_{}", std::process::id()));
+        let cfg = dir.join("config.json");
+        let first = acquire_single_instance_lock(&cfg).unwrap();
+        assert!(first.is_some(), "first instance must get the lock");
+        assert!(
+            acquire_single_instance_lock(&cfg).unwrap().is_none(),
+            "second instance must be refused while the first lives"
+        );
+        drop(first);
+        assert!(acquire_single_instance_lock(&cfg).unwrap().is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn single_instance_lock_is_released_when_the_holder_process_dies() {
+        let _serial = serialize_single_instance_lock_test();
+        // flock locks belong to the open file description, so a crashed instance (killed
+        // without running destructors) must not leave a stale lock behind.
+        let dir = std::env::temp_dir().join(format!("capink_lock_crash_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock = dir.join("capink.lock");
+        let script = format!(
+            "exec 9>'{}'; flock -n 9 || exit 3; kill -9 $$",
+            lock.display()
+        );
+        let has_flock = std::process::Command::new("sh")
+            .args(["-c", "command -v flock"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if has_flock {
+            let status = std::process::Command::new("sh")
+                .args(["-c", &script])
+                .status()
+                .unwrap();
+            use std::os::unix::process::ExitStatusExt as _;
+            assert_eq!(
+                status.signal(),
+                Some(9),
+                "holder must take the lock, then die"
+            );
+        } else {
+            // No flock(1) on this host (macOS): hold the lock in a child that is SIGKILLed.
+            let mut child = std::process::Command::new("perl")
+                .args([
+                    "-MFcntl=:flock",
+                    "-e",
+                    &format!(
+                        "open(my $f, '>>', '{}') or die; flock($f, LOCK_EX|LOCK_NB) or exit 3; print \"held\\n\"; $|=1; sleep 60",
+                        lock.display()
+                    ),
+                ])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut out = child.stdout.take().unwrap();
+            let mut buf = [0u8; 5];
+            std::io::Read::read_exact(&mut out, &mut buf).unwrap();
+            assert_eq!(&buf, b"held\n");
+            assert!(
+                acquire_single_instance_lock(&dir.join("config.json"))
+                    .unwrap()
+                    .is_none(),
+                "lock must be held while the child lives"
+            );
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        assert!(
+            acquire_single_instance_lock(&dir.join("config.json"))
+                .unwrap()
+                .is_some(),
+            "a killed holder must not leave a stale lock"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -3782,7 +4270,7 @@ mod tests {
         let logger = RollingLogger::new(log_dir.clone()).unwrap();
         logger
             .append_line(
-                "INFO",
+                LogLevel::Info,
                 r"loaded C:\Users\alice\config.json for alice@example.com",
             )
             .unwrap();
@@ -4255,6 +4743,126 @@ mod tests {
     }
 
     #[test]
+    fn init_rolling_logger_primary_works_unchanged_and_scrubs() {
+        let temp = TempDirGuard::new("capink_logger_primary");
+        let primary = temp.0.join("logs");
+        let fallback = temp.0.join("fallback_logs");
+
+        let logger = init_rolling_logger(primary.clone(), || fallback.clone())
+            .expect("primary logger must initialize");
+        assert!(!fallback.exists(), "fallback dir must not be created");
+
+        log_line(
+            Some(&logger),
+            LogLevel::Info,
+            "primary ok mail=alice@example.com tok=CAPINK1.secret-payload",
+        );
+        let log_txt = read_latest_rolling_log(&primary);
+        assert!(log_txt.contains("primary ok"));
+        assert_login_scrubbed(&log_txt);
+    }
+
+    #[test]
+    fn init_rolling_logger_falls_back_when_primary_unusable() {
+        let temp = TempDirGuard::new("capink_logger_fallback");
+        let primary = temp.0.join("logs");
+        std::fs::write(&primary, b"not a directory").unwrap();
+        let fallback = temp.0.join("fallback_logs");
+
+        let logger = init_rolling_logger(primary.clone(), || fallback.clone())
+            .expect("fallback logger must initialize");
+        assert!(fallback.is_dir(), "fallback dir must be created");
+
+        log_line(
+            Some(&logger),
+            LogLevel::Warn,
+            "fallback survives mail=alice@example.com tok=CAPINK1.secret-payload",
+        );
+        let log_txt = read_latest_rolling_log(&fallback);
+        assert!(log_txt.contains("fallback survives"));
+        assert_login_scrubbed(&log_txt);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let dir_mode = std::fs::metadata(&fallback).unwrap().permissions().mode() & 0o777;
+            assert_eq!(dir_mode, 0o700, "fallback dir must stay private");
+            let mut files: Vec<_> = std::fs::read_dir(&fallback)
+                .unwrap()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.starts_with("capink-") && name.ends_with(".log"))
+                })
+                .collect();
+            files.sort();
+            assert_eq!(files.len(), 1);
+            let file_mode = std::fs::metadata(&files[0]).unwrap().permissions().mode() & 0o777;
+            assert_eq!(file_mode, 0o600, "fallback log file must stay private");
+        }
+    }
+
+    #[test]
+    fn init_rolling_logger_returns_none_when_primary_and_fallback_fail() {
+        let temp = TempDirGuard::new("capink_logger_both_fail");
+        let primary = temp.0.join("logs");
+        let fallback = temp.0.join("fallback_logs");
+        std::fs::write(&primary, b"not a directory").unwrap();
+        std::fs::write(&fallback, b"not a directory either").unwrap();
+
+        let logger = init_rolling_logger(primary, || fallback);
+        assert!(logger.is_none());
+        // Existing production call sites tolerate a None logger without panicking.
+        log_line(
+            logger.as_ref(),
+            LogLevel::Info,
+            "dropped when no logger is available",
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn init_rolling_logger_rejects_symlinked_fallback_dir() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let temp = TempDirGuard::new("capink_logger_symlink");
+        let primary = temp.0.join("logs");
+        std::fs::write(&primary, b"not a directory").unwrap();
+        let target = temp.0.join("target_logs");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let fallback = temp.0.join("fallback_logs");
+        std::os::unix::fs::symlink(&target, &fallback).unwrap();
+
+        assert!(init_rolling_logger(primary, || fallback).is_none());
+        assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn init_rolling_logger_rejects_permissive_existing_fallback_dir() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let temp = TempDirGuard::new("capink_logger_perms");
+        let primary = temp.0.join("logs");
+        std::fs::write(&primary, b"not a directory").unwrap();
+        let fallback = temp.0.join("fallback_logs");
+        std::fs::create_dir_all(&fallback).unwrap();
+        std::fs::set_permissions(&fallback, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(init_rolling_logger(primary, || fallback.clone()).is_none());
+        assert_eq!(std::fs::read_dir(&fallback).unwrap().count(), 0);
+    }
+
+    fn assert_login_scrubbed(log_txt: &str) {
+        assert!(!log_txt.contains("alice@example.com"));
+        assert!(!log_txt.contains("secret-payload"));
+        assert!(!log_txt.contains("CAPINK1.secret"));
+    }
+
+    #[test]
     fn read_latest_rolling_log_edge_cases_and_transient_udp_errors() {
         let temp = TempDirGuard::new("capink_log_edges");
         let log_dir = temp.0.join("logs");
@@ -4472,11 +5080,33 @@ mod tests {
         let man_path = dir.join("manifest.json");
         std::fs::write(&man_path, serde_json::to_string(&manifest).unwrap()).unwrap();
 
-        let verified = verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex).unwrap();
+        let verified =
+            verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex, 1_760_000_100)
+                .unwrap();
         assert_eq!(verified.version, "0.2.0");
 
         std::fs::write(&art_path, b"corrupted").unwrap();
-        assert!(verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex).is_err());
+        assert!(
+            verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex, 1_760_000_100)
+                .is_err()
+        );
+
+        // The CLI verifier enforces the update policy: a validly signed manifest pointing at a
+        // host outside the allowlist, or issued long ago, must be refused.
+        std::fs::write(&art_path, art_bytes).unwrap();
+        let mut evil = manifest.clone();
+        evil.download_url = "https://evil.example/releases/capink-pro.zip".to_owned();
+        capink_license::sign_manifest(&mut evil, &seed).unwrap();
+        std::fs::write(&man_path, serde_json::to_string(&evil).unwrap()).unwrap();
+        let err = verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex, 1_760_000_100)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("host"), "{err}");
+        std::fs::write(&man_path, serde_json::to_string(&manifest).unwrap()).unwrap();
+        let stale_now = 1_760_000_000 + capink_license::DEFAULT_MANIFEST_MAX_AGE_SECS + 86_400;
+        assert!(
+            verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex, stale_now).is_err()
+        );
 
         // should_attach_cli_console distinguishes GUI launch flags from CLI commands
         assert!(!should_attach_cli_console(["capink.exe"]));
@@ -4625,5 +5255,150 @@ mod tests {
         assert_eq!(rolled, exp + 20 * 86_400);
         let still = build_account_status_report(&cfg, Some(&pk_hex), rolled);
         assert_eq!(still.badge, AccountLicenseBadge::Invalid);
+    }
+
+    #[test]
+    fn format_unix_utc_renders_known_and_leap_dates() {
+        assert_eq!(format_unix_utc(0), "1970-01-01 00:00:00 UTC");
+        assert_eq!(format_unix_utc(1_760_000_000), "2025-10-09 08:53:20 UTC");
+        assert_eq!(format_unix_utc(1_709_164_800), "2024-02-29 00:00:00 UTC");
+    }
+
+    #[test]
+    fn account_status_human_reports_tier_grace_and_expiry_without_leaking_token() {
+        let seed = [53u8; 32];
+        let pk = public_key_from_seed(&seed).unwrap();
+        let pk_hex = pk.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let exp = 1_760_000_000u64;
+        let payload = LicensePayload {
+            license_id: "lic_status_human".to_owned(),
+            holder_hash: "sha256:test".to_owned(),
+            product: "capink".to_owned(),
+            tier: LicenseTier::AllPlatformsBundle,
+            channels: vec![LicenseChannel::StripeWeb],
+            issued_at_unix: 1_700_000_000,
+            expires_at_unix: Some(exp),
+            offline_grace_days: 14,
+        };
+        let token = sign_token(&payload, &seed).unwrap();
+        let mut cfg = AppConfig::default();
+        cfg.account.license_token = token.clone();
+        cfg.account.email = "alice.dev@example.com".to_owned();
+        cfg.account.update_channel = UpdateChannel::ProAutoUpdate;
+
+        // Active (not yet expired): tier, "In Grace Period: no", formatted UTC expiry.
+        let active = build_account_status_report(&cfg, Some(&pk_hex), exp - 10);
+        assert_eq!(active.tier, Some(LicenseTier::AllPlatformsBundle));
+        assert!(!active.in_grace_period);
+        assert_eq!(active.expires_at_unix, Some(exp));
+        let human = format_account_status_human(&active);
+        assert!(human.contains("Status: ProAutoUpdate"), "{human}");
+        assert!(human.contains("Tier: AllPlatformsBundle"), "{human}");
+        assert!(human.contains("In Grace Period: no"), "{human}");
+        assert!(
+            human.contains("Expires At: 2025-10-09 08:53:20 UTC"),
+            "{human}"
+        );
+        assert!(
+            human.contains("Account Email: al***@example.com"),
+            "{human}"
+        );
+        assert!(human.contains("Token Configured: true"), "{human}");
+        assert!(!human.contains(&token), "raw token leaked in human output");
+        assert!(!human.contains("alice.dev@example.com"));
+
+        // JSON stays backwards compatible (existing keys keep their values) and adds expiry,
+        // still without leaking the raw token or full email.
+        let json = serde_json::to_value(&active).unwrap();
+        for key in [
+            "badge",
+            "tier",
+            "update_channel",
+            "auto_check_updates",
+            "masked_email",
+            "token_configured",
+            "in_grace_period",
+            "expires_at_unix",
+        ] {
+            assert!(json.get(key).is_some(), "missing JSON key {key}");
+        }
+        assert_eq!(json["tier"], serde_json::json!("AllPlatformsBundle"));
+        assert_eq!(json["masked_email"], serde_json::json!("al***@example.com"));
+        assert_eq!(json["in_grace_period"], serde_json::json!(false));
+        assert_eq!(json["expires_at_unix"], serde_json::json!(exp));
+        let json_text = serde_json::to_string(&active).unwrap();
+        assert!(!json_text.contains(&token));
+        assert!(!json_text.contains("alice.dev@example.com"));
+
+        // Inside offline grace window: explicit grace indicator yes + ProGrace status.
+        let grace = build_account_status_report(&cfg, Some(&pk_hex), exp + 86_400);
+        assert!(grace.in_grace_period);
+        assert_eq!(grace.expires_at_unix, Some(exp));
+        let grace_human = format_account_status_human(&grace);
+        assert!(grace_human.contains("Status: ProGrace"), "{grace_human}");
+        assert!(
+            grace_human.contains("Tier: AllPlatformsBundle"),
+            "{grace_human}"
+        );
+        assert!(
+            grace_human.contains("In Grace Period: yes"),
+            "{grace_human}"
+        );
+        assert!(
+            grace_human.contains("Expires At: 2025-10-09 08:53:20 UTC"),
+            "{grace_human}"
+        );
+        assert!(!grace_human.contains(&token));
+    }
+
+    #[test]
+    fn account_status_human_handles_perpetual_and_missing_license_gracefully() {
+        // Perpetual license: tier shown, no grace, explicit "never (perpetual)" expiry.
+        let seed = [59u8; 32];
+        let pk = public_key_from_seed(&seed).unwrap();
+        let pk_hex = pk.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let payload = LicensePayload {
+            license_id: "lic_status_perpetual".to_owned(),
+            holder_hash: "sha256:test".to_owned(),
+            product: "capink".to_owned(),
+            tier: LicenseTier::Team5Seats,
+            channels: vec![LicenseChannel::StripeWeb],
+            issued_at_unix: 1_700_000_000,
+            expires_at_unix: None,
+            offline_grace_days: 14,
+        };
+        let token = sign_token(&payload, &seed).unwrap();
+        let mut cfg = AppConfig::default();
+        cfg.account.license_token = token.clone();
+        let perpetual = build_account_status_report(&cfg, Some(&pk_hex), 1_760_000_000);
+        assert_eq!(perpetual.tier, Some(LicenseTier::Team5Seats));
+        assert_eq!(perpetual.expires_at_unix, None);
+        let human = format_account_status_human(&perpetual);
+        assert!(human.contains("Tier: Team5Seats"), "{human}");
+        assert!(human.contains("In Grace Period: no"), "{human}");
+        assert!(human.contains("Expires At: never (perpetual)"), "{human}");
+        assert!(!human.contains(&token));
+        let json = serde_json::to_value(&perpetual).unwrap();
+        assert_eq!(json["expires_at_unix"], serde_json::Value::Null);
+
+        // No token/email configured: no panic, explicit placeholders, never a bogus expiry.
+        let empty = build_account_status_report(&AppConfig::default(), None, 1_760_000_000);
+        assert_eq!(empty.tier, None);
+        let empty_human = format_account_status_human(&empty);
+        assert!(empty_human.contains("Status: OssManual"), "{empty_human}");
+        assert!(empty_human.contains("Tier: (none)"), "{empty_human}");
+        assert!(empty_human.contains("In Grace Period: no"), "{empty_human}");
+        assert!(
+            empty_human.contains("Expires At: unknown (no verified license)"),
+            "{empty_human}"
+        );
+        assert!(
+            empty_human.contains("Account Email: (none)"),
+            "{empty_human}"
+        );
+        assert!(
+            empty_human.contains("Token Configured: false"),
+            "{empty_human}"
+        );
     }
 }

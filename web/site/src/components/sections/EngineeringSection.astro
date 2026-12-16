@@ -35,6 +35,7 @@ const en = translations.en;
   <div class="mt-8 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5 sm:p-7">
     <div
       role="tablist"
+      data-js-only
       aria-label={en.eng_tablist_label}
       data-i18n-aria-label="eng_tablist_label"
       class="inline-flex max-w-full flex-wrap gap-1 rounded-xl bg-[var(--surface-control)] p-1"
@@ -72,9 +73,15 @@ const en = translations.en;
           tabindex="0"
           aria-labelledby={`eng-tab-${tab.id}`}
           data-eng-panel={tab.id}
-          hidden={!isFirst}
           class="mt-4 divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
+          <p
+            data-no-js-only
+            data-i18n={tab.labelKey}
+            class="pt-4 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]"
+          >
+            {en[tab.labelKey]}
+          </p>
           {tab.rows.map((row) => (
             <div class="grid gap-2 py-5 sm:grid-cols-12 sm:gap-8">
               <h3

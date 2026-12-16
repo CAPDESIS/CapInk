@@ -225,6 +225,20 @@ pub enum UiKey {
     HudWidthIncreased,
     HudWidthDecreased,
     HudWidthCycled,
+    KeyCastClick,
+    KeyCastRightClick,
+    KeyCastMiddleClick,
+    KeyCastWheelUp,
+    KeyCastWheelDown,
+    BoardColorSlate,
+    BoardColorNavy,
+    BoardColorForest,
+    BoardColorStudio,
+    BoardColorPaper,
+    KeyCastScopeNote,
+    HudExportFailed,
+    HudSettingsSaveFailed,
+    HudAutostartFailed,
     AccountBadgeOssManual,
     AccountBadgeProAuto,
     AccountBadgeProGrace,
@@ -299,6 +313,7 @@ pub enum UiKey {
     MenuCameraSizeSmall,
     MenuCameraSizeMedium,
     MenuCameraSizeLarge,
+    MenuCameraSizeXl,
     MenuCameraCorner,
     MenuCameraNoDevice,
     MenuKeyCastHud,
@@ -408,6 +423,11 @@ pub enum UiKey {
     SettingsCameraLabelChk,
     SettingsCameraDeviceLabel,
     SettingsCameraOpacityLabel,
+    SettingsCameraSizeLabel,
+    SettingsCameraSizeSmall,
+    SettingsCameraSizeMedium,
+    SettingsCameraSizeLarge,
+    SettingsCameraSizeXl,
     SettingsKeyCastOpacityLabel,
     SettingsKeyCastMaxLabel,
     HudFadingInkOn,
@@ -582,6 +602,20 @@ impl UiKey {
         Self::HudWidthIncreased,
         Self::HudWidthDecreased,
         Self::HudWidthCycled,
+        Self::KeyCastClick,
+        Self::KeyCastRightClick,
+        Self::KeyCastMiddleClick,
+        Self::KeyCastWheelUp,
+        Self::KeyCastWheelDown,
+        Self::BoardColorSlate,
+        Self::BoardColorNavy,
+        Self::BoardColorForest,
+        Self::BoardColorStudio,
+        Self::BoardColorPaper,
+        Self::KeyCastScopeNote,
+        Self::HudExportFailed,
+        Self::HudSettingsSaveFailed,
+        Self::HudAutostartFailed,
         Self::AccountBadgeOssManual,
         Self::AccountBadgeProAuto,
         Self::AccountBadgeProGrace,
@@ -656,6 +690,7 @@ impl UiKey {
         Self::MenuCameraSizeSmall,
         Self::MenuCameraSizeMedium,
         Self::MenuCameraSizeLarge,
+        Self::MenuCameraSizeXl,
         Self::MenuCameraCorner,
         Self::MenuCameraNoDevice,
         Self::MenuKeyCastHud,
@@ -764,6 +799,11 @@ impl UiKey {
         Self::SettingsCameraLabelChk,
         Self::SettingsCameraDeviceLabel,
         Self::SettingsCameraOpacityLabel,
+        Self::SettingsCameraSizeLabel,
+        Self::SettingsCameraSizeSmall,
+        Self::SettingsCameraSizeMedium,
+        Self::SettingsCameraSizeLarge,
+        Self::SettingsCameraSizeXl,
         Self::SettingsKeyCastOpacityLabel,
         Self::SettingsKeyCastMaxLabel,
         Self::HudFadingInkOn,
@@ -883,6 +923,38 @@ pub const fn tr(locale: Locale, key: UiKey) -> &'static str {
         (Locale::Es, UiKey::HudWidthDecreased) => "Grosor -",
         (Locale::En, UiKey::HudWidthCycled) => "Width Preset",
         (Locale::Es, UiKey::HudWidthCycled) => "Preajuste Grosor",
+        (Locale::En, UiKey::KeyCastClick) => "Click",
+        (Locale::Es, UiKey::KeyCastClick) => "Clic",
+        (Locale::En, UiKey::KeyCastRightClick) => "Right Click",
+        (Locale::Es, UiKey::KeyCastRightClick) => "Clic derecho",
+        (Locale::En, UiKey::KeyCastMiddleClick) => "Middle Click",
+        (Locale::Es, UiKey::KeyCastMiddleClick) => "Clic central",
+        (Locale::En, UiKey::KeyCastWheelUp) => "Wheel ↑",
+        (Locale::Es, UiKey::KeyCastWheelUp) => "Rueda ↑",
+        (Locale::En, UiKey::KeyCastWheelDown) => "Wheel ↓",
+        (Locale::Es, UiKey::KeyCastWheelDown) => "Rueda ↓",
+        (Locale::En, UiKey::BoardColorSlate) => "Slate",
+        (Locale::Es, UiKey::BoardColorSlate) => "Pizarra",
+        (Locale::En, UiKey::BoardColorNavy) => "Navy",
+        (Locale::Es, UiKey::BoardColorNavy) => "Azul marino",
+        (Locale::En, UiKey::BoardColorForest) => "Forest",
+        (Locale::Es, UiKey::BoardColorForest) => "Bosque",
+        (Locale::En, UiKey::BoardColorStudio) => "Studio",
+        (Locale::Es, UiKey::BoardColorStudio) => "Estudio",
+        (Locale::En, UiKey::BoardColorPaper) => "Paper",
+        (Locale::Es, UiKey::BoardColorPaper) => "Papel",
+        (Locale::En, UiKey::KeyCastScopeNote) => {
+            "Privacy-safe scope (no global keylogger hooks): displays CapInk hotkeys, active-canvas keys, clicks & Stream Deck."
+        }
+        (Locale::Es, UiKey::KeyCastScopeNote) => {
+            "Alcance seguro (sin hooks): muestra atajos globales CapInk, teclas en texto/lienzo activo, clics y Stream Deck."
+        }
+        (Locale::En, UiKey::HudExportFailed) => "Export failed",
+        (Locale::Es, UiKey::HudExportFailed) => "Falló la exportación",
+        (Locale::En, UiKey::HudSettingsSaveFailed) => "Settings not saved",
+        (Locale::Es, UiKey::HudSettingsSaveFailed) => "No se guardaron los ajustes",
+        (Locale::En, UiKey::HudAutostartFailed) => "Autostart not updated",
+        (Locale::Es, UiKey::HudAutostartFailed) => "No se actualizó el inicio automático",
         (Locale::En, UiKey::AccountBadgeOssManual) => "OSS · Manual Updates",
         (Locale::Es, UiKey::AccountBadgeOssManual) => "OSS · Actualización Manual",
         (Locale::En, UiKey::AccountBadgeProAuto) => "Pro · Continuous Auto-Updates",
@@ -1282,6 +1354,8 @@ pub const fn tr(locale: Locale, key: UiKey) -> &'static str {
         (Locale::Es, UiKey::MenuCameraSizeMedium) => "Tamaño Cámara: M (220 px)",
         (Locale::En, UiKey::MenuCameraSizeLarge) => "Camera Size: L (300 px)",
         (Locale::Es, UiKey::MenuCameraSizeLarge) => "Tamaño Cámara: L (300 px)",
+        (Locale::En, UiKey::MenuCameraSizeXl) => "Camera Size: XL (380 px)",
+        (Locale::Es, UiKey::MenuCameraSizeXl) => "Tamaño Cámara: XL (380 px)",
         (Locale::En, UiKey::MenuCameraCorner) => "Reset Corner Position",
         (Locale::Es, UiKey::MenuCameraCorner) => "Restablecer Esquina",
         (Locale::En, UiKey::MenuCameraNoDevice) => "No Webcam Detected (Avatar)",
@@ -1517,6 +1591,16 @@ pub const fn tr(locale: Locale, key: UiKey) -> &'static str {
         (Locale::Es, UiKey::SettingsCameraDeviceLabel) => "Cámara:",
         (Locale::En, UiKey::SettingsCameraOpacityLabel) => "Opacity:",
         (Locale::Es, UiKey::SettingsCameraOpacityLabel) => "Opacidad:",
+        (Locale::En, UiKey::SettingsCameraSizeLabel) => "Size:",
+        (Locale::Es, UiKey::SettingsCameraSizeLabel) => "Tamaño:",
+        (Locale::En, UiKey::SettingsCameraSizeSmall) => "S (160 px)",
+        (Locale::Es, UiKey::SettingsCameraSizeSmall) => "S (160 px)",
+        (Locale::En, UiKey::SettingsCameraSizeMedium) => "M (220 px)",
+        (Locale::Es, UiKey::SettingsCameraSizeMedium) => "M (220 px)",
+        (Locale::En, UiKey::SettingsCameraSizeLarge) => "L (300 px)",
+        (Locale::Es, UiKey::SettingsCameraSizeLarge) => "L (300 px)",
+        (Locale::En, UiKey::SettingsCameraSizeXl) => "XL (380 px)",
+        (Locale::Es, UiKey::SettingsCameraSizeXl) => "XL (380 px)",
         (Locale::En, UiKey::SettingsKeyCastOpacityLabel) => "Opacity:",
         (Locale::Es, UiKey::SettingsKeyCastOpacityLabel) => "Opacidad:",
         (Locale::En, UiKey::SettingsKeyCastMaxLabel) => "Rows:",
@@ -1612,6 +1696,86 @@ pub fn format_refresh_auto_label(locale: Locale, monitor_hz: u16) -> String {
     format!("{base} ({monitor_hz} Hz)")
 }
 
+/// Preset camera bubble sizes (DIP) shared by Settings, tray and camera menus.
+pub const CAMERA_BUBBLE_SIZE_PRESETS_DIP: [f32; 4] = [160.0, 220.0, 300.0, 380.0];
+
+/// Minimum sanitized camera bubble size (DIP), matching `CameraBubbleConfig::sanitize`.
+pub const CAMERA_BUBBLE_SIZE_MIN_DIP: f32 = 120.0;
+
+/// Maximum sanitized camera bubble size (DIP), matching `CameraBubbleConfig::sanitize`.
+pub const CAMERA_BUBBLE_SIZE_MAX_DIP: f32 = 440.0;
+
+/// Default camera bubble size (DIP) used when a non-finite size is provided.
+pub const CAMERA_BUBBLE_SIZE_DEFAULT_DIP: f32 = 220.0;
+
+/// Menu label keys for the camera bubble presets (S/M/L/XL), in ascending order.
+pub const CAMERA_BUBBLE_SIZE_MENU_KEYS: [UiKey; 4] = [
+    UiKey::MenuCameraSizeSmall,
+    UiKey::MenuCameraSizeMedium,
+    UiKey::MenuCameraSizeLarge,
+    UiKey::MenuCameraSizeXl,
+];
+
+/// Short combo label keys for the camera bubble presets in the Settings window.
+pub const CAMERA_BUBBLE_SIZE_OPTION_KEYS: [UiKey; 4] = [
+    UiKey::SettingsCameraSizeSmall,
+    UiKey::SettingsCameraSizeMedium,
+    UiKey::SettingsCameraSizeLarge,
+    UiKey::SettingsCameraSizeXl,
+];
+
+/// Board color preset label keys in Settings/tray order (Slate, Navy, Forest, Studio, Paper).
+pub const BOARD_COLOR_PRESET_KEYS: [UiKey; 5] = [
+    UiKey::BoardColorSlate,
+    UiKey::BoardColorNavy,
+    UiKey::BoardColorForest,
+    UiKey::BoardColorStudio,
+    UiKey::BoardColorPaper,
+];
+
+/// Returns localized tray/camera menu labels for the camera bubble size presets.
+pub fn camera_bubble_size_menu_labels(locale: Locale) -> [&'static str; 4] {
+    CAMERA_BUBBLE_SIZE_MENU_KEYS.map(|key| tr(locale, key))
+}
+
+/// Returns localized short labels for the Settings camera bubble size combo.
+pub fn camera_bubble_size_option_labels(locale: Locale) -> [&'static str; 4] {
+    CAMERA_BUBBLE_SIZE_OPTION_KEYS.map(|key| tr(locale, key))
+}
+
+/// Returns localized board color preset labels in Settings combo order.
+pub fn board_color_preset_labels(locale: Locale) -> [&'static str; 5] {
+    BOARD_COLOR_PRESET_KEYS.map(|key| tr(locale, key))
+}
+
+/// Returns the preset DIP value for `index`, or `None` when out of range.
+pub fn camera_bubble_size_dip(index: usize) -> Option<f32> {
+    CAMERA_BUBBLE_SIZE_PRESETS_DIP.get(index).copied()
+}
+
+/// Clamps a camera bubble size to the sanitized range, falling back to the default for non-finite values.
+pub fn clamp_camera_bubble_size_dip(size_dip: f32) -> f32 {
+    if size_dip.is_finite() {
+        size_dip.clamp(CAMERA_BUBBLE_SIZE_MIN_DIP, CAMERA_BUBBLE_SIZE_MAX_DIP)
+    } else {
+        CAMERA_BUBBLE_SIZE_DEFAULT_DIP
+    }
+}
+
+/// Returns the closest camera bubble size preset index for `size_dip`.
+/// Non-finite values resolve to the default Medium preset (index 1).
+pub fn camera_bubble_size_preset_index(size_dip: f32) -> usize {
+    if !size_dip.is_finite() {
+        return 1;
+    }
+    let clamped = clamp_camera_bubble_size_dip(size_dip);
+    CAMERA_BUBBLE_SIZE_PRESETS_DIP
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| (*a - clamped).abs().total_cmp(&(*b - clamped).abs()))
+        .map_or(1, |(index, _)| index)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1684,5 +1848,152 @@ mod tests {
             "Monitor 1 (Principal)"
         );
         assert_eq!(format_monitor_label(Locale::Es, 2, false), "Monitor 2");
+    }
+
+    #[test]
+    fn ui_key_all_lists_every_camera_size_and_board_color_key_once() {
+        let mut seen = std::collections::BTreeSet::new();
+        for &key in UiKey::ALL {
+            assert!(
+                seen.insert(format!("{key:?}")),
+                "Duplicate UiKey in ALL: {key:?}"
+            );
+        }
+        for key in CAMERA_BUBBLE_SIZE_MENU_KEYS
+            .into_iter()
+            .chain(CAMERA_BUBBLE_SIZE_OPTION_KEYS)
+            .chain([
+                UiKey::SettingsCameraSizeLabel,
+                UiKey::BoardColorSlate,
+                UiKey::BoardColorNavy,
+                UiKey::BoardColorForest,
+                UiKey::BoardColorStudio,
+                UiKey::BoardColorPaper,
+            ])
+        {
+            assert!(
+                seen.contains(&format!("{key:?}")),
+                "UiKey missing from UiKey::ALL: {key:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn board_color_presets_are_localized_in_settings_and_tray_order() {
+        assert_eq!(
+            BOARD_COLOR_PRESET_KEYS,
+            [
+                UiKey::BoardColorSlate,
+                UiKey::BoardColorNavy,
+                UiKey::BoardColorForest,
+                UiKey::BoardColorStudio,
+                UiKey::BoardColorPaper,
+            ]
+        );
+        assert_eq!(
+            board_color_preset_labels(Locale::En),
+            ["Slate", "Navy", "Forest", "Studio", "Paper"]
+        );
+        assert_eq!(
+            board_color_preset_labels(Locale::Es),
+            ["Pizarra", "Azul marino", "Bosque", "Estudio", "Papel"]
+        );
+        for key in BOARD_COLOR_PRESET_KEYS {
+            assert_ne!(
+                tr(Locale::En, key),
+                tr(Locale::Es, key),
+                "Board color {key:?} must be localized in Spanish"
+            );
+        }
+    }
+
+    #[test]
+    fn camera_bubble_presets_expose_four_localized_options_in_en_and_es() {
+        assert_eq!(CAMERA_BUBBLE_SIZE_PRESETS_DIP, [160.0, 220.0, 300.0, 380.0]);
+        assert_eq!(
+            camera_bubble_size_menu_labels(Locale::En),
+            [
+                "Camera Size: S (160 px)",
+                "Camera Size: M (220 px)",
+                "Camera Size: L (300 px)",
+                "Camera Size: XL (380 px)",
+            ]
+        );
+        assert_eq!(
+            camera_bubble_size_menu_labels(Locale::Es),
+            [
+                "Tamaño Cámara: S (160 px)",
+                "Tamaño Cámara: M (220 px)",
+                "Tamaño Cámara: L (300 px)",
+                "Tamaño Cámara: XL (380 px)",
+            ]
+        );
+        assert_eq!(
+            camera_bubble_size_option_labels(Locale::En),
+            ["S (160 px)", "M (220 px)", "L (300 px)", "XL (380 px)"]
+        );
+        assert_eq!(
+            camera_bubble_size_option_labels(Locale::Es),
+            ["S (160 px)", "M (220 px)", "L (300 px)", "XL (380 px)"]
+        );
+        assert_ne!(
+            tr(Locale::En, UiKey::SettingsCameraSizeLabel),
+            "",
+            "Camera size label must be non-empty"
+        );
+        assert_eq!(tr(Locale::Es, UiKey::SettingsCameraSizeLabel), "Tamaño:");
+        for (idx, size) in CAMERA_BUBBLE_SIZE_PRESETS_DIP.into_iter().enumerate() {
+            assert_eq!(camera_bubble_size_dip(idx), Some(size));
+        }
+        assert_eq!(camera_bubble_size_dip(4), None);
+    }
+
+    #[test]
+    fn camera_bubble_size_index_and_clamp_handle_presets_boundaries_and_non_finite() {
+        let cfg = crate::config::CameraBubbleConfig::default();
+        assert_eq!(
+            camera_bubble_size_preset_index(cfg.size_dip),
+            1,
+            "Default camera bubble size must select Medium"
+        );
+        for (idx, size) in CAMERA_BUBBLE_SIZE_PRESETS_DIP.into_iter().enumerate() {
+            assert_eq!(camera_bubble_size_preset_index(size), idx);
+            let mut sanitized = cfg.clone();
+            sanitized.size_dip = size;
+            sanitized.sanitize();
+            assert_eq!(
+                sanitized.size_dip, size,
+                "Preset {idx} must survive CameraBubbleConfig::sanitize unchanged"
+            );
+        }
+        // Nearest-preset thresholds across the sanitized range 120..=440 DIP.
+        assert_eq!(camera_bubble_size_preset_index(120.0), 0);
+        assert_eq!(camera_bubble_size_preset_index(190.0), 0);
+        assert_eq!(camera_bubble_size_preset_index(191.0), 1);
+        assert_eq!(camera_bubble_size_preset_index(260.0), 1);
+        assert_eq!(camera_bubble_size_preset_index(261.0), 2);
+        assert_eq!(camera_bubble_size_preset_index(340.0), 2);
+        assert_eq!(camera_bubble_size_preset_index(341.0), 3);
+        assert_eq!(camera_bubble_size_preset_index(440.0), 3);
+        assert_eq!(camera_bubble_size_preset_index(f32::NAN), 1);
+        assert_eq!(camera_bubble_size_preset_index(f32::INFINITY), 1);
+        assert_eq!(camera_bubble_size_preset_index(f32::NEG_INFINITY), 1);
+
+        assert_eq!(
+            clamp_camera_bubble_size_dip(CAMERA_BUBBLE_SIZE_MIN_DIP - 50.0),
+            CAMERA_BUBBLE_SIZE_MIN_DIP
+        );
+        assert_eq!(
+            clamp_camera_bubble_size_dip(CAMERA_BUBBLE_SIZE_MAX_DIP + 50.0),
+            CAMERA_BUBBLE_SIZE_MAX_DIP
+        );
+        assert_eq!(
+            clamp_camera_bubble_size_dip(f32::NAN),
+            CAMERA_BUBBLE_SIZE_DEFAULT_DIP
+        );
+        for size in CAMERA_BUBBLE_SIZE_PRESETS_DIP {
+            assert_eq!(clamp_camera_bubble_size_dip(size), size);
+            assert!((CAMERA_BUBBLE_SIZE_MIN_DIP..=CAMERA_BUBBLE_SIZE_MAX_DIP).contains(&size));
+        }
     }
 }

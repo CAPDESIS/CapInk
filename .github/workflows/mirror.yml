@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     if: github.repository == 'CAPDESIS/CapInk' && vars.ENABLE_BITBUCKET_MIRROR == 'true'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -42,5 +42,6 @@ jobs:
             fi
             git push --force "$BB_MIRROR_URL" 'refs/tags/*:refs/tags/*'
           else
-            echo "BB_MIRROR_URL secret not configured; skipping mirror."
+            echo "::error::ENABLE_BITBUCKET_MIRROR is true but the BB_MIRROR_URL secret is empty; refusing to report a green run without mirroring." >&2
+            exit 1
           fi

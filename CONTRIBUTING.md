@@ -4,7 +4,7 @@ Thank you for contributing to **CapInk**! Please read this guide along with our 
 
 ## Prerequisites
 
-- **Rust `1.90+`** (MSRV `1.90`, pinned via `rust-toolchain.toml` with `rustfmt` and `clippy`).
+- **Rust `1.95+`** (MSRV `1.95`, set by `parking_lot` 0.13; pinned via `rust-toolchain.toml` with `rustfmt` and `clippy`).
 - **Windows 10/11 (MSVC)** to build and test the live `Direct2D 1.1 + DirectComposition` GPU overlay, Win32 input (`GetPointerPenInfoHistory` / `Wintab32`), global hotkeys, and system tray.
 - **macOS or Linux** for cross-platform core, software renderer, protocol, diagnostics, license verifier, FFI, and CLI `--smoke --bench` testing.
 - **Node.js `22+`** (only if modifying `web/site` or `scripts/generate-icons.mjs`).
@@ -59,3 +59,12 @@ For AI coding assistants & automated review guardrails, see [`AGENTS.md`](AGENTS
 ## License
 
 By contributing, you agree that your contributions will be dual-licensed under `MIT OR Apache-2.0` (`LICENSE-MIT` and `LICENSE-APACHE`).
+
+## Known duplicate dependencies
+
+`cargo tree -d` reports a few crates that appear twice. They are accepted on purpose because the older copy is pinned by an upstream crate we do not control; re-check them when bumping the parents:
+
+| Duplicate | Pulled in by | Why it stays |
+|---|---|---|
+| `miniz_oxide` 0.8.x and 0.9.x | `png` 0.18 (0.8.x) and `flate2` 1.1 (0.9.x) | `png` has not moved to 0.9 yet; both are small pure-Rust crates. Drop the 0.8 copy when `png` releases against `miniz_oxide` 0.9. |
+| `syn` 2.x and 3.x (Windows target only) | `windows-implement` / `windows-interface` (2.x) and `clap_derive` / `serde_derive` (3.x) | Proc-macro crates that only exist at build time and never reach the shipped binary. Resolves itself when the `windows` crates move to `syn` 3. |

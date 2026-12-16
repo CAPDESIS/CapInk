@@ -29,6 +29,8 @@ pub enum DiagError {
     Json(#[from] serde_json::Error),
     #[error("diagnostic archive exceeds size limits")]
     ArchiveTooLarge,
+    #[error("invalid log level: {0}")]
+    InvalidLogLevel(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -171,7 +173,13 @@ fn redact_home_paths(s: &mut String) {
 
         let bytes = s.as_bytes();
         let mut after = kw_pos + kw_len;
-        if kw_pos == 0 || !matches!(bytes[kw_pos - 1], b'/' | b'\\') {
+        // The keyword may follow a separator (`/Users/u`) or stand alone at a word boundary
+        // (`Users/u/x`, `home\u`); a keyword glued to an identifier (`ghome/`) is not a home dir.
+        let boundary_ok = kw_pos == 0
+            || matches!(bytes[kw_pos - 1], b'/' | b'\\')
+            || !(bytes[kw_pos - 1].is_ascii_alphanumeric()
+                || matches!(bytes[kw_pos - 1], b'_' | b'-' | b'.'));
+        if !boundary_ok {
             cursor = after;
             continue;
         }
@@ -200,6 +208,191 @@ fn redact_home_paths(s: &mut String) {
             s.replace_range(after..end, "<USER>");
         }
         cursor = after + "<USER>".len().min(s.len().saturating_sub(after));
+    }
+}
+
+/// Redacts `~user/...` and `~user\\...` forms (another user's home) down to `~<USER>`.
+fn redact_tilde_users(s: &mut String) {
+    let mut cursor = 0usize;
+    while cursor < s.len() {
+        let Some(rel) = s[cursor..].find('~') else {
+            break;
+        };
+        let pos = cursor + rel;
+        let bytes = s.as_bytes();
+        let prev_ok = pos == 0
+            || !(bytes[pos - 1].is_ascii_alphanumeric() || matches!(bytes[pos - 1], b'_' | b'.'));
+        let name_start = pos + 1;
+        let mut end = name_start;
+        while end < bytes.len()
+            && (bytes[end].is_ascii_alphanumeric() || matches!(bytes[end], b'_' | b'-' | b'.'))
+        {
+            end += 1;
+        }
+        let followed_by_sep = end < bytes.len() && matches!(bytes[end], b'/' | b'\\');
+        if prev_ok && end > name_start && followed_by_sep && &s[name_start..end] != "<USER>" {
+            s.replace_range(name_start..end, "<USER>");
+            cursor = name_start + "<USER>".len();
+        } else {
+            cursor = pos + 1;
+        }
+    }
+}
+
+/// Redacts the `user[:password]@` part of URLs (`scheme://user:pw@host/`).
+fn redact_url_userinfo(s: &mut String) {
+    let mut cursor = 0usize;
+    while cursor < s.len() {
+        let Some(rel) = s[cursor..].find("://") else {
+            break;
+        };
+        let auth_start = cursor + rel + 3;
+        let auth_end = s[auth_start..]
+            .find([
+                '/', '?', '#', '"', '\'', ' ', '\t', '\r', '\n', '<', '>', ',', ')',
+            ])
+            .map_or(s.len(), |i| auth_start + i);
+        if let Some(at_rel) = s[auth_start..auth_end].rfind('@') {
+            let at = auth_start + at_rel;
+            if at > auth_start && &s[auth_start..at] != "<USER>" {
+                s.replace_range(auth_start..at, "<USER>");
+                cursor = auth_start + "<USER>".len();
+                continue;
+            }
+        }
+        cursor = auth_start;
+    }
+}
+
+/// True for an alphanumeric run that looks like a bare secret: 32+ chars that are either all hex
+/// (session ids, API keys) or random base62 mixing digits, upper and lower case letters.
+fn looks_like_bare_token(run: &str) -> bool {
+    if run.len() < 32 {
+        return false;
+    }
+    if run.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return true;
+    }
+    run.bytes().any(|b| b.is_ascii_digit())
+        && run.bytes().any(|b| b.is_ascii_uppercase())
+        && run.bytes().any(|b| b.is_ascii_lowercase())
+}
+
+/// Redacts bare secrets (see [`looks_like_bare_token`]) that have no key in front of them.
+fn redact_bare_hex_tokens(s: &mut String) {
+    let mut out = String::with_capacity(s.len());
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    let mut changed = false;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_alphanumeric() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_alphanumeric() {
+                i += 1;
+            }
+            let run = &s[start..i];
+            if looks_like_bare_token(run) {
+                out.push_str("<REDACTED>");
+                changed = true;
+            } else {
+                out.push_str(run);
+            }
+        } else {
+            let ch = s[i..].chars().next().unwrap_or('\u{FFFD}');
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    if changed {
+        *s = out;
+    }
+}
+
+/// Redacts HTTP credentials written as `Bearer <token>` / `Basic <token>` (for example a logged
+/// `Authorization` header), whatever key precedes them.
+fn redact_http_auth_schemes(s: &mut String) {
+    const SCHEMES: [&[u8]; 2] = [b"bearer", b"basic"];
+    const PLACEHOLDER: &str = "<REDACTED>";
+    for scheme in SCHEMES {
+        let mut cursor = 0usize;
+        while cursor < s.len() {
+            let Some(rel) = find_ascii_ci(&s.as_bytes()[cursor..], scheme) else {
+                break;
+            };
+            let pos = cursor + rel;
+            let bytes = s.as_bytes();
+            let mut idx = pos + scheme.len();
+            let prev_ident =
+                pos > 0 && (bytes[pos - 1].is_ascii_alphanumeric() || bytes[pos - 1] == b'_');
+            let mut ws = 0usize;
+            while idx < bytes.len() && matches!(bytes[idx], b' ' | b'\t') {
+                idx += 1;
+                ws += 1;
+            }
+            let start = idx;
+            while idx < bytes.len()
+                && (bytes[idx].is_ascii_alphanumeric()
+                    || matches!(bytes[idx], b'-' | b'.' | b'_' | b'~' | b'+' | b'/' | b'='))
+            {
+                idx += 1;
+            }
+            if prev_ident || ws == 0 || idx - start < 8 || &s[start..idx] == PLACEHOLDER {
+                cursor = pos + scheme.len();
+                continue;
+            }
+            s.replace_range(start..idx, PLACEHOLDER);
+            cursor = start + PLACEHOLDER.len();
+        }
+    }
+}
+
+/// Redacts the string value of free-form `"label_text"` keys in JSON settings.
+fn redact_label_text_values(s: &mut String) {
+    const KEY: &[u8] = b"\"label_text\"";
+    let mut cursor = 0usize;
+    while cursor < s.len() {
+        let Some(rel) = find_ascii_ci(&s.as_bytes()[cursor..], KEY) else {
+            break;
+        };
+        let mut idx = cursor + rel + KEY.len();
+        let bytes = s.as_bytes();
+        while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+            idx += 1;
+        }
+        if idx >= bytes.len() || bytes[idx] != b':' {
+            cursor = idx.max(cursor + 1);
+            continue;
+        }
+        idx += 1;
+        while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+            idx += 1;
+        }
+        if idx >= bytes.len() || bytes[idx] != b'"' {
+            cursor = idx.max(cursor + 1);
+            continue;
+        }
+        let mut end = idx + 1;
+        let mut escaped = false;
+        while end < bytes.len() {
+            let b = bytes[end];
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                break;
+            }
+            end += 1;
+        }
+        let close = if end < bytes.len() {
+            end + 1
+        } else {
+            bytes.len()
+        };
+        if &s[idx..close] != "\"<REDACTED>\"" {
+            s.replace_range(idx..close, "\"<REDACTED>\"");
+        }
+        cursor = idx + "\"<REDACTED>\"".len();
     }
 }
 
@@ -369,7 +562,7 @@ fn redact_key_tokens(s: &mut String, key_bytes: &[u8], key_str: &str) {
                 s.replace_range(idx..replace_end, replacement);
                 cursor = idx + replacement.len();
             }
-        } else if is_quoted_key {
+        } else if is_quoted_key && bytes[idx] != b'\'' {
             cursor = idx;
             continue;
         } else if bytes[idx] == b'\'' {
@@ -452,6 +645,14 @@ fn is_valid_email_parts(local: &str, domain: &str) -> bool {
         return false;
     }
     let labels: Vec<&str> = domain.split('.').collect();
+    if labels.len() == 1 {
+        // TLD-less hosts (`user@localhost`, `user@intranet`) still identify a person.
+        let lbl = labels[0];
+        return lbl.len() >= 2
+            && !lbl.starts_with('-')
+            && !lbl.ends_with('-')
+            && lbl.bytes().any(|b| b.is_ascii_alphabetic());
+    }
     if labels.len() < 2 {
         return false;
     }
@@ -551,8 +752,14 @@ pub fn scrub_sensitive(input: &str) -> String {
     let mut s = input.to_owned();
     // Redact Windows/Unix/UNC user home paths across arbitrary slash/backslash runs
     redact_home_paths(&mut s);
+    redact_tilde_users(&mut s);
+    // Redact URL userinfo before emails so `user:pw@host` is not half-matched as an address
+    redact_url_userinfo(&mut s);
     // Redact JSON (including multiline), JSON-escaped, Rust Debug, camelCase, and env secrets
     redact_auth_tokens(&mut s);
+    redact_http_auth_schemes(&mut s);
+    redact_label_text_values(&mut s);
+    redact_bare_hex_tokens(&mut s);
     // Redact email addresses
     redact_emails(&mut s);
     // Redact CAPINK<digits>.* license tokens (case-insensitive)
@@ -697,26 +904,139 @@ pub fn parse_proc_status_rss_kb(status_text: &str) -> Option<u64> {
     None
 }
 
+/// Environment variable selecting the maximum verbosity written by [`RollingLogger::new`].
+pub const LOG_LEVEL_ENV: &str = "CAPINK_LOG_LEVEL";
+
+/// Default maximum verbosity when [`LOG_LEVEL_ENV`] is unset or not a recognized level.
+pub const DEFAULT_LOG_LEVEL: LogLevel = LogLevel::Info;
+
+/// Severity levels accepted by [`RollingLogger::append_line`].
+///
+/// Ordered from most severe (`Error`) to most verbose (`Trace`); ordering defines verbosity
+/// filtering (`Error <= Warn <= Info <= Debug <= Trace`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LogLevel {
+    Error,
+    Warn,
+    Info,
+    Debug,
+    Trace,
+}
+
+impl LogLevel {
+    /// Canonical uppercase label written to rolling log lines.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Error => "ERROR",
+            Self::Warn => "WARN",
+            Self::Info => "INFO",
+            Self::Debug => "DEBUG",
+            Self::Trace => "TRACE",
+        }
+    }
+
+    /// Parses a level case-insensitively, ignoring surrounding whitespace.
+    ///
+    /// Only the canonical names `error`, `warn`, `info`, `debug` and `trace` are accepted;
+    /// anything else returns `None` so malformed values are never written verbatim.
+    pub fn parse(value: &str) -> Option<Self> {
+        let value = value.trim();
+        if value.eq_ignore_ascii_case("error") {
+            Some(Self::Error)
+        } else if value.eq_ignore_ascii_case("warn") {
+            Some(Self::Warn)
+        } else if value.eq_ignore_ascii_case("info") {
+            Some(Self::Info)
+        } else if value.eq_ignore_ascii_case("debug") {
+            Some(Self::Debug)
+        } else if value.eq_ignore_ascii_case("trace") {
+            Some(Self::Trace)
+        } else {
+            None
+        }
+    }
+
+    /// Resolves [`LOG_LEVEL_ENV`] case-insensitively.
+    ///
+    /// An unset, non-Unicode or unrecognized value falls back to [`DEFAULT_LOG_LEVEL`] (`INFO`).
+    pub fn from_env() -> Self {
+        let raw = std::env::var(LOG_LEVEL_ENV).ok();
+        Self::from_env_value(raw.as_deref())
+    }
+
+    fn from_env_value(raw: Option<&str>) -> Self {
+        raw.and_then(Self::parse).unwrap_or(DEFAULT_LOG_LEVEL)
+    }
+
+    /// Returns `true` when a record at `level` is emitted under `self` as maximum verbosity.
+    #[must_use]
+    pub const fn permits(self, level: Self) -> bool {
+        level as u8 <= self as u8
+    }
+}
+
+impl std::fmt::Display for LogLevel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for LogLevel {
+    type Err = DiagError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s).ok_or_else(|| DiagError::InvalidLogLevel(s.to_owned()))
+    }
+}
+
+impl TryFrom<&str> for LogLevel {
+    type Error = DiagError;
+
+    fn try_from(value: &str) -> Result<Self, DiagError> {
+        value.parse()
+    }
+}
+
 /// Daily rolling logger keeping at most 7 `capink-*.log` files and 20 MB total.
+///
+/// Lines are written with canonical uppercase levels from [`LogLevel`] and filtered against the
+/// logger's maximum verbosity (`CAPINK_LOG_LEVEL` for [`RollingLogger::new`], default `INFO`).
 pub struct RollingLogger {
     dir: PathBuf,
     max_files: usize,
     max_total_bytes: u64,
+    max_level: LogLevel,
     lock: Mutex<()>,
 }
 
 impl RollingLogger {
+    /// Creates a logger honoring [`LOG_LEVEL_ENV`] (`CAPINK_LOG_LEVEL`, case-insensitive).
+    ///
+    /// Defaults to `INFO`; invalid or non-Unicode values fall back to `INFO`.
     pub fn new(dir: PathBuf) -> Result<Self, DiagError> {
+        Self::with_max_level(dir, LogLevel::from_env())
+    }
+
+    /// Creates a logger emitting records at `max_level` and above (`Error` is most severe).
+    pub fn with_max_level(dir: PathBuf, max_level: LogLevel) -> Result<Self, DiagError> {
         create_private_dir_all(&dir)?;
         Ok(Self {
             dir,
             max_files: 7,
             max_total_bytes: 20 * 1024 * 1024,
+            max_level,
             lock: Mutex::new(()),
         })
     }
 
-    pub fn append_line(&self, level: &str, message: &str) -> Result<(), DiagError> {
+    /// Appends one scrubbed line when `level` passes the configured verbosity filter.
+    ///
+    /// Filtered records are dropped silently and return `Ok(())` without creating or touching
+    /// the active log file.
+    pub fn append_line(&self, level: LogLevel, message: &str) -> Result<(), DiagError> {
+        if !self.max_level.permits(level) {
+            return Ok(());
+        }
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -726,10 +1046,6 @@ impl RollingLogger {
         let active_name = format!("capink-{y:04}-{m:02}-{d:02}.log");
         let file_path = self.dir.join(&active_name);
 
-        let clean_level: String = level
-            .chars()
-            .map(|c| if matches!(c, '\r' | '\n') { ' ' } else { c })
-            .collect();
         let scrubbed = scrub_sensitive(message);
         let clean_msg: String = scrubbed
             .trim_end_matches(['\r', '\n'])
@@ -741,7 +1057,8 @@ impl RollingLogger {
             let mut f = open_private_file(&file_path, true, false)?;
             writeln!(
                 f,
-                "{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z [{clean_level}] {clean_msg}"
+                "{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z [{}] {clean_msg}",
+                level.as_str()
             )?;
         }
 
@@ -940,6 +1257,7 @@ pub fn export_diag_zip(
         let _ = fs::remove_file(&tmp_path);
         return Err(err.into());
     }
+    capink_core::config::sync_parent_dir(output_path);
     Ok(())
 }
 
@@ -1271,7 +1589,7 @@ mod tests {
         let logger = RollingLogger::new(dir.clone()).unwrap();
         logger
             .append_line(
-                "INFO\nFAKE",
+                LogLevel::Info,
                 "hello C:\\Users\\jorge\\doc\r\n2026-01-01T00:00:00Z [FAKE] forged user@example.com",
             )
             .unwrap();
@@ -1300,9 +1618,110 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert!(!lines[0].contains("jorge"));
         assert!(!lines[0].contains("user@example.com"));
-        assert!(lines[0].contains("[INFO FAKE]"));
+        assert!(lines[0].contains("[INFO]"));
         assert!(lines[0].contains("<USER>"));
         assert!(lines[0].contains("<EMAIL>"));
+    }
+
+    #[test]
+    fn log_level_parse_renders_canonical_and_rejects_invalid() {
+        let cases = [
+            (LogLevel::Error, "ERROR"),
+            (LogLevel::Warn, "WARN"),
+            (LogLevel::Info, "INFO"),
+            (LogLevel::Debug, "DEBUG"),
+            (LogLevel::Trace, "TRACE"),
+        ];
+        for (level, label) in cases {
+            assert_eq!(level.as_str(), label);
+            assert_eq!(level.to_string(), label);
+            assert_eq!(LogLevel::parse(label), Some(level));
+            assert_eq!(LogLevel::parse(&label.to_ascii_lowercase()), Some(level));
+            assert_eq!(format!("  {label} \n").parse::<LogLevel>().unwrap(), level);
+        }
+        assert_eq!(LogLevel::parse("wArN"), Some(LogLevel::Warn));
+
+        // Malformed values (including newline injection) are rejected instead of being
+        // written verbatim; FromStr/TryFrom surface a typed error.
+        for invalid in [
+            "",
+            "   ",
+            "verbose",
+            "INFO\nFAKE",
+            "WARN\r\nINJ",
+            "warning",
+            "TRACE!",
+        ] {
+            assert_eq!(LogLevel::parse(invalid), None, "must reject {invalid:?}");
+            let err = invalid.parse::<LogLevel>().unwrap_err();
+            assert!(matches!(err, DiagError::InvalidLogLevel(_)));
+            let err = LogLevel::try_from(invalid).unwrap_err();
+            assert!(matches!(err, DiagError::InvalidLogLevel(_)));
+        }
+
+        // Ordering and filtering: Error <= Warn <= Info <= Debug <= Trace.
+        assert!(LogLevel::Error < LogLevel::Warn);
+        assert!(LogLevel::Warn < LogLevel::Info);
+        assert!(LogLevel::Info < LogLevel::Debug);
+        assert!(LogLevel::Debug < LogLevel::Trace);
+        assert!(LogLevel::Info.permits(LogLevel::Error));
+        assert!(LogLevel::Info.permits(LogLevel::Info));
+        assert!(!LogLevel::Info.permits(LogLevel::Debug));
+        assert!(LogLevel::Trace.permits(LogLevel::Trace));
+        assert!(LogLevel::Error.permits(LogLevel::Error));
+        assert!(!LogLevel::Error.permits(LogLevel::Warn));
+
+        // Env resolution: case-insensitive; unset/invalid values fall back to default INFO.
+        assert_eq!(DEFAULT_LOG_LEVEL, LogLevel::Info);
+        assert_eq!(LogLevel::from_env_value(None), LogLevel::Info);
+        assert_eq!(LogLevel::from_env_value(Some("")), LogLevel::Info);
+        assert_eq!(
+            LogLevel::from_env_value(Some("not-a-level")),
+            LogLevel::Info
+        );
+        assert_eq!(LogLevel::from_env_value(Some("INFO\nFAKE")), LogLevel::Info);
+        assert_eq!(LogLevel::from_env_value(Some("warn")), LogLevel::Warn);
+        assert_eq!(LogLevel::from_env_value(Some(" DeBuG ")), LogLevel::Debug);
+        assert_eq!(LogLevel::from_env_value(Some("TRACE")), LogLevel::Trace);
+        assert_eq!(LogLevel::from_env_value(Some("error")), LogLevel::Error);
+    }
+
+    #[test]
+    fn rolling_logger_filters_by_max_level_and_drops_without_writing() {
+        let dir_guard = make_temp_dir("capink_diag_filter");
+        let logger = RollingLogger::with_max_level(dir_guard.0.clone(), LogLevel::Warn).unwrap();
+        for (level, message) in [
+            (LogLevel::Error, "err-line"),
+            (LogLevel::Warn, "warn-line"),
+            (LogLevel::Info, "info-line"),
+            (LogLevel::Debug, "debug-line"),
+            (LogLevel::Trace, "trace-line"),
+        ] {
+            logger.append_line(level, message).unwrap();
+        }
+        let logs: Vec<PathBuf> = fs::read_dir(&dir_guard.0)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|x| x.path()))
+            .collect();
+        assert_eq!(logs.len(), 1);
+        let content = fs::read_to_string(&logs[0]).unwrap();
+        let lines: Vec<&str> = content.lines().collect();
+        assert_eq!(lines.len(), 2, "unexpected log content: {content:?}");
+        assert!(lines[0].contains("[ERROR] err-line"));
+        assert!(lines[1].contains("[WARN] warn-line"));
+        assert!(!content.contains("info-line"));
+        assert!(!content.contains("debug-line"));
+        assert!(!content.contains("trace-line"));
+
+        // Dropping every record must not create or touch the active log file.
+        let dropped_guard = make_temp_dir("capink_diag_filter_drop");
+        let error_only =
+            RollingLogger::with_max_level(dropped_guard.0.clone(), LogLevel::Error).unwrap();
+        error_only.append_line(LogLevel::Info, "dropped").unwrap();
+        error_only
+            .append_line(LogLevel::Trace, "dropped-too")
+            .unwrap();
+        assert_eq!(fs::read_dir(&dropped_guard.0).unwrap().count(), 0);
     }
 
     #[test]
@@ -1440,7 +1859,7 @@ mod tests {
         assert!(matches!(err_io, DiagError::Io(_)));
 
         // settings + logs == MAX_DIAG_INPUT_BYTES triggers ArchiveTooLarge inside write_zip_entries
-        let exact_logs = "a".repeat(MAX_DIAG_INPUT_BYTES - 2);
+        let exact_logs = "z".repeat(MAX_DIAG_INPUT_BYTES - 2);
         let err_limit = build_diag_zip_bytes(&sys, &ring.summary(), "{}", &exact_logs).unwrap_err();
         assert!(matches!(err_limit, DiagError::ArchiveTooLarge));
     }
@@ -1464,9 +1883,10 @@ mod tests {
             dir: dir.clone(),
             max_files: 7,
             max_total_bytes: 100,
+            max_level: LogLevel::Trace,
             lock: Mutex::new(()),
         };
-        logger.append_line("INFO", "active").unwrap();
+        logger.append_line(LogLevel::Info, "active").unwrap();
 
         assert!(dir_entry.is_dir());
         let mut total_file_bytes = 0u64;
@@ -1496,7 +1916,8 @@ mod tests {
                 let lg = std::sync::Arc::clone(&conc_logger);
                 std::thread::spawn(move || {
                     for i in 0..10 {
-                        lg.append_line("WARN", &format!("t{tid}-{i}")).unwrap();
+                        lg.append_line(LogLevel::Warn, &format!("t{tid}-{i}"))
+                            .unwrap();
                     }
                 })
             })
@@ -1550,7 +1971,7 @@ mod tests {
         assert!(once.contains("home=/home/ "));
         assert!(once.contains("bad1=a..b@example.com "));
         assert!(once.contains("bad2=-@example.com "));
-        assert!(once.contains("bad3=user@host "));
+        assert!(once.contains("bad3=<EMAIL> "));
         assert!(once.contains("bad4=user@bad-.com "));
         assert!(once.contains("bad5=user@example.12 "));
         assert!(once.contains("tok1=CAPINK1.<REDACTED> "));
@@ -1602,12 +2023,13 @@ mod tests {
             dir: dir_guard.0.clone(),
             max_files: 7,
             max_total_bytes: 120,
+            max_level: LogLevel::Trace,
             lock: Mutex::new(()),
         };
 
         for i in 0..8 {
             logger
-                .append_line("INFO", &format!("entry-{i:02}-payload"))
+                .append_line(LogLevel::Info, &format!("entry-{i:02}-payload"))
                 .unwrap();
         }
 
@@ -1716,11 +2138,12 @@ mod tests {
             dir: dir_guard.0.clone(),
             max_files: 7,
             max_total_bytes: 50,
+            max_level: LogLevel::Trace,
             lock: Mutex::new(()),
         };
         // Single long line with 4-byte UTF-8 emojis so min_start lands mid-codepoint.
         let msg = "🦀".repeat(25);
-        logger.append_line("INFO", &msg).unwrap();
+        logger.append_line(LogLevel::Info, &msg).unwrap();
 
         let files: Vec<PathBuf> = fs::read_dir(&dir_guard.0)
             .unwrap()
@@ -1842,7 +2265,7 @@ mod tests {
         let scrubbed = scrub_sensitive(raw);
         assert_eq!(scrub_sensitive(&scrubbed), scrubbed);
 
-        assert!(scrubbed.contains("p1=users/alice/doc "));
+        assert!(scrubbed.contains("p1=users/<USER>/doc "));
         assert!(scrubbed.contains("p2=/users_dir/alice/doc "));
         assert!(scrubbed.contains("p3=/users "));
         assert!(scrubbed.contains("p4=/home/ "));
@@ -1889,11 +2312,12 @@ mod tests {
             dir: dir.clone(),
             max_files: 1,
             max_total_bytes: 4096,
+            max_level: LogLevel::Trace,
             lock: Mutex::new(()),
         };
         logger
             .append_line(
-                "WARN\r\nINJ",
+                LogLevel::Warn,
                 "line1\nline2\r\nline3 C:\\Users\\alice\\secret",
             )
             .unwrap();
@@ -1917,7 +2341,7 @@ mod tests {
         assert_eq!(active_files.len(), 1);
         let active_text = fs::read_to_string(&active_files[0]).unwrap();
         assert_eq!(active_text.lines().count(), 1);
-        assert!(active_text.contains("[WARN  INJ]"));
+        assert!(active_text.contains("[WARN]"));
         assert!(active_text.contains("line1 line2 line3 C:\\Users\\<USER>\\secret"));
         assert!(!active_text.contains("alice"));
 
@@ -1928,6 +2352,7 @@ mod tests {
             dir: dir.clone(),
             max_files: 7,
             max_total_bytes: 10,
+            max_level: LogLevel::Trace,
             lock: Mutex::new(()),
         };
         exact_logger.cap_active_file(&nl_file).unwrap();
@@ -1938,6 +2363,7 @@ mod tests {
             dir: dir.clone(),
             max_files: 7,
             max_total_bytes: 0,
+            max_level: LogLevel::Trace,
             lock: Mutex::new(()),
         };
         zero_logger.cap_active_file(&nl_file).unwrap();
@@ -1986,6 +2412,68 @@ mod tests {
         assert!(cleaned.contains("C:\\Users\\<USER>"));
     }
 
+    #[test]
+    fn scrub_sensitive_redacts_single_quoted_values_after_quoted_keys() {
+        let raw = concat!(
+            r"{'auth_token': 'my-local-secret', ",
+            r#""authToken": 'second-secret', "#,
+            r"'license_token': 'non-prefix-secret', ",
+            r#""licenseToken": 'camel-quoted-secret', "#,
+            r#"'auth_token': "double-value-secret", "#,
+            r"'auth_token': 'escaped-\'quote-secret', ",
+            r#""auth_token": 'escaped-\"quote-secret', "#,
+            r#""auth_token": null, "#,
+            r"'auth_token': null, ",
+            r"auth_token='unquoted-single-secret', ",
+            r#"auth_token="unquoted-double-secret", "#,
+            r#""auth_token": 123, "auth_token": true}"#,
+        );
+        let cleaned = scrub_sensitive(raw);
+        for secret in [
+            "my-local-secret",
+            "second-secret",
+            "non-prefix-secret",
+            "camel-quoted-secret",
+            "double-value-secret",
+            "quote-secret",
+            "unquoted-single-secret",
+            "unquoted-double-secret",
+        ] {
+            assert!(!cleaned.contains(secret), "leaked {secret}: {cleaned}");
+        }
+
+        assert!(cleaned.contains("{'auth_token': '<REDACTED>'"), "{cleaned}");
+        assert!(
+            cleaned.contains(r#""authToken": '<REDACTED>'"#),
+            "{cleaned}"
+        );
+        assert!(
+            cleaned.contains("'license_token': '<REDACTED>'"),
+            "{cleaned}"
+        );
+        assert!(
+            cleaned.contains(r#""licenseToken": '<REDACTED>'"#),
+            "{cleaned}"
+        );
+        assert!(
+            cleaned.contains(r#""auth_token":"<REDACTED>""#),
+            "{cleaned}"
+        );
+        assert!(
+            cleaned.contains(r#""auth_token": '<REDACTED>'"#),
+            "{cleaned}"
+        );
+        assert!(cleaned.contains(r#""auth_token": null"#), "{cleaned}");
+        assert!(cleaned.contains("'auth_token': null"), "{cleaned}");
+        assert!(cleaned.contains("auth_token='<REDACTED>'"), "{cleaned}");
+        assert!(cleaned.contains(r#"auth_token="<REDACTED>""#), "{cleaned}");
+        assert!(cleaned.contains(r#""auth_token": 123"#), "{cleaned}");
+        assert!(cleaned.contains(r#""auth_token": true"#), "{cleaned}");
+        assert_eq!(cleaned.matches("'<REDACTED>'").count(), 7, "{cleaned}");
+        assert_eq!(cleaned.matches("\"<REDACTED>\"").count(), 2, "{cleaned}");
+        assert_eq!(scrub_sensitive(&cleaned), cleaned);
+    }
+
     #[cfg(unix)]
     #[test]
     fn unix_o_nofollow_matches_target_abi() {
@@ -2030,5 +2518,92 @@ mod tests {
         assert_ne!(mod_date, 0);
         assert!((mod_date & 0x1F) >= 1);
         assert!(((mod_date >> 5) & 0xF) >= 1);
+    }
+
+    #[test]
+    fn scrub_covers_slashless_and_tilde_home_forms() {
+        let raw = concat!(
+            "a=Users/leakdir/proj ",
+            r"b=Users\leakdir\proj ",
+            "c=home/leakdir/x ",
+            "d=~leakdir/Documents ",
+            "e=/Users/leakdir/Documents ",
+            "f=ghome/leakdir/x ",
+            "g=~/Documents ",
+        );
+        let out = scrub_sensitive(raw);
+        assert!(!out.contains("leakdir/Documents") || out.contains("<USER>"));
+        assert!(out.contains("a=Users/<USER>/proj "), "{out}");
+        assert!(out.contains(r"b=Users\<USER>\proj "), "{out}");
+        assert!(out.contains("c=home/<USER>/x "), "{out}");
+        assert!(out.contains("d=~<USER>/Documents "), "{out}");
+        assert!(out.contains("e=/Users/<USER>/Documents "), "{out}");
+        assert!(out.contains("f=ghome/leakdir/x "), "{out}");
+        assert!(out.contains("g=~/Documents "), "{out}");
+        assert_eq!(scrub_sensitive(&out), out);
+    }
+
+    #[test]
+    fn scrub_redacts_bare_tokens_and_label_text() {
+        let hex = "0123456789abcdef0123456789abcdef0123";
+        let raw = format!(
+            "session {hex} ended\nlicense_token=keyed-secret\n{{\"camera\":{{\"label_text\":\"tok LEAKTOKENLABEL42\",\"fps\":30}}}}\nshort deadbeef kept\n"
+        );
+        let out = scrub_sensitive(&raw);
+        assert!(!out.contains(hex), "{out}");
+        assert!(!out.contains("LEAKTOKENLABEL42"), "{out}");
+        assert!(
+            out.contains("\"label_text\":\"<REDACTED>\",\"fps\":30"),
+            "{out}"
+        );
+        assert!(!out.contains("keyed-secret"), "{out}");
+        assert!(out.contains("short deadbeef kept"), "{out}");
+        assert_eq!(scrub_sensitive(&out), out);
+
+        // Bare base62 secrets and HTTP auth schemes carry no key but are still secrets.
+        let raw = concat!(
+            "t1 LEAKTOKENabcDEF1234567890xyzQWERTY end\n",
+            "t2 Authorization: Bearer LEAKAUTHabc123.def-456 end\n",
+            "t3 header=basic dXNlcjpMRUFLQkFTSUM= end\n",
+            "t4 the bearer of bad news\n",
+            "t5 capink_platform_windows_overlay_dispatch keeps identifiers\n",
+        );
+        let out = scrub_sensitive(raw);
+        assert!(!out.contains("LEAKTOKEN"), "{out}");
+        assert!(!out.contains("LEAKAUTH"), "{out}");
+        assert!(!out.contains("dXNlcjpMRUFLQkFTSUM"), "{out}");
+        assert!(
+            out.contains("Authorization: Bearer <REDACTED> end"),
+            "{out}"
+        );
+        assert!(out.contains("t4 the bearer of bad news"), "{out}");
+        assert!(
+            out.contains("t5 capink_platform_windows_overlay_dispatch keeps identifiers"),
+            "{out}"
+        );
+        assert_eq!(scrub_sensitive(&out), out);
+    }
+
+    #[test]
+    fn scrub_redacts_tldless_email_and_url_userinfo() {
+        let raw = concat!(
+            "m1=leakprobe12@ejemplo ",
+            "m2=alice@example.org ",
+            "u1=https://leakuser23:pw9@host.example/path ",
+            "u2=ftp://leakuser24@host.example/x ",
+            "u3=https://host.example/a@b ",
+        );
+        let out = scrub_sensitive(raw);
+        assert!(!out.contains("leakprobe12"), "{out}");
+        assert!(!out.contains("leakuser23"), "{out}");
+        assert!(!out.contains("leakuser24"), "{out}");
+        assert!(!out.contains("pw9"), "{out}");
+        assert!(out.contains("m2=<EMAIL> "), "{out}");
+        assert!(
+            out.contains("u1=https://<USER>@host.example/path "),
+            "{out}"
+        );
+        assert!(out.contains("u3=https://host.example/a@b "), "{out}");
+        assert_eq!(scrub_sensitive(&out), out);
     }
 }

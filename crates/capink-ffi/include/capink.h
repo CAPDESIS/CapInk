@@ -26,7 +26,12 @@ typedef enum CapInkPointerPhase {
     CAPINK_PHASE_UP = 2,
 } CapInkPointerPhase;
 
-/** Tool IDs accepted by capink_engine_set_tool(). */
+/**
+ * Tool IDs accepted by capink_engine_set_tool(). These values are the stable ABI and are NOT the
+ * declaration order of the Rust core `ToolKind` (Line precedes Arrow there); never cast between them.
+ * Enum-like parameters are int32_t so out-of-range C ints are rejected (-2), not truncated to a
+ * valid value.
+ */
 typedef enum CapInkToolId {
     CAPINK_TOOL_PEN = 0,
     CAPINK_TOOL_HIGHLIGHTER = 1,
@@ -76,7 +81,11 @@ const char *capink_version(void);
  */
 CapInkHandle *capink_engine_new(uint32_t width_dip, uint32_t height_dip, float dpi_scale);
 
-/** Frees a handle previously returned by capink_engine_new(). Safe to pass NULL. */
+/**
+ * Frees a handle previously returned by capink_engine_new(). Safe to pass NULL. A second free of
+ * the same pointer (or a pointer this library never returned) is ignored. The handle must not be
+ * in use by another thread, and its address may be reused by a later capink_engine_new().
+ */
 void capink_engine_free(CapInkHandle *handle);
 
 /**
@@ -86,9 +95,9 @@ void capink_engine_free(CapInkHandle *handle);
  */
 int32_t capink_engine_pointer_event(
     CapInkHandle *handle,
-    uint8_t source,
+    int32_t source,
     uint8_t is_eraser_tip,
-    uint8_t phase,
+    int32_t phase,
     float nx,
     float ny,
     float pressure,
@@ -107,7 +116,7 @@ bool capink_engine_undo(CapInkHandle *handle);
 bool capink_engine_redo(CapInkHandle *handle);
 
 /** Sets the active tool (0..=12). Returns 0 on success, -1 on null/panic, -2 if invalid. */
-int32_t capink_engine_set_tool(CapInkHandle *handle, uint8_t tool_id);
+int32_t capink_engine_set_tool(CapInkHandle *handle, int32_t tool_id);
 
 /** Sets the active RGBA color. Returns 0 on success, -1 on null/panic. */
 int32_t capink_engine_set_color(
@@ -153,7 +162,7 @@ int32_t capink_engine_set_tool_width(
  */
 int32_t capink_engine_set_stroke_style(
     CapInkHandle *handle,
-    uint8_t style,
+    int32_t style,
     uint8_t shape_filled
 );
 
@@ -170,16 +179,17 @@ int32_t capink_engine_toggle_shape_filled(CapInkHandle *handle);
 int32_t capink_engine_cycle_stroke_style(CapInkHandle *handle);
 
 /**
- * Sets board mode (0=Transparent, 1=Whiteboard, 2=Blackboard, 3=FrozenScreen).
+ * Sets board mode (0=Transparent, 1=Whiteboard, 2=Blackboard, 3=FrozenScreen,
+ * 4=CustomColor).
  * Returns 0 on success, -1 on null/panic, -2 if mode is invalid.
  */
-int32_t capink_engine_set_board_mode(CapInkHandle *handle, uint8_t mode);
+int32_t capink_engine_set_board_mode(CapInkHandle *handle, int32_t mode);
 
 /**
  * Sets grid style (0=Blank, 1=Dots, 2=Ruled, 3=Grid).
  * Returns 0 on success, -1 on null/panic, -2 if grid is invalid.
  */
-int32_t capink_engine_set_grid_style(CapInkHandle *handle, uint8_t grid);
+int32_t capink_engine_set_grid_style(CapInkHandle *handle, int32_t grid);
 
 /** Adds a new page and switches to it. Returns the new page index, or SIZE_MAX on error. */
 size_t capink_engine_add_page(CapInkHandle *handle);
@@ -217,7 +227,11 @@ int32_t capink_engine_load_json(CapInkHandle *handle, const char *json_utf8);
  */
 uint8_t *capink_engine_export_pdf(const CapInkHandle *handle, size_t *out_len);
 
-/** Frees a byte buffer previously returned by capink_engine_export_pdf(). Safe to pass NULL. */
+/**
+ * Frees a byte buffer previously returned by capink_engine_export_pdf(). Safe to pass NULL.
+ * The allocation length is tracked internally: `len` is ignored (kept for source compatibility),
+ * and an unknown or already freed pointer is a no-op.
+ */
 void capink_bytes_free(uint8_t *ptr, size_t len);
 
 /** Frees a C string previously returned by capink_engine_export_json(). Safe to pass NULL. */

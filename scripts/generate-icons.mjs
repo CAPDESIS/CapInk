@@ -1105,7 +1105,16 @@ const icoBuf = buildIco(
   }))
 );
 fs.writeFileSync(path.join(ASSETS_ICONS, "capink.ico"), icoBuf);
-fs.writeFileSync(path.join(WEB_PUBLIC, "favicon.ico"), icoBuf);
+// The site favicon only needs the small browser frames; shipping the full 256px app ICO made it
+// ~32x the SVG already served and a byte-identical duplicate of assets/icons/capink.ico.
+const faviconBuf = buildIco(
+  [16, 32, 48].map((size) => ({
+    size,
+    png: pngBySize.get(size),
+    rgba: rgbaBySize.get(size),
+  }))
+);
+fs.writeFileSync(path.join(WEB_PUBLIC, "favicon.ico"), faviconBuf);
 
 fs.writeFileSync(
   path.join(ASSETS_ICONS, "capink.icns"),

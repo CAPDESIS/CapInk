@@ -1582,9 +1582,8 @@ impl CapInkEngine {
         if self.active_text_session.is_some() {
             let _ = self.commit_text_edit();
         }
-        self.active_stroke = None;
-        self.active_shape_start = None;
-        self.active_shape_preview = None;
+        self.commit_active_stroke_as_is();
+        self.commit_active_shape_as_is();
         self.active_text_session = None;
 
         let cur = self.active_page_index;
@@ -1762,8 +1761,56 @@ impl CapInkEngine {
 
     fn alloc_id(&mut self) -> u64 {
         let id = self.next_id;
-        self.next_id += 1;
+        self.next_id = self.next_id.saturating_add(1);
         id
+    }
+
+    /// Commits a mid-gesture stroke exactly as drawn so far (history, doc, dirty tiles) instead of
+    /// dropping it. Used when the gesture is interrupted (page switch, second contact, bad `Up`).
+    fn commit_active_stroke_as_is(&mut self) {
+        let Some(stroke) = self.active_stroke.take() else {
+            return;
+        };
+        let tilt_mult = self.stroke_dirty_tilt_mult();
+        mark_stroke_dirty_zoomed(
+            &self.doc.monitor,
+            &mut self.tiles,
+            &stroke,
+            tilt_mult,
+            self.zoom_scale,
+            self.zoom_center,
+        );
+        if stroke.fading {
+            self.fading_stroke_count += 1;
+        } else {
+            self.history.push(HistoryOp::AddStroke(stroke.clone()));
+            self.append_only_revision += 1;
+        }
+        self.doc.strokes.push(stroke);
+        self.committed_revision += 1;
+    }
+
+    /// Shape counterpart of [`Self::commit_active_stroke_as_is`].
+    fn commit_active_shape_as_is(&mut self) {
+        self.active_shape_start = None;
+        let Some(shape) = self.active_shape_preview.take() else {
+            return;
+        };
+        mark_shape_dirty_zoomed(
+            &self.doc.monitor,
+            &mut self.tiles,
+            &shape,
+            self.zoom_scale,
+            self.zoom_center,
+        );
+        if shape.fading {
+            self.fading_item_count += 1;
+        } else {
+            self.history.push(HistoryOp::AddShape(shape.clone()));
+            self.append_only_revision += 1;
+        }
+        self.doc.shapes.push(shape);
+        self.committed_revision += 1;
     }
 
     fn stroke_dirty_tilt_mult(&self) -> f32 {
@@ -1852,7 +1899,8 @@ impl CapInkEngine {
     ) {
         if !sample.x.is_finite() || !sample.y.is_finite() {
             if matches!(phase, PointerPhase::Up) {
-                self.active_stroke = None;
+                self.filter.reset();
+                self.commit_active_stroke_as_is();
             }
             return;
         }
@@ -1861,6 +1909,8 @@ impl CapInkEngine {
 
         match phase {
             PointerPhase::Down => {
+                // A second contact must not destroy the first contact's stroke.
+                self.commit_active_stroke_as_is();
                 self.cancel_active_interaction();
                 let base_width_dip =
                     self.per_tool_widths
@@ -2268,8 +2318,7 @@ impl CapInkEngine {
     ) {
         if !sample.x.is_finite() || !sample.y.is_finite() {
             if matches!(phase, PointerPhase::Up) {
-                self.active_shape_start = None;
-                self.active_shape_preview = None;
+                self.commit_active_shape_as_is();
             }
             return;
         }
@@ -2537,9 +2586,14 @@ impl CapInkEngine {
                     None
                 }
             });
-        let Some(idx) = hit_idx else {
+        let Some(hit_idx) = hit_idx else {
             return false;
         };
+        // Closing the active session may re-insert its original `TextItem`
+        // at `orig_idx`, shifting every index `>= orig_idx` by +1. Capture the
+        // clicked item before closing and resolve its index again afterwards.
+        let target = self.doc.texts[hit_idx].clone();
+        let target_id = target.id;
         if let Some(existing) = &self.active_text_session {
             if !existing.buffer.trim().is_empty() || existing.editing_original.is_some() {
                 let _ = self.commit_text_edit();
@@ -2547,6 +2601,18 @@ impl CapInkEngine {
                 self.cancel_text_edit();
             }
         }
+        let idx = if self.doc.texts.get(hit_idx) == Some(&target) {
+            hit_idx
+        } else if self.doc.texts.get(hit_idx + 1) == Some(&target) {
+            hit_idx + 1
+        } else if target_id != 0 {
+            match self.doc.texts.iter().rposition(|t| t.id == target_id) {
+                Some(idx) => idx,
+                None => return false,
+            }
+        } else {
+            return false;
+        };
         if idx >= self.doc.texts.len() {
             return false;
         }
@@ -3361,8 +3427,32 @@ impl CapInkEngine {
     pub fn load_json(&mut self, raw: &str) -> Result<(), serde_json::Error> {
         let mut doc: BoardDocument = serde_json::from_str(raw)?;
         validate_board_document_finite(&doc)?;
+        validate_board_document_limits(&doc)?;
+        repair_board_document_ids(&mut doc);
         for text in &mut doc.texts {
             text.font_family = sanitize_font_family(&text.font_family);
+            text.font_size_dip = crate::model::clamp_finite_range(
+                text.font_size_dip,
+                18.0,
+                crate::model::MIN_TEXT_FONT_SIZE_DIP,
+                crate::model::MAX_TEXT_FONT_SIZE_DIP,
+            );
+        }
+        for stroke in &mut doc.strokes {
+            stroke.base_width_dip = stroke
+                .base_width_dip
+                .clamp(0.0, crate::model::MAX_STROKE_WIDTH_DIP);
+        }
+        for shape in &mut doc.shapes {
+            shape.width_dip = crate::model::clamp_width_dip(shape.width_dip);
+        }
+        for step in &mut doc.steps {
+            step.radius_dip = crate::model::clamp_finite_range(
+                step.radius_dip,
+                14.0,
+                crate::model::MIN_STEP_RADIUS_DIP,
+                crate::model::MAX_STEP_RADIUS_DIP,
+            );
         }
         doc.recompute_all_bounds();
 
@@ -3374,7 +3464,8 @@ impl CapInkEngine {
             .max(max_shape_id)
             .max(max_text_id)
             .max(max_step_id);
-        self.next_id = self.next_id.max(max_id.saturating_add(1));
+        // `repair_board_document_ids` keeps every id at or below `MAX_LOAD_ID`, so `+ 1` cannot overflow.
+        self.next_id = self.next_id.max(max_id + 1);
 
         self.next_step_number = doc
             .steps
@@ -3398,6 +3489,125 @@ impl CapInkEngine {
         );
         Ok(())
     }
+}
+
+/// Largest number of strokes a loaded board may hold.
+pub const MAX_LOAD_STROKES: usize = 50_000;
+/// Largest number of points in a single loaded stroke.
+pub const MAX_LOAD_POINTS_PER_STROKE: usize = 100_000;
+/// Largest total number of stroke points in a loaded board.
+pub const MAX_LOAD_TOTAL_POINTS: usize = 2_000_000;
+/// Largest number of shapes, texts or step badges (each) in a loaded board.
+pub const MAX_LOAD_ITEMS: usize = 20_000;
+/// Largest text item (markdown) length, in bytes, in a loaded board.
+pub const MAX_LOAD_TEXT_BYTES: usize = 1024 * 1024;
+/// Largest object id kept on load; larger or duplicate ids are renumbered (keeps `alloc_id` far from overflow).
+pub const MAX_LOAD_ID: u64 = u32::MAX as u64;
+/// Coordinates outside `[-COORD_LIMIT, COORD_LIMIT]` (normalized units) are rejected on load.
+pub const LOAD_COORD_LIMIT: f32 = 16.0;
+
+fn limit_err(msg: &str) -> serde_json::Error {
+    <serde_json::Error as serde::de::Error>::custom(msg.to_string())
+}
+
+fn check_opacity(opacity: f32) -> Result<(), serde_json::Error> {
+    if (0.0..=1.0).contains(&opacity) {
+        Ok(())
+    } else {
+        Err(limit_err("opacity out of range in board document"))
+    }
+}
+
+fn coord_ok(v: f32) -> bool {
+    (-LOAD_COORD_LIMIT..=LOAD_COORD_LIMIT).contains(&v)
+}
+
+/// Rejects documents whose sizes, coordinates or opacities are outside what the engine can safely
+/// hold (counts and text length caps, range checks). Bad ids are repaired, not rejected.
+fn validate_board_document_limits(doc: &BoardDocument) -> Result<(), serde_json::Error> {
+    if doc.strokes.len() > MAX_LOAD_STROKES
+        || doc.shapes.len() > MAX_LOAD_ITEMS
+        || doc.texts.len() > MAX_LOAD_ITEMS
+        || doc.steps.len() > MAX_LOAD_ITEMS
+    {
+        return Err(limit_err("too many items in board document"));
+    }
+    let mut total_points = 0usize;
+    for stroke in &doc.strokes {
+        if stroke.points.len() > MAX_LOAD_POINTS_PER_STROKE {
+            return Err(limit_err("stroke has too many points in board document"));
+        }
+        total_points += stroke.points.len();
+        if total_points > MAX_LOAD_TOTAL_POINTS {
+            return Err(limit_err("too many stroke points in board document"));
+        }
+        check_opacity(stroke.opacity)?;
+        if stroke
+            .points
+            .iter()
+            .any(|p| !coord_ok(p.x) || !coord_ok(p.y))
+        {
+            return Err(limit_err(
+                "stroke coordinate out of range in board document",
+            ));
+        }
+    }
+    for shape in &doc.shapes {
+        if !coord_ok(shape.start.0)
+            || !coord_ok(shape.start.1)
+            || !coord_ok(shape.end.0)
+            || !coord_ok(shape.end.1)
+        {
+            return Err(limit_err("shape coordinate out of range in board document"));
+        }
+        check_opacity(shape.opacity)?;
+    }
+    for text in &doc.texts {
+        if text.markdown.len() > MAX_LOAD_TEXT_BYTES {
+            return Err(limit_err("text too long in board document"));
+        }
+        if !coord_ok(text.pos.0) || !coord_ok(text.pos.1) {
+            return Err(limit_err("text position out of range in board document"));
+        }
+        check_opacity(text.opacity)?;
+    }
+    for step in &doc.steps {
+        if !coord_ok(step.pos.0) || !coord_ok(step.pos.1) {
+            return Err(limit_err("step position out of range in board document"));
+        }
+        check_opacity(step.opacity)?;
+    }
+    Ok(())
+}
+
+/// Ids above `MAX_LOAD_ID` or repeated within one collection cannot be honored as-is, but the
+/// items themselves are valid user content: renumber every item (1..) instead of refusing the
+/// whole board. Nothing references item ids across items and history is cleared on load.
+fn repair_board_document_ids(doc: &mut BoardDocument) {
+    use std::collections::HashSet;
+    fn needs_repair(ids: impl Iterator<Item = u64>) -> bool {
+        let mut seen = HashSet::new();
+        ids.into_iter()
+            .any(|id| id > MAX_LOAD_ID || !seen.insert(id))
+    }
+    if !(needs_repair(doc.strokes.iter().map(|s| s.id))
+        || needs_repair(doc.shapes.iter().map(|s| s.id))
+        || needs_repair(doc.texts.iter().map(|t| t.id))
+        || needs_repair(doc.steps.iter().map(|s| s.id)))
+    {
+        return;
+    }
+    // Counts are capped by `validate_board_document_limits`, so `next` stays far below `MAX_LOAD_ID`.
+    let mut next = 1u64;
+    let mut fresh = || {
+        let id = next;
+        next += 1;
+        id
+    };
+    doc.strokes.iter_mut().for_each(|s| s.id = fresh());
+    doc.shapes.iter_mut().for_each(|s| s.id = fresh());
+    doc.texts.iter_mut().for_each(|t| t.id = fresh());
+    doc.steps.iter_mut().for_each(|s| s.id = fresh());
 }
 
 fn validate_board_document_finite(doc: &BoardDocument) -> Result<(), serde_json::Error> {
@@ -3427,6 +3637,7 @@ fn validate_board_document_finite(doc: &BoardDocument) -> Result<(), serde_json:
     }
     for shape in &doc.shapes {
         if !shape.width_dip.is_finite()
+            || !shape.opacity.is_finite()
             || !shape.start.0.is_finite()
             || !shape.start.1.is_finite()
             || !shape.end.0.is_finite()
@@ -3437,7 +3648,7 @@ fn validate_board_document_finite(doc: &BoardDocument) -> Result<(), serde_json:
             || !shape.bounds.max_y.is_finite()
         {
             return Err(<serde_json::Error as serde::de::Error>::custom(
-                "non-finite shape coordinate or width in board document",
+                "non-finite shape value in board document",
             ));
         }
     }
@@ -3445,20 +3656,25 @@ fn validate_board_document_finite(doc: &BoardDocument) -> Result<(), serde_json:
         if !text.pos.0.is_finite()
             || !text.pos.1.is_finite()
             || !text.font_size_dip.is_finite()
+            || !text.opacity.is_finite()
             || !text.bounds.min_x.is_finite()
             || !text.bounds.min_y.is_finite()
             || !text.bounds.max_x.is_finite()
             || !text.bounds.max_y.is_finite()
         {
             return Err(<serde_json::Error as serde::de::Error>::custom(
-                "non-finite text position or font_size in board document",
+                "non-finite text value in board document",
             ));
         }
     }
     for step in &doc.steps {
-        if !step.pos.0.is_finite() || !step.pos.1.is_finite() || !step.radius_dip.is_finite() {
+        if !step.pos.0.is_finite()
+            || !step.pos.1.is_finite()
+            || !step.radius_dip.is_finite()
+            || !step.opacity.is_finite()
+        {
             return Err(<serde_json::Error as serde::de::Error>::custom(
-                "non-finite step badge position or radius in board document",
+                "non-finite step badge value in board document",
             ));
         }
     }
@@ -3599,13 +3815,14 @@ fn mark_shape_dirty_zoomed(
     zoom_scale: f32,
     zoom_center: (f32, f32),
 ) {
+    let width_dip = crate::model::clamp_width_dip(shape.width_dip);
     let arrow_pad = if shape.kind == ShapeKind::Arrow {
-        (shape.width_dip * 3.5).max(12.0) * monitor.dpi_scale
+        (width_dip * 3.5).max(12.0) * monitor.dpi_scale
     } else {
         0.0
     };
-    let r =
-        ((shape.width_dip * 2.0 * monitor.dpi_scale).max(8.0) + arrow_pad) * zoom_scale.max(1.0);
+    let r = (((width_dip * 2.0 * monitor.dpi_scale).max(8.0) + arrow_pad) * zoom_scale.max(1.0))
+        .min(1_000_000.0);
     let (s0x, s0y) = doc_norm_to_screen(zoom_scale, zoom_center, shape.start.0, shape.start.1);
     let (s1x, s1y) = doc_norm_to_screen(zoom_scale, zoom_center, shape.end.0, shape.end.1);
     let (x0, y0) = monitor.normalized_to_physical(s0x, s0y);
@@ -3658,7 +3875,14 @@ fn mark_step_dirty_zoomed(
 ) {
     let (sx, sy) = doc_norm_to_screen(zoom_scale, zoom_center, step.pos.0, step.pos.1);
     let (px, py) = monitor.normalized_to_physical(sx, sy);
-    let r_px = ((step.radius_dip * monitor.dpi_scale).max(6.0) + 4.0) * zoom_scale.max(1.0);
+    let radius_dip = crate::model::clamp_finite_range(
+        step.radius_dip,
+        14.0,
+        crate::model::MIN_STEP_RADIUS_DIP,
+        crate::model::MAX_STEP_RADIUS_DIP,
+    );
+    let r_px =
+        (((radius_dip * monitor.dpi_scale).max(6.0) + 4.0) * zoom_scale.max(1.0)).min(1_000_000.0);
     tiles.mark_rect_f32(px, py, px, py, r_px);
 }
 
@@ -4016,6 +4240,195 @@ mod tests {
         assert!(engine.doc.shapes.is_empty());
         assert!(engine.undo());
         assert_eq!(engine.doc.shapes.len(), 1);
+    }
+
+    fn draw_stroke(engine: &mut CapInkEngine, x: f32, t0: u64) {
+        for (phase, dx, t) in [
+            (PointerPhase::Down, 0.0, t0),
+            (PointerPhase::Move, 0.05, t0 + 1_000),
+            (PointerPhase::Up, 0.1, t0 + 2_000),
+        ] {
+            engine.handle_pointer(
+                PointerSource::Pen,
+                PenButton::Primary,
+                phase,
+                PointSample::new(x + dx, 0.3 + dx, 0.5, t),
+            );
+        }
+    }
+
+    fn test_engine() -> CapInkEngine {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        CapInkEngine::new(mon, EngineConfig::default())
+    }
+
+    fn doc_json_with(engine: &CapInkEngine, f: impl FnOnce(&mut BoardDocument)) -> String {
+        let mut doc = engine.doc.clone();
+        f(&mut doc);
+        serde_json::to_string(&doc).unwrap()
+    }
+
+    #[test]
+    fn load_json_rejects_out_of_range_values() {
+        let mut engine = test_engine();
+        draw_stroke(&mut engine, 0.2, 1_000);
+        draw_stroke(&mut engine, 0.4, 10_000);
+        assert_eq!(engine.doc.strokes.len(), 2);
+
+        let far = doc_json_with(&engine, |d| d.strokes[0].points[0].x = 1e30);
+        assert!(engine.load_json(&far).is_err());
+        let opaque = doc_json_with(&engine, |d| d.strokes[0].opacity = 2.0);
+        assert!(engine.load_json(&opaque).is_err());
+
+        // A rejected load leaves the live document untouched and ids keep increasing.
+        assert_eq!(engine.doc.strokes.len(), 2);
+        let ok = doc_json_with(&engine, |_| {});
+        engine.load_json(&ok).unwrap();
+        draw_stroke(&mut engine, 0.6, 20_000);
+        let ids: Vec<u64> = engine.doc.strokes.iter().map(|s| s.id).collect();
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), ids.len(), "ids must stay unique: {ids:?}");
+    }
+
+    #[test]
+    fn load_json_repairs_huge_and_duplicate_ids_instead_of_refusing_the_board() {
+        let mut engine = test_engine();
+        draw_stroke(&mut engine, 0.2, 1_000);
+        draw_stroke(&mut engine, 0.4, 10_000);
+        draw_stroke(&mut engine, 0.6, 20_000);
+        let bad = doc_json_with(&engine, |d| {
+            d.strokes[0].id = u64::MAX;
+            d.strokes[2].id = d.strokes[1].id;
+        });
+        engine.load_json(&bad).unwrap();
+        assert_eq!(engine.doc.strokes.len(), 3, "no user content dropped");
+        draw_stroke(&mut engine, 0.8, 30_000);
+        let ids: Vec<u64> = engine.doc.strokes.iter().map(|s| s.id).collect();
+        assert!(ids.iter().all(|&id| id <= MAX_LOAD_ID), "{ids:?}");
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), ids.len(), "ids must be unique: {ids:?}");
+        // A board that the engine itself saved round-trips, even with a long text block.
+        engine.add_text_block((0.5, 0.5), 18.0, "x".repeat(200 * 1024));
+        let saved = engine.save_json().unwrap();
+        engine.load_json(&saved).unwrap();
+        assert_eq!(engine.doc.texts.len(), 1);
+    }
+
+    #[test]
+    fn load_json_enforces_count_and_text_caps() {
+        let mut engine = test_engine();
+        draw_stroke(&mut engine, 0.2, 1_000);
+        let base = engine.doc.strokes[0].clone();
+        let too_many = doc_json_with(&engine, |d| {
+            d.strokes = (0..=MAX_LOAD_STROKES as u64)
+                .map(|i| {
+                    let mut s = base.clone();
+                    s.id = i + 1;
+                    s
+                })
+                .collect();
+        });
+        assert!(engine.load_json(&too_many).is_err());
+        let long_points = doc_json_with(&engine, |d| {
+            let p = d.strokes[0].points[0];
+            d.strokes[0].points = vec![p; MAX_LOAD_POINTS_PER_STROKE + 1];
+        });
+        assert!(engine.load_json(&long_points).is_err());
+        engine.add_text_block((0.5, 0.5), 18.0, "hi".into());
+        let long_text = doc_json_with(&engine, |d| {
+            d.texts[0].markdown = "x".repeat(MAX_LOAD_TEXT_BYTES + 1);
+        });
+        assert!(engine.load_json(&long_text).is_err());
+    }
+
+    #[test]
+    fn switch_page_commits_the_in_progress_stroke_so_undo_returns_to_it() {
+        let mut engine = test_engine();
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.5, 1_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Move,
+            PointSample::new(0.4, 0.4, 0.5, 2_000),
+        );
+        assert!(engine.active_stroke().is_some());
+        engine.add_page();
+        assert!(engine.active_stroke().is_none());
+        assert!(engine.doc.strokes.is_empty(), "new page starts empty");
+        assert!(engine.switch_page(0));
+        assert_eq!(
+            engine.doc.strokes.len(),
+            1,
+            "stroke survived the page switch"
+        );
+        assert!(engine.undo(), "the stroke is in the history of its page");
+        assert!(engine.doc.strokes.is_empty());
+    }
+
+    #[test]
+    fn second_pen_down_keeps_the_first_contacts_stroke() {
+        let mut engine = test_engine();
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.5, 1_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Move,
+            PointSample::new(0.3, 0.3, 0.5, 2_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.7, 0.7, 0.5, 3_000),
+        );
+        assert_eq!(engine.doc.strokes.len(), 1, "first stroke committed");
+        assert!(engine.active_stroke().is_some(), "second stroke started");
+        assert!(engine.undo());
+        assert!(engine.doc.strokes.is_empty());
+    }
+
+    #[test]
+    fn non_finite_up_commits_the_stroke_instead_of_leaving_ghost_tiles() {
+        let mut engine = test_engine();
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.5, 1_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Move,
+            PointSample::new(0.3, 0.3, 0.5, 2_000),
+        );
+        // `PointSample::new` would sanitize NaN to 0, so build the raw sample a driver could send.
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample {
+                x: f32::NAN,
+                y: f32::NAN,
+                ..PointSample::new(0.0, 0.0, 0.5, 3_000)
+            },
+        );
+        assert!(engine.active_stroke().is_none());
+        assert_eq!(engine.doc.strokes.len(), 1);
     }
 
     #[test]
@@ -5426,6 +5839,14 @@ mod tests {
             PointSample::new(offscreen_start.0, offscreen_start.1, 0.5, 1_000),
         );
         assert!(engine.take_dirty_tiles().is_empty());
+        // Release the off-screen stroke: a new Down would otherwise commit it mid-test.
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(offscreen_start.0, offscreen_start.1, 0.5, 1_500),
+        );
+        let _ = engine.take_dirty_tiles();
 
         // On-screen zoomed stroke near center marks subset of tiles (< total_tiles)
         let center_a = engine.doc_norm_to_screen_norm(0.50, 0.50);
@@ -5769,6 +6190,180 @@ mod tests {
     }
 
     #[test]
+    fn reedit_text_after_prior_reedit_commit_opens_clicked_item() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        let positions = [(0.1, 0.1), (0.1, 0.4), (0.1, 0.7)];
+        for (idx, markdown) in ["T0", "T1", "T2"].into_iter().enumerate() {
+            engine.add_text_block(positions[idx], 24.0, markdown.to_string());
+        }
+        let ids: Vec<u64> = engine.doc.texts.iter().map(|t| t.id).collect();
+
+        // Start re-editing T0 and change it, then click T2 without closing.
+        assert!(engine.begin_reedit_text_at((0.11, 0.1)));
+        assert_eq!(engine.active_text_session().unwrap().buffer, "T0");
+        engine.text_insert_str(" edited");
+        assert!(engine.begin_reedit_text_at((0.11, 0.7)));
+
+        let active = engine.active_text_session().unwrap();
+        assert_eq!(active.buffer, "T2");
+        assert_eq!(active.pos, positions[2]);
+        let (orig_idx, prev) = active.editing_original.as_ref().unwrap();
+        assert_eq!(*orig_idx, 2);
+        assert_eq!(prev.id, ids[2]);
+        let markdowns: Vec<&str> = engine
+            .doc
+            .texts
+            .iter()
+            .map(|t| t.markdown.as_str())
+            .collect();
+        assert_eq!(markdowns, ["T0 edited", "T1"]);
+        assert_eq!(engine.doc.texts.len(), 2);
+
+        // Committing the clicked session restores T2 at the end in order.
+        assert!(engine.commit_text_edit());
+        let markdowns: Vec<&str> = engine
+            .doc
+            .texts
+            .iter()
+            .map(|t| t.markdown.as_str())
+            .collect();
+        assert_eq!(markdowns, ["T0 edited", "T1", "T2"]);
+        assert_eq!(
+            engine.doc.texts.iter().map(|t| t.id).collect::<Vec<_>>(),
+            ids
+        );
+        assert_eq!(
+            engine.doc.texts.iter().map(|t| t.pos).collect::<Vec<_>>(),
+            positions
+        );
+    }
+
+    #[test]
+    fn reedit_text_on_second_of_two_texts_opens_clicked_item() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        let positions = [(0.1, 0.1), (0.1, 0.4)];
+        engine.add_text_block(positions[0], 24.0, "T0".to_string());
+        engine.add_text_block(positions[1], 24.0, "T1".to_string());
+        let ids: Vec<u64> = engine.doc.texts.iter().map(|t| t.id).collect();
+
+        assert!(engine.begin_reedit_text_at((0.11, 0.1)));
+        assert_eq!(engine.active_text_session().unwrap().buffer, "T0");
+        assert!(engine.begin_reedit_text_at((0.11, 0.4)));
+
+        let active = engine.active_text_session().unwrap();
+        assert_eq!(active.buffer, "T1");
+        assert_eq!(active.pos, positions[1]);
+        let (orig_idx, prev) = active.editing_original.as_ref().unwrap();
+        assert_eq!(*orig_idx, 1);
+        assert_eq!(prev.id, ids[1]);
+        assert_eq!(engine.doc.texts.len(), 1);
+        assert_eq!(engine.doc.texts[0].markdown, "T0");
+
+        assert!(engine.commit_text_edit());
+        assert_eq!(engine.doc.texts.len(), 2);
+        assert_eq!(
+            engine
+                .doc
+                .texts
+                .iter()
+                .map(|t| (t.markdown.as_str(), t.id, t.pos))
+                .collect::<Vec<_>>(),
+            vec![("T0", ids[0], positions[0]), ("T1", ids[1], positions[1]),]
+        );
+    }
+
+    #[test]
+    fn reedit_text_after_prior_reedit_cleared_buffer_removes_original_before_target() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        let positions = [(0.1, 0.1), (0.1, 0.4)];
+        engine.add_text_block(positions[0], 24.0, "T0".to_string());
+        engine.add_text_block(positions[1], 24.0, "T1".to_string());
+        let ids: Vec<u64> = engine.doc.texts.iter().map(|t| t.id).collect();
+
+        assert!(engine.begin_reedit_text_at((0.11, 0.1)));
+        engine.text_delete_word_backward();
+        assert_eq!(engine.active_text_session().unwrap().buffer, "");
+
+        // Closing the emptied re-edit deletes T0 instead of reinserting it.
+        assert!(engine.begin_reedit_text_at((0.11, 0.4)));
+        let active = engine.active_text_session().unwrap();
+        assert_eq!(active.buffer, "T1");
+        assert_eq!(active.pos, positions[1]);
+        let (orig_idx, prev) = active.editing_original.as_ref().unwrap();
+        assert_eq!(*orig_idx, 0);
+        assert_eq!(prev.id, ids[1]);
+        assert!(engine.doc.texts.is_empty());
+
+        assert!(engine.commit_text_edit());
+        assert_eq!(engine.doc.texts.len(), 1);
+        assert_eq!(engine.doc.texts[0].markdown, "T1");
+        assert_eq!(engine.doc.texts[0].id, ids[1]);
+        assert_eq!(engine.doc.texts[0].pos, positions[1]);
+    }
+
+    #[test]
+    fn reedit_text_targets_clicked_item_after_cancel_and_new_text_commit() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        let positions = [(0.1, 0.1), (0.1, 0.4), (0.1, 0.7)];
+        for (idx, markdown) in ["T0", "T1", "T2"].into_iter().enumerate() {
+            engine.add_text_block(positions[idx], 24.0, markdown.to_string());
+        }
+        let ids: Vec<u64> = engine.doc.texts.iter().map(|t| t.id).collect();
+
+        // Empty new session takes the cancel path; clicked T1 must still open.
+        engine.begin_text_edit((0.8, 0.8));
+        assert!(engine.begin_reedit_text_at((0.11, 0.4)));
+        let active = engine.active_text_session().unwrap();
+        assert_eq!(active.buffer, "T1");
+        assert_eq!(active.pos, positions[1]);
+        assert_eq!(active.editing_original.as_ref().unwrap().0, 1);
+        assert_eq!(active.editing_original.as_ref().unwrap().1.id, ids[1]);
+        assert!(engine.commit_text_edit());
+        assert_eq!(
+            engine
+                .doc
+                .texts
+                .iter()
+                .map(|t| (t.id, t.pos))
+                .collect::<Vec<_>>(),
+            vec![
+                (ids[0], positions[0]),
+                (ids[1], positions[1]),
+                (ids[2], positions[2]),
+            ]
+        );
+
+        // Non-empty new session appends at the end; clicked T1 still opens.
+        engine.begin_text_edit((0.8, 0.8));
+        engine.text_insert_str("NEW");
+        assert!(engine.begin_reedit_text_at((0.11, 0.4)));
+        let active = engine.active_text_session().unwrap();
+        assert_eq!(active.buffer, "T1");
+        assert_eq!(active.pos, positions[1]);
+        assert_eq!(active.editing_original.as_ref().unwrap().0, 1);
+        assert_eq!(active.editing_original.as_ref().unwrap().1.id, ids[1]);
+        let markdowns: Vec<&str> = engine
+            .doc
+            .texts
+            .iter()
+            .map(|t| t.markdown.as_str())
+            .collect();
+        assert_eq!(markdowns, ["T0", "T2", "NEW"]);
+        assert!(engine.commit_text_edit());
+        let markdowns: Vec<&str> = engine
+            .doc
+            .texts
+            .iter()
+            .map(|t| t.markdown.as_str())
+            .collect();
+        assert_eq!(markdowns, ["T0", "T1", "T2", "NEW"]);
+    }
+
+    #[test]
     fn studio_pack_cursor_halo_keycast_and_camera_config_work_without_idle_repaints() {
         let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
         let mut engine = CapInkEngine::new(mon, EngineConfig::default());
@@ -5962,5 +6557,134 @@ mod tests {
         assert!(engine.spotlight_pos.is_some());
         engine.set_active_tool(ToolKind::Pen);
         assert!(engine.spotlight_pos.is_none());
+    }
+
+    #[test]
+    fn load_json_clamps_corrupt_shape_width_text_font_and_step_radius() {
+        let mut engine = test_engine();
+        engine.doc.shapes = vec![ShapeItem::default(); 4];
+        engine.doc.texts = vec![TextItem::default(); 4];
+        engine.doc.steps = vec![StepBadgeItem::default(); 4];
+        let raw = doc_json_with(&engine, |d| {
+            for (shape, width) in d.shapes.iter_mut().zip([1e30, 2e38, -5.0, 6.5]) {
+                shape.width_dip = width;
+            }
+            for (text, size) in d.texts.iter_mut().zip([1e30, 2e38, 1.0, 18.0]) {
+                text.font_size_dip = size;
+            }
+            for (step, radius) in d.steps.iter_mut().zip([1e30, 2e38, -5.0, 14.0]) {
+                step.radius_dip = radius;
+            }
+        });
+        engine.load_json(&raw).unwrap();
+        let max_w = crate::model::MAX_STROKE_WIDTH_DIP;
+        let widths: Vec<f32> = engine.doc.shapes.iter().map(|s| s.width_dip).collect();
+        assert_eq!(widths, vec![max_w, max_w, 0.0, 6.5]);
+        let sizes: Vec<f32> = engine.doc.texts.iter().map(|t| t.font_size_dip).collect();
+        assert_eq!(
+            sizes,
+            vec![
+                crate::model::MAX_TEXT_FONT_SIZE_DIP,
+                crate::model::MAX_TEXT_FONT_SIZE_DIP,
+                crate::model::MIN_TEXT_FONT_SIZE_DIP,
+                18.0
+            ]
+        );
+        let radii: Vec<f32> = engine.doc.steps.iter().map(|s| s.radius_dip).collect();
+        assert_eq!(
+            radii,
+            vec![
+                crate::model::MAX_STEP_RADIUS_DIP,
+                crate::model::MAX_STEP_RADIUS_DIP,
+                crate::model::MIN_STEP_RADIUS_DIP,
+                14.0
+            ]
+        );
+    }
+
+    #[test]
+    fn load_json_rejects_item_opacity_out_of_range_and_non_finite_fields() {
+        let mut engine = test_engine();
+        engine.doc.shapes.push(ShapeItem::default());
+        engine.doc.texts.push(TextItem::default());
+        engine.doc.steps.push(StepBadgeItem::default());
+        for bad in [
+            doc_json_with(&engine, |d| d.shapes[0].opacity = 5.0),
+            doc_json_with(&engine, |d| d.texts[0].opacity = -0.5),
+            doc_json_with(&engine, |d| d.steps[0].opacity = 2.0),
+        ] {
+            assert!(engine.load_json(&bad).is_err());
+        }
+        let overflow = r#"{"schema_version":1,"monitor":{"id":1,"x":0,"y":0,"width":1920,"height":1080,"dpi_scale":1.0},"shapes":[{"id":1,"kind":"Rect","color":{"r":1,"g":2,"b":3,"a":255},"width_dip":1e39,"start":[0.1,0.1],"end":[0.2,0.2],"filled":false}]}"#;
+        assert!(engine.load_json(overflow).is_err());
+
+        // JSON cannot encode NaN/Inf, so exercise the finite validator via direct mutation.
+        let mut doc = engine.doc.clone();
+        validate_board_document_finite(&doc).unwrap();
+        doc.shapes[0].width_dip = f32::NAN;
+        assert!(validate_board_document_finite(&doc).is_err());
+        doc.shapes[0].width_dip = 4.0;
+        doc.shapes[0].opacity = f32::INFINITY;
+        assert!(validate_board_document_finite(&doc).is_err());
+        doc.shapes[0].opacity = 1.0;
+        doc.texts[0].font_size_dip = f32::NEG_INFINITY;
+        assert!(validate_board_document_finite(&doc).is_err());
+        doc.texts[0].font_size_dip = 18.0;
+        doc.texts[0].opacity = f32::NAN;
+        assert!(validate_board_document_finite(&doc).is_err());
+        doc.texts[0].opacity = 1.0;
+        doc.steps[0].radius_dip = f32::INFINITY;
+        assert!(validate_board_document_finite(&doc).is_err());
+        doc.steps[0].radius_dip = 14.0;
+        doc.steps[0].opacity = f32::NAN;
+        assert!(validate_board_document_finite(&doc).is_err());
+    }
+
+    #[test]
+    fn mark_shape_dirty_zoomed_bounds_huge_width_to_corner_tiles() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 4096, 4096, 1.0).unwrap();
+        let shape = |width_dip: f32| ShapeItem {
+            id: 1,
+            kind: ShapeKind::Arrow,
+            width_dip,
+            start: (0.01, 0.01),
+            end: (0.05, 0.03),
+            ..Default::default()
+        };
+        let dirty_for = |width_dip: f32, zoom: f32, center: (f32, f32)| {
+            let mut tiles = TileGrid::new(4096, 4096);
+            mark_shape_dirty_zoomed(&mon, &mut tiles, &shape(width_dip), zoom, center);
+            let mut dirty = tiles.take_dirty_tiles();
+            dirty.sort_unstable();
+            dirty
+        };
+        let legit = dirty_for(crate::model::MAX_STROKE_WIDTH_DIP, 1.0, (0.5, 0.5));
+        assert!(!legit.is_empty() && legit.len() < 64);
+        assert!(legit.iter().all(|t| t.tx < 4 && t.ty < 4));
+        for width in [1e30, 2e38, f32::MAX] {
+            assert_eq!(dirty_for(width, 1.0, (0.5, 0.5)), legit);
+        }
+        let zoomed = dirty_for(2e38, 2.0, (0.0, 0.0));
+        assert!(!zoomed.is_empty() && zoomed.len() < 256);
+        assert!(zoomed.iter().all(|t| t.tx < 8 && t.ty < 8));
+        for width in [-50.0, f32::NAN] {
+            let dirty = dirty_for(width, 1.0, (0.5, 0.5));
+            assert!(!dirty.is_empty() && dirty.len() < 64);
+        }
+    }
+
+    #[test]
+    fn load_json_clamps_corrupt_stroke_width_to_max_legit_width() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        let raw = r#"{"schema_version":1,"monitor":{"id":1,"x":0,"y":0,"width":1920,"height":1080,"dpi_scale":1.0},"strokes":[{"id":1,"tool":"Highlighter","color":{"r":79,"g":124,"b":255,"a":255},"base_width_dip":3.4e38,"points":[],"fading":false,"opacity":1.0,"created_at_us":0},{"id":2,"tool":"Pen","color":{"r":79,"g":124,"b":255,"a":255},"base_width_dip":-5.0,"points":[],"fading":false,"opacity":1.0,"created_at_us":0},{"id":3,"tool":"Pen","color":{"r":79,"g":124,"b":255,"a":255},"base_width_dip":6.5,"points":[],"fading":false,"opacity":1.0,"created_at_us":0}]}"#;
+        engine.load_json(raw).unwrap();
+        let widths: Vec<f32> = engine
+            .doc
+            .strokes
+            .iter()
+            .map(|s| s.base_width_dip)
+            .collect();
+        assert_eq!(widths, vec![crate::model::MAX_STROKE_WIDTH_DIP, 0.0, 6.5]);
     }
 }

@@ -33,7 +33,7 @@ const SECTIONS = [
     id: "01",
     title: "1. Introducción, Arquitectura y Plataformas",
     paragraphs: [
-      "CapInk es una suite de anotación en pantalla de latencia ultrabaja diseñada para clases en vivo de programación, matemáticas, arquitectura de sistemas, tutoriales y transmisiones técnicas. Está programada en Rust nativo sin WebView, Chromium ni Electron, lo que permite un binario compacto (< 2.5 MiB) y cero repintados en reposo (0% CPU cuando no estás dibujando).",
+      "CapInk es una suite de anotación en pantalla de latencia ultrabaja diseñada para clases en vivo de programación, matemáticas, arquitectura de sistemas, tutoriales y transmisiones técnicas. Está programada en Rust nativo sin WebView, Chromium ni Electron, lo que permite un binario compacto (< 2.5 MiB por arquitectura; el binario universal de macOS contiene dos y pesa unos 3.0 MiB) y cero repintados en reposo (0% CPU cuando no estás dibujando).",
       "En Windows 10 y Windows 11 (x86_64 y arm64), CapInk utiliza Direct2D 1.1, DirectWrite y DirectComposition con respaldo de renderizador tiled multi-núcleo en CPU (hasta 64 hilos lógicos) para garantizar trazos fluidos desde 60 Hz hasta 480 Hz+.",
     ],
     table: {
@@ -228,6 +228,7 @@ const SECTIONS = [
       headers: ["Parámetro CLI / Endpoint", "Función"],
       rows: [
         ["capink --smoke --bench --json", "Ejecuta la suite determinista P01-P09 (memoria RSS, latencia p50/p95/p99, PDF, Ed25519, SVG, OSC) y reporta JSON."],
+        ["capink --json", "Con --smoke, --bench, --check-env, --activate, --account-status o --verify-update-manifest imprime el resultado como JSON. Los modos --check-env, --diag-zip, --activate, --account-status y --verify-update-manifest son excluyentes entre si y con --smoke/--bench: combinarlos devuelve un error."],
         ["capink --check-env [--json]", "Inspecciona monitores, escalas DPI, frecuencia Hz, Wintab32, GPU Direct2D y perfil de hardware recomendado."],
         ["capink --config <ruta.json>", "Especifica una ruta personalizada de config.json para perfiles independientes o portables."],
         ["capink --lang es --theme dark --profile auto --max-fps 240 --monitor active", "Sobreescribe idioma, tema, perfil de rendimiento, FPS y monitor al arrancar."],
@@ -260,9 +261,10 @@ const SECTIONS = [
       ],
     },
     bullets: [
-      "Activar licencia Pro en el equipo: capink --activate <TOKEN_CAPINK1> --pubkey-hex <CLAVE_PUBLICA_64HEX> [--email tu@correo.com].",
+      "Activar licencia Pro en el equipo: capink --activate <TOKEN_CAPINK1> [--email tu@correo.com].",
       "Consultar estado sin exponer tu token: capink --account-status --json (nunca imprime el token completo).",
-      "Verificar manifiesto de actualización firmado: capink --verify-update-manifest manifest.json --pubkey-hex <CLAVE_64HEX> --artifact paquete.zip.",
+      "Verificar manifiesto de actualización firmado: capink --verify-update-manifest manifest.json [--artifact paquete.zip].",
+      "Clave pública de verificación: las builds release verifican licencias y manifiestos únicamente contra la clave pública Ed25519 embebida en el binario al compilar; no se indica ninguna clave por línea de comandos y una build sin clave embebida falla cerrada (sin Pro). El flag --pubkey-hex (y las variables CAPINK_LICENSE_PUBKEY_HEX / CAPINK_UPDATE_PUBKEY_HEX) solo se aceptan en builds debug para desarrollo y pruebas; en release --pubkey-hex se rechaza con error y las variables de entorno se ignoran.",
       "Hoja de ruta v0.3+: Portal web en capink.pro con Checkout de Stripe, inicio de sesión en Cloudflare y distribución en Microsoft Store (MSIX), Apple App Store y Google Play entregando el mismo paquete App + Manual PDF.",
     ],
   },
@@ -771,9 +773,47 @@ function validatePdfBuffer(buf) {
   }
 }
 
+/**
+ * Guards the user-facing manual against regressing to release commands that pass `--pubkey-hex`.
+ * Release binaries reject that flag (only debug builds honor it), so any command line invoking
+ * `capink --...` with `--pubkey-hex` is a documentation defect.
+ */
+function validateManualMarkdown(mdText) {
+  const violations = [];
+  const lines = mdText.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/capink(?:\.exe)?\s+--/.test(line) && line.includes("--pubkey-hex")) {
+      violations.push(
+        `line ${i + 1}: end-user CLI command must not pass --pubkey-hex (release builds reject it): ${line.trim()}`,
+      );
+    }
+  }
+  if (violations.length > 0) {
+    throw new Error(`Invalid User Manual CLI instructions:\n${violations.join("\n")}`);
+  }
+  const normalized = mdText.replace(/`/g, "").toLowerCase();
+  if (!normalized.includes("--pubkey-hex")) {
+    throw new Error(
+      "Invalid User Manual: missing the debug-only documentation for --pubkey-hex",
+    );
+  }
+  if (!/(clave pública|public key)[^.]*embebida|(clave pública|public key)[^.]*embedded/.test(normalized)) {
+    throw new Error(
+      "Invalid User Manual: must document that release builds use only the embedded public key",
+    );
+  }
+  if (!/--pubkey-hex[^.]*solo se aceptan? en builds debug|--pubkey-hex[^.]*only honored in debug/.test(normalized)) {
+    throw new Error(
+      "Invalid User Manual: must document that --pubkey-hex is accepted only in debug builds",
+    );
+  }
+}
+
 function main() {
   const isCheck = process.argv.includes("--check");
   const mdText = buildMarkdown();
+  validateManualMarkdown(mdText);
   const mdBuf = Buffer.from(mdText, "utf8");
   const { buffer: pdfBuf, pageCount } = buildPdfBytes();
   validatePdfBuffer(pdfBuf);
@@ -816,4 +856,17 @@ function main() {
   );
 }
 
-main();
+const isDirectRun =
+  process.argv[1] !== undefined && path.resolve(process.argv[1]) === __filename;
+
+if (isDirectRun) {
+  main();
+}
+
+export {
+  SECTIONS,
+  buildMarkdown,
+  buildPdfBytes,
+  validateManualMarkdown,
+  validatePdfBuffer,
+};
