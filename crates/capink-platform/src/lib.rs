@@ -8,6 +8,9 @@ pub(crate) mod wide;
 #[cfg(target_os = "windows")]
 pub mod windows;
 
+#[cfg(any(target_os = "windows", test))]
+pub(crate) mod resize_guard;
+
 pub use traits::{DisplayProbe, PlatformMonitorProbe};
 
 use capink_core::MonitorRect;
