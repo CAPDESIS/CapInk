@@ -58,6 +58,52 @@ pub fn spotlight_alpha(dim_opacity: f32) -> u8 {
     (dim_opacity.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
+/// Clamps a KeyCast HUD pill width while guaranteeing `min_w <= max_w` on narrow surfaces.
+#[inline]
+pub(crate) fn keycast_pill_width(
+    content_w: f32,
+    scale: f32,
+    accent_extra: f32,
+    surface_w: f32,
+    margin_x: f32,
+) -> f32 {
+    let max_w = (surface_w - margin_x * 2.0).max(80.0);
+    (content_w + 22.0 * scale + accent_extra).clamp((68.0 * scale).min(max_w), max_w)
+}
+
+/// Fallible draw-session end paired with [`DrawGuard`].
+#[cfg(any(target_os = "windows", test))]
+pub(crate) trait DrawSession {
+    type Error;
+    fn end_draw(&self) -> Result<(), Self::Error>;
+}
+
+/// Ensures an active draw session is ended even on panic unwind; call [`DrawGuard::end`] for its result.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) struct DrawGuard<'a, S: DrawSession + ?Sized> {
+    session: &'a S,
+}
+
+#[cfg(any(target_os = "windows", test))]
+impl<'a, S: DrawSession + ?Sized> DrawGuard<'a, S> {
+    pub(crate) fn new(session: &'a S) -> Self {
+        Self { session }
+    }
+
+    pub(crate) fn end(self) -> Result<(), S::Error> {
+        let result = self.session.end_draw();
+        std::mem::forget(self);
+        result
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+impl<S: DrawSession + ?Sized> Drop for DrawGuard<'_, S> {
+    fn drop(&mut self) {
+        let _ = self.session.end_draw();
+    }
+}
+
 /// Computes the two arrowhead leg endpoints from `tip` along `(dx, dy)` with leg length `head`.
 /// Returns `None` instead of non-finite coordinates so callers never feed Inf/NaN to a renderer.
 #[inline]
@@ -232,6 +278,84 @@ pub const fn keycast_palette(style: KeyCastStyle) -> KeyCastPalette {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keycast_pill_width_keeps_min_below_max_on_narrow_and_high_dpi_surfaces() {
+        // Windows D2D: mon_w=120, scale_pct=160 -> 68*1.6=108.8 would invert clamp(max=80).
+        let w = keycast_pill_width(40.0, 1.6, 0.0, 120.0, 24.0);
+        assert!(w.is_finite());
+        assert_eq!(w, 80.0);
+        // Software: 128x128 @dpi1.0 scale 1.2; 128x128 @dpi1.25 scale 1.0; 1200x800 @dpi8.0 scale 1.6.
+        for (content, sc, extra, sw, margin, expected) in [
+            (40.0, 1.2, 0.0, 128.0, 24.0, 80.0),
+            (40.0, 1.25, 0.0, 128.0, 30.0, 80.0),
+            (40.0, 8.0 * 1.6, 0.0, 1200.0, 192.0, 816.0),
+            // Wide surface behavior unchanged: content-driven, floored at 68*d, capped at max_w.
+            (100.0, 1.0, 0.0, 1920.0, 24.0, 122.0),
+            (0.0, 1.0, 0.0, 1920.0, 24.0, 68.0),
+            (4000.0, 1.0, 0.0, 1920.0, 24.0, 1872.0),
+        ] {
+            let got = keycast_pill_width(content, sc, extra, sw, margin);
+            assert_eq!(got, expected, "content={content} sc={sc} sw={sw}");
+        }
+        for &(d, sw, margin) in &[
+            (1.2f32, 128.0f32, 24.0f32),
+            (1.25, 128.0, 30.0),
+            (12.8, 1200.0, 192.0),
+            (1.6, 120.0, 24.0),
+            (0.75, 1.0, 24.0),
+        ] {
+            let max_w = (sw - margin * 2.0).max(80.0);
+            let min_w = (68.0 * d).min(max_w);
+            assert!(min_w <= max_w, "d={d} sw={sw} margin={margin}");
+            let w = keycast_pill_width(0.0, d, 0.0, sw, margin);
+            assert!(w.is_finite() && w >= min_w && w <= max_w);
+        }
+    }
+
+    struct FakeSession {
+        ends: std::cell::Cell<u32>,
+        fail: bool,
+    }
+
+    impl DrawSession for FakeSession {
+        type Error = &'static str;
+        fn end_draw(&self) -> Result<(), &'static str> {
+            self.ends.set(self.ends.get() + 1);
+            if self.fail { Err("end failed") } else { Ok(()) }
+        }
+    }
+
+    #[test]
+    fn draw_guard_ends_once_on_normal_return_error_and_panic_unwind() {
+        let ok = FakeSession {
+            ends: std::cell::Cell::new(0),
+            fail: false,
+        };
+        {
+            let guard = DrawGuard::new(&ok);
+            assert_eq!(guard.end(), Ok(()));
+        }
+        assert_eq!(ok.ends.get(), 1);
+
+        let fail = FakeSession {
+            ends: std::cell::Cell::new(0),
+            fail: true,
+        };
+        assert_eq!(DrawGuard::new(&fail).end(), Err("end failed"));
+        assert_eq!(fail.ends.get(), 1);
+
+        let panicked = FakeSession {
+            ends: std::cell::Cell::new(0),
+            fail: false,
+        };
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = DrawGuard::new(&panicked);
+            panic!("draw panic");
+        }));
+        assert!(result.is_err());
+        assert_eq!(panicked.ends.get(), 1);
+    }
 
     #[test]
     fn contrast_text_color_switches_at_luma_threshold() {
