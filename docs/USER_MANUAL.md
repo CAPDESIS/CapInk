@@ -197,7 +197,7 @@ CapInk opera bajo un modelo open-core honesto: todas las herramientas de dibujo,
 
 - Activar licencia Pro en el equipo: capink --activate <TOKEN_CAPINK1> --pubkey-hex <CLAVE_PUBLICA_64HEX> [--email tu@correo.com].
 - Consultar estado sin exponer tu token: capink --account-status --json (nunca imprime el token completo).
-- Verificar manifiesto de actualización firmado: capink --verify-update-manifest manifest.json --pubkey-hex <CLAVE_64HEX> --artifact paquete.zip.
+- Verificar manifiesto de actualización firmado: capink --verify-update-manifest manifest.json --pubkey-hex <CLAVE_64HEX> --artifact paquete.zip. Por omisión se exige versión >= la versión del binario (anti-downgrade), plataforma del host (`<so>-<arquitectura>`, p. ej. windows-x86_64, macos-aarch64) y canal configurado (`manual-oss` o `pro-auto-update`); para auditorías offline cruzadas se pueden indicar explícitamente `--min-version <semver>`, `--platform <tag>` y `--channel <canal>`.
 - Hoja de ruta v0.3+: Portal web en capink.pro con Checkout de Stripe, inicio de sesión en Cloudflare y distribución en Microsoft Store (MSIX), Apple App Store y Google Play entregando el mismo paquete App + Manual PDF.
 
 | Modalidad | Qué incluye la descarga / compra | Canal de actualizaciones |

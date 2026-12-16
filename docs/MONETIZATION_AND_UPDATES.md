@@ -49,8 +49,8 @@ Implemented in [`apps/desktop/src/main.rs`](../apps/desktop/src/main.rs):
   Verifies the token signature and expiration, records the license under `AppConfig::account`, switches `update_channel` to `ProAutoUpdate`, and saves `config.json` atomically.
 - `capink --account-status [--json]` (`--pubkey-hex <64-HEX>` debug builds only)
   Reports OSS Manual vs Pro Continuous Auto-Update badge, update channel, and masked email (`al***@domain`), **never** printing the raw `license_token`.
-- `capink --verify-update-manifest <manifest.json> [--artifact <binary.zip>]` (`--pubkey-hex <64-HEX>` debug builds only)
-  Verifies the Ed25519 manifest signature and optional artifact SHA-256 checksum (exiting non-zero on any tamper or mismatch).
+- `capink --verify-update-manifest <manifest.json> [--artifact <binary.zip>] [--min-version <semver>] [--platform <os-arch>] [--channel <channel>]` (`--pubkey-hex <64-HEX>` debug builds only)
+  Verifies the Ed25519 manifest signature and optional artifact SHA-256 checksum (exiting non-zero on any tamper or mismatch). Policy checks are enforced by default: the manifest version must not be lower than this binary's version (anti-downgrade), its platform must match the host `<os>-<arch>` tag (e.g. `windows-x86_64`, `macos-aarch64`), and its channel must match the configured `account.update_channel` (`manual-oss` or `pro-auto-update`). The explicit `--min-version`, `--platform`, and `--channel` flags override those safe defaults only for intentional offline cross-platform or cross-channel audits.
 
 ### 4. System Tray & Privacy Scrubbing
 - **System Tray Status Row:** Displays localized (`EN` / `ES`) status (`OSS · Manual Updates`, `Pro · Continuous Auto-Updates`, `Pro · Offline Grace`, or `License · Re-verification Needed`).
