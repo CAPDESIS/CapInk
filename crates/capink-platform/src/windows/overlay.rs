@@ -2,8 +2,8 @@ use super::camera::{
     CameraWindow, WM_APP_CAMERA_EVENT, enumerate_video_devices_cached, warm_video_devices_async,
 };
 use super::capture::{
-    BgraScreenSnapshot, ScreenSnapshot, capture_screen_region_bgra, copy_rgba_to_clipboard,
-    read_clipboard_unicode_text, save_snapshot_png,
+    BgraScreenSnapshot, ScreenSnapshot, capture_screen_region_bgra, read_clipboard_unicode_text,
+    save_snapshot_png,
 };
 use super::monitors::{
     active_monitor_index_for_cursor, enable_per_monitor_dpi_v2, enumerate_monitors,
@@ -1251,6 +1251,8 @@ fn report_export_failure(detail: &str) {
 /// failure goes through the export-failure HUD path (stderr + pending HUD),
 /// success confirms with a dedicated HUD. Runs on the UI thread, so the
 /// success HUD can be pushed directly whenever the state is reachable.
+/// Both notices use the always-visible path: a copy outcome must reach the
+/// user even with Presenter HUD disabled.
 fn report_clipboard_result(rc: &RefCell<OverlayState>, result: &Result<(), PlatformError>) {
     match result {
         Ok(()) => {
@@ -1258,7 +1260,7 @@ fn report_clipboard_result(rc: &RefCell<OverlayState>, result: &Result<(), Platf
                 let locale = st.locale;
                 st.engine
                     .lock()
-                    .push_action_hud(tr(locale, UiKey::HudClipboardCopied), qpc_now_us());
+                    .push_action_hud_always(tr(locale, UiKey::HudClipboardCopied), qpc_now_us());
             }
         }
         Err(e) => report_export_failure(&format!("clipboard: {e}")),
@@ -2661,8 +2663,12 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
                         }
                     }
                 } else {
-                    let result =
-                        copy_rgba_to_clipboard(bgra_snap.width, bgra_snap.height, &bgra_snap.bgra);
+                    let result = super::capture::copy_rgba_to_clipboard_with_owner(
+                        bgra_snap.width,
+                        bgra_snap.height,
+                        &bgra_snap.bgra,
+                        hwnd,
+                    );
                     report_clipboard_result(rc, &result);
                 }
             }
@@ -4546,14 +4552,15 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             {
                 st.engine
                     .lock()
-                    .push_action_hud(tr(st.locale, UiKey::HudExportFailed), qpc_now_us());
+                    .push_action_hud_always(tr(st.locale, UiKey::HudExportFailed), qpc_now_us());
             }
             if CONFIG_SAVE_FAILURE_PENDING.swap(false, Ordering::AcqRel)
                 && let Ok(st) = rc.try_borrow()
             {
-                st.engine
-                    .lock()
-                    .push_action_hud(tr(st.locale, UiKey::HudSettingsSaveFailed), qpc_now_us());
+                st.engine.lock().push_action_hud_always(
+                    tr(st.locale, UiKey::HudSettingsSaveFailed),
+                    qpc_now_us(),
+                );
             }
             sync_overlay_and_toolbar(hwnd, &rc);
             if wparam.0 != 0 && is_overlay_alive(hwnd) {
@@ -7051,6 +7058,21 @@ mod tests {
         assert!(EXPORT_FAILURE_PENDING.swap(false, Ordering::AcqRel));
 
         // Success: the dedicated copied HUD becomes the active action HUD.
+        report_clipboard_result(&rc, &Ok(()));
+        let eng = engine.lock();
+        assert_eq!(
+            eng.active_action_hud(qpc_now_us()),
+            Some(tr(Locale::En, UiKey::HudClipboardCopied))
+        );
+        drop(eng);
+
+        // The notice stays visible with Presenter HUD disabled: a copy
+        // outcome is not a presenter decoration.
+        {
+            let mut eng = engine.lock();
+            eng.presenter_hud_enabled = false;
+            eng.action_hud.label = None;
+        }
         report_clipboard_result(&rc, &Ok(()));
         let eng = engine.lock();
         assert_eq!(

@@ -887,6 +887,16 @@ impl CapInkEngine {
         if !self.presenter_hud_enabled {
             return;
         }
+        self.push_action_hud_inner(label, now_us);
+    }
+
+    /// Outcome notices (clipboard/export/settings feedback) are not presenter
+    /// decorations: they must reach the user even with Presenter HUD off.
+    pub fn push_action_hud_always(&mut self, label: &'static str, now_us: u64) {
+        self.push_action_hud_inner(label, now_us);
+    }
+
+    fn push_action_hud_inner(&mut self, label: &'static str, now_us: u64) {
         self.last_seen_us = self.last_seen_us.max(now_us);
         self.action_hud = ActionHudState {
             label: Some(label),
@@ -6102,6 +6112,15 @@ mod tests {
         assert_eq!(engine.active_action_hud(1_500_000), None);
         assert!(!engine.has_active_animations());
         assert!(!engine.tick(1_600_000));
+
+        // 2b. Outcome notices bypass the presenter gate; decorations do not.
+        engine.presenter_hud_enabled = false;
+        engine.push_action_hud("Gated", 2_000_000);
+        assert_eq!(engine.active_action_hud(2_000_000), None);
+        engine.push_action_hud_always("Always", 2_000_000);
+        assert_eq!(engine.active_action_hud(2_000_000), Some("Always"));
+        engine.presenter_hud_enabled = true;
+        engine.action_hud.label = None;
 
         // 3. Presenter Timer repaints only on whole-second changes and stops cleanly at 0
         engine.timer_adjust_secs(-290); // 10s visible
