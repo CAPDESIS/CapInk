@@ -921,6 +921,69 @@ fn capink_log_dir(config_path: &Path) -> PathBuf {
     PathBuf::from("logs")
 }
 
+fn fallback_log_dir() -> PathBuf {
+    // %TEMP% is already per-user on Windows; keep a user suffix on shared Unix /tmp.
+    #[cfg(windows)]
+    {
+        std::env::temp_dir().join("capink-logs")
+    }
+    #[cfg(not(windows))]
+    {
+        let user = std::env::var("USER")
+            .or_else(|_| std::env::var("USERNAME"))
+            .unwrap_or_default();
+        let mut name = String::from("capink-logs-");
+        name.extend(
+            user.chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+                .take(32),
+        );
+        if name.len() == 12 {
+            name.push_str("user");
+        }
+        std::env::temp_dir().join(name)
+    }
+}
+
+fn fallback_dir_is_private(dir: &Path) -> bool {
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            // symlink_metadata does not follow links, so is_dir() rejects symlinks too.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                meta.is_dir() && meta.permissions().mode() & 0o077 == 0
+            }
+            #[cfg(not(unix))]
+            {
+                meta.is_dir()
+            }
+        }
+        Err(err) => err.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+fn init_rolling_logger(
+    primary_dir: PathBuf,
+    fallback_dir: impl FnOnce() -> PathBuf,
+) -> Option<Arc<RollingLogger>> {
+    match RollingLogger::new(primary_dir) {
+        Ok(logger) => Some(Arc::new(logger)),
+        Err(err) => {
+            let fallback_dir = fallback_dir();
+            if fallback_dir_is_private(&fallback_dir)
+                && let Ok(logger) = RollingLogger::new(fallback_dir)
+            {
+                eprintln!("[capink] Using fallback rolling logger");
+                Some(Arc::new(logger))
+            } else {
+                eprintln!("[capink] Could not initialize rolling logger: {err}");
+                None
+            }
+        }
+    }
+}
+
 fn read_latest_rolling_log(log_dir: &Path) -> String {
     let Ok(rd) = std::fs::read_dir(log_dir) else {
         return "No rolling log files present yet.\n".to_owned();
@@ -3003,17 +3066,7 @@ fn init_interactive_session(
     config_path: &Path,
     app_config: &AppConfig,
 ) -> Result<InteractiveSessionInit> {
-    let log_dir = capink_log_dir(config_path);
-    let logger = match RollingLogger::new(log_dir.clone()) {
-        Ok(lg) => Some(Arc::new(lg)),
-        Err(err) => {
-            eprintln!(
-                "[capink] Could not initialize rolling logger in {}: {err}",
-                log_dir.display()
-            );
-            None
-        }
-    };
+    let logger = init_rolling_logger(capink_log_dir(config_path), fallback_log_dir);
 
     if !config_path.exists()
         && let Err(err) = app_config.save_atomic(config_path)
@@ -4714,6 +4767,126 @@ mod tests {
         assert!(log_txt.contains("Invalid hotkey override in config"));
         assert!(log_txt.contains("OSC control listener bound"));
         assert!(log_txt.contains("TCP control listener bound"));
+    }
+
+    #[test]
+    fn init_rolling_logger_primary_works_unchanged_and_scrubs() {
+        let temp = TempDirGuard::new("capink_logger_primary");
+        let primary = temp.0.join("logs");
+        let fallback = temp.0.join("fallback_logs");
+
+        let logger = init_rolling_logger(primary.clone(), || fallback.clone())
+            .expect("primary logger must initialize");
+        assert!(!fallback.exists(), "fallback dir must not be created");
+
+        log_line(
+            Some(&logger),
+            "INFO",
+            "primary ok mail=alice@example.com tok=CAPINK1.secret-payload",
+        );
+        let log_txt = read_latest_rolling_log(&primary);
+        assert!(log_txt.contains("primary ok"));
+        assert_login_scrubbed(&log_txt);
+    }
+
+    #[test]
+    fn init_rolling_logger_falls_back_when_primary_unusable() {
+        let temp = TempDirGuard::new("capink_logger_fallback");
+        let primary = temp.0.join("logs");
+        std::fs::write(&primary, b"not a directory").unwrap();
+        let fallback = temp.0.join("fallback_logs");
+
+        let logger = init_rolling_logger(primary.clone(), || fallback.clone())
+            .expect("fallback logger must initialize");
+        assert!(fallback.is_dir(), "fallback dir must be created");
+
+        log_line(
+            Some(&logger),
+            "WARN",
+            "fallback survives mail=alice@example.com tok=CAPINK1.secret-payload",
+        );
+        let log_txt = read_latest_rolling_log(&fallback);
+        assert!(log_txt.contains("fallback survives"));
+        assert_login_scrubbed(&log_txt);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let dir_mode = std::fs::metadata(&fallback).unwrap().permissions().mode() & 0o777;
+            assert_eq!(dir_mode, 0o700, "fallback dir must stay private");
+            let mut files: Vec<_> = std::fs::read_dir(&fallback)
+                .unwrap()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.starts_with("capink-") && name.ends_with(".log"))
+                })
+                .collect();
+            files.sort();
+            assert_eq!(files.len(), 1);
+            let file_mode = std::fs::metadata(&files[0]).unwrap().permissions().mode() & 0o777;
+            assert_eq!(file_mode, 0o600, "fallback log file must stay private");
+        }
+    }
+
+    #[test]
+    fn init_rolling_logger_returns_none_when_primary_and_fallback_fail() {
+        let temp = TempDirGuard::new("capink_logger_both_fail");
+        let primary = temp.0.join("logs");
+        let fallback = temp.0.join("fallback_logs");
+        std::fs::write(&primary, b"not a directory").unwrap();
+        std::fs::write(&fallback, b"not a directory either").unwrap();
+
+        let logger = init_rolling_logger(primary, || fallback);
+        assert!(logger.is_none());
+        // Existing production call sites tolerate a None logger without panicking.
+        log_line(
+            logger.as_ref(),
+            "INFO",
+            "dropped when no logger is available",
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn init_rolling_logger_rejects_symlinked_fallback_dir() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let temp = TempDirGuard::new("capink_logger_symlink");
+        let primary = temp.0.join("logs");
+        std::fs::write(&primary, b"not a directory").unwrap();
+        let target = temp.0.join("target_logs");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let fallback = temp.0.join("fallback_logs");
+        std::os::unix::fs::symlink(&target, &fallback).unwrap();
+
+        assert!(init_rolling_logger(primary, || fallback).is_none());
+        assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn init_rolling_logger_rejects_permissive_existing_fallback_dir() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let temp = TempDirGuard::new("capink_logger_perms");
+        let primary = temp.0.join("logs");
+        std::fs::write(&primary, b"not a directory").unwrap();
+        let fallback = temp.0.join("fallback_logs");
+        std::fs::create_dir_all(&fallback).unwrap();
+        std::fs::set_permissions(&fallback, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(init_rolling_logger(primary, || fallback.clone()).is_none());
+        assert_eq!(std::fs::read_dir(&fallback).unwrap().count(), 0);
+    }
+
+    fn assert_login_scrubbed(log_txt: &str) {
+        assert!(!log_txt.contains("alice@example.com"));
+        assert!(!log_txt.contains("secret-payload"));
+        assert!(!log_txt.contains("CAPINK1.secret"));
     }
 
     #[test]
