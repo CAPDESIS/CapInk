@@ -3474,9 +3474,9 @@ impl CapInkEngine {
             .max()
             .unwrap_or(0)
             .saturating_add(1);
-        self.recount_fading();
 
         self.doc = doc;
+        self.recount_fading();
         self.history.clear();
         self.active_stroke = None;
         self.active_shape_start = None;
@@ -4343,6 +4343,143 @@ mod tests {
             d.texts[0].markdown = "x".repeat(MAX_LOAD_TEXT_BYTES + 1);
         });
         assert!(engine.load_json(&long_text).is_err());
+    }
+
+    #[test]
+    fn load_json_recounts_fading_annotations_and_tick_expires_them() {
+        let mut engine = test_engine();
+        let raw = doc_json_with(&engine, |d| {
+            let stroke = |id: u64, fading: bool| {
+                let mut s = Stroke {
+                    id,
+                    fading,
+                    ..Default::default()
+                };
+                s.points = vec![PointSample::new(0.2, 0.2, 0.5, 0)];
+                s
+            };
+            d.strokes = vec![stroke(1, true), stroke(2, false)];
+            d.shapes = vec![
+                ShapeItem {
+                    id: 3,
+                    fading: true,
+                    start: (0.1, 0.1),
+                    end: (0.3, 0.3),
+                    ..Default::default()
+                },
+                ShapeItem {
+                    id: 4,
+                    start: (0.5, 0.5),
+                    end: (0.6, 0.6),
+                    ..Default::default()
+                },
+            ];
+            d.texts = vec![
+                TextItem {
+                    id: 5,
+                    fading: true,
+                    markdown: "fade".into(),
+                    ..Default::default()
+                },
+                TextItem {
+                    id: 6,
+                    markdown: "stay".into(),
+                    ..Default::default()
+                },
+            ];
+            d.steps = vec![
+                StepBadgeItem {
+                    id: 7,
+                    number: 1,
+                    fading: true,
+                    ..Default::default()
+                },
+                StepBadgeItem {
+                    id: 8,
+                    number: 2,
+                    ..Default::default()
+                },
+            ];
+        });
+
+        engine.load_json(&raw).unwrap();
+        assert_eq!(engine.fading_stroke_count, 1);
+        assert_eq!(engine.fading_item_count, 3);
+        assert!(engine.has_active_animations());
+
+        // Loaded fading annotations expire on tick; non-fading ones stay untouched.
+        assert!(engine.tick(1_000_000)); // mid fade: opacities change
+        assert!(engine.tick(2_200_000)); // age >= lifetime: fading items removed
+        assert_eq!(engine.doc.strokes.len(), 1);
+        assert!(!engine.doc.strokes[0].fading);
+        assert_eq!(engine.doc.shapes.len(), 1);
+        assert!(!engine.doc.shapes[0].fading);
+        assert_eq!(engine.doc.texts.len(), 1);
+        assert_eq!(engine.doc.texts[0].markdown, "stay");
+        assert_eq!(engine.doc.steps.len(), 1);
+        assert_eq!(engine.doc.steps[0].number, 2);
+        assert_eq!(engine.fading_stroke_count, 0);
+        assert_eq!(engine.fading_item_count, 0);
+        assert!(!engine.has_active_animations());
+        assert!(!engine.tick(2_300_000)); // idle: zero repaints
+    }
+
+    #[test]
+    fn load_json_without_fading_clears_previous_fading_state() {
+        let mut engine = test_engine();
+        // Seed every fading counter the engine tracks through its normal drawing path.
+        engine.fading_ink_enabled = true;
+        draw_stroke(&mut engine, 0.2, 1_000);
+        engine.active_tool = ToolKind::Rect;
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 1.0, 10_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Up,
+            PointSample::new(0.4, 0.4, 1.0, 11_000),
+        );
+        engine.add_text_block((0.4, 0.4), 18.0, "fade".into());
+        engine.active_tool = ToolKind::StepBadge;
+        engine.handle_pointer(
+            PointerSource::Pen,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.5, 0.5, 1.0, 11_000),
+        );
+        engine.begin_text_edit((0.6, 0.6));
+        assert_eq!(engine.fading_stroke_count, 1);
+        assert_eq!(engine.fading_item_count, 3);
+        assert!(engine.has_active_animations());
+
+        // Replace the board with the same annotations marked non-fading.
+        let non_fading = doc_json_with(&engine, |d| {
+            for s in &mut d.strokes {
+                s.fading = false;
+            }
+            for s in &mut d.shapes {
+                s.fading = false;
+            }
+            for t in &mut d.texts {
+                t.fading = false;
+            }
+            for b in &mut d.steps {
+                b.fading = false;
+            }
+        });
+        engine.load_json(&non_fading).unwrap();
+        assert_eq!(engine.fading_stroke_count, 0);
+        assert_eq!(engine.fading_item_count, 0);
+        assert!(!engine.has_active_animations());
+        assert!(!engine.tick(10_000_000)); // P01: idle board must not repaint
+        assert!(engine.active_stroke().is_none());
+        assert!(engine.active_text_session().is_none());
+        assert!(!engine.undo());
+        assert!(!engine.redo());
     }
 
     #[test]
