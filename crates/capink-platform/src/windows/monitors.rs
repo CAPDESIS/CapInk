@@ -1,3 +1,4 @@
+use crate::panic_log::catch_panic;
 use capink_core::{MonitorId, MonitorRect};
 use std::mem::size_of;
 use windows::Win32::Foundation::{LPARAM, POINT, RECT};
@@ -219,7 +220,7 @@ unsafe extern "system" fn enum_monitor_cb(
     _rc: *mut RECT,
     lparam: LPARAM,
 ) -> BOOL {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    catch_panic("monitor", || {
         let vec_ptr = lparam.0 as *mut Vec<(bool, MonitorRect)>;
         if vec_ptr.is_null() {
             return BOOL(0);
@@ -262,7 +263,7 @@ unsafe extern "system" fn enum_monitor_cb(
             }
         }
         BOOL(1)
-    }))
+    })
     .unwrap_or(BOOL(1))
 }
 

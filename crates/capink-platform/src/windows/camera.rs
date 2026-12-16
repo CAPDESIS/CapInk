@@ -1,5 +1,6 @@
 use super::monitors::work_rect_for_monitor;
 use crate::PlatformError;
+use crate::panic_log::catch_panic;
 use crate::wide::to_wide_z;
 use capink_core::config::{
     CameraBubbleConfig, CameraCorner, CameraFilter, CameraRingLight, CameraShape,
@@ -2733,7 +2734,7 @@ unsafe extern "system" fn camera_wnd_proc(
         Rc::from_raw(ptr)
     };
 
-    let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let handled = catch_panic("camera", || {
         match msg {
             WM_APP_CAMERA_FRAME => {
                 let force = wparam.0 != 0;
@@ -2818,10 +2819,10 @@ unsafe extern "system" fn camera_wnd_proc(
             }
             _ => None,
         }
-    }));
+    });
 
     match handled {
-        Ok(Some(res)) => res,
+        Some(Some(res)) => res,
         // SAFETY: Forwarding unhandled messages or safe fallback if panic caught.
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
