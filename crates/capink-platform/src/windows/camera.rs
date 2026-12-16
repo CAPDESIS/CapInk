@@ -1,5 +1,6 @@
 use super::monitors::work_rect_for_monitor;
 use crate::PlatformError;
+use crate::wide::to_wide_z;
 use capink_core::config::{
     CameraBubbleConfig, CameraCorner, CameraFilter, CameraRingLight, CameraShape,
 };
@@ -1120,11 +1121,6 @@ pub fn render_camera_placeholder(
 }
 
 const MF_VERSION_WIN7: u32 = (0x0002u32 << 16) | 0x0070;
-
-#[inline]
-fn to_wide_z(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 /// Cached list of video capture device names refreshed asynchronously so Tray/Settings never block.
 struct CameraDeviceCacheState {
