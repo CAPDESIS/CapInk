@@ -30,23 +30,63 @@ assert.ok(demo.includes('role="region"') && demo.includes('aria-labelledby="demo
 assert.match(html, /<h2[^>]*id="demo-title"[^>]*data-i18n="demo_title"[^>]*>[^<]*\S[^<]*<\/h2>/, "a localized heading labels the demo");
 const mobileLinks = html.match(/<a[^>]*class="[^"]*mobile-nav-link[^"]*"[^>]*>/g) ?? [];
 assert.ok(mobileLinks.length > 0 && mobileLinks.every((t) => t.includes("focus-visible:ring-2")), "mobile nav links have focus-visible styles");
-// Paid Pro tier must show the USD currency and ship legal/support footer
-// links (#191): schema.org declares priceCurrency USD, the visible price
-// must not be ambiguous with MXN in the Spanish view.
-assert.ok(html.includes("$19 USD"), "Pro tier price must show USD currency");
-for (const href of [
-  "https://capdesis.com/software/privacidad/",
-  "https://capdesis.com/software/terminos/",
-  "https://capdesis.com/software/reembolsos/",
-]) {
-  assert.ok(html.includes(`href="${href}"`), `footer legal link missing: ${href}`);
+// #191: legal/support links must live inside the <footer> with the
+// destination following the active language, and the visible Pro-card
+// price must agree with the CapInk Pro JSON-LD offer. Scoping to the
+// footer / pricing article keeps stray copies in metadata, competitor
+// rows, or translation blobs from satisfying the guard.
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const footer = html.match(/<footer[\s>][\s\S]*?<\/footer>/)?.[0];
+assert.ok(footer, "served HTML must render a <footer>");
+const astroAssetsDir = new URL("./dist/_astro/", import.meta.url);
+let bundle = "";
+try {
+  for (const name of fs.readdirSync(astroAssetsDir).filter((n) => n.endsWith(".js"))) {
+    bundle += `${fs.readFileSync(new URL(name, astroAssetsDir), "utf8")}\n`;
+  }
+} catch {
+  bundle = "";
 }
-assert.ok(
-  html.includes('href="mailto:contacto@capdesis.com"'),
-  "footer support mailto missing",
-);
-assert.ok(
-  html.includes("CAPDESIS S.A. de C.V."),
-  "responsible operator identification missing from footer",
-);
+assert.ok(bundle.length > 0, "built JS assets must exist under dist/_astro");
+assert.ok(bundle.includes("data-i18n-href"), "runtime must switch footer hrefs with the active language");
+const LEGAL_LINKS = [
+  ["footer_privacy", "footer_privacy_url", "https://capdesis.com/en/software/privacy/", "https://capdesis.com/software/privacidad/"],
+  ["footer_terms", "footer_terms_url", "https://capdesis.com/en/software/terms/", "https://capdesis.com/software/terminos/"],
+  ["footer_refunds", "footer_refunds_url", "https://capdesis.com/en/software/refunds/", "https://capdesis.com/software/reembolsos/"],
+];
+const footerAnchors = [...footer.matchAll(/<a\b[^>]*>/g)].map((m) => m[0]);
+for (const [labelKey, urlKey, enUrl, esUrl] of LEGAL_LINKS) {
+  const tag = footerAnchors.find((t) => t.includes(`data-i18n="${labelKey}"`));
+  assert.ok(tag, `footer legal link missing inside <footer>: ${labelKey}`);
+  assert.ok(tag.includes(`data-i18n-href="${urlKey}"`), `footer link must follow the active language: ${labelKey}`);
+  assert.ok(tag.includes(`href="${enUrl}"`), `default (en) footer href for ${labelKey} must be ${enUrl}`);
+  for (const url of [enUrl, esUrl]) {
+    const bound = new RegExp(`["'\u0060]?${urlKey}["'\u0060]?\\s*[:=]\\s*["'\u0060]${escapeRegExp(url)}["'\u0060]`);
+    assert.ok(bound.test(bundle), `built bundle must bind ${urlKey} to ${url}`);
+  }
+}
+const supportTag = footerAnchors.find((t) => t.includes('data-i18n="footer_support"'));
+assert.ok(supportTag?.includes('href="mailto:contacto@capdesis.com"'), "footer support mailto missing inside <footer>");
+const responsible = footer.match(/<p[^>]*data-i18n="footer_responsible"[^>]*>([^<]*)<\/p>/)?.[1];
+assert.ok(responsible?.includes("CAPDESIS S.A. de C.V."), "responsible operator line missing inside <footer>");
+const ldBlocks = [...html.matchAll(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+const offers = [];
+const collectOffers = (node) => {
+  if (Array.isArray(node)) node.forEach(collectOffers);
+  else if (node && typeof node === "object") {
+    if (Array.isArray(node.offers)) offers.push(...node.offers);
+    Object.values(node).forEach(collectOffers);
+  }
+};
+ldBlocks.forEach(collectOffers);
+const proOffer = offers.find((o) => /\bPro\b/.test(o?.name ?? ""));
+assert.ok(proOffer?.price && proOffer?.priceCurrency, "JSON-LD must declare a CapInk Pro offer with price and priceCurrency");
+const expectedPrice = `$${proOffer.price} ${proOffer.priceCurrency}`;
+const articles = [...html.matchAll(/<article[\s\S]*?<\/article>/g)].map((m) => m[0]);
+const proCard = articles.find((a) => a.includes('data-i18n="tier2_name"'));
+assert.ok(proCard, "Pro pricing card (tier2_name) must be rendered");
+const visiblePrice = proCard.match(/<span[^>]*data-i18n="tier2_price"[^>]*>([^<]*)<\/span>/)?.[1]?.trim();
+assert.strictEqual(visiblePrice, expectedPrice, `visible Pro price must match the JSON-LD offer (${expectedPrice})`);
+const priceBindings = bundle.match(new RegExp(`["'\u0060]?tier2_price["'\u0060]?\\s*[:=]\\s*["'\u0060]${escapeRegExp(expectedPrice)}["'\u0060]`, "g")) ?? [];
+assert.ok(priceBindings.length >= 2, "both locale dictionaries must bind tier2_price to the JSON-LD-derived price");
 console.log("check-dist: served HTML contracts OK");

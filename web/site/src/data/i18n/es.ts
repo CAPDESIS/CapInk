@@ -437,4 +437,7 @@ export const es: TranslationDict = {
   footer_refunds: "Política de Reembolsos",
   footer_support: "Soporte y Derechos ARCO",
   footer_responsible: "Operado por CAPDESIS S.A. de C.V.",
+  footer_privacy_url: "https://capdesis.com/software/privacidad/",
+  footer_terms_url: "https://capdesis.com/software/terminos/",
+  footer_refunds_url: "https://capdesis.com/software/reembolsos/",
 };

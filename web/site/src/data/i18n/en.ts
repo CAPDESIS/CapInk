@@ -435,4 +435,7 @@ export const en = {
   footer_refunds: "Refund Policy",
   footer_support: "Support & Privacy Rights",
   footer_responsible: "Operated by CAPDESIS S.A. de C.V.",
+  footer_privacy_url: "https://capdesis.com/en/software/privacy/",
+  footer_terms_url: "https://capdesis.com/en/software/terms/",
+  footer_refunds_url: "https://capdesis.com/en/software/refunds/",
 } as const;
