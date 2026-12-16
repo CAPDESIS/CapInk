@@ -418,11 +418,11 @@ jobs:
           GREP_RC=0
           grep -rnE "capink[.]com" dist || GREP_RC=$?
           if [ "$GREP_RC" -eq 0 ]; then
-            echo "ERROR: deprecated capink.com domain reference found in dist" >&2
+            echo "ERROR: deprecated capink[.]com domain reference found in dist" >&2
             exit 1
           fi
           if [ "$GREP_RC" -ne 1 ]; then
-            echo "ERROR: grep failed with exit code ${GREP_RC} while scanning dist for capink.com" >&2
+            echo "ERROR: grep failed with exit code ${GREP_RC} while scanning dist for capink[.]com" >&2
             exit 1
           fi
           python3 -c '
