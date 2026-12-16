@@ -157,7 +157,7 @@ fn enumerate_macos_monitors() -> Vec<MonitorRect> {
             pixel_w,
             mode_w,
         ) {
-            entries.push((disp_id, mon.with_refresh_rate_hz(refresh_hz)));
+            entries.push((disp_id, mon.with_refresh_rate_hz(refresh_hz).unwrap_or(mon)));
         }
     }
 
