@@ -2491,7 +2491,7 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 17 0 R >>
 endobj
 17 0 obj
-<< /Length 7640 >>
+<< /Length 8402 >>
 stream
 0.85 0.88 0.93 RG 0.5 w 46 756.00 m 566.00 756.00 l S
 BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.2.1 - Manual Oficial de Usuario) Tj ET
@@ -2785,78 +2785,108 @@ BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 61.00 294.50 Tm
-(Activar licencia Pro en el equipo: capink --activate <TOKEN_CAPINK1> --pubkey-hex <CLAVE_PUBLICA_64HEX>) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 281.50 Tm
-([--email tu@correo.com].) Tj
+(Activar licencia Pro en el equipo: capink --activate <TOKEN_CAPINK1> [--email tu@correo.com].) Tj
 ET
 BT
 /F2 9.5 Tf
 0.31 0.49 1 rg
-1 0 0 1 50.00 266.50 Tm
+1 0 0 1 50.00 279.50 Tm
 (•) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
-1 0 0 1 61.00 266.50 Tm
+1 0 0 1 61.00 279.50 Tm
 (Consultar estado sin exponer tu token: capink --account-status --json \(nunca imprime el token completo\).) Tj
 ET
 BT
 /F2 9.5 Tf
 0.31 0.49 1 rg
-1 0 0 1 50.00 251.50 Tm
+1 0 0 1 50.00 264.50 Tm
 (•) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 264.50 Tm
+(Verificar manifiesto de actualización firmado: capink --verify-update-manifest manifest.json [--artifact) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 61.00 251.50 Tm
-(Verificar manifiesto de actualización firmado: capink --verify-update-manifest manifest.json --pubkey-hex) Tj
+(paquete.zip]. Por omisión se exige versión >= la versión del binario \(anti-downgrade\), plataforma del host) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 61.00 238.50 Tm
-(<CLAVE_64HEX> --artifact paquete.zip. Por omisión se exige versión >= la versión del binario \(anti-downgrade\),) Tj
+(\(`<so>-<arquitectura>`, p. ej. windows-x86_64, macos-aarch64\) y canal configurado \(`manual-oss` o) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 61.00 225.50 Tm
-(plataforma del host \(`<so>-<arquitectura>`, p. ej. windows-x86_64, macos-aarch64\) y canal configurado) Tj
+(`pro-auto-update`\); para auditorías offline cruzadas se pueden indicar explícitamente `--min-version) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 61.00 212.50 Tm
-(\(`manual-oss` o `pro-auto-update`\); para auditorías offline cruzadas se pueden indicar explícitamente) Tj
-ET
-BT
-/F1 9.5 Tf
-0.2 0.24 0.31 rg
-1 0 0 1 61.00 199.50 Tm
-(`--min-version <semver>`, `--platform <tag>` y `--channel <canal>`.) Tj
+(<semver>`, `--platform <tag>` y `--channel <canal>`.) Tj
 ET
 BT
 /F2 9.5 Tf
 0.31 0.49 1 rg
-1 0 0 1 50.00 184.50 Tm
+1 0 0 1 50.00 197.50 Tm
 (•) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
+1 0 0 1 61.00 197.50 Tm
+(Clave pública de verificación: las builds release verifican licencias y manifiestos únicamente contra la clave pública) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
 1 0 0 1 61.00 184.50 Tm
-(Hoja de ruta v0.3+: Portal web en capink.pro con Checkout de Stripe, inicio de sesión en Cloudflare y distribución) Tj
+(Ed25519 embebida en el binario al compilar; no se indica ninguna clave por línea de comandos y una build sin clave) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 61.00 171.50 Tm
+(embebida falla cerrada \(sin Pro\). El flag --pubkey-hex \(y las variables CAPINK_LICENSE_PUBKEY_HEX /) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 158.50 Tm
+(CAPINK_UPDATE_PUBKEY_HEX\) solo se aceptan en builds debug para desarrollo y pruebas; en release) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 145.50 Tm
+(--pubkey-hex se rechaza con error y las variables de entorno se ignoran.) Tj
+ET
+BT
+/F2 9.5 Tf
+0.31 0.49 1 rg
+1 0 0 1 50.00 130.50 Tm
+(•) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 130.50 Tm
+(Hoja de ruta v0.3+: Portal web en capink.pro con Checkout de Stripe, inicio de sesión en Cloudflare y distribución) Tj
+ET
+BT
+/F1 9.5 Tf
+0.2 0.24 0.31 rg
+1 0 0 1 61.00 117.50 Tm
 (en Microsoft Store \(MSIX\), Apple App Store y Google Play entregando el mismo paquete App + Manual PDF.) Tj
 ET
 0.85 0.88 0.93 RG 0.5 w 46 38.00 m 566.00 38.00 l S
@@ -3201,11 +3231,11 @@ xref
 0000037175 00000 n 
 0000047182 00000 n 
 0000047330 00000 n 
-0000055022 00000 n 
-0000055170 00000 n 
-0000061202 00000 n 
+0000055784 00000 n 
+0000055932 00000 n 
+0000061964 00000 n 
 trailer
 << /Size 21 /Root 1 0 R /Info 20 0 R >>
 startxref
-61383
+62145
 %%EOF

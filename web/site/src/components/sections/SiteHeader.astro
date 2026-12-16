@@ -16,10 +16,10 @@ const navLinks: readonly { href: string; key: TranslationKey }[] = [
 ];
 ---
 <header class="site-header sticky top-0 z-40">
-  <Container class="flex items-center justify-between gap-3 py-3 lg:py-3.5">
+  <Container class="flex flex-wrap items-center justify-between gap-3 py-3 lg:py-3.5">
     <a
       href="/"
-      class="flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-lg font-semibold tracking-tight text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+      class="site-header-brand flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-lg font-semibold tracking-tight text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
     >
       <img
         src="/favicon.svg"
@@ -52,7 +52,7 @@ const navLinks: readonly { href: string; key: TranslationKey }[] = [
       ))}
     </nav>
 
-    <div class="flex shrink-0 items-center gap-1 sm:gap-2">
+    <div class="flex shrink-0 items-center gap-1 max-[639px]:ml-auto sm:gap-2">
       <div
         role="group"
         aria-label={en.theme_selector_label}

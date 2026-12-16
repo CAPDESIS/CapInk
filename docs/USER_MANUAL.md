@@ -195,9 +195,10 @@ Además de la interfaz gráfica, capink.exe ofrece opciones de línea de comando
 
 CapInk opera bajo un modelo open-core honesto: todas las herramientas de dibujo, exportación PDF/PNG, atajos y API FFI son Open Source (MIT / Apache-2.0) sin funciones bloqueadas. Tanto las descargas gratuitas como las compras de CapInk Pro entregan el paquete completo con la aplicación junto con este Manual de Usuario (CapInk-User-Manual.pdf + USER_MANUAL.md).
 
-- Activar licencia Pro en el equipo: capink --activate <TOKEN_CAPINK1> --pubkey-hex <CLAVE_PUBLICA_64HEX> [--email tu@correo.com].
+- Activar licencia Pro en el equipo: capink --activate <TOKEN_CAPINK1> [--email tu@correo.com].
 - Consultar estado sin exponer tu token: capink --account-status --json (nunca imprime el token completo).
-- Verificar manifiesto de actualización firmado: capink --verify-update-manifest manifest.json --pubkey-hex <CLAVE_64HEX> --artifact paquete.zip. Por omisión se exige versión >= la versión del binario (anti-downgrade), plataforma del host (`<so>-<arquitectura>`, p. ej. windows-x86_64, macos-aarch64) y canal configurado (`manual-oss` o `pro-auto-update`); para auditorías offline cruzadas se pueden indicar explícitamente `--min-version <semver>`, `--platform <tag>` y `--channel <canal>`.
+- Verificar manifiesto de actualización firmado: capink --verify-update-manifest manifest.json [--artifact paquete.zip]. Por omisión se exige versión >= la versión del binario (anti-downgrade), plataforma del host (`<so>-<arquitectura>`, p. ej. windows-x86_64, macos-aarch64) y canal configurado (`manual-oss` o `pro-auto-update`); para auditorías offline cruzadas se pueden indicar explícitamente `--min-version <semver>`, `--platform <tag>` y `--channel <canal>`.
+- Clave pública de verificación: las builds release verifican licencias y manifiestos únicamente contra la clave pública Ed25519 embebida en el binario al compilar; no se indica ninguna clave por línea de comandos y una build sin clave embebida falla cerrada (sin Pro). El flag --pubkey-hex (y las variables CAPINK_LICENSE_PUBKEY_HEX / CAPINK_UPDATE_PUBKEY_HEX) solo se aceptan en builds debug para desarrollo y pruebas; en release --pubkey-hex se rechaza con error y las variables de entorno se ignoran.
 - Hoja de ruta v0.3+: Portal web en capink.pro con Checkout de Stripe, inicio de sesión en Cloudflare y distribución en Microsoft Store (MSIX), Apple App Store y Google Play entregando el mismo paquete App + Manual PDF.
 
 | Modalidad | Qué incluye la descarga / compra | Canal de actualizaciones |

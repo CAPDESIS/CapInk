@@ -127,8 +127,8 @@ CapInk/
 │   ├── FUNDING.yml
 │   ├── PULL_REQUEST_TEMPLATE.md
 │   ├── dependabot.yml
-│   ├── ISSUE_TEMPLATE/         # bug_report.yml, feature_request.yml, config.yml
-│   └── workflows/              # ci.yml, release.yml, deploy-site.yml, mirror.yml
+│   ├── ISSUE_TEMPLATE/         # bug_report.yml, feature_request.yml, performance_or_hardware.yml, config.yml
+│   └── workflows/              # ci.yml, release.yml, deploy-site.yml, pr-review.yml, mirror.yml
 ├── assets/
 │   └── icons/                  # capink-icon.svg, capink.ico, capink.icns, PNGs 16..1024
 ├── scripts/
@@ -160,5 +160,7 @@ CapInk/
     ├── COMPARISON.md           # Comparativa técnica transparente de 9 herramientas frente a competidores
     ├── MONETIZATION_AND_UPDATES.md # Modelo OSS manual vs. Pro Account + verificador firmado CAPINK-UPDATE-V1 (portal v0.3+)
     ├── SECURITY_COMPLIANCE.md  # Mapeo NIST SP 800-218 SSDF, MITRE ATT&CK, OWASP Top 10 / ASVS y headers CSP/TLS
+    ├── USER_MANUAL.md          # Manual de usuario generado por scripts/generate-manual.mjs (incluido en cada descarga)
+    ├── CapInk-User-Manual.pdf  # Manual de usuario PDF generado desde docs/USER_MANUAL.md
     └── MOBILE_FFI.md           # Integración downstream Android Overlay/Companion e iOS PencilKit (40 exports)
 ```

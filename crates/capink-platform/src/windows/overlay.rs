@@ -5999,7 +5999,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 phys_h,
                 new_dpi,
             ) {
-                updated = updated.with_refresh_rate_hz(probed_hz);
+                updated = updated.with_refresh_rate_hz(probed_hz).unwrap_or(updated);
                 let (tb_opt, wt_opt) = if let Ok(mut st) = rc.try_borrow_mut() {
                     st.monitor = updated;
                     let eff_profile = match st.perf_profile {

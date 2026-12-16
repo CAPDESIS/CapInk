@@ -1,6 +1,7 @@
 // Asserts served-HTML contracts for accessibility/SEO regressions. Run after `astro build`.
 import fs from "node:fs";
 import assert from "node:assert/strict";
+import "./check-touch-targets.mjs";
 
 const html = fs.readFileSync(new URL("./dist/index.html", import.meta.url), "utf8");
 
