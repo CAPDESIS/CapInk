@@ -14,6 +14,11 @@ const distDir = path.join(siteDir, "dist");
 assert.ok(fs.existsSync(path.join(distDir, "index.html")), "dist/index.html is missing; run `npm run build` first");
 
 const MIN_TARGET = 44;
+// Cold Chromium on CI can take well over 15 s to write DevToolsActivePort
+// (stderr arrives near the end of that window). Allow an explicit, bounded
+// 45 s for browser startup only; the publishing jobs allow 10-15 min, and
+// the check still fails closed with captured stderr on timeout.
+const BROWSER_LAUNCH_TIMEOUT_MS = 45_000;
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -115,7 +120,8 @@ async function launchBrowser(binary) {
   try {
     const portFile = path.join(userDataDir, "DevToolsActivePort");
     let port;
-    for (let attempt = 0; attempt < 150; attempt += 1) {
+    const launchDeadline = Date.now() + BROWSER_LAUNCH_TIMEOUT_MS;
+    while (port === undefined) {
       if (fs.existsSync(portFile)) {
         const [first] = fs.readFileSync(portFile, "utf8").split(/\r?\n/);
         if (/^\d+$/.test(first.trim())) {
@@ -124,6 +130,7 @@ async function launchBrowser(binary) {
         }
       }
       if (child.exitCode !== null) throw new Error(`browser exited before DevTools was ready: ${stderr}`);
+      if (Date.now() >= launchDeadline) break;
       await sleep(100);
     }
     if (!port) throw new Error(`timed out waiting for browser DevTools port: ${stderr}`);
