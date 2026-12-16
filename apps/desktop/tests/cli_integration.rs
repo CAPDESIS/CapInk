@@ -256,6 +256,100 @@ fn cli_bench_text_prints_percentiles() {
     assert!(stdout.contains("[BENCH] p50="));
 }
 
+#[test]
+fn cli_account_status_human_and_json_show_tier_grace_expiry_without_token() {
+    use capink_license::{
+        LicenseChannel, LicensePayload, LicenseTier, public_key_from_seed, sign_token,
+    };
+
+    let tmp = TempDirGuard::new("capink_cli_account_status");
+    let cfg_path = tmp.0.join("config.json");
+    let seed = [61u8; 32];
+    let pk = public_key_from_seed(&seed).unwrap();
+    let pk_hex = pk.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let exp = 3_000_000_000u64; // 2065-01-24 05:20:00 UTC, safely after the wall clock.
+    let payload = LicensePayload {
+        license_id: "lic_cli_status".to_owned(),
+        holder_hash: "sha256:test".to_owned(),
+        product: "capink".to_owned(),
+        tier: LicenseTier::Personal,
+        channels: vec![LicenseChannel::StripeWeb],
+        issued_at_unix: 1_700_000_000,
+        expires_at_unix: Some(exp),
+        offline_grace_days: 14,
+    };
+    let token = sign_token(&payload, &seed).unwrap();
+    let mut cfg = capink_core::AppConfig::default();
+    cfg.account.license_token = token.clone();
+    cfg.account.email = "alice.dev@example.com".to_owned();
+    cfg.account.update_channel = capink_core::UpdateChannel::ProAutoUpdate;
+    cfg.save_atomic(&cfg_path).unwrap();
+
+    let run = |extra: &[&str]| {
+        let out = capink_bin()
+            .arg("--account-status")
+            .arg("--config")
+            .arg(&cfg_path)
+            .args(["--pubkey-hex", &pk_hex])
+            .args(extra)
+            .output()
+            .expect("failed to execute capink --account-status");
+        assert!(
+            out.status.success(),
+            "status={}, stderr={}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    // Active license: human output shows tier, explicit non-grace indicator and UTC expiry.
+    let human = run(&[]);
+    assert!(human.contains("Status: ProAutoUpdate"), "{human}");
+    assert!(human.contains("Tier: Personal"), "{human}");
+    assert!(human.contains("In Grace Period: no"), "{human}");
+    assert!(
+        human.contains("Expires At: 2065-01-24 05:20:00 UTC"),
+        "{human}"
+    );
+    assert!(
+        human.contains("Account Email: al***@example.com"),
+        "{human}"
+    );
+    assert!(!human.contains(&token), "raw token leaked in human output");
+    assert!(!human.contains("alice.dev@example.com"));
+
+    // JSON keeps the existing keys and adds the verified expiry without leaking secrets.
+    let json_text = run(&["--json"]);
+    let json: serde_json::Value = serde_json::from_str(&json_text).unwrap();
+    assert_eq!(json["badge"], serde_json::json!("ProAutoUpdate"));
+    assert_eq!(json["tier"], serde_json::json!("Personal"));
+    assert_eq!(json["in_grace_period"], serde_json::json!(false));
+    assert_eq!(json["expires_at_unix"], serde_json::json!(exp));
+    assert_eq!(json["masked_email"], serde_json::json!("al***@example.com"));
+    assert_eq!(json["update_channel"], serde_json::json!("ProAutoUpdate"));
+    assert_eq!(json["auto_check_updates"], serde_json::json!(true));
+    assert_eq!(json["token_configured"], serde_json::json!(true));
+    assert!(!json_text.contains(&token));
+    assert!(!json_text.contains("alice.dev@example.com"));
+
+    // Persisted clock floor past expiry puts the same license in offline grace.
+    cfg.account.last_seen_unix = exp + 86_400;
+    cfg.save_atomic(&cfg_path).unwrap();
+    let grace_human = run(&[]);
+    assert!(grace_human.contains("Status: ProGrace"), "{grace_human}");
+    assert!(grace_human.contains("Tier: Personal"), "{grace_human}");
+    assert!(
+        grace_human.contains("In Grace Period: yes"),
+        "{grace_human}"
+    );
+    assert!(
+        grace_human.contains("Expires At: 2065-01-24 05:20:00 UTC"),
+        "{grace_human}"
+    );
+    assert!(!grace_human.contains(&token));
+}
+
 #[cfg(target_os = "windows")]
 #[test]
 fn windows_exe_is_gui_subsystem_with_embedded_icon_and_manifest() {
