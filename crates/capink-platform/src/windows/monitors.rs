@@ -123,7 +123,7 @@ pub fn virtual_desktop_rect(monitors: &[MonitorRect]) -> MonitorRect {
         phys_h,
         scale,
     )
-    .map(|rect| rect.with_refresh_rate_hz(max_hz))
+    .map(|rect| rect.with_refresh_rate_hz(max_hz).unwrap_or(rect))
     .unwrap_or(monitors[0])
 }
 
@@ -258,7 +258,7 @@ unsafe extern "system" fn enum_monitor_cb(
                 60
             };
             if let Some(rect) = monitor_rect_from_win32_rect(id, r, scale) {
-                out.push((is_primary, rect.with_refresh_rate_hz(hz)));
+                out.push((is_primary, rect.with_refresh_rate_hz(hz).unwrap_or(rect)));
             }
         }
         BOOL(1)
@@ -436,7 +436,10 @@ mod tests {
             1.0,
         )
         .unwrap();
-        let mons = [m1.with_refresh_rate_hz(60), m2.with_refresh_rate_hz(240)];
+        let mons = [
+            m1.with_refresh_rate_hz(60).unwrap(),
+            m2.with_refresh_rate_hz(240).unwrap(),
+        ];
         let vd = virtual_desktop_rect(&mons);
         assert_eq!(vd.phys_x, -2560);
         assert_eq!(vd.phys_y, 0);

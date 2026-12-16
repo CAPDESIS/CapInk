@@ -16,11 +16,14 @@ fn finite_or(value: f32, fallback: f32) -> f32 {
 pub enum ModelError {
     #[error("invalid hex color '{0}'")]
     InvalidHexColor(String),
-    #[error("invalid monitor dimensions ({width}x{height}) or dpi_scale ({dpi_scale})")]
+    #[error(
+        "invalid monitor (width={width}, height={height}, dpi_scale={dpi_scale}, refresh_rate_hz={refresh_rate_hz})"
+    )]
     InvalidMonitor {
         width: u32,
         height: u32,
         dpi_scale: f32,
+        refresh_rate_hz: u16,
     },
 }
 
@@ -217,8 +220,28 @@ impl ColorRgba {
 pub struct MonitorId(pub u32);
 
 /// Default monitor refresh rate when unspecified (`60 Hz`).
+const DEFAULT_REFRESH_RATE_HZ: u16 = 60;
+/// Minimum valid explicit monitor refresh rate (`30 Hz`).
+const MIN_REFRESH_RATE_HZ: u16 = 30;
+/// Maximum valid explicit monitor refresh rate (`1000 Hz`).
+const MAX_REFRESH_RATE_HZ: u16 = 1_000;
+
 fn default_refresh_rate_hz() -> u16 {
-    60
+    DEFAULT_REFRESH_RATE_HZ
+}
+
+/// Fail-closed refresh-rate contract shared by deserialization and
+/// `MonitorRect::with_refresh_rate_hz`.
+///
+/// - `0` / `1` are OS probe sentinels for "unknown / adapter default" -> `60 Hz`.
+/// - `30..=1000` Hz is valid and preserved verbatim.
+/// - Every other value (`2..=29`, `> 1000`) is rejected instead of silently clamped.
+fn normalize_refresh_rate_hz(hz: u16) -> Result<u16, u16> {
+    match hz {
+        0 | 1 => Ok(DEFAULT_REFRESH_RATE_HZ),
+        MIN_REFRESH_RATE_HZ..=MAX_REFRESH_RATE_HZ => Ok(hz),
+        _ => Err(hz),
+    }
 }
 
 /// Physical/DIP monitor rectangle with DPI scale (`1.0` = 96 DPI, `1.5` = 144 DPI).
@@ -248,7 +271,8 @@ pub struct MonitorRect {
     pub height: u32,
     /// Scale factor (`0.25..=8.0`), e.g. `1.0`, `1.25`, `1.5`, `2.0`.
     pub dpi_scale: f32,
-    /// Native display refresh rate in Hz (`30..=1000`, default `60`).
+    /// Native display refresh rate in Hz (`30..=1000`, default `60` when missing;
+    /// explicit `0`/`1` OS probe sentinels normalize to `60`; other values are rejected).
     #[serde(default = "default_refresh_rate_hz")]
     pub refresh_rate_hz: u16,
 }
@@ -295,11 +319,11 @@ impl TryFrom<RawMonitorRect> for MonitorRect {
                 raw.phys_width, raw.phys_height
             ));
         }
-        let refresh_rate_hz = if raw.refresh_rate_hz <= 1 {
-            60
-        } else {
-            raw.refresh_rate_hz.clamp(30, 1000)
-        };
+        let refresh_rate_hz = normalize_refresh_rate_hz(raw.refresh_rate_hz).map_err(|invalid| {
+            format!(
+                "invalid monitor refresh_rate_hz {invalid} (expected 0/1 for default 60 Hz or 30..=1000 Hz)"
+            )
+        })?;
         Ok(Self {
             id: raw.id,
             x: raw.x,
@@ -352,6 +376,7 @@ impl MonitorRect {
                 width,
                 height,
                 dpi_scale,
+                refresh_rate_hz: DEFAULT_REFRESH_RATE_HZ,
             });
         }
         Ok(Self {
@@ -365,7 +390,7 @@ impl MonitorRect {
             width,
             height,
             dpi_scale,
-            refresh_rate_hz: 60,
+            refresh_rate_hz: DEFAULT_REFRESH_RATE_HZ,
         })
     }
 
@@ -393,6 +418,7 @@ impl MonitorRect {
                 width: width_dip,
                 height: height_dip,
                 dpi_scale,
+                refresh_rate_hz: DEFAULT_REFRESH_RATE_HZ,
             });
         }
         if phys_width == 0 || phys_height == 0 || phys_width > 16_384 || phys_height > 16_384 {
@@ -400,6 +426,7 @@ impl MonitorRect {
                 width: phys_width,
                 height: phys_height,
                 dpi_scale,
+                refresh_rate_hz: DEFAULT_REFRESH_RATE_HZ,
             });
         }
         Ok(Self {
@@ -413,15 +440,25 @@ impl MonitorRect {
             width: width_dip,
             height: height_dip,
             dpi_scale,
-            refresh_rate_hz: 60,
+            refresh_rate_hz: DEFAULT_REFRESH_RATE_HZ,
         })
     }
 
-    /// Sets the detected native monitor refresh rate in Hz (clamped to `30..=1000`, `<= 1` -> `60`).
-    #[must_use]
-    pub fn with_refresh_rate_hz(mut self, hz: u16) -> Self {
-        self.refresh_rate_hz = if hz <= 1 { 60 } else { hz.clamp(30, 1000) };
-        self
+    /// Sets the detected native monitor refresh rate in Hz.
+    ///
+    /// `0` and `1` are OS "unknown / adapter default" sentinels normalized to `60 Hz`;
+    /// values in `30..=1000` are preserved; any other value returns
+    /// `ModelError::InvalidMonitor` instead of being silently clamped.
+    pub fn with_refresh_rate_hz(mut self, hz: u16) -> Result<Self, ModelError> {
+        let refresh_rate_hz =
+            normalize_refresh_rate_hz(hz).map_err(|_| ModelError::InvalidMonitor {
+                width: self.width,
+                height: self.height,
+                dpi_scale: self.dpi_scale,
+                refresh_rate_hz: hz,
+            })?;
+        self.refresh_rate_hz = refresh_rate_hz;
+        Ok(self)
     }
 
     /// Physical pixel width.
@@ -1580,22 +1617,69 @@ mod tests {
 
     #[test]
     fn monitor_rect_preserves_and_normalizes_refresh_rate_hz() {
-        let m = MonitorRect::new(MonitorId(1), 0, 0, 2560, 1440, 1.0)
-            .unwrap()
-            .with_refresh_rate_hz(240);
-        assert_eq!(m.refresh_rate_hz, 240);
+        let base = MonitorRect::new(MonitorId(1), 0, 0, 2560, 1440, 1.0).unwrap();
+        assert_eq!(base.with_refresh_rate_hz(240).unwrap().refresh_rate_hz, 240);
 
-        let fallback = m.with_refresh_rate_hz(0);
-        assert_eq!(fallback.refresh_rate_hz, 60);
+        // Explicit 0/1 OS probe sentinels normalize to the default 60 Hz.
+        assert_eq!(base.with_refresh_rate_hz(0).unwrap().refresh_rate_hz, 60);
+        assert_eq!(base.with_refresh_rate_hz(1).unwrap().refresh_rate_hz, 60);
 
-        let high = m.with_refresh_rate_hz(2500);
-        assert_eq!(high.refresh_rate_hz, 1000);
+        // The valid 30..=1000 range is preserved verbatim.
+        for hz in [30, 60, 144, 240, 1000] {
+            assert_eq!(
+                base.with_refresh_rate_hz(hz).unwrap().refresh_rate_hz,
+                hz,
+                "hz={hz}"
+            );
+        }
+
+        // 2..=29 and >1000 are rejected fail-closed instead of silently clamped.
+        for hz in [2, 29, 1001, 2500, u16::MAX] {
+            assert!(
+                matches!(
+                    base.with_refresh_rate_hz(hz),
+                    Err(ModelError::InvalidMonitor { refresh_rate_hz, .. }) if refresh_rate_hz == hz
+                ),
+                "hz={hz} must be rejected with InvalidMonitor"
+            );
+        }
 
         let legacy: MonitorRect = serde_json::from_str(
             r#"{"id":1,"x":0,"y":0,"width":1920,"height":1080,"dpi_scale":1.0}"#,
         )
         .unwrap();
         assert_eq!(legacy.refresh_rate_hz, 60);
+    }
+
+    #[test]
+    fn monitor_rect_deserialize_refresh_rate_hz_matches_builder_contract() {
+        let json_for = |hz: u16| {
+            format!(
+                r#"{{"id":1,"x":0,"y":0,"width":1920,"height":1080,"dpi_scale":1.0,"refresh_rate_hz":{hz}}}"#
+            )
+        };
+
+        for (hz, expected) in [
+            (0u16, 60u16),
+            (1, 60),
+            (30, 30),
+            (60, 60),
+            (240, 240),
+            (1000, 1000),
+        ] {
+            let parsed: MonitorRect = serde_json::from_str(&json_for(hz))
+                .unwrap_or_else(|err| panic!("hz={hz} should deserialize: {err}"));
+            assert_eq!(parsed.refresh_rate_hz, expected, "hz={hz}");
+        }
+
+        for hz in [2u16, 29, 1001, u16::MAX] {
+            let err = serde_json::from_str::<MonitorRect>(&json_for(hz))
+                .expect_err("invalid refresh_rate_hz must be rejected");
+            assert!(
+                err.to_string().contains("refresh_rate_hz"),
+                "hz={hz} error must mention refresh_rate_hz: {err}"
+            );
+        }
     }
 
     #[test]
