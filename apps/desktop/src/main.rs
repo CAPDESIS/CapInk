@@ -766,7 +766,7 @@ fn verify_update_manifest_files(
     now_unix: u64,
 ) -> Result<SignedUpdateManifest> {
     const MAX_MANIFEST_BYTES: usize = 256 * 1024;
-    const MAX_ARTIFACT_BYTES: u64 = 256 * 1024 * 1024;
+    const MAX_ARTIFACT_BYTES: u64 = capink_license::MAX_ARTIFACT_VERIFY_BYTES;
     let mfile = std::fs::File::open(manifest_path).with_context(|| {
         format!(
             "cannot open update manifest '{}' (check that the file exists and is readable)",
@@ -803,32 +803,35 @@ fn verify_update_manifest_files(
     verify_manifest_with_policy(&manifest, &pk, &policy)
         .map_err(|e| anyhow::anyhow!("manifest verification failed: {e}"))?;
     if let Some(art_path) = artifact_path {
-        let mut afile = std::fs::File::open(art_path)
-            .with_context(|| format!("cannot open update artifact '{}'", art_path.display()))?;
-        let expected = parse_hex_32(&manifest.sha256_hex)
-            .map_err(|e| anyhow::anyhow!("manifest sha256_hex invalid: {e}"))?;
-        let mut hasher = sha2::Sha256::new();
-        let mut buf = [0u8; 64 * 1024];
-        let mut total_read = 0u64;
-        loop {
-            let n = afile.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            total_read = total_read.saturating_add(n as u64);
-            anyhow::ensure!(
-                total_read <= MAX_ARTIFACT_BYTES,
-                "artifact exceeds 256 MiB verification cap"
-            );
-            hasher.update(&buf[..n]);
-        }
-        let actual: [u8; 32] = hasher.finalize().into();
-        anyhow::ensure!(
-            actual.ct_eq(&expected).unwrap_u8() == 1,
-            "artifact SHA-256 verification failed"
-        );
+        verify_update_artifact_file(art_path, &manifest.sha256_hex, MAX_ARTIFACT_BYTES)?;
     }
     Ok(manifest)
+}
+
+/// Streams the artifact through the `capink-license` bounded SHA-256 verifier, preserving the
+/// CLI's path-qualified open error and stable user-facing failure messages.
+fn verify_update_artifact_file(
+    art_path: &Path,
+    expected_sha256_hex: &str,
+    max_bytes: u64,
+) -> Result<()> {
+    let mut afile = std::fs::File::open(art_path)
+        .with_context(|| format!("cannot open update artifact '{}'", art_path.display()))?;
+    capink_license::verify_artifact_reader(&mut afile, expected_sha256_hex, max_bytes).map_err(
+        |err| match err {
+            capink_license::UpdateError::InvalidHex(reason) => {
+                anyhow::anyhow!("manifest sha256_hex invalid: invalid hex digest: {reason}")
+            }
+            capink_license::UpdateError::ArtifactTooLarge { .. } => {
+                anyhow::anyhow!("artifact exceeds 256 MiB verification cap")
+            }
+            capink_license::UpdateError::HashMismatch => {
+                anyhow::anyhow!("artifact SHA-256 verification failed")
+            }
+            capink_license::UpdateError::ArtifactIo(msg) => anyhow::anyhow!("{msg}"),
+            other => anyhow::anyhow!("{other}"),
+        },
+    )
 }
 
 fn capink_log_dir(config_path: &Path) -> PathBuf {
@@ -3424,6 +3427,50 @@ mod tests {
         let msg = format!("{err:#}");
         assert!(msg.contains("bad.json"), "{msg}");
         assert!(msg.contains("not a valid CAPINK-UPDATE-V1"), "{msg}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn verify_update_artifact_file_bounds_size_and_preserves_messages() {
+        let dir = std::env::temp_dir().join(format!("capink_va_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let art = dir.join("artifact.bin");
+        let data = vec![0x5au8; 4096];
+        std::fs::write(&art, &data).unwrap();
+        let sha_hex = sha2::Sha256::digest(&data)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+
+        // Exact cap boundary succeeds; one byte less rejects with the legacy message.
+        verify_update_artifact_file(&art, &sha_hex, data.len() as u64).unwrap();
+        let err = verify_update_artifact_file(&art, &sha_hex, data.len() as u64 - 1)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, "artifact exceeds 256 MiB verification cap");
+
+        let mut tampered = data.clone();
+        tampered[0] ^= 0xff;
+        std::fs::write(&art, &tampered).unwrap();
+        let err = verify_update_artifact_file(&art, &sha_hex, u64::MAX)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, "artifact SHA-256 verification failed");
+
+        let err = verify_update_artifact_file(&art, "not-hex", u64::MAX)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            err,
+            "manifest sha256_hex invalid: invalid hex digest: expected 64 hex chars"
+        );
+
+        let missing = dir.join("missing.bin");
+        let err = verify_update_artifact_file(&missing, &sha_hex, u64::MAX)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("cannot open update artifact"), "{err}");
+        assert!(err.contains("missing.bin"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
