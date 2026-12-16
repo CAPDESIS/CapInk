@@ -2898,6 +2898,16 @@ pub fn run_overlay_event_loop_with_config_path(
     warm_video_devices_async();
     let mut clean_cfg = config.clone();
     clean_cfg.sanitize();
+    let wall_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let account_badge = crate::account_badge::refresh_account_badge(
+        &mut clean_cfg.account,
+        capink_license::EMBEDDED_LICENSE_PUBKEY_HEX,
+        wall_unix,
+        config_path.as_deref(),
+    );
 
     let mons = enumerate_monitors();
     if mons.is_empty() {
@@ -3030,7 +3040,7 @@ pub fn run_overlay_event_loop_with_config_path(
             prefer_high_perf_gpu: hw_rec.prefer_high_perf_gpu,
             debouncer: ActionDebouncer::new(clean_cfg.accessibility.debounce_ms),
             action_debounce_ms: clean_cfg.accessibility.debounce_ms,
-            account_badge: clean_cfg.account.fallback_badge(),
+            account_badge,
             config_persist_pending: false,
             settings_window: None,
             settings_pending_apply: Arc::new(Mutex::new(None)),
