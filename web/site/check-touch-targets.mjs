@@ -7,13 +7,18 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const siteDir = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.join(siteDir, "dist");
 assert.ok(fs.existsSync(path.join(distDir, "index.html")), "dist/index.html is missing; run `npm run build` first");
 
 const MIN_TARGET = 44;
+// Cold Chromium on CI can take well over 15 s to write DevToolsActivePort
+// (stderr arrives near the end of that window). Allow an explicit, bounded
+// 45 s for browser startup only; the publishing jobs allow 10-15 min, and
+// the check still fails closed with captured stderr on timeout.
+const BROWSER_LAUNCH_TIMEOUT_MS = 45_000;
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -115,7 +120,8 @@ async function launchBrowser(binary) {
   try {
     const portFile = path.join(userDataDir, "DevToolsActivePort");
     let port;
-    for (let attempt = 0; attempt < 150; attempt += 1) {
+    const launchDeadline = Date.now() + BROWSER_LAUNCH_TIMEOUT_MS;
+    while (port === undefined) {
       if (fs.existsSync(portFile)) {
         const [first] = fs.readFileSync(portFile, "utf8").split(/\r?\n/);
         if (/^\d+$/.test(first.trim())) {
@@ -124,6 +130,7 @@ async function launchBrowser(binary) {
         }
       }
       if (child.exitCode !== null) throw new Error(`browser exited before DevTools was ready: ${stderr}`);
+      if (Date.now() >= launchDeadline) break;
       await sleep(100);
     }
     if (!port) throw new Error(`timed out waiting for browser DevTools port: ${stderr}`);
@@ -221,29 +228,24 @@ const scenarios = [
   { name: "desktop-fine-1280x800", width: 1280, height: 800, mobile: false, touch: false, enforce: false },
 ];
 
-const browser = await launchBrowser(findBrowser());
-const { server, baseUrl } = await startStaticServer();
-const summary = [];
-
-try {
-  await browser.cdp.send("Page.enable");
-  await browser.cdp.send("Runtime.enable");
+export async function runTouchTargetScenarios(cdp, baseUrl) {
+  const summary = [];
 
   for (const scenario of scenarios) {
-    await browser.cdp.send("Emulation.setDeviceMetricsOverride", {
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
       width: scenario.width,
       height: scenario.height,
       deviceScaleFactor: 1,
       mobile: scenario.mobile,
     });
-    await browser.cdp.send("Emulation.setTouchEmulationEnabled", { enabled: scenario.touch });
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: scenario.touch });
 
-    const loaded = browser.cdp.once("Page.loadEventFired");
-    await browser.cdp.send("Page.navigate", { url: `${baseUrl}?scenario=${scenario.name}` });
+    const loaded = cdp.once("Page.loadEventFired");
+    await cdp.send("Page.navigate", { url: `${baseUrl}?scenario=${scenario.name}` });
     await loaded;
     await sleep(250);
 
-    const evaluated = await browser.cdp.send("Runtime.evaluate", {
+    const evaluated = await cdp.send("Runtime.evaluate", {
       awaitPromise: true,
       returnByValue: true,
       expression: `(async () => {
@@ -351,10 +353,26 @@ try {
       `${scenario.name}: header=${data.header.length} demo=${data.demoControls.length} keycast=${data.keycastButtons.length} footer=${data.footerLinks.length} scrollWidth=${data.scrollWidth}/${data.innerWidth}`,
     );
   }
-} finally {
-  await browser.close();
-  await new Promise((resolve) => server.close(resolve));
+  return summary;
 }
 
-for (const line of summary) console.log(`  ${line}`);
-console.log("check-touch-targets: >=44x44 targets and zero 320px/360px overflow OK");
+export async function withBrowserSession(task) {
+  const browser = await launchBrowser(findBrowser());
+  const { server, baseUrl } = await startStaticServer();
+  try {
+    await browser.cdp.send("Page.enable");
+    await browser.cdp.send("Runtime.enable");
+    return await task({ cdp: browser.cdp, baseUrl });
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+const isMainModule =
+  process.argv[1] !== undefined && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+if (isMainModule) {
+  const lines = await withBrowserSession(({ cdp, baseUrl }) => runTouchTargetScenarios(cdp, baseUrl));
+  for (const line of lines) console.log(`  ${line}`);
+  console.log("check-touch-targets: >=44x44 targets and zero 320px/360px overflow OK");
+}
