@@ -895,79 +895,65 @@ fn capink_log_dir(config_path: &Path) -> PathBuf {
 }
 
 fn fallback_log_dir() -> PathBuf {
-    let user = std::env::var_os("USER")
-        .or_else(|| std::env::var_os("USERNAME"))
-        .map(|raw| raw.to_string_lossy().into_owned())
-        .map(|raw| {
-            raw.chars()
-                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
-                .take(64)
-                .collect::<String>()
-        })
-        .filter(|user| !user.is_empty() && user != "." && user != "..")
-        .unwrap_or_else(|| "user".to_owned());
-    std::env::temp_dir().join(format!("capink-logs-{user}"))
+    // %TEMP% is already per-user on Windows; keep a user suffix on shared Unix /tmp.
+    #[cfg(windows)]
+    {
+        std::env::temp_dir().join("capink-logs")
+    }
+    #[cfg(not(windows))]
+    {
+        let user = std::env::var("USER")
+            .or_else(|_| std::env::var("USERNAME"))
+            .unwrap_or_default();
+        let mut name = String::from("capink-logs-");
+        name.extend(
+            user.chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+                .take(32),
+        );
+        if name.len() == 12 {
+            name.push_str("user");
+        }
+        std::env::temp_dir().join(name)
+    }
 }
 
-fn validate_fallback_log_dir(dir: &Path) -> std::result::Result<(), String> {
+fn fallback_dir_is_private(dir: &Path) -> bool {
     match std::fs::symlink_metadata(dir) {
         Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err("refusing symlinked fallback log directory".to_owned());
-            }
+            // symlink_metadata does not follow links, so is_dir() rejects symlinks too.
             if !meta.is_dir() {
-                return Err("fallback log path exists but is not a directory".to_owned());
+                return false;
             }
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt as _;
-                let mode = meta.permissions().mode() & 0o777;
-                if mode & 0o077 != 0 {
-                    return Err(format!(
-                        "fallback log directory permissions {mode:04o} are not private"
-                    ));
+                if meta.permissions().mode() & 0o077 != 0 {
+                    return false;
                 }
             }
-            Ok(())
+            true
         }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(format!("could not inspect fallback log directory: {err}")),
+        Err(err) => err.kind() == std::io::ErrorKind::NotFound,
     }
 }
 
 fn init_rolling_logger(
-    primary_dir: &Path,
-    fallback_dir: &Path,
-) -> (Option<Arc<RollingLogger>>, Option<PathBuf>) {
-    match RollingLogger::new(primary_dir.to_path_buf()) {
-        Ok(logger) => (Some(Arc::new(logger)), None),
-        Err(primary_err) => {
-            eprintln!(
-                "[capink] Could not initialize rolling logger in {}: {primary_err}",
-                primary_dir.display()
-            );
-            if let Err(err) = validate_fallback_log_dir(fallback_dir) {
-                eprintln!(
-                    "[capink] Could not initialize fallback rolling logger in {}: {err}",
-                    fallback_dir.display()
-                );
-                return (None, None);
-            }
-            match RollingLogger::new(fallback_dir.to_path_buf()) {
-                Ok(logger) => {
-                    eprintln!(
-                        "[capink] Using fallback rolling logger in {} after primary failure",
-                        fallback_dir.display()
-                    );
-                    (Some(Arc::new(logger)), Some(fallback_dir.to_path_buf()))
-                }
-                Err(fallback_err) => {
-                    eprintln!(
-                        "[capink] Could not initialize fallback rolling logger in {}: {fallback_err}",
-                        fallback_dir.display()
-                    );
-                    (None, None)
-                }
+    primary_dir: PathBuf,
+    fallback_dir: impl FnOnce() -> PathBuf,
+) -> Option<Arc<RollingLogger>> {
+    match RollingLogger::new(primary_dir) {
+        Ok(logger) => Some(Arc::new(logger)),
+        Err(err) => {
+            let fallback_dir = fallback_dir();
+            if fallback_dir_is_private(&fallback_dir)
+                && let Ok(logger) = RollingLogger::new(fallback_dir)
+            {
+                eprintln!("[capink] Using fallback rolling logger");
+                Some(Arc::new(logger))
+            } else {
+                eprintln!("[capink] Could not initialize rolling logger: {err}");
+                None
             }
         }
     }
@@ -3055,8 +3041,7 @@ fn init_interactive_session(
     config_path: &Path,
     app_config: &AppConfig,
 ) -> Result<InteractiveSessionInit> {
-    let log_dir = capink_log_dir(config_path);
-    let (logger, _active_log_dir) = init_rolling_logger(&log_dir, &fallback_log_dir());
+    let logger = init_rolling_logger(capink_log_dir(config_path), fallback_log_dir);
 
     if !config_path.exists()
         && let Err(err) = app_config.save_atomic(config_path)
@@ -4765,9 +4750,8 @@ mod tests {
         let primary = temp.0.join("logs");
         let fallback = temp.0.join("fallback_logs");
 
-        let (logger, active_dir) = init_rolling_logger(&primary, &fallback);
-        let logger = logger.expect("primary logger must initialize");
-        assert!(active_dir.is_none());
+        let logger = init_rolling_logger(primary.clone(), || fallback.clone())
+            .expect("primary logger must initialize");
         assert!(!fallback.exists(), "fallback dir must not be created");
 
         log_line(
@@ -4787,9 +4771,9 @@ mod tests {
         std::fs::write(&primary, b"not a directory").unwrap();
         let fallback = temp.0.join("fallback_logs");
 
-        let (logger, active_dir) = init_rolling_logger(&primary, &fallback);
-        let logger = logger.expect("fallback logger must initialize");
-        assert_eq!(active_dir.as_deref(), Some(fallback.as_path()));
+        let logger = init_rolling_logger(primary.clone(), || fallback.clone())
+            .expect("fallback logger must initialize");
+        assert!(fallback.is_dir(), "fallback dir must be created");
 
         log_line(
             Some(&logger),
@@ -4830,9 +4814,8 @@ mod tests {
         std::fs::write(&primary, b"not a directory").unwrap();
         std::fs::write(&fallback, b"not a directory either").unwrap();
 
-        let (logger, active_dir) = init_rolling_logger(&primary, &fallback);
+        let logger = init_rolling_logger(primary, || fallback);
         assert!(logger.is_none());
-        assert!(active_dir.is_none());
         // Existing production call sites tolerate a None logger without panicking.
         log_line(
             logger.as_ref(),
@@ -4844,17 +4827,35 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn init_rolling_logger_rejects_symlinked_fallback_dir() {
+        use std::os::unix::fs::PermissionsExt as _;
+
         let temp = TempDirGuard::new("capink_logger_symlink");
         let primary = temp.0.join("logs");
         std::fs::write(&primary, b"not a directory").unwrap();
         let target = temp.0.join("target_logs");
         std::fs::create_dir_all(&target).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700)).unwrap();
         let fallback = temp.0.join("fallback_logs");
         std::os::unix::fs::symlink(&target, &fallback).unwrap();
 
-        let (logger, active_dir) = init_rolling_logger(&primary, &fallback);
-        assert!(logger.is_none());
-        assert!(active_dir.is_none());
+        assert!(init_rolling_logger(primary, || fallback).is_none());
+        assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn init_rolling_logger_rejects_permissive_existing_fallback_dir() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let temp = TempDirGuard::new("capink_logger_perms");
+        let primary = temp.0.join("logs");
+        std::fs::write(&primary, b"not a directory").unwrap();
+        let fallback = temp.0.join("fallback_logs");
+        std::fs::create_dir_all(&fallback).unwrap();
+        std::fs::set_permissions(&fallback, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(init_rolling_logger(primary, || fallback.clone()).is_none());
+        assert_eq!(std::fs::read_dir(&fallback).unwrap().count(), 0);
     }
 
     fn assert_login_scrubbed(log_txt: &str) {
