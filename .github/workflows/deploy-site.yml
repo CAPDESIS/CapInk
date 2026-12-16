@@ -78,6 +78,10 @@ jobs:
           test -f web/site/dist/.htaccess
           grep -Fq "frame-ancestors 'none'" web/site/dist/.htaccess
           grep -Fq "Strict-Transport-Security" web/site/dist/.htaccess
+          grep -Fq "RewriteEngine On" web/site/dist/.htaccess
+          grep -Fq 'RewriteCond %{HTTP_HOST} ^www\.capink\.pro$ [NC]' web/site/dist/.htaccess
+          grep -Fq "RewriteRule ^(.*)\$ https://capink.pro/\$1 [R=301,L]" web/site/dist/.htaccess
+          grep -Fq 'RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]' web/site/dist/.htaccess
           grep -Fq "upgrade-insecure-requests" web/site/dist/_headers
           grep -Fq 'application/ld+json' web/site/dist/index.html
           grep -Fq "https://capink.pro/sitemap-index.xml" web/site/dist/robots.txt
