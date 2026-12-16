@@ -610,4 +610,21 @@ mod tests {
         assert_eq!(parse_target_fps_override("10"), Some(TARGET_FPS_MIN));
         assert_eq!(parse_target_fps_override("invalid"), None);
     }
+
+    #[test]
+    fn hardware_profiles_doc_declares_same_refresh_range_as_probes_and_clamps() {
+        const DOC: &str = include_str!("../../../docs/HARDWARE_PROFILES.md");
+        let canonical = format!("`{TARGET_FPS_MIN}–{TARGET_FPS_UNCAPPED} Hz`");
+        // max_display_refresh_hz (L18), the three native-Hz profile rows (L53-L55), and
+        // the Adaptive Refresh Rate section (L58) must all state the probed/clamped range.
+        assert_eq!(
+            DOC.matches(&canonical).count(),
+            5,
+            "docs/HARDWARE_PROFILES.md must document the refresh range as {canonical} in all 5 places"
+        );
+        assert!(
+            !DOC.contains("60–480") && !DOC.contains("60-480"),
+            "docs/HARDWARE_PROFILES.md must not claim the stale 60–480 Hz range"
+        );
+    }
 }

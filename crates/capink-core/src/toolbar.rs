@@ -1,7 +1,7 @@
 use crate::config::{ToolbarConfig, ToolbarItem, ToolbarOrientation, ToolbarPosition};
 use crate::hotkeys::{Action, HotkeyProfile, KeyboardLayout};
 use crate::i18n::{Locale, UiKey, tr};
-use crate::model::{ColorRgba, MonitorRect, ToolKind};
+use crate::model::{ColorRgba, MonitorRect, ToolKind, is_bright_color};
 
 pub const BASE_GRIP_W: i32 = 24;
 pub const BASE_BTN_W: i32 = 38;
@@ -671,6 +671,24 @@ pub fn lerp_color(a: ColorRgba, b: ColorRgba, t: f32) -> ColorRgba {
             .clamp(0.0, 255.0) as u8
     };
     ColorRgba::new(mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b), mix(a.a, b.a))
+}
+
+/// Visible highlighter swatch color for toolbar chrome.
+///
+/// On the Light palette, bright ink colors (`perceived_luma > 160`, canonical shared threshold)
+/// are lerped 28% toward `fg_bright` so the swatch stays legible on light chrome; darker colors
+/// and Dark/HighContrast palettes keep the raw active color.
+#[inline]
+pub fn highlighter_swatch_color(
+    active_color: ColorRgba,
+    fg_bright: ColorRgba,
+    theme: ResolvedTheme,
+) -> ColorRgba {
+    if theme == ResolvedTheme::Light && is_bright_color(active_color) {
+        lerp_color(active_color, fg_bright, 0.28)
+    } else {
+        active_color
+    }
 }
 
 #[inline]
@@ -1698,5 +1716,37 @@ mod tests {
         assert_ne!(old_idx, None);
         assert_eq!(anim2.active_pill_idx, None);
         assert_eq!(anim2.active_pill_alpha, 0.0);
+    }
+
+    #[test]
+    fn highlighter_swatch_uses_canonical_perceived_luma_threshold() {
+        let light = ToolbarPalette::for_theme(ResolvedTheme::Light);
+        let dark = ToolbarPalette::for_theme(ResolvedTheme::Dark);
+        let hc = ToolbarPalette::for_theme(ResolvedTheme::HighContrast);
+        let gray160 = ColorRgba::new(160, 160, 160, 255);
+        let gray161 = ColorRgba::new(161, 161, 161, 255);
+        let gray163 = ColorRgba::new(163, 163, 163, 255);
+
+        // Light theme: gray 163 is bright (>160) and lerps toward fg_bright; gray 160 stays raw.
+        let swatch163 = highlighter_swatch_color(gray163, light.fg_bright, ResolvedTheme::Light);
+        assert_ne!(swatch163, gray163);
+        assert_eq!(swatch163, lerp_color(gray163, light.fg_bright, 0.28));
+        assert_ne!(
+            highlighter_swatch_color(gray161, light.fg_bright, ResolvedTheme::Light),
+            gray161
+        );
+        assert_eq!(
+            highlighter_swatch_color(gray160, light.fg_bright, ResolvedTheme::Light),
+            gray160
+        );
+        // Dark and HighContrast palettes preserve the raw active color.
+        assert_eq!(
+            highlighter_swatch_color(gray163, dark.fg_bright, ResolvedTheme::Dark),
+            gray163
+        );
+        assert_eq!(
+            highlighter_swatch_color(gray163, hc.fg_bright, ResolvedTheme::HighContrast),
+            gray163
+        );
     }
 }

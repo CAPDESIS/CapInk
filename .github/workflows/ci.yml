@@ -300,12 +300,14 @@ jobs:
               shasum -a 256 "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
             fi
           )
-          echo "## Target: ${{ matrix.label }} (\`${{ matrix.target }}\`)" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Binary size: ${SIZE_BYTES} bytes (< 2,621,440 bytes limit)" >> "$GITHUB_STEP_SUMMARY"
-          echo "- SHA-256: \`$(cut -d' ' -f1 "out/${{ matrix.asset }}.sha256")\`" >> "$GITHUB_STEP_SUMMARY"
-          echo '```json' >> "$GITHUB_STEP_SUMMARY"
-          cat out/bench.json >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## Target: ${{ matrix.label }} (\`${{ matrix.target }}\`)"
+            echo "- Binary size: ${SIZE_BYTES} bytes (< 2,621,440 bytes limit)"
+            echo "- SHA-256: \`$(cut -d' ' -f1 "out/${{ matrix.asset }}.sha256")\`"
+            echo '```json'
+            cat out/bench.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: build-${{ matrix.label }}
@@ -391,7 +393,9 @@ jobs:
       - name: Verify Stream Deck bridge reconnect
         run: node plugins/streamdeck/bridge.reconnect.test.js
       - name: Verify User Manual Markdown & PDF determinism
-        run: node scripts/generate-manual.mjs --check
+        run: |
+          node scripts/generate-manual.mjs --check
+          node --test scripts/generate-manual.test.mjs
       - working-directory: web/site
         run: |
           npm ci
@@ -411,7 +415,18 @@ jobs:
           [[ "$PDF_HDR" == "%PDF-1.4"* ]]
           grep -Fq '<meta http-equiv="Content-Security-Policy"' dist/index.html
           grep -Fq 'application/ld+json' dist/index.html
-          ! grep -rnE "capink[.]com" dist
+          # Fail closed: grep must exit 1 (no matches). Exit 0 means a deprecated domain
+          # leaked into dist; exit >=2 means grep itself failed (missing dir, bad pattern, I/O).
+          GREP_RC=0
+          grep -rnE "capink[.]com" dist || GREP_RC=$?
+          if [ "$GREP_RC" -eq 0 ]; then
+            echo "ERROR: deprecated capink[.]com domain reference found in dist" >&2
+            exit 1
+          fi
+          if [ "$GREP_RC" -ne 1 ]; then
+            echo "ERROR: grep failed with exit code ${GREP_RC} while scanning dist for capink[.]com" >&2
+            exit 1
+          fi
           python3 -c '
           import pathlib, re
           dist = pathlib.Path("dist")

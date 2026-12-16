@@ -4,6 +4,7 @@ pub(crate) mod export_io;
 pub mod linux;
 pub mod macos;
 pub mod traits;
+pub(crate) mod wide;
 #[cfg(target_os = "windows")]
 pub mod windows;
 

@@ -2586,9 +2586,14 @@ impl CapInkEngine {
                     None
                 }
             });
-        let Some(idx) = hit_idx else {
+        let Some(hit_idx) = hit_idx else {
             return false;
         };
+        // Closing the active session may re-insert its original `TextItem`
+        // at `orig_idx`, shifting every index `>= orig_idx` by +1. Capture the
+        // clicked item before closing and resolve its index again afterwards.
+        let target = self.doc.texts[hit_idx].clone();
+        let target_id = target.id;
         if let Some(existing) = &self.active_text_session {
             if !existing.buffer.trim().is_empty() || existing.editing_original.is_some() {
                 let _ = self.commit_text_edit();
@@ -2596,6 +2601,18 @@ impl CapInkEngine {
                 self.cancel_text_edit();
             }
         }
+        let idx = if self.doc.texts.get(hit_idx) == Some(&target) {
+            hit_idx
+        } else if self.doc.texts.get(hit_idx + 1) == Some(&target) {
+            hit_idx + 1
+        } else if target_id != 0 {
+            match self.doc.texts.iter().rposition(|t| t.id == target_id) {
+                Some(idx) => idx,
+                None => return false,
+            }
+        } else {
+            return false;
+        };
         if idx >= self.doc.texts.len() {
             return false;
         }
@@ -6130,6 +6147,180 @@ mod tests {
         assert_eq!(engine.doc.texts[0].markdown, "Alpha line\nBeta ");
         assert!(engine.redo());
         assert_eq!(engine.doc.texts[0].markdown, "Alpha line\nBeta v2");
+    }
+
+    #[test]
+    fn reedit_text_after_prior_reedit_commit_opens_clicked_item() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        let positions = [(0.1, 0.1), (0.1, 0.4), (0.1, 0.7)];
+        for (idx, markdown) in ["T0", "T1", "T2"].into_iter().enumerate() {
+            engine.add_text_block(positions[idx], 24.0, markdown.to_string());
+        }
+        let ids: Vec<u64> = engine.doc.texts.iter().map(|t| t.id).collect();
+
+        // Start re-editing T0 and change it, then click T2 without closing.
+        assert!(engine.begin_reedit_text_at((0.11, 0.1)));
+        assert_eq!(engine.active_text_session().unwrap().buffer, "T0");
+        engine.text_insert_str(" edited");
+        assert!(engine.begin_reedit_text_at((0.11, 0.7)));
+
+        let active = engine.active_text_session().unwrap();
+        assert_eq!(active.buffer, "T2");
+        assert_eq!(active.pos, positions[2]);
+        let (orig_idx, prev) = active.editing_original.as_ref().unwrap();
+        assert_eq!(*orig_idx, 2);
+        assert_eq!(prev.id, ids[2]);
+        let markdowns: Vec<&str> = engine
+            .doc
+            .texts
+            .iter()
+            .map(|t| t.markdown.as_str())
+            .collect();
+        assert_eq!(markdowns, ["T0 edited", "T1"]);
+        assert_eq!(engine.doc.texts.len(), 2);
+
+        // Committing the clicked session restores T2 at the end in order.
+        assert!(engine.commit_text_edit());
+        let markdowns: Vec<&str> = engine
+            .doc
+            .texts
+            .iter()
+            .map(|t| t.markdown.as_str())
+            .collect();
+        assert_eq!(markdowns, ["T0 edited", "T1", "T2"]);
+        assert_eq!(
+            engine.doc.texts.iter().map(|t| t.id).collect::<Vec<_>>(),
+            ids
+        );
+        assert_eq!(
+            engine.doc.texts.iter().map(|t| t.pos).collect::<Vec<_>>(),
+            positions
+        );
+    }
+
+    #[test]
+    fn reedit_text_on_second_of_two_texts_opens_clicked_item() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        let positions = [(0.1, 0.1), (0.1, 0.4)];
+        engine.add_text_block(positions[0], 24.0, "T0".to_string());
+        engine.add_text_block(positions[1], 24.0, "T1".to_string());
+        let ids: Vec<u64> = engine.doc.texts.iter().map(|t| t.id).collect();
+
+        assert!(engine.begin_reedit_text_at((0.11, 0.1)));
+        assert_eq!(engine.active_text_session().unwrap().buffer, "T0");
+        assert!(engine.begin_reedit_text_at((0.11, 0.4)));
+
+        let active = engine.active_text_session().unwrap();
+        assert_eq!(active.buffer, "T1");
+        assert_eq!(active.pos, positions[1]);
+        let (orig_idx, prev) = active.editing_original.as_ref().unwrap();
+        assert_eq!(*orig_idx, 1);
+        assert_eq!(prev.id, ids[1]);
+        assert_eq!(engine.doc.texts.len(), 1);
+        assert_eq!(engine.doc.texts[0].markdown, "T0");
+
+        assert!(engine.commit_text_edit());
+        assert_eq!(engine.doc.texts.len(), 2);
+        assert_eq!(
+            engine
+                .doc
+                .texts
+                .iter()
+                .map(|t| (t.markdown.as_str(), t.id, t.pos))
+                .collect::<Vec<_>>(),
+            vec![("T0", ids[0], positions[0]), ("T1", ids[1], positions[1]),]
+        );
+    }
+
+    #[test]
+    fn reedit_text_after_prior_reedit_cleared_buffer_removes_original_before_target() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        let positions = [(0.1, 0.1), (0.1, 0.4)];
+        engine.add_text_block(positions[0], 24.0, "T0".to_string());
+        engine.add_text_block(positions[1], 24.0, "T1".to_string());
+        let ids: Vec<u64> = engine.doc.texts.iter().map(|t| t.id).collect();
+
+        assert!(engine.begin_reedit_text_at((0.11, 0.1)));
+        engine.text_delete_word_backward();
+        assert_eq!(engine.active_text_session().unwrap().buffer, "");
+
+        // Closing the emptied re-edit deletes T0 instead of reinserting it.
+        assert!(engine.begin_reedit_text_at((0.11, 0.4)));
+        let active = engine.active_text_session().unwrap();
+        assert_eq!(active.buffer, "T1");
+        assert_eq!(active.pos, positions[1]);
+        let (orig_idx, prev) = active.editing_original.as_ref().unwrap();
+        assert_eq!(*orig_idx, 0);
+        assert_eq!(prev.id, ids[1]);
+        assert!(engine.doc.texts.is_empty());
+
+        assert!(engine.commit_text_edit());
+        assert_eq!(engine.doc.texts.len(), 1);
+        assert_eq!(engine.doc.texts[0].markdown, "T1");
+        assert_eq!(engine.doc.texts[0].id, ids[1]);
+        assert_eq!(engine.doc.texts[0].pos, positions[1]);
+    }
+
+    #[test]
+    fn reedit_text_targets_clicked_item_after_cancel_and_new_text_commit() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        let positions = [(0.1, 0.1), (0.1, 0.4), (0.1, 0.7)];
+        for (idx, markdown) in ["T0", "T1", "T2"].into_iter().enumerate() {
+            engine.add_text_block(positions[idx], 24.0, markdown.to_string());
+        }
+        let ids: Vec<u64> = engine.doc.texts.iter().map(|t| t.id).collect();
+
+        // Empty new session takes the cancel path; clicked T1 must still open.
+        engine.begin_text_edit((0.8, 0.8));
+        assert!(engine.begin_reedit_text_at((0.11, 0.4)));
+        let active = engine.active_text_session().unwrap();
+        assert_eq!(active.buffer, "T1");
+        assert_eq!(active.pos, positions[1]);
+        assert_eq!(active.editing_original.as_ref().unwrap().0, 1);
+        assert_eq!(active.editing_original.as_ref().unwrap().1.id, ids[1]);
+        assert!(engine.commit_text_edit());
+        assert_eq!(
+            engine
+                .doc
+                .texts
+                .iter()
+                .map(|t| (t.id, t.pos))
+                .collect::<Vec<_>>(),
+            vec![
+                (ids[0], positions[0]),
+                (ids[1], positions[1]),
+                (ids[2], positions[2]),
+            ]
+        );
+
+        // Non-empty new session appends at the end; clicked T1 still opens.
+        engine.begin_text_edit((0.8, 0.8));
+        engine.text_insert_str("NEW");
+        assert!(engine.begin_reedit_text_at((0.11, 0.4)));
+        let active = engine.active_text_session().unwrap();
+        assert_eq!(active.buffer, "T1");
+        assert_eq!(active.pos, positions[1]);
+        assert_eq!(active.editing_original.as_ref().unwrap().0, 1);
+        assert_eq!(active.editing_original.as_ref().unwrap().1.id, ids[1]);
+        let markdowns: Vec<&str> = engine
+            .doc
+            .texts
+            .iter()
+            .map(|t| t.markdown.as_str())
+            .collect();
+        assert_eq!(markdowns, ["T0", "T2", "NEW"]);
+        assert!(engine.commit_text_edit());
+        let markdowns: Vec<&str> = engine
+            .doc
+            .texts
+            .iter()
+            .map(|t| t.markdown.as_str())
+            .collect();
+        assert_eq!(markdowns, ["T0", "T1", "T2", "NEW"]);
     }
 
     #[test]

@@ -5,10 +5,19 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
 use subtle::ConstantTimeEq as _;
 use thiserror::Error;
 
 pub const UPDATE_MANIFEST_PREFIX: &str = "CAPINK-UPDATE-V1";
+
+/// Default maximum size accepted when verifying a downloaded update artifact (256 MiB).
+pub const MAX_ARTIFACT_VERIFY_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Streaming buffer size used by [`verify_artifact_reader`].
+const ARTIFACT_READ_BUF_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -37,6 +46,10 @@ pub enum UpdateError {
     InvalidHex(&'static str),
     #[error("artifact SHA-256 mismatch")]
     HashMismatch,
+    #[error("artifact exceeds {max_bytes} byte verification cap")]
+    ArtifactTooLarge { max_bytes: u64 },
+    #[error("failed to read artifact: {0}")]
+    ArtifactIo(String),
     #[error("update manifest failed policy check: {0}")]
     PolicyViolation(&'static str),
 }
@@ -267,15 +280,74 @@ pub fn verify_manifest_with_policy(
     Ok(())
 }
 
-/// Verifies an update artifact payload against its expected SHA-256 hex digest in constant time.
-pub fn verify_artifact_bytes(bytes: &[u8], expected_sha256_hex: &str) -> Result<(), UpdateError> {
-    let expected = parse_hex_32(expected_sha256_hex)?;
-    let actual: [u8; 32] = Sha256::digest(bytes).into();
-    if bool::from(actual.ct_eq(&expected)) {
+fn verify_digest_constant_time(actual: &[u8; 32], expected: &[u8; 32]) -> Result<(), UpdateError> {
+    if bool::from(actual.ct_eq(expected)) {
         Ok(())
     } else {
         Err(UpdateError::HashMismatch)
     }
+}
+
+/// Verifies an in-memory update artifact payload against its expected SHA-256 hex digest in
+/// constant time.
+///
+/// Callers handling untrusted or downloaded artifacts should prefer [`verify_artifact_reader`] or
+/// [`verify_artifact_file`], which stream the bytes and enforce a size cap.
+pub fn verify_artifact_bytes(bytes: &[u8], expected_sha256_hex: &str) -> Result<(), UpdateError> {
+    let expected = parse_hex_32(expected_sha256_hex)?;
+    let actual: [u8; 32] = Sha256::digest(bytes).into();
+    verify_digest_constant_time(&actual, &expected)
+}
+
+/// Verifies a streamed update artifact against its expected SHA-256 hex digest in constant time,
+/// rejecting payloads larger than `max_bytes`.
+///
+/// The digest is compared after the full bounded stream is read; an artifact whose byte count
+/// exceeds `max_bytes` fails with [`UpdateError::ArtifactTooLarge`] before hashing beyond the cap.
+pub fn verify_artifact_reader<R: Read + ?Sized>(
+    reader: &mut R,
+    expected_sha256_hex: &str,
+    max_bytes: u64,
+) -> Result<(), UpdateError> {
+    let expected = parse_hex_32(expected_sha256_hex)?;
+    verify_artifact_reader_with_digest(reader, &expected, max_bytes)
+}
+
+fn verify_artifact_reader_with_digest<R: Read + ?Sized>(
+    reader: &mut R,
+    expected: &[u8; 32],
+    max_bytes: u64,
+) -> Result<(), UpdateError> {
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; ARTIFACT_READ_BUF_BYTES];
+    let mut total_read = 0u64;
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .map_err(|err| UpdateError::ArtifactIo(err.to_string()))?;
+        if n == 0 {
+            break;
+        }
+        total_read = total_read.saturating_add(n as u64);
+        if total_read > max_bytes {
+            return Err(UpdateError::ArtifactTooLarge { max_bytes });
+        }
+        hasher.update(&buf[..n]);
+    }
+    let actual: [u8; 32] = hasher.finalize().into();
+    verify_digest_constant_time(&actual, expected)
+}
+
+/// Opens and verifies an update artifact file with the same streaming size cap and constant-time
+/// digest check as [`verify_artifact_reader`].
+pub fn verify_artifact_file(
+    path: &Path,
+    expected_sha256_hex: &str,
+    max_bytes: u64,
+) -> Result<(), UpdateError> {
+    let expected = parse_hex_32(expected_sha256_hex)?;
+    let mut file = File::open(path).map_err(|err| UpdateError::ArtifactIo(err.to_string()))?;
+    verify_artifact_reader_with_digest(&mut file, &expected, max_bytes)
 }
 
 #[cfg(test)]
@@ -476,5 +548,120 @@ mod tests {
             verify_manifest_with_policy(&manifest, &pk, &wrong_host_policy),
             Err(UpdateError::PolicyViolation("host"))
         );
+    }
+
+    fn sha256_hex(bytes: &[u8]) -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    }
+
+    struct FailingReader {
+        remaining: usize,
+    }
+
+    impl Read for FailingReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.remaining == 0 {
+                return Err(std::io::Error::other("simulated read failure"));
+            }
+            let n = buf.len().min(self.remaining);
+            buf[..n].fill(b'x');
+            self.remaining -= n;
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn streaming_artifact_verification_enforces_cap_boundary_and_detects_mismatch() {
+        // Larger than the 64 KiB streaming buffer to exercise multiple read chunks.
+        let data = vec![0x5au8; 100_000];
+        let expected_hex = sha256_hex(&data);
+        let data_len = data.len() as u64;
+
+        // Exact cap boundary succeeds; one byte over the cap fails with the typed variant.
+        verify_artifact_reader(&mut data.as_slice(), &expected_hex, data_len).unwrap();
+        assert_eq!(
+            verify_artifact_reader(&mut data.as_slice(), &expected_hex, data_len - 1),
+            Err(UpdateError::ArtifactTooLarge {
+                max_bytes: data_len - 1
+            })
+        );
+        // Empty artifact at a zero cap succeeds only when the digest matches.
+        let empty_hex = sha256_hex(b"");
+        verify_artifact_reader(&mut b"".as_slice(), &empty_hex, 0).unwrap();
+        assert_eq!(
+            verify_artifact_reader(&mut b"x".as_slice(), &empty_hex, 0),
+            Err(UpdateError::ArtifactTooLarge { max_bytes: 0 })
+        );
+
+        // Tampered payload with valid hex digest fails hash comparison.
+        let mut tampered = data.clone();
+        tampered[99_999] ^= 0xff;
+        assert_eq!(
+            verify_artifact_reader(&mut tampered.as_slice(), &expected_hex, data_len),
+            Err(UpdateError::HashMismatch)
+        );
+
+        // Invalid hex is rejected by every artifact entry point, including bytes.
+        for bad in ["abc", &"z".repeat(64), &"a".repeat(65)] {
+            assert_eq!(
+                verify_artifact_bytes(&data, bad),
+                Err(UpdateError::InvalidHex("expected 64 hex chars"))
+            );
+            assert_eq!(
+                verify_artifact_reader(&mut data.as_slice(), bad, data_len),
+                Err(UpdateError::InvalidHex("expected 64 hex chars"))
+            );
+            assert_eq!(
+                verify_artifact_file(Path::new("/nonexistent/capink-artifact"), bad, data_len),
+                Err(UpdateError::InvalidHex("expected 64 hex chars"))
+            );
+        }
+    }
+
+    #[test]
+    fn streaming_artifact_verification_maps_io_errors_and_verifies_files() {
+        // Reader failure after some bytes surfaces as the typed IO variant.
+        let mut failing = FailingReader {
+            remaining: 128 * 1024,
+        };
+        let err = verify_artifact_reader(&mut failing, &"0".repeat(64), u64::MAX).unwrap_err();
+        assert!(
+            matches!(err, UpdateError::ArtifactIo(ref msg) if msg.contains("simulated read failure")),
+            "{err:?}"
+        );
+
+        let path = std::env::temp_dir().join(format!(
+            "capink-license-artifact-{}.bin",
+            std::process::id()
+        ));
+        let data = vec![0x42u8; 70_000];
+        let expected_hex = sha256_hex(&data);
+        std::fs::write(&path, &data).unwrap();
+
+        verify_artifact_file(&path, &expected_hex, data.len() as u64).unwrap();
+        assert_eq!(
+            verify_artifact_file(&path, &expected_hex, data.len() as u64 - 1),
+            Err(UpdateError::ArtifactTooLarge {
+                max_bytes: data.len() as u64 - 1
+            })
+        );
+        std::fs::write(&path, b"corrupted").unwrap();
+        assert_eq!(
+            verify_artifact_file(&path, &expected_hex, u64::MAX),
+            Err(UpdateError::HashMismatch)
+        );
+
+        let missing = std::env::temp_dir().join(format!(
+            "capink-license-missing-artifact-{}.bin",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&missing);
+        let err = verify_artifact_file(&missing, &expected_hex, u64::MAX).unwrap_err();
+        assert!(matches!(err, UpdateError::ArtifactIo(_)), "{err:?}");
+
+        let _ = std::fs::remove_file(&path);
     }
 }

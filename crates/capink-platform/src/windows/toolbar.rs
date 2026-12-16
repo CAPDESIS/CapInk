@@ -1,3 +1,4 @@
+use crate::wide::to_wide_z;
 use crate::{CaptureVisibility, PlatformError};
 use capink_core::config::{MotionPreference, ToolbarTheme};
 use capink_core::debounce::{ActionDebouncer, DebounceKey};
@@ -8,11 +9,11 @@ pub use capink_core::toolbar::{
     build_slots, button_tooltip_for_slot, button_tooltip_for_slot_localized,
     compute_responsive_toolbar_layout, compute_responsive_toolbar_layout_oriented,
     compute_toolbar_origin_for_dims, compute_toolbar_origin_in_rect,
-    compute_toolbar_origin_responsive, effective_scale, hit_test_slot_index,
-    hit_test_slot_index_layout, hit_test_slot_index_oriented, is_divider_before, is_tool_slot,
-    item_matches_tool, lerp_color, scale_px_with, slot_bounds_px, slot_bounds_px_layout,
-    slot_left_px, slot_left_px_layout, slot_rect_px_oriented, tool_slot_index,
-    toolbar_dimensions_for, toolbar_dimensions_for_scale,
+    compute_toolbar_origin_responsive, effective_scale, highlighter_swatch_color,
+    hit_test_slot_index, hit_test_slot_index_layout, hit_test_slot_index_oriented,
+    is_divider_before, is_tool_slot, item_matches_tool, lerp_color, scale_px_with, slot_bounds_px,
+    slot_bounds_px_layout, slot_left_px, slot_left_px_layout, slot_rect_px_oriented,
+    tool_slot_index, toolbar_dimensions_for, toolbar_dimensions_for_scale,
 };
 use capink_core::{
     AppConfig, BoardMode, CapInkEngine, ColorRgba, HostEffect, HotkeyProfile, KeyboardLayout,
@@ -146,13 +147,6 @@ fn monotonic_now_ms() -> u64 {
         .get_or_init(Instant::now)
         .elapsed()
         .as_millis() as u64
-}
-
-#[inline]
-fn to_wide_z(s: &str) -> Vec<u16> {
-    let mut w: Vec<u16> = s.encode_utf16().collect();
-    w.push(0);
-    w
 }
 
 #[inline]
@@ -3424,19 +3418,8 @@ unsafe fn draw_slot_icon_d2d(
                         rt.DrawGeometry(geom, brush, 1.6, stroke_style);
                     }
                     rt.DrawLine(pt(-5.5, 4.5), pt(-1.5, 4.5), brush, 2.0, stroke_style);
-                    let hl_swatch = if pal.theme == ResolvedTheme::Light {
-                        let luma = (0.299 * snap.active_color.r as f32
-                            + 0.587 * snap.active_color.g as f32
-                            + 0.114 * snap.active_color.b as f32)
-                            / 255.0;
-                        if luma > 0.65 {
-                            lerp_color(snap.active_color, pal.fg_bright, 0.28)
-                        } else {
-                            snap.active_color
-                        }
-                    } else {
-                        snap.active_color
-                    };
+                    let hl_swatch =
+                        highlighter_swatch_color(snap.active_color, pal.fg_bright, pal.theme);
                     brush.SetColor(&d2d_color(hl_swatch, 0.98));
                     rt.DrawLine(pt(-5.0, 7.0), pt(5.5, 7.0), brush, 2.0, stroke_style);
                 }

@@ -29,6 +29,8 @@ pub enum DiagError {
     Json(#[from] serde_json::Error),
     #[error("diagnostic archive exceeds size limits")]
     ArchiveTooLarge,
+    #[error("invalid log level: {0}")]
+    InvalidLogLevel(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -902,26 +904,139 @@ pub fn parse_proc_status_rss_kb(status_text: &str) -> Option<u64> {
     None
 }
 
+/// Environment variable selecting the maximum verbosity written by [`RollingLogger::new`].
+pub const LOG_LEVEL_ENV: &str = "CAPINK_LOG_LEVEL";
+
+/// Default maximum verbosity when [`LOG_LEVEL_ENV`] is unset or not a recognized level.
+pub const DEFAULT_LOG_LEVEL: LogLevel = LogLevel::Info;
+
+/// Severity levels accepted by [`RollingLogger::append_line`].
+///
+/// Ordered from most severe (`Error`) to most verbose (`Trace`); ordering defines verbosity
+/// filtering (`Error <= Warn <= Info <= Debug <= Trace`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LogLevel {
+    Error,
+    Warn,
+    Info,
+    Debug,
+    Trace,
+}
+
+impl LogLevel {
+    /// Canonical uppercase label written to rolling log lines.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Error => "ERROR",
+            Self::Warn => "WARN",
+            Self::Info => "INFO",
+            Self::Debug => "DEBUG",
+            Self::Trace => "TRACE",
+        }
+    }
+
+    /// Parses a level case-insensitively, ignoring surrounding whitespace.
+    ///
+    /// Only the canonical names `error`, `warn`, `info`, `debug` and `trace` are accepted;
+    /// anything else returns `None` so malformed values are never written verbatim.
+    pub fn parse(value: &str) -> Option<Self> {
+        let value = value.trim();
+        if value.eq_ignore_ascii_case("error") {
+            Some(Self::Error)
+        } else if value.eq_ignore_ascii_case("warn") {
+            Some(Self::Warn)
+        } else if value.eq_ignore_ascii_case("info") {
+            Some(Self::Info)
+        } else if value.eq_ignore_ascii_case("debug") {
+            Some(Self::Debug)
+        } else if value.eq_ignore_ascii_case("trace") {
+            Some(Self::Trace)
+        } else {
+            None
+        }
+    }
+
+    /// Resolves [`LOG_LEVEL_ENV`] case-insensitively.
+    ///
+    /// An unset, non-Unicode or unrecognized value falls back to [`DEFAULT_LOG_LEVEL`] (`INFO`).
+    pub fn from_env() -> Self {
+        let raw = std::env::var(LOG_LEVEL_ENV).ok();
+        Self::from_env_value(raw.as_deref())
+    }
+
+    fn from_env_value(raw: Option<&str>) -> Self {
+        raw.and_then(Self::parse).unwrap_or(DEFAULT_LOG_LEVEL)
+    }
+
+    /// Returns `true` when a record at `level` is emitted under `self` as maximum verbosity.
+    #[must_use]
+    pub const fn permits(self, level: Self) -> bool {
+        level as u8 <= self as u8
+    }
+}
+
+impl std::fmt::Display for LogLevel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for LogLevel {
+    type Err = DiagError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s).ok_or_else(|| DiagError::InvalidLogLevel(s.to_owned()))
+    }
+}
+
+impl TryFrom<&str> for LogLevel {
+    type Error = DiagError;
+
+    fn try_from(value: &str) -> Result<Self, DiagError> {
+        value.parse()
+    }
+}
+
 /// Daily rolling logger keeping at most 7 `capink-*.log` files and 20 MB total.
+///
+/// Lines are written with canonical uppercase levels from [`LogLevel`] and filtered against the
+/// logger's maximum verbosity (`CAPINK_LOG_LEVEL` for [`RollingLogger::new`], default `INFO`).
 pub struct RollingLogger {
     dir: PathBuf,
     max_files: usize,
     max_total_bytes: u64,
+    max_level: LogLevel,
     lock: Mutex<()>,
 }
 
 impl RollingLogger {
+    /// Creates a logger honoring [`LOG_LEVEL_ENV`] (`CAPINK_LOG_LEVEL`, case-insensitive).
+    ///
+    /// Defaults to `INFO`; invalid or non-Unicode values fall back to `INFO`.
     pub fn new(dir: PathBuf) -> Result<Self, DiagError> {
+        Self::with_max_level(dir, LogLevel::from_env())
+    }
+
+    /// Creates a logger emitting records at `max_level` and above (`Error` is most severe).
+    pub fn with_max_level(dir: PathBuf, max_level: LogLevel) -> Result<Self, DiagError> {
         create_private_dir_all(&dir)?;
         Ok(Self {
             dir,
             max_files: 7,
             max_total_bytes: 20 * 1024 * 1024,
+            max_level,
             lock: Mutex::new(()),
         })
     }
 
-    pub fn append_line(&self, level: &str, message: &str) -> Result<(), DiagError> {
+    /// Appends one scrubbed line when `level` passes the configured verbosity filter.
+    ///
+    /// Filtered records are dropped silently and return `Ok(())` without creating or touching
+    /// the active log file.
+    pub fn append_line(&self, level: LogLevel, message: &str) -> Result<(), DiagError> {
+        if !self.max_level.permits(level) {
+            return Ok(());
+        }
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -931,10 +1046,6 @@ impl RollingLogger {
         let active_name = format!("capink-{y:04}-{m:02}-{d:02}.log");
         let file_path = self.dir.join(&active_name);
 
-        let clean_level: String = level
-            .chars()
-            .map(|c| if matches!(c, '\r' | '\n') { ' ' } else { c })
-            .collect();
         let scrubbed = scrub_sensitive(message);
         let clean_msg: String = scrubbed
             .trim_end_matches(['\r', '\n'])
@@ -946,7 +1057,8 @@ impl RollingLogger {
             let mut f = open_private_file(&file_path, true, false)?;
             writeln!(
                 f,
-                "{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z [{clean_level}] {clean_msg}"
+                "{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z [{}] {clean_msg}",
+                level.as_str()
             )?;
         }
 
@@ -1477,7 +1589,7 @@ mod tests {
         let logger = RollingLogger::new(dir.clone()).unwrap();
         logger
             .append_line(
-                "INFO\nFAKE",
+                LogLevel::Info,
                 "hello C:\\Users\\jorge\\doc\r\n2026-01-01T00:00:00Z [FAKE] forged user@example.com",
             )
             .unwrap();
@@ -1506,9 +1618,110 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert!(!lines[0].contains("jorge"));
         assert!(!lines[0].contains("user@example.com"));
-        assert!(lines[0].contains("[INFO FAKE]"));
+        assert!(lines[0].contains("[INFO]"));
         assert!(lines[0].contains("<USER>"));
         assert!(lines[0].contains("<EMAIL>"));
+    }
+
+    #[test]
+    fn log_level_parse_renders_canonical_and_rejects_invalid() {
+        let cases = [
+            (LogLevel::Error, "ERROR"),
+            (LogLevel::Warn, "WARN"),
+            (LogLevel::Info, "INFO"),
+            (LogLevel::Debug, "DEBUG"),
+            (LogLevel::Trace, "TRACE"),
+        ];
+        for (level, label) in cases {
+            assert_eq!(level.as_str(), label);
+            assert_eq!(level.to_string(), label);
+            assert_eq!(LogLevel::parse(label), Some(level));
+            assert_eq!(LogLevel::parse(&label.to_ascii_lowercase()), Some(level));
+            assert_eq!(format!("  {label} \n").parse::<LogLevel>().unwrap(), level);
+        }
+        assert_eq!(LogLevel::parse("wArN"), Some(LogLevel::Warn));
+
+        // Malformed values (including newline injection) are rejected instead of being
+        // written verbatim; FromStr/TryFrom surface a typed error.
+        for invalid in [
+            "",
+            "   ",
+            "verbose",
+            "INFO\nFAKE",
+            "WARN\r\nINJ",
+            "warning",
+            "TRACE!",
+        ] {
+            assert_eq!(LogLevel::parse(invalid), None, "must reject {invalid:?}");
+            let err = invalid.parse::<LogLevel>().unwrap_err();
+            assert!(matches!(err, DiagError::InvalidLogLevel(_)));
+            let err = LogLevel::try_from(invalid).unwrap_err();
+            assert!(matches!(err, DiagError::InvalidLogLevel(_)));
+        }
+
+        // Ordering and filtering: Error <= Warn <= Info <= Debug <= Trace.
+        assert!(LogLevel::Error < LogLevel::Warn);
+        assert!(LogLevel::Warn < LogLevel::Info);
+        assert!(LogLevel::Info < LogLevel::Debug);
+        assert!(LogLevel::Debug < LogLevel::Trace);
+        assert!(LogLevel::Info.permits(LogLevel::Error));
+        assert!(LogLevel::Info.permits(LogLevel::Info));
+        assert!(!LogLevel::Info.permits(LogLevel::Debug));
+        assert!(LogLevel::Trace.permits(LogLevel::Trace));
+        assert!(LogLevel::Error.permits(LogLevel::Error));
+        assert!(!LogLevel::Error.permits(LogLevel::Warn));
+
+        // Env resolution: case-insensitive; unset/invalid values fall back to default INFO.
+        assert_eq!(DEFAULT_LOG_LEVEL, LogLevel::Info);
+        assert_eq!(LogLevel::from_env_value(None), LogLevel::Info);
+        assert_eq!(LogLevel::from_env_value(Some("")), LogLevel::Info);
+        assert_eq!(
+            LogLevel::from_env_value(Some("not-a-level")),
+            LogLevel::Info
+        );
+        assert_eq!(LogLevel::from_env_value(Some("INFO\nFAKE")), LogLevel::Info);
+        assert_eq!(LogLevel::from_env_value(Some("warn")), LogLevel::Warn);
+        assert_eq!(LogLevel::from_env_value(Some(" DeBuG ")), LogLevel::Debug);
+        assert_eq!(LogLevel::from_env_value(Some("TRACE")), LogLevel::Trace);
+        assert_eq!(LogLevel::from_env_value(Some("error")), LogLevel::Error);
+    }
+
+    #[test]
+    fn rolling_logger_filters_by_max_level_and_drops_without_writing() {
+        let dir_guard = make_temp_dir("capink_diag_filter");
+        let logger = RollingLogger::with_max_level(dir_guard.0.clone(), LogLevel::Warn).unwrap();
+        for (level, message) in [
+            (LogLevel::Error, "err-line"),
+            (LogLevel::Warn, "warn-line"),
+            (LogLevel::Info, "info-line"),
+            (LogLevel::Debug, "debug-line"),
+            (LogLevel::Trace, "trace-line"),
+        ] {
+            logger.append_line(level, message).unwrap();
+        }
+        let logs: Vec<PathBuf> = fs::read_dir(&dir_guard.0)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|x| x.path()))
+            .collect();
+        assert_eq!(logs.len(), 1);
+        let content = fs::read_to_string(&logs[0]).unwrap();
+        let lines: Vec<&str> = content.lines().collect();
+        assert_eq!(lines.len(), 2, "unexpected log content: {content:?}");
+        assert!(lines[0].contains("[ERROR] err-line"));
+        assert!(lines[1].contains("[WARN] warn-line"));
+        assert!(!content.contains("info-line"));
+        assert!(!content.contains("debug-line"));
+        assert!(!content.contains("trace-line"));
+
+        // Dropping every record must not create or touch the active log file.
+        let dropped_guard = make_temp_dir("capink_diag_filter_drop");
+        let error_only =
+            RollingLogger::with_max_level(dropped_guard.0.clone(), LogLevel::Error).unwrap();
+        error_only.append_line(LogLevel::Info, "dropped").unwrap();
+        error_only
+            .append_line(LogLevel::Trace, "dropped-too")
+            .unwrap();
+        assert_eq!(fs::read_dir(&dropped_guard.0).unwrap().count(), 0);
     }
 
     #[test]
@@ -1670,9 +1883,10 @@ mod tests {
             dir: dir.clone(),
             max_files: 7,
             max_total_bytes: 100,
+            max_level: LogLevel::Trace,
             lock: Mutex::new(()),
         };
-        logger.append_line("INFO", "active").unwrap();
+        logger.append_line(LogLevel::Info, "active").unwrap();
 
         assert!(dir_entry.is_dir());
         let mut total_file_bytes = 0u64;
@@ -1702,7 +1916,8 @@ mod tests {
                 let lg = std::sync::Arc::clone(&conc_logger);
                 std::thread::spawn(move || {
                     for i in 0..10 {
-                        lg.append_line("WARN", &format!("t{tid}-{i}")).unwrap();
+                        lg.append_line(LogLevel::Warn, &format!("t{tid}-{i}"))
+                            .unwrap();
                     }
                 })
             })
@@ -1808,12 +2023,13 @@ mod tests {
             dir: dir_guard.0.clone(),
             max_files: 7,
             max_total_bytes: 120,
+            max_level: LogLevel::Trace,
             lock: Mutex::new(()),
         };
 
         for i in 0..8 {
             logger
-                .append_line("INFO", &format!("entry-{i:02}-payload"))
+                .append_line(LogLevel::Info, &format!("entry-{i:02}-payload"))
                 .unwrap();
         }
 
@@ -1922,11 +2138,12 @@ mod tests {
             dir: dir_guard.0.clone(),
             max_files: 7,
             max_total_bytes: 50,
+            max_level: LogLevel::Trace,
             lock: Mutex::new(()),
         };
         // Single long line with 4-byte UTF-8 emojis so min_start lands mid-codepoint.
         let msg = "🦀".repeat(25);
-        logger.append_line("INFO", &msg).unwrap();
+        logger.append_line(LogLevel::Info, &msg).unwrap();
 
         let files: Vec<PathBuf> = fs::read_dir(&dir_guard.0)
             .unwrap()
@@ -2095,11 +2312,12 @@ mod tests {
             dir: dir.clone(),
             max_files: 1,
             max_total_bytes: 4096,
+            max_level: LogLevel::Trace,
             lock: Mutex::new(()),
         };
         logger
             .append_line(
-                "WARN\r\nINJ",
+                LogLevel::Warn,
                 "line1\nline2\r\nline3 C:\\Users\\alice\\secret",
             )
             .unwrap();
@@ -2123,7 +2341,7 @@ mod tests {
         assert_eq!(active_files.len(), 1);
         let active_text = fs::read_to_string(&active_files[0]).unwrap();
         assert_eq!(active_text.lines().count(), 1);
-        assert!(active_text.contains("[WARN  INJ]"));
+        assert!(active_text.contains("[WARN]"));
         assert!(active_text.contains("line1 line2 line3 C:\\Users\\<USER>\\secret"));
         assert!(!active_text.contains("alice"));
 
@@ -2134,6 +2352,7 @@ mod tests {
             dir: dir.clone(),
             max_files: 7,
             max_total_bytes: 10,
+            max_level: LogLevel::Trace,
             lock: Mutex::new(()),
         };
         exact_logger.cap_active_file(&nl_file).unwrap();
@@ -2144,6 +2363,7 @@ mod tests {
             dir: dir.clone(),
             max_files: 7,
             max_total_bytes: 0,
+            max_level: LogLevel::Trace,
             lock: Mutex::new(()),
         };
         zero_logger.cap_active_file(&nl_file).unwrap();

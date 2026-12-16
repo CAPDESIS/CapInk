@@ -16,9 +16,10 @@ mod ed25519;
 pub mod update;
 
 pub use update::{
-    DEFAULT_MANIFEST_MAX_AGE_SECS, MANIFEST_FUTURE_SKEW_SECS, SignedUpdateManifest,
-    UPDATE_MANIFEST_PREFIX, UpdateError, UpdatePolicy, canonical_manifest_payload, parse_hex_32,
-    sign_manifest, verify_artifact_bytes, verify_manifest, verify_manifest_with_policy,
+    DEFAULT_MANIFEST_MAX_AGE_SECS, MANIFEST_FUTURE_SKEW_SECS, MAX_ARTIFACT_VERIFY_BYTES,
+    SignedUpdateManifest, UPDATE_MANIFEST_PREFIX, UpdateError, UpdatePolicy,
+    canonical_manifest_payload, parse_hex_32, sign_manifest, verify_artifact_bytes,
+    verify_artifact_file, verify_artifact_reader, verify_manifest, verify_manifest_with_policy,
 };
 
 use base64::Engine as _;

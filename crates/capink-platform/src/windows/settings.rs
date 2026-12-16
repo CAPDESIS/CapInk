@@ -1,6 +1,7 @@
 use super::monitors::work_rect_for_monitor;
 use super::toolbar::{ResolvedTheme, resolve_theme_from_config};
 use crate::PlatformError;
+use crate::wide::to_wide_z;
 use capink_core::config::{
     AppConfig, CameraFilter, CameraRingLight, CameraShape, CursorHighlightShape, KeyCastPosition,
     KeyCastStyle, ToolbarConfig, ToolbarTheme, format_keycast_token,
@@ -9,7 +10,11 @@ use capink_core::hardware::{PerformanceProfile, TARGET_FPS_AUTO, TARGET_FPS_UNCA
 use capink_core::hotkeys::{
     Action, HotkeyBinding, HotkeyError, HotkeyProfile, KeyCode, KeyboardLayout, Modifiers,
 };
-use capink_core::i18n::{LanguageSetting, Locale, UiKey, action_label, keycast_style_label, tr};
+use capink_core::i18n::{
+    LanguageSetting, Locale, UiKey, action_label, board_color_preset_labels,
+    camera_bubble_size_dip, camera_bubble_size_option_labels, camera_bubble_size_preset_index,
+    keycast_style_label, tr,
+};
 use capink_core::model::GridStyle;
 use capink_core::{ColorRgba, MonitorRect, StrokeStyleKind};
 use capink_render::keycast_palette;
@@ -156,7 +161,6 @@ const SETTINGS_HALO_COLORS: [ColorRgba; 4] = [
 ];
 const SETTINGS_CAM_ZOOMS: [f32; 6] = [1.0, 1.25, 1.5, 2.0, 2.5, 3.0];
 const SETTINGS_CAM_OPACITIES: [f32; 4] = [1.0, 0.85, 0.70, 0.50];
-const SETTINGS_CAM_SIZES: [f32; 4] = [160.0, 220.0, 300.0, 380.0];
 const SETTINGS_KC_OPACITIES: [u8; 4] = [100, 94, 85, 70];
 const SETTINGS_KC_MAX_VISIBLE: [u8; 4] = [2, 3, 4, 5];
 
@@ -642,11 +646,6 @@ fn to_colorref(c: ColorRgba) -> COLORREF {
     COLORREF(u32::from(c.r) | (u32::from(c.g) << 8) | (u32::from(c.b) << 16))
 }
 
-#[inline]
-fn to_wide_z(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
 /// Converts a Win32 virtual key (`VK_*`) into a platform-neutral CapInk `KeyCode`.
 pub(crate) fn vk_to_keycode(vk: u32) -> Option<KeyCode> {
     match vk {
@@ -1054,15 +1053,7 @@ fn populate_controls_from_draft(state: &mut SettingsState) {
                 .total_cmp(&(*b - state.draft_cfg.camera.opacity).abs())
         })
         .map_or(0, |(i, _)| i);
-    let cam_size_idx = SETTINGS_CAM_SIZES
-        .iter()
-        .enumerate()
-        .min_by(|(_, a), (_, b)| {
-            (*a - state.draft_cfg.camera.size_dip)
-                .abs()
-                .total_cmp(&(*b - state.draft_cfg.camera.size_dip).abs())
-        })
-        .map_or(1, |(i, _)| i);
+    let cam_size_idx = camera_bubble_size_preset_index(state.draft_cfg.camera.size_dip);
 
     // SAFETY: Setting control selections on owned child Win32 controls created during WM_CREATE.
     unsafe {
@@ -1586,7 +1577,7 @@ fn sync_draft_from_controls(state: &mut SettingsState) {
         }
         let cs_sel = cur_sel(ctrl.cmb_cam_size);
         if cs_sel >= 0
-            && let Some(&sz) = SETTINGS_CAM_SIZES.get(cs_sel as usize)
+            && let Some(sz) = camera_bubble_size_dip(cs_sel as usize)
         {
             state.draft_cfg.camera.size_dip = sz;
         }
@@ -2278,10 +2269,8 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         ID_CMB_BOARD_COLOR,
         false,
     );
-    add_combo_items(
-        cmb_board_color,
-        &["Slate", "Navy", "Forest", "Studio", "Paper"],
-    );
+    let board_color_labels = board_color_preset_labels(loc);
+    add_combo_items(cmb_board_color, &board_color_labels);
 
     let chk_hide_capture = create_child_dpi(
         st,
@@ -2605,7 +2594,7 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         hinstance,
         hwnd,
         w!("STATIC"),
-        tr(loc, UiKey::SettingsKeyCastSizeLabel),
+        tr(loc, UiKey::SettingsCameraSizeLabel),
         Default::default(),
         Default::default(),
         r::LBL_CAM_SIZE,
@@ -2624,15 +2613,8 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         ID_CMB_CAM_SIZE,
         false,
     );
-    add_combo_items(
-        cmb_cam_size,
-        &[
-            tr(loc, UiKey::MenuCameraSizeSmall),
-            tr(loc, UiKey::MenuCameraSizeMedium),
-            tr(loc, UiKey::MenuCameraSizeLarge),
-            "XL (380 px)",
-        ],
-    );
+    let cam_size_labels = camera_bubble_size_option_labels(loc);
+    add_combo_items(cmb_cam_size, &cam_size_labels);
     let chk_camera_mirror = create_child_dpi(
         st,
         hinstance,
@@ -4326,6 +4308,11 @@ mod tests {
                     SendMessageW(ctrl.chk_shape_fill, BM_GETCHECK, None, None).0 as u32,
                     BST_UNCHECKED.0
                 );
+                assert_eq!(
+                    SendMessageW(ctrl.cmb_cam_size, CB_GETCURSEL, None, None).0,
+                    1,
+                    "default 220px camera bubble must select Medium"
+                );
 
                 // Toggle Shape Fill ON and stroke style Dashed in UI controls
                 let _ = SendMessageW(
@@ -4375,6 +4362,8 @@ mod tests {
                     None,
                 );
                 let _ = SendMessageW(ctrl.cmb_layout, CB_SETCURSEL, Some(WPARAM(1)), None); // LatamEs
+                let _ = SendMessageW(ctrl.cmb_board_color, CB_SETCURSEL, Some(WPARAM(1)), None); // Navy
+                let _ = SendMessageW(ctrl.cmb_cam_size, CB_SETCURSEL, Some(WPARAM(3)), None); // XL 380 px
 
                 // Reject duplicate shortcut cleanly
                 let existing_rect = HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::R);
@@ -4385,6 +4374,11 @@ mod tests {
 
                 // Sync LatamEs layout & reject Ctrl+Alt (AltGr collision)
                 sync_draft_from_controls(&mut st);
+                assert_eq!(st.draft_cfg.camera.size_dip, 380.0);
+                assert_eq!(
+                    st.draft_cfg.canvas.custom_board_color,
+                    SETTINGS_BOARD_COLORS[1]
+                );
                 let altgr_err = try_assign_shortcut(
                     &mut st,
                     Action::SelectTool(ToolKind::Pen),

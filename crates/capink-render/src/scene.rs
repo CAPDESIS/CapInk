@@ -3,6 +3,7 @@
 use capink_core::CapInkEngine;
 use capink_core::config::KeyCastStyle;
 use capink_core::model::ColorRgba;
+use capink_core::perceived_luma;
 use thiserror::Error;
 
 /// Arrowhead leg length multiplier relative to stroke width in DIPs.
@@ -22,11 +23,6 @@ pub trait SurfaceRenderer {
     fn resize(&mut self, width: u32, height: u32, dpi_scale: f32) -> Result<(), RenderError>;
     fn render_if_dirty(&mut self, engine: &mut CapInkEngine) -> Result<bool, RenderError>;
     fn trim_memory(&mut self) {}
-}
-
-#[inline]
-fn perceived_luma(c: ColorRgba) -> f32 {
-    0.299 * f32::from(c.r) + 0.587 * f32::from(c.g) + 0.114 * f32::from(c.b)
 }
 
 #[inline]
@@ -66,13 +62,10 @@ pub fn composite_over(fg: ColorRgba, bg: ColorRgba) -> ColorRgba {
 }
 
 /// Chooses `INK_BLACK` on bright backgrounds (`luma > 160`) and `CHALK_WHITE` on dark ones.
+/// Delegates to the canonical shared helper in `capink-core` so PDF export and renderers agree.
 #[inline]
 pub fn contrast_text_color(bg: ColorRgba) -> ColorRgba {
-    if perceived_luma(bg) > 160.0 {
-        ColorRgba::INK_BLACK
-    } else {
-        ColorRgba::CHALK_WHITE
-    }
+    capink_core::contrast_text_color(bg)
 }
 
 /// Returns `(pill_fill, pill_border)` for the active inline text editor pill,
