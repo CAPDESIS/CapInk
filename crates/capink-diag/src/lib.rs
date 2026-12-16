@@ -562,7 +562,7 @@ fn redact_key_tokens(s: &mut String, key_bytes: &[u8], key_str: &str) {
                 s.replace_range(idx..replace_end, replacement);
                 cursor = idx + replacement.len();
             }
-        } else if is_quoted_key {
+        } else if is_quoted_key && bytes[idx] != b'\'' {
             cursor = idx;
             continue;
         } else if bytes[idx] == b'\'' {
@@ -2410,6 +2410,68 @@ mod tests {
         assert!(!cleaned.contains("CAPINK1.secret.sig"));
         assert!(cleaned.contains("C:\\Users\\<USER>\\file.txt"));
         assert!(cleaned.contains("C:\\Users\\<USER>"));
+    }
+
+    #[test]
+    fn scrub_sensitive_redacts_single_quoted_values_after_quoted_keys() {
+        let raw = concat!(
+            r"{'auth_token': 'my-local-secret', ",
+            r#""authToken": 'second-secret', "#,
+            r"'license_token': 'non-prefix-secret', ",
+            r#""licenseToken": 'camel-quoted-secret', "#,
+            r#"'auth_token': "double-value-secret", "#,
+            r"'auth_token': 'escaped-\'quote-secret', ",
+            r#""auth_token": 'escaped-\"quote-secret', "#,
+            r#""auth_token": null, "#,
+            r"'auth_token': null, ",
+            r"auth_token='unquoted-single-secret', ",
+            r#"auth_token="unquoted-double-secret", "#,
+            r#""auth_token": 123, "auth_token": true}"#,
+        );
+        let cleaned = scrub_sensitive(raw);
+        for secret in [
+            "my-local-secret",
+            "second-secret",
+            "non-prefix-secret",
+            "camel-quoted-secret",
+            "double-value-secret",
+            "quote-secret",
+            "unquoted-single-secret",
+            "unquoted-double-secret",
+        ] {
+            assert!(!cleaned.contains(secret), "leaked {secret}: {cleaned}");
+        }
+
+        assert!(cleaned.contains("{'auth_token': '<REDACTED>'"), "{cleaned}");
+        assert!(
+            cleaned.contains(r#""authToken": '<REDACTED>'"#),
+            "{cleaned}"
+        );
+        assert!(
+            cleaned.contains("'license_token': '<REDACTED>'"),
+            "{cleaned}"
+        );
+        assert!(
+            cleaned.contains(r#""licenseToken": '<REDACTED>'"#),
+            "{cleaned}"
+        );
+        assert!(
+            cleaned.contains(r#""auth_token":"<REDACTED>""#),
+            "{cleaned}"
+        );
+        assert!(
+            cleaned.contains(r#""auth_token": '<REDACTED>'"#),
+            "{cleaned}"
+        );
+        assert!(cleaned.contains(r#""auth_token": null"#), "{cleaned}");
+        assert!(cleaned.contains("'auth_token': null"), "{cleaned}");
+        assert!(cleaned.contains("auth_token='<REDACTED>'"), "{cleaned}");
+        assert!(cleaned.contains(r#"auth_token="<REDACTED>""#), "{cleaned}");
+        assert!(cleaned.contains(r#""auth_token": 123"#), "{cleaned}");
+        assert!(cleaned.contains(r#""auth_token": true"#), "{cleaned}");
+        assert_eq!(cleaned.matches("'<REDACTED>'").count(), 7, "{cleaned}");
+        assert_eq!(cleaned.matches("\"<REDACTED>\"").count(), 2, "{cleaned}");
+        assert_eq!(scrub_sensitive(&cleaned), cleaned);
     }
 
     #[cfg(unix)]
