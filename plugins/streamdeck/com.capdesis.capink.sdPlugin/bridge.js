@@ -144,9 +144,6 @@ function sendCommand(command, options = {}) {
     id: Date.now(),
     command: resolvedCommand,
   };
-  if (typeof authToken === "string" && authToken.length > 0) {
-    request.auth_token = authToken;
-  }
 
   if (!allowRemote && !isLoopbackHost(host)) {
     return Promise.resolve({
@@ -185,6 +182,10 @@ function sendCommand(command, options = {}) {
       });
     }
     port = parsedEnvPort;
+  }
+
+  if (typeof authToken === "string" && authToken.length > 0) {
+    request.auth_token = authToken;
   }
 
   let payload;
@@ -741,9 +742,15 @@ function startStreamDeckPlugin(argv = process.argv.slice(2), options = {}) {
           ? perKeySettings.host
           : globalSettings.host;
       const rawPort =
-        perKeySettings.port !== undefined && String(perKeySettings.port).trim().length > 0
+        perKeySettings.port !== undefined &&
+        perKeySettings.port !== null &&
+        String(perKeySettings.port).trim().length > 0
           ? perKeySettings.port
           : globalSettings.port;
+      const portConfigured =
+        rawPort !== undefined &&
+        rawPort !== null &&
+        !(typeof rawPort === "string" && rawPort.trim().length === 0);
       const resolvedPort =
         typeof rawPort === "string"
           ? parsePortString(rawPort)
@@ -758,7 +765,12 @@ function startStreamDeckPlugin(argv = process.argv.slice(2), options = {}) {
       if (resolvedPort !== null) opts.port = resolvedPort;
       if (typeof authToken === "string" && authToken.length > 0) opts.authToken = authToken;
 
-      const result = await sendAction(msg.action, opts);
+      // An explicitly configured but invalid port must fail closed: never omit opts.port
+      // and let sendCommand fall back to 9002 with auth_token attached.
+      const result =
+        portConfigured && resolvedPort === null
+          ? { ok: false, message: `invalid TCP port: ${String(rawPort)}` }
+          : await sendAction(msg.action, opts);
       if (!result.ok) {
         console.error(
           `CapInk action '${msg.action}' failed: ${result.message || "unknown error"}`

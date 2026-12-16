@@ -390,6 +390,8 @@ jobs:
           '
       - name: Verify Stream Deck bridge reconnect
         run: node plugins/streamdeck/bridge.reconnect.test.js
+      - name: Verify Stream Deck bridge port validation
+        run: node plugins/streamdeck/bridge.port-validation.test.js
       - name: Verify User Manual Markdown & PDF determinism
         run: node scripts/generate-manual.mjs --check
       - working-directory: web/site
