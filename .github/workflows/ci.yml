@@ -391,7 +391,9 @@ jobs:
       - name: Verify Stream Deck bridge reconnect
         run: node plugins/streamdeck/bridge.reconnect.test.js
       - name: Verify User Manual Markdown & PDF determinism
-        run: node scripts/generate-manual.mjs --check
+        run: |
+          node scripts/generate-manual.mjs --check
+          node --test scripts/generate-manual.test.mjs
       - working-directory: web/site
         run: |
           npm ci
