@@ -492,12 +492,7 @@ fn main() -> Result<()> {
         if cli.json {
             println!("{}", serde_json::to_string_pretty(&report)?);
         } else {
-            println!("CapInk Account & Updates:");
-            println!("  Status: {:?}", report.badge);
-            println!("  Update Channel: {:?}", report.update_channel);
-            println!("  Auto-Check Updates: {}", report.auto_check_updates);
-            println!("  Account Email: {}", report.masked_email);
-            println!("  Token Configured: {}", report.token_configured);
+            print!("{}", format_account_status_human(&report));
         }
         return Ok(());
     }
@@ -574,6 +569,54 @@ struct AccountStatusReport {
     masked_email: String,
     token_configured: bool,
     in_grace_period: bool,
+    /// License expiry from the cryptographically verified payload (`None` when perpetual or
+    /// unverified). Additive JSON field; existing keys are unchanged.
+    expires_at_unix: Option<u64>,
+}
+
+/// Formats Unix seconds as `YYYY-MM-DD HH:MM:SS UTC` (proleptic Gregorian calendar).
+fn format_unix_utc(unix_secs: u64) -> String {
+    let days = unix_secs / 86_400;
+    let secs_of_day = unix_secs % 86_400;
+    // Howard Hinnant's civil_from_days algorithm, shifted to Unix epoch day 0.
+    let z = days as i64 + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let second = secs_of_day % 60;
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
+}
+
+/// Renders the human `--account-status` output. Shows tier, whether the license is in its
+/// offline grace period, and the verified expiry when present, while masking the email and
+/// never printing the raw license token.
+fn format_account_status_human(report: &AccountStatusReport) -> String {
+    let tier = report
+        .tier
+        .map(|tier| format!("{tier:?}"))
+        .unwrap_or_else(|| "(none)".to_owned());
+    let grace = if report.in_grace_period { "yes" } else { "no" };
+    let expires = match (report.tier, report.expires_at_unix) {
+        (Some(_), Some(ts)) => format_unix_utc(ts),
+        (Some(_), None) => "never (perpetual)".to_owned(),
+        (None, _) => "unknown (no verified license)".to_owned(),
+    };
+    format!(
+        "CapInk Account & Updates:\n  Status: {:?}\n  Tier: {tier}\n  Update Channel: {:?}\n  Auto-Check Updates: {}\n  Account Email: {}\n  Token Configured: {}\n  In Grace Period: {grace}\n  Expires At: {expires}\n",
+        report.badge,
+        report.update_channel,
+        report.auto_check_updates,
+        report.masked_email,
+        report.token_configured,
+    )
 }
 
 fn mask_email(raw: &str) -> String {
@@ -682,6 +725,7 @@ fn activate_license_into_config(
         masked_email: mask_email(&app_config.account.email),
         token_configured: true,
         in_grace_period: verified.in_grace_period,
+        expires_at_unix: verified.payload.expires_at_unix,
     })
 }
 
@@ -694,6 +738,7 @@ fn build_account_status_report(
     let token_configured = !tok.is_empty();
     let mut tier = None;
     let mut in_grace_period = false;
+    let mut expires_at_unix = None;
     let badge = if !token_configured {
         AccountLicenseBadge::OssManual
     } else if let Some(pk_hex) = pubkey_hex {
@@ -704,6 +749,7 @@ fn build_account_status_report(
             Some(v) => {
                 tier = Some(v.payload.tier);
                 in_grace_period = v.in_grace_period;
+                expires_at_unix = v.payload.expires_at_unix;
                 if v.in_grace_period {
                     AccountLicenseBadge::ProGrace
                 } else {
@@ -724,6 +770,7 @@ fn build_account_status_report(
         masked_email: mask_email(&app_config.account.email),
         token_configured,
         in_grace_period,
+        expires_at_unix,
     }
 }
 
@@ -4988,5 +5035,150 @@ mod tests {
         assert_eq!(rolled, exp + 20 * 86_400);
         let still = build_account_status_report(&cfg, Some(&pk_hex), rolled);
         assert_eq!(still.badge, AccountLicenseBadge::Invalid);
+    }
+
+    #[test]
+    fn format_unix_utc_renders_known_and_leap_dates() {
+        assert_eq!(format_unix_utc(0), "1970-01-01 00:00:00 UTC");
+        assert_eq!(format_unix_utc(1_760_000_000), "2025-10-09 08:53:20 UTC");
+        assert_eq!(format_unix_utc(1_709_164_800), "2024-02-29 00:00:00 UTC");
+    }
+
+    #[test]
+    fn account_status_human_reports_tier_grace_and_expiry_without_leaking_token() {
+        let seed = [53u8; 32];
+        let pk = public_key_from_seed(&seed).unwrap();
+        let pk_hex = pk.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let exp = 1_760_000_000u64;
+        let payload = LicensePayload {
+            license_id: "lic_status_human".to_owned(),
+            holder_hash: "sha256:test".to_owned(),
+            product: "capink".to_owned(),
+            tier: LicenseTier::AllPlatformsBundle,
+            channels: vec![LicenseChannel::StripeWeb],
+            issued_at_unix: 1_700_000_000,
+            expires_at_unix: Some(exp),
+            offline_grace_days: 14,
+        };
+        let token = sign_token(&payload, &seed).unwrap();
+        let mut cfg = AppConfig::default();
+        cfg.account.license_token = token.clone();
+        cfg.account.email = "alice.dev@example.com".to_owned();
+        cfg.account.update_channel = UpdateChannel::ProAutoUpdate;
+
+        // Active (not yet expired): tier, "In Grace Period: no", formatted UTC expiry.
+        let active = build_account_status_report(&cfg, Some(&pk_hex), exp - 10);
+        assert_eq!(active.tier, Some(LicenseTier::AllPlatformsBundle));
+        assert!(!active.in_grace_period);
+        assert_eq!(active.expires_at_unix, Some(exp));
+        let human = format_account_status_human(&active);
+        assert!(human.contains("Status: ProAutoUpdate"), "{human}");
+        assert!(human.contains("Tier: AllPlatformsBundle"), "{human}");
+        assert!(human.contains("In Grace Period: no"), "{human}");
+        assert!(
+            human.contains("Expires At: 2025-10-09 08:53:20 UTC"),
+            "{human}"
+        );
+        assert!(
+            human.contains("Account Email: al***@example.com"),
+            "{human}"
+        );
+        assert!(human.contains("Token Configured: true"), "{human}");
+        assert!(!human.contains(&token), "raw token leaked in human output");
+        assert!(!human.contains("alice.dev@example.com"));
+
+        // JSON stays backwards compatible (existing keys keep their values) and adds expiry,
+        // still without leaking the raw token or full email.
+        let json = serde_json::to_value(&active).unwrap();
+        for key in [
+            "badge",
+            "tier",
+            "update_channel",
+            "auto_check_updates",
+            "masked_email",
+            "token_configured",
+            "in_grace_period",
+            "expires_at_unix",
+        ] {
+            assert!(json.get(key).is_some(), "missing JSON key {key}");
+        }
+        assert_eq!(json["tier"], serde_json::json!("AllPlatformsBundle"));
+        assert_eq!(json["masked_email"], serde_json::json!("al***@example.com"));
+        assert_eq!(json["in_grace_period"], serde_json::json!(false));
+        assert_eq!(json["expires_at_unix"], serde_json::json!(exp));
+        let json_text = serde_json::to_string(&active).unwrap();
+        assert!(!json_text.contains(&token));
+        assert!(!json_text.contains("alice.dev@example.com"));
+
+        // Inside offline grace window: explicit grace indicator yes + ProGrace status.
+        let grace = build_account_status_report(&cfg, Some(&pk_hex), exp + 86_400);
+        assert!(grace.in_grace_period);
+        assert_eq!(grace.expires_at_unix, Some(exp));
+        let grace_human = format_account_status_human(&grace);
+        assert!(grace_human.contains("Status: ProGrace"), "{grace_human}");
+        assert!(
+            grace_human.contains("Tier: AllPlatformsBundle"),
+            "{grace_human}"
+        );
+        assert!(
+            grace_human.contains("In Grace Period: yes"),
+            "{grace_human}"
+        );
+        assert!(
+            grace_human.contains("Expires At: 2025-10-09 08:53:20 UTC"),
+            "{grace_human}"
+        );
+        assert!(!grace_human.contains(&token));
+    }
+
+    #[test]
+    fn account_status_human_handles_perpetual_and_missing_license_gracefully() {
+        // Perpetual license: tier shown, no grace, explicit "never (perpetual)" expiry.
+        let seed = [59u8; 32];
+        let pk = public_key_from_seed(&seed).unwrap();
+        let pk_hex = pk.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let payload = LicensePayload {
+            license_id: "lic_status_perpetual".to_owned(),
+            holder_hash: "sha256:test".to_owned(),
+            product: "capink".to_owned(),
+            tier: LicenseTier::Team5Seats,
+            channels: vec![LicenseChannel::StripeWeb],
+            issued_at_unix: 1_700_000_000,
+            expires_at_unix: None,
+            offline_grace_days: 14,
+        };
+        let token = sign_token(&payload, &seed).unwrap();
+        let mut cfg = AppConfig::default();
+        cfg.account.license_token = token.clone();
+        let perpetual = build_account_status_report(&cfg, Some(&pk_hex), 1_760_000_000);
+        assert_eq!(perpetual.tier, Some(LicenseTier::Team5Seats));
+        assert_eq!(perpetual.expires_at_unix, None);
+        let human = format_account_status_human(&perpetual);
+        assert!(human.contains("Tier: Team5Seats"), "{human}");
+        assert!(human.contains("In Grace Period: no"), "{human}");
+        assert!(human.contains("Expires At: never (perpetual)"), "{human}");
+        assert!(!human.contains(&token));
+        let json = serde_json::to_value(&perpetual).unwrap();
+        assert_eq!(json["expires_at_unix"], serde_json::Value::Null);
+
+        // No token/email configured: no panic, explicit placeholders, never a bogus expiry.
+        let empty = build_account_status_report(&AppConfig::default(), None, 1_760_000_000);
+        assert_eq!(empty.tier, None);
+        let empty_human = format_account_status_human(&empty);
+        assert!(empty_human.contains("Status: OssManual"), "{empty_human}");
+        assert!(empty_human.contains("Tier: (none)"), "{empty_human}");
+        assert!(empty_human.contains("In Grace Period: no"), "{empty_human}");
+        assert!(
+            empty_human.contains("Expires At: unknown (no verified license)"),
+            "{empty_human}"
+        );
+        assert!(
+            empty_human.contains("Account Email: (none)"),
+            "{empty_human}"
+        );
+        assert!(
+            empty_human.contains("Token Configured: false"),
+            "{empty_human}"
+        );
     }
 }
