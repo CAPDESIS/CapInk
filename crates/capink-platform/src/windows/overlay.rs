@@ -1231,10 +1231,9 @@ impl Drop for ResetBoolOnDrop {
 static EXPORT_FAILURE_PENDING: AtomicBool = AtomicBool::new(false);
 
 /// Set by the diagnostics export worker after a successful write; the UI
-/// thread shows a HUD confirming the export on next wakeup (#124). The full
-/// written path is recorded in the `report_export_success` log line: core
-/// HUD labels are `&'static str` (see `push_action_hud`), so the path
-/// itself cannot be embedded in the HUD label.
+/// thread shows a HUD confirming the export on next wakeup (#124). Core HUD
+/// labels are `&'static str` (see `push_action_hud`), so the confirmation is
+/// the localized HUD text rather than the full written path.
 static EXPORT_SUCCESS_PENDING: AtomicBool = AtomicBool::new(false);
 
 /// Set when a settings write failed on any thread; the UI thread shows a HUD on next wakeup.
@@ -1254,10 +1253,9 @@ fn report_export_failure(detail: &str) {
     notify_overlay_wakeup();
 }
 
-/// Records a successful diagnostics export (stderr) and asks the UI thread
-/// to confirm the written path with a HUD (#124).
-fn report_export_success(path: &Path) {
-    eprintln!("capink: diagnostics exported: {}", path.display());
+/// Records a successful diagnostics export and asks the UI thread to
+/// confirm it with a HUD (#124).
+fn report_export_success() {
     EXPORT_SUCCESS_PENDING.store(true, Ordering::Release);
     notify_overlay_wakeup();
 }
@@ -1744,7 +1742,7 @@ fn export_diagnostics_from_tray(rc: &Rc<RefCell<OverlayState>>) {
             return;
         };
         match export_diag_zip(&out_path, &sys, &perf, &settings_json, &logs_raw) {
-            Ok(()) => report_export_success(&out_path),
+            Ok(()) => report_export_success(),
             Err(e) => report_export_failure(&format!("diagnostics zip: {e}")),
         }
     });
