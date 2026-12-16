@@ -11,6 +11,7 @@ description = "Cross-platform OS overlay, stylus input (WM_POINTER + Wintab32, m
 
 [dependencies]
 capink-core = { path = "../capink-core" }
+capink-license = { path = "../capink-license" }
 serde.workspace = true
 thiserror.workspace = true
 
