@@ -1266,18 +1266,63 @@ pub fn enumerate_video_devices() -> Vec<String> {
 /// to prove Drop/restart never overlap two workers on the same device (#125).
 static ACTIVE_CAPTURE_WORKERS: AtomicUsize = AtomicUsize::new(0);
 
-struct CaptureWorkerGuard;
+struct CaptureWorkerGuard {
+    done: Arc<AtomicBool>,
+}
 
 impl CaptureWorkerGuard {
-    fn new() -> Self {
+    fn new(done: Arc<AtomicBool>) -> Self {
         ACTIVE_CAPTURE_WORKERS.fetch_add(1, Ordering::SeqCst);
-        Self
+        Self { done }
     }
 }
 
 impl Drop for CaptureWorkerGuard {
     fn drop(&mut self) {
+        self.done.store(true, Ordering::SeqCst);
         ACTIVE_CAPTURE_WORKERS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Worker handles detached after a bounded stop timed out. Kept joinable so
+/// they can be reaped later; while any is alive the device stays excluded
+/// because `MediaFoundationCapture::start` refuses to spawn a replacement.
+static PENDING_WORKER_JOINS: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
+
+fn reap_pending_worker_joins() {
+    if let Ok(mut pending) = PENDING_WORKER_JOINS.lock() {
+        let mut idx = 0;
+        while idx < pending.len() {
+            if pending[idx].is_finished() {
+                let handle = pending.remove(idx);
+                let _ = handle.join();
+            } else {
+                idx += 1;
+            }
+        }
+    }
+}
+
+/// Waits at most `timeout` for the worker marked by `done`, joining it when
+/// finished. Returns false on timeout with the handle left in `join` so the
+/// caller can park it as pending instead of blocking the UI thread forever.
+fn wait_worker_done(
+    done: &AtomicBool,
+    join: &mut Option<JoinHandle<()>>,
+    timeout: Duration,
+) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if done.load(Ordering::SeqCst) || join.is_none() {
+            if let Some(handle) = join.take() {
+                let _ = handle.join();
+            }
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -1302,11 +1347,17 @@ unsafe impl Send for SharedMediaSource {}
 
 struct MediaFoundationCapture {
     stop_flag: Arc<AtomicBool>,
+    done_flag: Arc<AtomicBool>,
     /// Live media source published by the worker so `stop_and_join` can shut
     /// it down from the control thread, unblocking a pending `ReadSample`.
     source_slot: Arc<Mutex<Option<SharedMediaSource>>>,
     join: Option<JoinHandle<()>>,
 }
+
+/// Upper bound for the control-thread stop wait in `Drop`. A cooperative
+/// worker exits in milliseconds once stopped/shut down; a wedged one is
+/// parked as pending instead of freezing the UI indefinitely.
+const CAPTURE_STOP_TIMEOUT: Duration = Duration::from_secs(1);
 
 impl MediaFoundationCapture {
     fn start(
@@ -1317,8 +1368,25 @@ impl MediaFoundationCapture {
     ) -> Self {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let source_slot: Arc<Mutex<Option<SharedMediaSource>>> = Arc::new(Mutex::new(None));
+        reap_pending_worker_joins();
+        if ACTIVE_CAPTURE_WORKERS.load(Ordering::SeqCst) > 0 {
+            // A previous worker is still stopping (bounded stop timed out):
+            // keep the device excluded and return an inert capture instead
+            // of overlapping a second worker on it. A later restart starts
+            // for real once the old worker has exited.
+            eprintln!("[capink] camera worker still stopping; deferring capture start");
+            stop_flag.store(true, Ordering::SeqCst);
+            return Self {
+                stop_flag,
+                done_flag: Arc::new(AtomicBool::new(true)),
+                source_slot,
+                join: None,
+            };
+        }
+        let done_flag = Arc::new(AtomicBool::new(false));
         let stop_worker = Arc::clone(&stop_flag);
         let source_worker = Arc::clone(&source_slot);
+        let done_worker = Arc::clone(&done_flag);
         let hwnd_raw = hwnd.0 as isize;
         let fps = target_fps.clamp(15, 60);
         let join = thread::Builder::new()
@@ -1331,35 +1399,58 @@ impl MediaFoundationCapture {
                     stop_worker,
                     frame_slot,
                     source_worker,
+                    done_worker,
                 );
             })
             .ok();
         Self {
             stop_flag,
+            done_flag,
             source_slot,
             join,
         }
     }
 
-    /// Requests the worker to stop and joins it before returning. The live
-    /// media source (when published) is shut down first so a worker blocked
-    /// in `ReadSample` wakes with an error instead of detaching; the handle
-    /// is always joined, so no worker can outlive this call and a following
-    /// `start` never overlaps a second worker on the same device (#125).
-    fn stop_and_join(&mut self) {
+    /// Signals stop and shuts the published media source down so a worker
+    /// blocked in `ReadSample` (or still creating its reader) wakes up.
+    /// `MFShutdownObject` errors are logged, not swallowed: a source that
+    /// does not implement `IMFShutdown` surfaces `E_NOINTERFACE` here.
+    fn request_stop(&mut self) {
         self.stop_flag.store(true, Ordering::SeqCst);
         let published = self.source_slot.lock().ok().and_then(|slot| slot.clone());
         if let Some(src) = published {
             // SAFETY: `src` is a live IMFMediaSource published by the worker;
             // shutting it down is the documented way to interrupt its
             // blocking reads. The worker may race to shut it down too;
-            // MFShutdownObject is idempotent-safe and errors are ignored.
+            // MFShutdownObject is idempotent-safe.
             unsafe {
-                let _ = MFShutdownObject(&src.0);
+                if let Err(e) = MFShutdownObject(&src.0) {
+                    eprintln!("[capink] camera MFShutdownObject failed: {e}");
+                }
             }
         }
-        if let Some(h) = self.join.take() {
-            let _ = h.join();
+    }
+
+    /// Requests stop, then waits at most `timeout` for the worker to exit
+    /// and joins it. Returns false on timeout (handle retained by caller).
+    fn stop_and_join_bounded(&mut self, timeout: Duration) -> bool {
+        self.request_stop();
+        wait_worker_done(&self.done_flag, &mut self.join, timeout)
+    }
+
+    /// Bounded stop used by `Drop`: joins the worker when it exits within
+    /// `CAPTURE_STOP_TIMEOUT`; otherwise parks the handle as pending so the
+    /// UI thread stays responsive. While parked, `start` refuses to spawn a
+    /// replacement, keeping the device excluded until the worker exits (#125).
+    fn stop_and_join(&mut self) {
+        if self.stop_and_join_bounded(CAPTURE_STOP_TIMEOUT) {
+            return;
+        }
+        eprintln!("[capink] camera worker still stopping after timeout; parking handle");
+        if let Some(handle) = self.join.take()
+            && let Ok(mut pending) = PENDING_WORKER_JOINS.lock()
+        {
+            pending.push(handle);
         }
     }
 }
@@ -1519,8 +1610,9 @@ fn capture_worker_loop(
     stop: Arc<AtomicBool>,
     slot: Arc<Mutex<CameraFrameSlot>>,
     source_slot: Arc<Mutex<Option<SharedMediaSource>>>,
+    done: Arc<AtomicBool>,
 ) {
-    let _worker_guard = CaptureWorkerGuard::new();
+    let _worker_guard = CaptureWorkerGuard::new(done);
     // SAFETY: Worker-thread COM + Media Foundation initialization and deterministic shutdown on exit.
     unsafe {
         let com_hr = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -1562,6 +1654,13 @@ fn capture_worker_loop(
                         if let Some(act) = &*devs_ptr.add(chosen)
                             && let Ok(src) = act.ActivateObject::<IMFMediaSource>()
                         {
+                            // Publish immediately, before reader creation:
+                            // a stop requested during activation/reader
+                            // creation can then shut the source down instead
+                            // of waiting with an empty slot (#125).
+                            if let Ok(mut published) = source_slot.lock() {
+                                *published = Some(SharedMediaSource(src.clone()));
+                            }
                             let mut reader_attrs: Option<IMFAttributes> = None;
                             if MFCreateAttributes(&mut reader_attrs, 1).is_ok()
                                 && let Some(ra) = reader_attrs
@@ -1570,14 +1669,6 @@ fn capture_worker_loop(
                                 if let Ok(r) = MFCreateSourceReaderFromMediaSource(&src, &ra) {
                                     reader = Some(r);
                                     media_source = Some(src);
-                                    // Publish for stop_and_join: shutting the
-                                    // source down interrupts a blocked
-                                    // ReadSample on the control thread (#125).
-                                    if let (Ok(mut published), Some(src)) =
-                                        (source_slot.lock(), &media_source)
-                                    {
-                                        *published = Some(SharedMediaSource(src.clone()));
-                                    }
                                 } else {
                                     let _ = MFShutdownObject(&src);
                                 }
@@ -2905,21 +2996,66 @@ mod tests {
         }
     }
 
-    // Drop must join the worker (never detach it), so a restart can never
-    // run two workers on the same device at once (#125). Runs without a
-    // camera: the worker loops on device enumeration until stopped.
+    static CAPTURE_WORKER_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    // Drop must stop/join the worker within a bounded wait, so a restart can
+    // never run two workers on the same device at once (#125). Runs without
+    // a camera: the worker loops on device enumeration until stopped, which
+    // also covers a stop requested during initialization (empty slot).
     #[test]
     fn capture_drop_joins_worker_before_restart_no_overlap() {
+        let _serial = CAPTURE_WORKER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let slot = Arc::new(Mutex::new(CameraFrameSlot::default()));
         let first = MediaFoundationCapture::start(HWND::default(), 0, 30, Arc::clone(&slot));
         wait_for_active_workers(1);
+        let started = Instant::now();
         drop(first);
-        assert_eq!(ACTIVE_CAPTURE_WORKERS.load(Ordering::SeqCst), 0);
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "bounded stop must not hang the control thread"
+        );
+        wait_for_active_workers(0);
 
         let second = MediaFoundationCapture::start(HWND::default(), 0, 30, slot);
         wait_for_active_workers(1);
         drop(second);
-        assert_eq!(ACTIVE_CAPTURE_WORKERS.load(Ordering::SeqCst), 0);
+        wait_for_active_workers(0);
+    }
+
+    // A worker that never responds to stop (parked thread, done never set)
+    // must time out bounded, keep its handle for pending reap, and join once
+    // released (#125 review).
+    #[test]
+    fn wait_worker_done_times_out_without_hanging() {
+        let _serial = CAPTURE_WORKER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let done = Arc::new(AtomicBool::new(false));
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let done_worker = Arc::clone(&done);
+        let mut handle = Some(thread::spawn(move || {
+            let _guard = CaptureWorkerGuard::new(done_worker);
+            let _ = release_rx.recv_timeout(Duration::from_secs(10));
+        }));
+        wait_for_active_workers(1);
+
+        let started = Instant::now();
+        assert!(!wait_worker_done(
+            &done,
+            &mut handle,
+            Duration::from_millis(150)
+        ));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "bounded wait must not hang"
+        );
+        assert!(handle.is_some(), "handle retained for pending reap");
+
+        let _ = release_tx.send(());
+        assert!(wait_worker_done(&done, &mut handle, Duration::from_secs(5)));
+        wait_for_active_workers(0);
     }
 
     #[test]
