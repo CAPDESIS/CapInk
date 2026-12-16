@@ -36,7 +36,7 @@ unsafe fn append_bounded(out: *mut u8, pos: &mut usize, raw: &str, max: usize) {
     let truncated = end < bytes.len();
     let mut p = *pos;
     for &byte in bytes.iter().take(end) {
-        // SAFETY: Caller guarantees capacity for `max + 3` bytes; `end <= max`.
+        // SAFETY: Caller guarantees capacity for `max + 1` bytes; `end <= max`.
         unsafe {
             *out.add(p) = if byte.is_ascii_control() { b' ' } else { byte };
         }
@@ -54,6 +54,7 @@ unsafe fn append_bounded(out: *mut u8, pos: &mut usize, raw: &str, max: usize) {
 
 #[cfg(windows)]
 #[link(name = "kernel32")]
+// SAFETY: FFI signatures match Win32 GetStdHandle/WriteFile and are only called with valid handles/buffers.
 unsafe extern "system" {
     fn GetStdHandle(handle: u32) -> *mut core::ffi::c_void;
     fn WriteFile(
@@ -112,7 +113,7 @@ fn log_panic(context: &str, payload: &(dyn Any + Send)) {
     let mut out = std::mem::MaybeUninit::<[u8; MAX_LINE_BYTES]>::uninit();
     let base = out.as_mut_ptr().cast::<u8>();
     let mut pos = 0usize;
-    // SAFETY: `pos` + bounded context (<=128+3) fits inside `MAX_LINE_BYTES`, leaving separator/payload/newline.
+    // SAFETY: `pos` + bounded context (<=128+1) fits inside `MAX_LINE_BYTES`, leaving separator/payload/newline.
     unsafe {
         append_bounded(base, &mut pos, context, MAX_CONTEXT_BYTES);
         *base.add(pos) = b':';
