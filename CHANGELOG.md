@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **C ABI (`capink-ffi`, breaking for prebuilt callers):** the enum-like parameters `source`, `phase` (`capink_engine_pointer_event`), `tool_id` (`capink_engine_set_tool`), `style` (`capink_engine_set_stroke_style`), `mode` (`capink_engine_set_board_mode`) and `grid` (`capink_engine_set_grid_style`) changed from `uint8_t` to `int32_t`, so out-of-range values return `-2` instead of truncating to a valid enum. Source compatible for C callers; binaries built against the `v0.2.x` `capink.h` must be rebuilt with the new header. `capink_bytes_free` now ignores `len` and tracks the allocation length itself.
 
+### Fixed
+- **Rolling logger (`capink-diag`, `apps/desktop`):** replaced the free-form `&str` log level in `RollingLogger::append_line` with a typed `LogLevel` enum (`ERROR`/`WARN`/`INFO`/`DEBUG`/`TRACE`) that renders canonical uppercase labels, rejects malformed levels through `FromStr`/`TryFrom`, and filters records via the case-insensitive `CAPINK_LOG_LEVEL` environment variable (default `INFO`; unset or invalid values fall back to `INFO`; debug/trace lines are opt-in by environment). All desktop call sites now pass `LogLevel` values.
+
 ### Added
 - **Planned (`v0.3+`):** Native Cocoa/Metal overlay adapter (`macOS`), Wayland `zwlr_layer_shell_v1` / X11 `XShape` overlay adapters (`Linux`), signed desktop installers, downstream mobile shells (`Android` Kotlin / `iOS` Swift `PencilKit`) backed by `capink-ffi`, and Stripe + Cloudflare Account Portal + Store monetization.
 

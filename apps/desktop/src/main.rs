@@ -12,7 +12,7 @@ use capink_core::{
     resolve_effective_target_fps,
 };
 use capink_diag::{
-    DiagSystemInfo, RollingLogger, TelemetryRing, build_diag_zip_bytes, export_diag_zip,
+    DiagSystemInfo, LogLevel, RollingLogger, TelemetryRing, build_diag_zip_bytes, export_diag_zip,
 };
 use capink_license::{
     LicenseChannel, LicenseError, LicensePayload, LicenseTier, SignedUpdateManifest, UpdatePolicy,
@@ -2367,7 +2367,7 @@ fn handle_osc_datagram(
     handle_osc_datagram_with_cooldown(buf, engine, net_cfg, None)
 }
 
-fn log_line(logger: Option<&Arc<RollingLogger>>, level: &str, message: &str) {
+fn log_line(logger: Option<&Arc<RollingLogger>>, level: LogLevel, message: &str) {
     if let Some(lg) = logger {
         let _ = lg.append_line(level, message);
     }
@@ -2396,7 +2396,7 @@ fn spawn_control_listeners(
                 );
                 log_line(
                     logger,
-                    "WARN",
+                    LogLevel::Warn,
                     &format!(
                         "Refusing to bind unauthenticated OSC listener on non-loopback address {ip} while require_auth=true"
                     ),
@@ -2411,7 +2411,7 @@ fn spawn_control_listeners(
                         eprintln!("[capink] OSC control listener bound on {bound}");
                         log_line(
                             logger,
-                            "INFO",
+                            LogLevel::Info,
                             &format!("OSC control listener bound on {bound}"),
                         );
                         let eng_osc = Arc::clone(&engine);
@@ -2443,7 +2443,7 @@ fn spawn_control_listeners(
                                     Err(err) => {
                                         log_line(
                                             osc_logger.as_ref(),
-                                            "ERROR",
+                                            LogLevel::Error,
                                             &format!("OSC UDP recv_from stopped: {err}"),
                                         );
                                         break;
@@ -2456,7 +2456,7 @@ fn spawn_control_listeners(
                         eprintln!("[capink] Failed to bind OSC UDP listener on {addr}: {err}");
                         log_line(
                             logger,
-                            "ERROR",
+                            LogLevel::Error,
                             &format!("Failed to bind OSC UDP listener on {addr}: {err}"),
                         );
                     }
@@ -2469,7 +2469,7 @@ fn spawn_control_listeners(
                 );
                 log_line(
                     logger,
-                    "ERROR",
+                    LogLevel::Error,
                     &format!("Invalid OSC bind address {}: {err}", net_cfg.osc_bind_addr),
                 );
             }
@@ -2487,7 +2487,7 @@ fn spawn_control_listeners(
                 );
                 log_line(
                     logger,
-                    "WARN",
+                    LogLevel::Warn,
                     &format!(
                         "Refusing to bind TCP control listener on non-loopback address {ip} without require_auth and non-empty auth_token"
                     ),
@@ -2502,7 +2502,7 @@ fn spawn_control_listeners(
                         eprintln!("[capink] TCP control listener bound on {bound}");
                         log_line(
                             logger,
-                            "INFO",
+                            LogLevel::Info,
                             &format!("TCP control listener bound on {bound}"),
                         );
                         let eng_tcp = Arc::clone(&engine);
@@ -2539,7 +2539,7 @@ fn spawn_control_listeners(
                                     Err(err) => {
                                         log_line(
                                             tcp_logger.as_ref(),
-                                            "WARN",
+                                            LogLevel::Warn,
                                             &format!("TCP accept error: {err}"),
                                         );
                                         std::thread::sleep(Duration::from_millis(50));
@@ -2552,7 +2552,7 @@ fn spawn_control_listeners(
                         eprintln!("[capink] Failed to bind TCP control listener on {addr}: {err}");
                         log_line(
                             logger,
-                            "ERROR",
+                            LogLevel::Error,
                             &format!("Failed to bind TCP control listener on {addr}: {err}"),
                         );
                     }
@@ -2565,7 +2565,7 @@ fn spawn_control_listeners(
                 );
                 log_line(
                     logger,
-                    "ERROR",
+                    LogLevel::Error,
                     &format!("Invalid TCP bind address {}: {err}", net_cfg.tcp_bind_addr),
                 );
             }
@@ -3050,7 +3050,7 @@ fn init_interactive_session(
         );
         log_line(
             logger.as_ref(),
-            "WARN",
+            LogLevel::Warn,
             &format!(
                 "Could not persist initial config to {}: {err}",
                 config_path.display()
@@ -3081,7 +3081,7 @@ fn init_interactive_session(
 
     log_line(
         logger.as_ref(),
-        "INFO",
+        LogLevel::Info,
         &format!(
             "CapInk {} starting (monitor={}x{}@{:.2}x, config={})",
             env!("CARGO_PKG_VERSION"),
@@ -3101,7 +3101,7 @@ fn init_interactive_session(
         eprintln!("[capink] Invalid hotkey override in config; using layout defaults: {err}");
         log_line(
             logger.as_ref(),
-            "WARN",
+            LogLevel::Warn,
             &format!("Invalid hotkey override in config; using layout defaults: {err}"),
         );
         let fallback = HotkeyProfile::default_for(app_config.hotkeys.layout);
@@ -3184,10 +3184,10 @@ fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()>
             Some(config_path.to_path_buf()),
         );
         match &res {
-            Ok(()) => log_line(logger.as_ref(), "INFO", "CapInk exited cleanly"),
+            Ok(()) => log_line(logger.as_ref(), LogLevel::Info, "CapInk exited cleanly"),
             Err(err) => log_line(
                 logger.as_ref(),
-                "ERROR",
+                LogLevel::Error,
                 &format!("CapInk overlay event loop exited with error: {err}"),
             ),
         }
@@ -3217,7 +3217,7 @@ fn run_interactive_app(config_path: &Path, app_config: &AppConfig) -> Result<()>
         };
         log_line(
             logger.as_ref(),
-            "INFO",
+            LogLevel::Info,
             &format!("Headless/control bridge ready (OSC={osc_status}, TCP={tcp_status})"),
         );
         println!(
@@ -4270,7 +4270,7 @@ mod tests {
         let logger = RollingLogger::new(log_dir.clone()).unwrap();
         logger
             .append_line(
-                "INFO",
+                LogLevel::Info,
                 r"loaded C:\Users\alice\config.json for alice@example.com",
             )
             .unwrap();
@@ -4754,7 +4754,7 @@ mod tests {
 
         log_line(
             Some(&logger),
-            "INFO",
+            LogLevel::Info,
             "primary ok mail=alice@example.com tok=CAPINK1.secret-payload",
         );
         let log_txt = read_latest_rolling_log(&primary);
@@ -4775,7 +4775,7 @@ mod tests {
 
         log_line(
             Some(&logger),
-            "WARN",
+            LogLevel::Warn,
             "fallback survives mail=alice@example.com tok=CAPINK1.secret-payload",
         );
         let log_txt = read_latest_rolling_log(&fallback);
@@ -4817,7 +4817,7 @@ mod tests {
         // Existing production call sites tolerate a None logger without panicking.
         log_line(
             logger.as_ref(),
-            "INFO",
+            LogLevel::Info,
             "dropped when no logger is available",
         );
     }
