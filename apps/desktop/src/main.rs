@@ -922,17 +922,15 @@ fn fallback_dir_is_private(dir: &Path) -> bool {
     match std::fs::symlink_metadata(dir) {
         Ok(meta) => {
             // symlink_metadata does not follow links, so is_dir() rejects symlinks too.
-            if !meta.is_dir() {
-                return false;
-            }
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt as _;
-                if meta.permissions().mode() & 0o077 != 0 {
-                    return false;
-                }
+                meta.is_dir() && meta.permissions().mode() & 0o077 == 0
             }
-            true
+            #[cfg(not(unix))]
+            {
+                meta.is_dir()
+            }
         }
         Err(err) => err.kind() == std::io::ErrorKind::NotFound,
     }
