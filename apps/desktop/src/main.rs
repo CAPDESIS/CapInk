@@ -123,18 +123,15 @@ struct Cli {
     #[arg(long, requires = "verify_update_manifest")]
     artifact: Option<PathBuf>,
 
-    /// Override minimum accepted manifest version for `--verify-update-manifest`
-    /// (semver; defaults to this binary's version, rejecting downgrades).
+    /// Minimum accepted manifest version (default: binary version; rejects downgrades).
     #[arg(long, requires = "verify_update_manifest")]
     min_version: Option<String>,
 
-    /// Override expected manifest platform tag for `--verify-update-manifest`
-    /// (e.g. `windows-x86_64`; defaults to the current host OS/architecture).
+    /// Expected manifest platform tag (default: host OS-architecture).
     #[arg(long, requires = "verify_update_manifest")]
     platform: Option<String>,
 
-    /// Override expected manifest channel for `--verify-update-manifest`
-    /// (e.g. `pro-auto-update`; defaults to the configured account update channel).
+    /// Expected manifest channel (default: configured update channel).
     #[arg(long, requires = "verify_update_manifest")]
     channel: Option<String>,
 
@@ -340,13 +337,16 @@ fn main() -> Result<()> {
     }
 
     let startup_rss_kb = current_process_rss_kb().unwrap_or(0);
-
     let cli = Cli::parse();
+    run_cli(&cli, startup_rss_kb)
+}
+
+fn run_cli(cli: &Cli, startup_rss_kb: u64) -> Result<()> {
     let config_path = cli.config.clone().unwrap_or_else(AppConfig::default_path);
     // Drop orphaned `config.json.<pid>.<seq>.tmp` files left by a crash mid-save.
     let _ = capink_core::tmpsweep::sweep_config_tmp(&config_path);
     let mut app_config = AppConfig::load_or_default(&config_path);
-    apply_cli_overrides(&mut app_config, &cli);
+    apply_cli_overrides(&mut app_config, cli);
 
     if cli.check_env {
         let caps = probe_platform_capabilities();
@@ -421,7 +421,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    if let Some(zip_path) = cli.diag_zip {
+    if let Some(zip_path) = cli.diag_zip.as_deref() {
         let caps = probe_platform_capabilities();
         let ring =
             collect_diag_telemetry(caps.monitors.first().copied().unwrap_or(MonitorRect::new(
@@ -452,7 +452,7 @@ fn main() -> Result<()> {
         let settings_json = capink_diag::scrub_sensitive(&serde_json::to_string(&diag_cfg)?);
         let log_dir = capink_log_dir(&config_path);
         let logs_raw = read_latest_rolling_log(&log_dir);
-        export_diag_zip(&zip_path, &sys, &ring.summary(), &settings_json, &logs_raw)?;
+        export_diag_zip(zip_path, &sys, &ring.summary(), &settings_json, &logs_raw)?;
         println!("Exported scrubbed diagnostics to {}", zip_path.display());
         return Ok(());
     }
@@ -812,7 +812,47 @@ struct UpdateManifestPolicyOverrides<'a> {
 /// Canonical `CAPINK-UPDATE-V1` platform tag for the current host (`<os>-<arch>`),
 /// e.g. `windows-x86_64`, `macos-aarch64`, or `linux-x86_64`.
 fn current_update_platform_tag() -> String {
-    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        "windows-x86_64".to_owned()
+    }
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        "windows-aarch64".to_owned()
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        "macos-aarch64".to_owned()
+    }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        "macos-x86_64".to_owned()
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        "linux-x86_64".to_owned()
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        "linux-aarch64".to_owned()
+    }
+    #[cfg(not(any(
+        all(
+            target_os = "windows",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(
+            target_os = "macos",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        )
+    )))]
+    {
+        format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+    }
 }
 
 /// Canonical update manifest channel tag for the configured account update channel.
