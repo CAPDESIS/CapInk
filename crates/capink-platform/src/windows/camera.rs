@@ -3,7 +3,10 @@ use crate::PlatformError;
 use capink_core::config::{
     CameraBubbleConfig, CameraCorner, CameraFilter, CameraRingLight, CameraShape,
 };
-use capink_core::i18n::{Locale, UiKey, tr};
+use capink_core::i18n::{
+    CAMERA_BUBBLE_SIZE_PRESETS_DIP, Locale, UiKey, camera_bubble_size_menu_labels,
+    camera_bubble_size_preset_index, clamp_camera_bubble_size_dip, tr,
+};
 use capink_core::{ColorRgba, MonitorId, MonitorRect};
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -95,6 +98,7 @@ const IDM_CAM_HIDE: usize = 5049;
 
 const IDM_CAM_DEVICE_BASE: usize = 5050;
 const MAX_CAM_MENU_DEVICES: usize = 8;
+const IDM_CAM_SIZE_XL: usize = IDM_CAM_DEVICE_BASE + MAX_CAM_MENU_DEVICES;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RawVideoFormat {
@@ -655,11 +659,7 @@ pub fn compute_camera_window_rect(
     } else {
         1.0
     };
-    let clean_size = if size_dip.is_finite() {
-        size_dip.clamp(120.0, 440.0)
-    } else {
-        220.0
-    };
+    let clean_size = clamp_camera_bubble_size_dip(size_dip);
     let (wx, wy, ww, wh) = work_rect;
     let ww_i = (ww as i32).max(160);
     let wh_i = (wh as i32).max(120);
@@ -2398,23 +2398,31 @@ unsafe fn show_camera_context_menu(hwnd: HWND, st_rc: &Rc<RefCell<CameraWindowSt
             }
         }
         if let Ok(sub_size) = CreatePopupMenu() {
+            let cam_size_idx = camera_bubble_size_preset_index(cfg_snap.size_dip);
+            let cam_size_labels = camera_bubble_size_menu_labels(locale);
             append_to(
                 sub_size,
-                (cfg_snap.size_dip - 160.0).abs() < 20.0,
+                cam_size_idx == 0,
                 IDM_CAM_SIZE_S,
-                tr(locale, UiKey::MenuCameraSizeSmall),
+                cam_size_labels[0],
             );
             append_to(
                 sub_size,
-                (cfg_snap.size_dip - 220.0).abs() < 25.0,
+                cam_size_idx == 1,
                 IDM_CAM_SIZE_M,
-                tr(locale, UiKey::MenuCameraSizeMedium),
+                cam_size_labels[1],
             );
             append_to(
                 sub_size,
-                cfg_snap.size_dip >= 280.0,
+                cam_size_idx == 2,
                 IDM_CAM_SIZE_L,
-                tr(locale, UiKey::MenuCameraSizeLarge),
+                cam_size_labels[2],
+            );
+            append_to(
+                sub_size,
+                cam_size_idx == 3,
+                IDM_CAM_SIZE_XL,
+                cam_size_labels[3],
             );
             let w_lbl = to_wide_z(tr(locale, UiKey::MenuCameraSize));
             if AppendMenuW(hmenu, MF_POPUP, sub_size.0 as usize, PCWSTR(w_lbl.as_ptr())).is_err() {
@@ -2634,9 +2642,10 @@ unsafe fn show_camera_context_menu(hwnd: HWND, st_rc: &Rc<RefCell<CameraWindowSt
                     st.config.excluded_from_capture = !st.config.excluded_from_capture;
                     excl_changed = Some(st.config.excluded_from_capture);
                 }
-                IDM_CAM_SIZE_S => st.config.size_dip = 160.0,
-                IDM_CAM_SIZE_M => st.config.size_dip = 220.0,
-                IDM_CAM_SIZE_L => st.config.size_dip = 300.0,
+                IDM_CAM_SIZE_S => st.config.size_dip = CAMERA_BUBBLE_SIZE_PRESETS_DIP[0],
+                IDM_CAM_SIZE_M => st.config.size_dip = CAMERA_BUBBLE_SIZE_PRESETS_DIP[1],
+                IDM_CAM_SIZE_L => st.config.size_dip = CAMERA_BUBBLE_SIZE_PRESETS_DIP[2],
+                IDM_CAM_SIZE_XL => st.config.size_dip = CAMERA_BUBBLE_SIZE_PRESETS_DIP[3],
                 IDM_CAM_CYCLE_CORNER => {
                     st.config.corner = match st.config.corner {
                         CameraCorner::BottomRight => CameraCorner::BottomLeft,
@@ -2791,7 +2800,7 @@ unsafe extern "system" fn camera_wnd_proc(
                         st.present_to_hwnd(hwnd, true, false);
                     } else {
                         st.config.size_dip =
-                            (st.config.size_dip + delta * 18.0).clamp(120.0, 440.0);
+                            clamp_camera_bubble_size_dip(st.config.size_dip + delta * 18.0);
                         st.apply_rect_and_redraw(hwnd);
                     }
                     st.notify_owner(false);
