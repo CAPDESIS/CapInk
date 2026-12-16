@@ -13,7 +13,7 @@ Thank you for contributing to **CapInk**! Please read this guide along with our 
 
 ### Windows vs. Linux / macOS Test Coverage
 
-- **Windows (`326` workspace tests):** Runs all cross-platform crates **plus** Windows-only `Direct2D` / `DirectWrite` / `DirectComposition` / `DXGI` GPU tests in `capink-render` and Win32 pointer/hotkey/tray/theme/monitor/window tests in `capink-platform`.
+- **Windows (`346` workspace tests, same measured run as [README.md](README.md#measured-multi-platform-benchmarks--coverage)):** Runs all cross-platform crates **plus** Windows-only `Direct2D` / `DirectWrite` / `DirectComposition` / `DXGI` GPU tests in `capink-render` and Win32 pointer/hotkey/tray/theme/monitor/window tests in `capink-platform`.
 - **Linux & macOS (cross-platform workspace tests):** Runs `capink-core`, `capink-license`, `capink-protocol`, `capink-diag`, `capink-ffi`, work-stealing `SoftwareTiledRenderer`, platform/hardware probe adapters, and `apps/desktop` CLI/protocol/config tests cleanly without needing Win32 APIs.
 
 ### Verification Commands
