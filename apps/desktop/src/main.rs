@@ -436,32 +436,19 @@ fn main() -> Result<()> {
         }
         let settings_json = capink_diag::scrub_sensitive(&serde_json::to_string(&diag_cfg)?);
         let log_dir = capink_log_dir(&config_path);
-        let logger = match RollingLogger::new(log_dir.clone()) {
-            Ok(lg) => Some(Arc::new(lg)),
-            Err(err) => {
-                let detail = capink_diag::scrub_sensitive(&format!(
-                    "Could not initialize rolling logger in {}: {err}",
-                    log_dir.display()
-                ));
-                eprintln!("[capink] {}", detail.trim_end_matches(['\r', '\n']));
-                None
-            }
-        };
+        let logger = init_rolling_logger(log_dir.clone(), fallback_log_dir);
         let logs_raw = read_latest_rolling_log(&log_dir);
         if let Err(err) =
             export_diag_zip(&zip_path, &sys, &ring.summary(), &settings_json, &logs_raw)
         {
-            let failure = capink_diag::scrub_sensitive(&format!(
-                "Failed to export diag zip to {}: {err}",
-                zip_path.display()
-            ));
+            // RollingLogger::append_line scrubs the message via scrub_sensitive.
             if let Some(lg) = logger.as_ref()
-                && let Err(log_err) = lg.append_line("ERROR", &failure)
+                && let Err(log_err) = lg.append_line(
+                    "ERROR",
+                    &format!("Failed to export diag zip to {}: {err}", zip_path.display()),
+                )
             {
-                let detail = capink_diag::scrub_sensitive(&format!(
-                    "Could not record diag zip failure in rolling log: {log_err}"
-                ));
-                eprintln!("[capink] {}", detail.trim_end_matches(['\r', '\n']));
+                eprintln!("[capink] Rolling log append failed: {log_err}");
             }
             return Err(err.into());
         }
