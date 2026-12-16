@@ -7,14 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Planned:** Native Cocoa/Metal overlay adapter (`macOS`), Wayland `zwlr_layer_shell_v1` / X11 `XShape` overlay adapters (`Linux`), signed desktop installers, downstream mobile shells (`Android` Kotlin / `iOS` Swift `PencilKit`) backed by `capink-ffi`, and Stripe + Cloudflare Account Portal + Store monetization.
+
+## 0.3.0
+
 ### Changed
-- **C ABI (`capink-ffi`, breaking for prebuilt callers):** the enum-like parameters `source`, `phase` (`capink_engine_pointer_event`), `tool_id` (`capink_engine_set_tool`), `style` (`capink_engine_set_stroke_style`), `mode` (`capink_engine_set_board_mode`) and `grid` (`capink_engine_set_grid_style`) changed from `uint8_t` to `int32_t`, so out-of-range values return `-2` instead of truncating to a valid enum. Source compatible for C callers; binaries built against the `v0.2.x` `capink.h` must be rebuilt with the new header. `capink_bytes_free` now ignores `len` and tracks the allocation length itself.
+- **C ABI (`capink-ffi`, breaking for prebuilt callers):** the enum-like parameters `source`, `phase` (`capink_engine_pointer_event`), `tool_id` (`capink_engine_set_tool`), `style` (`capink_engine_set_stroke_style`), `mode` (`capink_engine_set_board_mode`) and `grid` (`capink_engine_set_grid_style`) changed from `uint8_t` to `int32_t`, so out-of-range values return `-2` instead of truncating to a valid enum. Regenerate bindings or update handwritten signatures, then rebuild and relink applications with the matching header and library. For rollback, restore the `v0.2.1` header and library together. `capink_bytes_free` now ignores `len` and tracks the allocation length itself.
 
 ### Fixed
 - **Rolling logger (`capink-diag`, `apps/desktop`):** replaced the free-form `&str` log level in `RollingLogger::append_line` with a typed `LogLevel` enum (`ERROR`/`WARN`/`INFO`/`DEBUG`/`TRACE`) that renders canonical uppercase labels, rejects malformed levels through `FromStr`/`TryFrom`, and filters records via the case-insensitive `CAPINK_LOG_LEVEL` environment variable (default `INFO`; unset or invalid values fall back to `INFO`; debug/trace lines are opt-in by environment). All desktop call sites now pass `LogLevel` values.
 
-### Added
-- **Planned (`v0.3+`):** Native Cocoa/Metal overlay adapter (`macOS`), Wayland `zwlr_layer_shell_v1` / X11 `XShape` overlay adapters (`Linux`), signed desktop installers, downstream mobile shells (`Android` Kotlin / `iOS` Swift `PencilKit`) backed by `capink-ffi`, and Stripe + Cloudflare Account Portal + Store monetization.
+- **Licensing and updates:** embedded verification keys, stricter license and manifest validation, and bounded streaming artifact verification (#135, #172, #245).
+- **Desktop configuration and files:** preserve in-progress strokes and bound board loads and undo history. Serialize settings writes, skip backups of oversized configs, harden exports, and report autostart errors (#169, #175, #226).
+- **Native input and controls:** use contact identity for palm rejection, handle tile worker failures, validate monitor refresh rates, and report actual monitor geometry (#171, #175, #227). Board color settings are localized and the XL camera preset is consistent (#233).
+- **PDF and rendering:** preserve shape and step opacity, use the custom board color for PDF grid contrast, and share perceived luma across PDF, rendering, and the toolbar. Reopening text after closing an active edit keeps the correct target (#236, #237, #238, #254).
+- **CLI and diagnostics:** validate conflicting CLI modes and improve failure context, single-instance locking, telemetry, and privacy scrubbing. Account status includes the tier, grace period, and expiry. Logging falls back to a private temporary directory when needed (#170, #173, #229, #244, #248).
+- **Landing and Stream Deck:** improve responsive canvas controls, keyboard and touch accessibility, dependency hygiene, and reconnect handling (#136, #177, #180, #181, #232, #242).
 
 ## [0.2.1] - 2026-12-08 (Architecture v2.1)
 

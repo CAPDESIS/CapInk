@@ -1,4 +1,9 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import {
@@ -60,4 +65,31 @@ test("guard rejects mutation that drops embedded-key/debug-only explanation", ()
     .replace(/--pubkey-hex/g, "--removed-flag");
   assert.notEqual(mutated, original);
   assert.throws(() => validateManualMarkdown(mutated));
+});
+
+
+test("release bundle uses the Cargo version and preserves published manuals", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "capink-manual-bundle-"));
+  try {
+    const manifest = fs.readFileSync(new URL("../Cargo.toml", import.meta.url), "utf8");
+    const expectedVersion = manifest.match(/^version = "([0-9.]+)"$/m)[1];
+    const script = new URL("./generate-manual.mjs", import.meta.url);
+    const published = [
+      "../docs/USER_MANUAL.md",
+      "../docs/CapInk-User-Manual.pdf",
+      "../web/site/public/CapInk-User-Manual.pdf",
+    ].map((name) => new URL(name, import.meta.url));
+    const before = published.map((file) => fs.readFileSync(file));
+
+    execFileSync(process.execPath, [fileURLToPath(script), "--bundle-dir", directory]);
+
+    const markdown = fs.readFileSync(path.join(directory, "USER_MANUAL.md"), "utf8");
+    const pdf = fs.readFileSync(path.join(directory, "CapInk-User-Manual.pdf"));
+    assert.ok(markdown.startsWith(`# CapInk \`v${expectedVersion}\``));
+    assert.ok(pdf.toString("latin1").includes(`CapInk v${expectedVersion}`));
+    assert.doesNotThrow(() => validatePdfBuffer(pdf));
+    assert.deepEqual(published.map((file) => fs.readFileSync(file)), before);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });
