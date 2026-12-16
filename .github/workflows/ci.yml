@@ -396,6 +396,10 @@ jobs:
         run: |
           node scripts/generate-manual.mjs --check
           node --test scripts/generate-manual.test.mjs
+      - name: Verify documentation coverage and test-count claims match CI
+        run: |
+          node scripts/check-docs-claims.mjs
+          node --test scripts/check-docs-claims.test.mjs
       - working-directory: web/site
         run: |
           npm ci
