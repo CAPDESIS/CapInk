@@ -33,6 +33,7 @@ jobs:
           npm ci
           npm audit --audit-level=moderate
           npm run build
+          node check-dist.mjs
       - name: Resolve published release size claim
         id: release
         env:

@@ -34,7 +34,10 @@ assert.ok(mobileLinks.length > 0 && mobileLinks.every((t) => t.includes("focus-v
 // destination following the active language, and the visible Pro-card
 // price must agree with the CapInk Pro JSON-LD offer. Scoping to the
 // footer / pricing article keeps stray copies in metadata, competitor
-// rows, or translation blobs from satisfying the guard.
+// rows, or translation blobs from satisfying the guard. The bundle-text
+// checks below only prove the dictionaries and runtime hook shipped;
+// they do not prove the runtime actually switches language — that
+// behavior requires a real browser interaction, not text search.
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const footer = html.match(/<footer[\s>][\s\S]*?<\/footer>/)?.[0];
 assert.ok(footer, "served HTML must render a <footer>");
@@ -48,7 +51,7 @@ try {
   bundle = "";
 }
 assert.ok(bundle.length > 0, "built JS assets must exist under dist/_astro");
-assert.ok(bundle.includes("data-i18n-href"), "runtime must switch footer hrefs with the active language");
+assert.ok(bundle.includes("data-i18n-href"), "built bundle must ship the data-i18n-href runtime hook (runtime switching itself needs a browser check)");
 const LEGAL_LINKS = [
   ["footer_privacy", "footer_privacy_url", "https://capdesis.com/en/software/privacy/", "https://capdesis.com/software/privacidad/"],
   ["footer_terms", "footer_terms_url", "https://capdesis.com/en/software/terms/", "https://capdesis.com/software/terminos/"],
@@ -81,7 +84,13 @@ const collectOffers = (node) => {
 ldBlocks.forEach(collectOffers);
 const proOffer = offers.find((o) => /\bPro\b/.test(o?.name ?? ""));
 assert.ok(proOffer?.price && proOffer?.priceCurrency, "JSON-LD must declare a CapInk Pro offer with price and priceCurrency");
+// Pin the accepted #191 price: alignment alone would let a simultaneous
+// HTML + both-dictionaries + JSON-LD change to MXN (or another amount)
+// pass. Currency and amount are contractual, not derived.
+assert.strictEqual(proOffer.priceCurrency, "USD", "JSON-LD Pro offer must declare priceCurrency USD (#191)");
+assert.strictEqual(String(proOffer.price), "19", "JSON-LD Pro offer must declare price 19 (#191)");
 const expectedPrice = `$${proOffer.price} ${proOffer.priceCurrency}`;
+assert.strictEqual(expectedPrice, "$19 USD", "Pro price must stay $19 USD (#191)");
 const articles = [...html.matchAll(/<article[\s\S]*?<\/article>/g)].map((m) => m[0]);
 const proCard = articles.find((a) => a.includes('data-i18n="tier2_name"'));
 assert.ok(proCard, "Pro pricing card (tier2_name) must be rendered");
