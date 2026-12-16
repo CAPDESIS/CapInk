@@ -191,12 +191,33 @@ fn push_circle_path(stream: &mut String, cx: f32, cy: f32, rx: f32, ry: f32) {
     );
 }
 
-fn render_grid(stream: &mut String, mode: BoardMode, grid: GridStyle, w: f32, h: f32) {
+#[inline]
+fn is_dark_grid_background(mode: BoardMode, custom_board_color: ColorRgba) -> bool {
+    match mode {
+        BoardMode::Blackboard => true,
+        BoardMode::CustomColor => {
+            u32::from(custom_board_color.r) * 299
+                + u32::from(custom_board_color.g) * 587
+                + u32::from(custom_board_color.b) * 114
+                < 128_000
+        }
+        BoardMode::Whiteboard | BoardMode::Transparent | BoardMode::FrozenScreen => false,
+    }
+}
+
+fn render_grid(
+    stream: &mut String,
+    mode: BoardMode,
+    custom_board_color: ColorRgba,
+    grid: GridStyle,
+    w: f32,
+    h: f32,
+) {
     if grid == GridStyle::Blank {
         return;
     }
     let spacing = 24.0_f32;
-    let is_dark = matches!(mode, BoardMode::Blackboard);
+    let is_dark = is_dark_grid_background(mode, custom_board_color);
     if is_dark {
         stream.push_str("0.220 0.260 0.340 RG 0.220 0.260 0.340 rg\n");
     } else {
@@ -259,7 +280,14 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
         BoardMode::Transparent | BoardMode::FrozenScreen => {}
     }
 
-    render_grid(&mut stream, doc.mode, doc.grid, w, h);
+    render_grid(
+        &mut stream,
+        doc.mode,
+        doc.custom_board_color,
+        doc.grid,
+        w,
+        h,
+    );
     stream.push_str("1 J 1 j [] 0 d\n");
 
     let mut alpha_levels: Vec<u8> = vec![255];
@@ -1318,5 +1346,53 @@ mod tests {
         assert!(text.contains("BT /F3BI 18.0 Tf"));
         assert!(text.contains("BT /F2I 16.0 Tf"));
         assert!(text.contains("0.043 0.067 0.125 rg\n"));
+    }
+
+    const DARK_GRID: &str = "0.220 0.260 0.340 RG 0.220 0.260 0.340 rg\n";
+    const LIGHT_GRID: &str = "0.820 0.850 0.900 RG 0.780 0.810 0.860 rg\n";
+
+    fn grid_pdf_for(mode: BoardMode, custom_board_color: ColorRgba) -> String {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 480, 1.0).unwrap();
+        let mut doc = BoardDocument::new(mon);
+        doc.mode = mode;
+        doc.custom_board_color = custom_board_color;
+        doc.grid = GridStyle::Ruled;
+        String::from_utf8_lossy(&export_board_to_pdf(&doc, 640.0, 480.0)).into_owned()
+    }
+
+    #[test]
+    fn pdf_grid_uses_dark_color_for_dark_custom_board() {
+        let pdf = grid_pdf_for(BoardMode::CustomColor, ColorRgba::new(20, 30, 40, 255));
+        assert!(
+            pdf.contains(DARK_GRID),
+            "dark custom board should emit dark grid"
+        );
+        assert!(!pdf.contains(LIGHT_GRID));
+
+        // Default custom board color (22, 48, 38, 255) is dark per renderer luminance threshold.
+        let default_pdf = grid_pdf_for(BoardMode::CustomColor, ColorRgba::new(22, 48, 38, 255));
+        assert!(default_pdf.contains(DARK_GRID));
+        assert!(!default_pdf.contains(LIGHT_GRID));
+    }
+
+    #[test]
+    fn pdf_grid_uses_light_color_for_light_custom_board() {
+        let pdf = grid_pdf_for(BoardMode::CustomColor, ColorRgba::new(245, 240, 220, 255));
+        assert!(
+            pdf.contains(LIGHT_GRID),
+            "light custom board should emit light grid"
+        );
+        assert!(!pdf.contains(DARK_GRID));
+    }
+
+    #[test]
+    fn pdf_grid_preserves_blackboard_and_whiteboard_colors() {
+        let blackboard = grid_pdf_for(BoardMode::Blackboard, ColorRgba::new(245, 240, 220, 255));
+        assert!(blackboard.contains(DARK_GRID));
+        assert!(!blackboard.contains(LIGHT_GRID));
+
+        let whiteboard = grid_pdf_for(BoardMode::Whiteboard, ColorRgba::new(20, 30, 40, 255));
+        assert!(whiteboard.contains(LIGHT_GRID));
+        assert!(!whiteboard.contains(DARK_GRID));
     }
 }
