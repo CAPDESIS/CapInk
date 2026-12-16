@@ -439,3 +439,7 @@ jobs:
               assert "innerHTML" not in txt, f"Disallowed innerHTML in {p}"
               assert "\u2014" not in txt, f"Unexpected em dash in {p}"
           '
+      - name: Verify security compliance CET claim matches Cargo and release config
+        run: |
+          node scripts/check-security-cet-claims.mjs
+          node --test scripts/check-security-cet-claims.test.mjs
