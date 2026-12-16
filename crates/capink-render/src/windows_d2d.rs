@@ -3,8 +3,8 @@
 //! Never mixes `DwmEnableBlurBehindWindow` or `SetLayeredWindowAttributes` with flip-model DirectComposition.
 
 use crate::scene::{
-    ARROW_HEAD_RATIO, RenderError, SurfaceRenderer, active_text_pill_colors, contrast_text_color,
-    keycast_palette, spotlight_alpha,
+    ARROW_HEAD_RATIO, RenderError, SurfaceRenderer, active_text_pill_colors, arrowhead_legs,
+    contrast_text_color, keycast_palette, spotlight_alpha,
 };
 use capink_core::config::{CursorHighlightShape, RendererBackend};
 use capink_core::filter::pressure_radius_dip_with;
@@ -2216,7 +2216,8 @@ unsafe fn draw_d2d_shape_with_frozen(
     if !x0.is_finite() || !y0.is_finite() || !x1.is_finite() || !y1.is_finite() {
         return;
     }
-    let w = shape.width_dip.max(1.5);
+    let width_dip = capink_core::model::clamp_width_dip(shape.width_dip);
+    let w = width_dip.max(1.5);
     let style = res.stroke_style(shape.style);
     let eff_col = ColorRgba {
         a: scale_alpha(shape.color.a, shape.opacity.clamp(0.0, 1.0)),
@@ -2244,34 +2245,23 @@ unsafe fn draw_d2d_shape_with_frozen(
                     w,
                     Some(style),
                 );
-                let dx = x1 - x0;
-                let dy = y1 - y0;
-                let len = (dx * dx + dy * dy).sqrt().max(1.0);
-                let ux = dx / len;
-                let uy = dy / len;
                 let head = (w * ARROW_HEAD_RATIO).max(12.0);
-                let px = -uy;
-                let py = ux;
-                res.d2d_ctx.DrawLine(
-                    Vector2 { x: x1, y: y1 },
-                    Vector2 {
-                        x: x1 - ux * head + px * (head * 0.45),
-                        y: y1 - uy * head + py * (head * 0.45),
-                    },
-                    &res.solid_brush,
-                    w,
-                    Some(&res.round_stroke_style),
-                );
-                res.d2d_ctx.DrawLine(
-                    Vector2 { x: x1, y: y1 },
-                    Vector2 {
-                        x: x1 - ux * head - px * (head * 0.45),
-                        y: y1 - uy * head - py * (head * 0.45),
-                    },
-                    &res.solid_brush,
-                    w,
-                    Some(&res.round_stroke_style),
-                );
+                if let Some([a, b]) = arrowhead_legs((x1, y1), x1 - x0, y1 - y0, head) {
+                    res.d2d_ctx.DrawLine(
+                        Vector2 { x: x1, y: y1 },
+                        Vector2 { x: a.0, y: a.1 },
+                        &res.solid_brush,
+                        w,
+                        Some(&res.round_stroke_style),
+                    );
+                    res.d2d_ctx.DrawLine(
+                        Vector2 { x: x1, y: y1 },
+                        Vector2 { x: b.0, y: b.1 },
+                        &res.solid_brush,
+                        w,
+                        Some(&res.round_stroke_style),
+                    );
+                }
             }
             ShapeKind::Rect => {
                 let rr = D2D1_ROUNDED_RECT {
@@ -2314,11 +2304,7 @@ unsafe fn draw_d2d_shape_with_frozen(
                 let bottom = y0.max(y1);
                 let rw = (right - left).max(1.0);
                 let rh = (bottom - top).max(1.0);
-                let base_block = if shape.width_dip.is_finite() && shape.width_dip >= 6.0 {
-                    shape.width_dip
-                } else {
-                    12.0
-                };
+                let base_block = if width_dip >= 6.0 { width_dip } else { 12.0 };
                 let block = base_block.clamp(6.0, 48.0).max(rw / 64.0).max(rh / 64.0);
                 let valid_frozen = frozen.filter(|f| {
                     f.width > 0
@@ -3835,6 +3821,16 @@ mod tests {
         let cy = 500.0f32 * clamped.m22 + clamped.m32;
         assert!(cx.abs() < 1e-3);
         assert!((cy - 500.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn d2d_arrowhead_helpers_stay_finite_for_extreme_widths() {
+        let w = capink_core::model::clamp_width_dip(f32::MAX).max(1.5);
+        assert_eq!(w, capink_core::model::MAX_STROKE_WIDTH_DIP);
+        let head = (w * ARROW_HEAD_RATIO).max(12.0);
+        let legs = arrowhead_legs((800.0, 600.0), 100.0, -50.0, head).unwrap();
+        assert!(legs.iter().all(|p| p.0.is_finite() && p.1.is_finite()));
+        assert!(arrowhead_legs((800.0, 600.0), 100.0, -50.0, f32::INFINITY).is_none());
     }
 
     #[test]
