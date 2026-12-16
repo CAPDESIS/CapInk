@@ -1607,7 +1607,6 @@ fn apply_and_save_settings(state: &mut SettingsState) {
         stroke_style: state.draft_stroke_style,
         reset_toolbar: state.reset_toolbar_pending,
     });
-    state.reset_toolbar_pending = false;
 
     let ov = state.overlay_hwnd;
     // SAFETY: Notifying overlay HWND that validated settings are queued in `pending_apply`.
@@ -1616,12 +1615,14 @@ fn apply_and_save_settings(state: &mut SettingsState) {
             && PostMessageW(Some(ov), WM_APP_SETTINGS_APPLIED, WPARAM(0), LPARAM(0)).is_ok()
     };
     if notified {
+        state.reset_toolbar_pending = false;
         state.status_text = tr(state.locale, UiKey::SettingsSavedOk).to_owned();
         state.status_is_error = false;
     } else {
         // Disk save succeeded and the update stays queued in `pending_apply`
         // for the next Apply, but the overlay was not notified: reporting
-        // "saved" here would strand the queued update silently (#121).
+        // "saved" here would strand the queued update silently (#121). The
+        // reset-toolbar intent is kept so the retry re-queues it.
         eprintln!(
             "capink: settings saved but overlay apply notification failed; update remains pending"
         );
@@ -4350,6 +4351,13 @@ mod tests {
                     st.status_text,
                     tr(Locale::Es, UiKey::SettingsErrApplyNotifyFailed)
                 );
+                assert!(st.reset_toolbar_pending);
+
+                // Retry with still-null overlay HWND: must keep reporting
+                // the failure and keep reset_toolbar queued for the overlay.
+                apply_and_save_settings(&mut st);
+                assert!(st.status_is_error);
+                assert!(st.reset_toolbar_pending);
             }
 
             let queued = pending
