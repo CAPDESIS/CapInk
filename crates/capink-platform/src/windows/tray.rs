@@ -1,4 +1,5 @@
 use crate::PlatformError;
+use crate::traits::TrayIconState;
 use crate::wide::to_wide_z;
 use capink_core::config::{
     AccountLicenseBadge, CameraBubbleConfig, CameraFilter, CameraRingLight, CameraShape,
@@ -24,9 +25,9 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
     GetSystemMetrics, HICON, HMENU, IDI_APPLICATION, LR_DEFAULTCOLOR, LoadIconW, MF_CHECKED,
-    MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, PostMessageW, SM_CXSMICON,
-    SM_CYSMICON, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
+    MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, PostMessageW,
+    RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SetForegroundWindow, TPM_BOTTOMALIGN,
+    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
 };
 use windows::core::PCWSTR;
 
@@ -384,7 +385,7 @@ pub struct TrayMenuState {
 
 pub struct TrayIcon {
     nid: NOTIFYICONDATAW,
-    added: bool,
+    state: TrayIconState,
     custom_hicon: Option<HICON>,
 }
 
@@ -1441,6 +1442,15 @@ fn fill_tray_tip(nid: &mut NOTIFYICONDATAW, locale: Locale) {
 impl TrayIcon {
     /// Registers a localized Win32 system tray icon bound to `hwnd` (`WM_APP_TRAY`).
     pub fn create_localized(hwnd: HWND, locale: Locale) -> Result<Self, PlatformError> {
+        let taskbar_created_name = to_wide_z("TaskbarCreated");
+        // SAFETY: `taskbar_created_name` is a NUL-terminated UTF-16 string alive across the call.
+        let taskbar_created_msg =
+            unsafe { RegisterWindowMessageW(PCWSTR(taskbar_created_name.as_ptr())) };
+        if taskbar_created_msg == 0 {
+            return Err(PlatformError::Os(
+                "RegisterWindowMessageW(TaskbarCreated) failed".into(),
+            ));
+        }
         let custom_hicon = create_tray_app_icon();
         let hicon = custom_hicon.unwrap_or_else(|| {
             // SAFETY: Falling back to standard Win32 application icon handle if embedded icon fails.
@@ -1474,7 +1484,7 @@ impl TrayIcon {
 
         Ok(Self {
             nid,
-            added,
+            state: TrayIconState::new(added, taskbar_created_msg),
             custom_hicon,
         })
     }
@@ -1483,9 +1493,27 @@ impl TrayIcon {
         Self::create_localized(hwnd, Locale::En)
     }
 
+    /// Re-adds the tray icon when `msg` is the registered `TaskbarCreated` broadcast
+    /// (Explorer restart); returns `true` for that message and `false` otherwise.
+    pub fn handle_taskbar_created(&mut self, msg: u32) -> bool {
+        if !self.state.is_taskbar_created(msg) {
+            return false;
+        }
+        self.nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        // SAFETY: Re-registering the initialized `NOTIFYICONDATAW` after Explorer restarted.
+        let readded = unsafe { Shell_NotifyIconW(NIM_ADD, &self.nid) }.as_bool();
+        if !readded {
+            eprintln!(
+                "capink: tray icon re-add after TaskbarCreated failed (Shell_NotifyIconW(NIM_ADD))"
+            );
+        }
+        self.state.record_readd(readded);
+        true
+    }
+
     /// Updates the system tray tooltip text when UI language changes at runtime.
     pub fn update_tooltip(&mut self, locale: Locale) {
-        if !self.added {
+        if !self.state.is_added() {
             return;
         }
         fill_tray_tip(&mut self.nid, locale);
@@ -1737,12 +1765,12 @@ pub(crate) fn map_menu_id_to_action(cmd_id: usize) -> Option<TrayAction> {
 
 impl Drop for TrayIcon {
     fn drop(&mut self) {
-        if self.added {
+        if self.state.is_added() {
             // SAFETY: Removing previously added system tray icon before HWND teardown.
             unsafe {
                 let _ = Shell_NotifyIconW(NIM_DELETE, &self.nid);
             }
-            self.added = false;
+            self.state.record_readd(false);
         }
         if let Some(hicon) = self.custom_hicon.take() {
             // SAFETY: Destroying owned HICON created by `create_embedded_app_icon`.
@@ -2287,13 +2315,55 @@ mod tests {
         let owner = HiddenTrayOwnerHwnd::new();
         match TrayIcon::create_localized(owner.0, Locale::Es) {
             Ok(mut tray) => {
-                assert!(tray.added);
+                assert!(tray.state.is_added());
+                assert_ne!(tray.state.taskbar_created_message(), 0);
                 tray.update_tooltip(Locale::En);
                 drop(tray);
             }
             Err(PlatformError::Os(msg)) => {
                 assert!(
                     msg.contains("Shell_NotifyIconW"),
+                    "unexpected OS error message: {msg}"
+                );
+            }
+            Err(other) => panic!("unexpected TrayIcon::create error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn tray_taskbar_created_readds_icon_and_matches_registered_message() {
+        use windows::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW;
+
+        // SAFETY: Querying the registered `TaskbarCreated` message ID with a static UTF-16 literal.
+        let expected_msg = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+        assert_ne!(expected_msg, 0);
+
+        let owner = HiddenTrayOwnerHwnd::new();
+        match TrayIcon::create_localized(owner.0, Locale::Es) {
+            Ok(mut tray) => {
+                let msg = tray.state.taskbar_created_message();
+                assert_ne!(msg, 0);
+                assert_eq!(msg, expected_msg);
+                assert!(tray.state.is_added());
+
+                // Unrelated messages (including WM_NULL) never re-add or change state.
+                assert!(!tray.handle_taskbar_created(0));
+                assert!(!tray.handle_taskbar_created(msg.wrapping_add(1)));
+                assert!(tray.state.is_added());
+
+                // Simulate Explorer restart losing the icon while `added` is still true.
+                // SAFETY: Removing the test-created icon from the shell before broadcasting TaskbarCreated.
+                unsafe {
+                    let _ = Shell_NotifyIconW(NIM_DELETE, &tray.nid);
+                }
+                assert!(tray.handle_taskbar_created(msg));
+                assert!(tray.state.is_added());
+                tray.update_tooltip(Locale::En);
+                drop(tray);
+            }
+            Err(PlatformError::Os(msg)) => {
+                assert!(
+                    msg.contains("Shell_NotifyIconW") || msg.contains("RegisterWindowMessageW"),
                     "unexpected OS error message: {msg}"
                 );
             }
