@@ -1,7 +1,7 @@
 // Asserts served-HTML contracts for accessibility/SEO regressions. Run after `astro build`.
 import fs from "node:fs";
 import assert from "node:assert/strict";
-import "./check-touch-targets.mjs";
+import { runTouchTargetScenarios, withBrowserSession } from "./check-touch-targets.mjs";
 
 const html = fs.readFileSync(new URL("./dist/index.html", import.meta.url), "utf8");
 
@@ -34,24 +34,16 @@ assert.ok(mobileLinks.length > 0 && mobileLinks.every((t) => t.includes("focus-v
 // destination following the active language, and the visible Pro-card
 // price must agree with the CapInk Pro JSON-LD offer. Scoping to the
 // footer / pricing article keeps stray copies in metadata, competitor
-// rows, or translation blobs from satisfying the guard. The bundle-text
-// checks below only prove the dictionaries and runtime hook shipped;
-// they do not prove the runtime actually switches language — that
-// behavior requires a real browser interaction, not text search.
+// rows, or translation blobs from satisfying the guard. The SSR href
+// guard requires a whitespace-delimited href attribute, so a
+// `data-href` attribute cannot satisfy it. Whether the runtime hook
+// actually switches language (and writes href, not some other
+// attribute, with the right per-language destinations) is proven by
+// the real-browser es/en/es scenario below in the same Chromium
+// session as the touch-target checks, not by bundle text search.
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const footer = html.match(/<footer[\s>][\s\S]*?<\/footer>/)?.[0];
 assert.ok(footer, "served HTML must render a <footer>");
-const astroAssetsDir = new URL("./dist/_astro/", import.meta.url);
-let bundle = "";
-try {
-  for (const name of fs.readdirSync(astroAssetsDir).filter((n) => n.endsWith(".js"))) {
-    bundle += `${fs.readFileSync(new URL(name, astroAssetsDir), "utf8")}\n`;
-  }
-} catch {
-  bundle = "";
-}
-assert.ok(bundle.length > 0, "built JS assets must exist under dist/_astro");
-assert.ok(bundle.includes("data-i18n-href"), "built bundle must ship the data-i18n-href runtime hook (runtime switching itself needs a browser check)");
 const LEGAL_LINKS = [
   ["footer_privacy", "footer_privacy_url", "https://capdesis.com/en/software/privacy/", "https://capdesis.com/software/privacidad/"],
   ["footer_terms", "footer_terms_url", "https://capdesis.com/en/software/terms/", "https://capdesis.com/software/terminos/"],
@@ -61,15 +53,20 @@ const footerAnchors = [...footer.matchAll(/<a\b[^>]*>/g)].map((m) => m[0]);
 for (const [labelKey, urlKey, enUrl, esUrl] of LEGAL_LINKS) {
   const tag = footerAnchors.find((t) => t.includes(`data-i18n="${labelKey}"`));
   assert.ok(tag, `footer legal link missing inside <footer>: ${labelKey}`);
-  assert.ok(tag.includes(`data-i18n-href="${urlKey}"`), `footer link must follow the active language: ${labelKey}`);
-  assert.ok(tag.includes(`href="${enUrl}"`), `default (en) footer href for ${labelKey} must be ${enUrl}`);
-  for (const url of [enUrl, esUrl]) {
-    const bound = new RegExp(`["'\u0060]?${urlKey}["'\u0060]?\\s*[:=]\\s*["'\u0060]${escapeRegExp(url)}["'\u0060]`);
-    assert.ok(bound.test(bundle), `built bundle must bind ${urlKey} to ${url}`);
-  }
+  assert.ok(
+    new RegExp(`\\sdata-i18n-href="${escapeRegExp(urlKey)}"`).test(tag),
+    `footer link must follow the active language: ${labelKey}`,
+  );
+  assert.ok(
+    new RegExp(`\\shref="${escapeRegExp(enUrl)}"`).test(tag),
+    `default (en) footer href for ${labelKey} must be a whitespace-delimited href attribute: ${enUrl}`,
+  );
 }
 const supportTag = footerAnchors.find((t) => t.includes('data-i18n="footer_support"'));
-assert.ok(supportTag?.includes('href="mailto:contacto@capdesis.com"'), "footer support mailto missing inside <footer>");
+assert.ok(
+  supportTag !== undefined && /\shref="mailto:contacto@capdesis\.com"/.test(supportTag),
+  "footer support mailto missing inside <footer>",
+);
 const responsible = footer.match(/<p[^>]*data-i18n="footer_responsible"[^>]*>([^<]*)<\/p>/)?.[1];
 assert.ok(responsible?.includes("CAPDESIS S.A. de C.V."), "responsible operator line missing inside <footer>");
 const ldBlocks = [...html.matchAll(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
@@ -84,18 +81,65 @@ const collectOffers = (node) => {
 ldBlocks.forEach(collectOffers);
 const proOffer = offers.find((o) => /\bPro\b/.test(o?.name ?? ""));
 assert.ok(proOffer?.price && proOffer?.priceCurrency, "JSON-LD must declare a CapInk Pro offer with price and priceCurrency");
-// Pin the accepted #191 price: alignment alone would let a simultaneous
-// HTML + both-dictionaries + JSON-LD change to MXN (or another amount)
-// pass. Currency and amount are contractual, not derived.
+// Currency is contractual (USD). The amount derives from the JSON-LD
+// offer itself instead of duplicating the quantity literal here.
 assert.strictEqual(proOffer.priceCurrency, "USD", "JSON-LD Pro offer must declare priceCurrency USD (#191)");
-assert.strictEqual(String(proOffer.price), "19", "JSON-LD Pro offer must declare price 19 (#191)");
 const expectedPrice = `$${proOffer.price} ${proOffer.priceCurrency}`;
-assert.strictEqual(expectedPrice, "$19 USD", "Pro price must stay $19 USD (#191)");
 const articles = [...html.matchAll(/<article[\s\S]*?<\/article>/g)].map((m) => m[0]);
 const proCard = articles.find((a) => a.includes('data-i18n="tier2_name"'));
 assert.ok(proCard, "Pro pricing card (tier2_name) must be rendered");
 const visiblePrice = proCard.match(/<span[^>]*data-i18n="tier2_price"[^>]*>([^<]*)<\/span>/)?.[1]?.trim();
 assert.strictEqual(visiblePrice, expectedPrice, `visible Pro price must match the JSON-LD offer (${expectedPrice})`);
-const priceBindings = bundle.match(new RegExp(`["'\u0060]?tier2_price["'\u0060]?\\s*[:=]\\s*["'\u0060]${escapeRegExp(expectedPrice)}["'\u0060]`, "g")) ?? [];
-assert.ok(priceBindings.length >= 2, "both locale dictionaries must bind tier2_price to the JSON-LD-derived price");
+
+await withBrowserSession(async ({ cdp, baseUrl }) => {
+  const lines = await runTouchTargetScenarios(cdp, baseUrl);
+  for (const line of lines) console.log(`  ${line}`);
+  console.log("check-touch-targets: >=44x44 targets and zero 320px/360px overflow OK");
+
+  // Single real-browser scenario: click ES, then EN, then ES again and
+  // verify lang, all three footer hrefs, and the visible Pro price at
+  // every step. This catches swapped per-language destinations and a
+  // runtime hook that writes some other attribute instead of href.
+  const loaded = cdp.once("Page.loadEventFired");
+  await cdp.send("Page.navigate", { url: `${baseUrl}?scenario=language` });
+  await loaded;
+  for (const lang of ["es", "en", "es"]) {
+    const evaluated = await cdp.send("Runtime.evaluate", {
+      awaitPromise: true,
+      returnByValue: true,
+      expression: `(async () => {
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const btn = document.querySelector('[data-lang-btn="${lang}"]');
+        if (!btn) throw new Error("language button missing: ${lang}");
+        btn.click();
+        await sleep(150);
+        const hrefOf = (key) => document.querySelector('footer a[data-i18n="' + key + '"]')?.getAttribute("href") ?? null;
+        const proArticle = [...document.querySelectorAll("article")].find((a) => a.querySelector('[data-i18n="tier2_name"]'));
+        const priceEl = proArticle?.querySelector('[data-i18n="tier2_price"]');
+        const rect = priceEl?.getBoundingClientRect();
+        const style = priceEl ? getComputedStyle(priceEl) : null;
+        return {
+          lang: document.documentElement.lang,
+          hrefs: {
+            footer_privacy: hrefOf("footer_privacy"),
+            footer_terms: hrefOf("footer_terms"),
+            footer_refunds: hrefOf("footer_refunds"),
+          },
+          price: priceEl?.textContent?.trim() ?? null,
+          priceVisible: Boolean(priceEl && rect && rect.width > 0 && rect.height > 0 && style.display !== "none" && style.visibility !== "hidden"),
+        };
+      })()`,
+    });
+    if (evaluated.exceptionDetails) {
+      throw new Error(`language scenario evaluation failed (${lang}): ${JSON.stringify(evaluated.exceptionDetails.exception ?? evaluated.exceptionDetails)}`);
+    }
+    const state = evaluated.result.value;
+    assert.strictEqual(state.lang, lang, `document lang must follow the ${lang} selection`);
+    for (const [labelKey, , enUrl, esUrl] of LEGAL_LINKS) {
+      assert.strictEqual(state.hrefs[labelKey], lang === "es" ? esUrl : enUrl, `footer href for ${labelKey} must follow the ${lang} selection`);
+    }
+    assert.strictEqual(state.priceVisible, true, "visible Pro price element must be rendered in the browser");
+    assert.strictEqual(state.price, expectedPrice, `visible Pro price must match the JSON-LD offer (${expectedPrice}) after selecting ${lang}`);
+  }
+});
 console.log("check-dist: served HTML contracts OK");

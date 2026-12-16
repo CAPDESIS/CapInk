@@ -7,7 +7,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const siteDir = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.join(siteDir, "dist");
@@ -221,29 +221,24 @@ const scenarios = [
   { name: "desktop-fine-1280x800", width: 1280, height: 800, mobile: false, touch: false, enforce: false },
 ];
 
-const browser = await launchBrowser(findBrowser());
-const { server, baseUrl } = await startStaticServer();
-const summary = [];
-
-try {
-  await browser.cdp.send("Page.enable");
-  await browser.cdp.send("Runtime.enable");
+export async function runTouchTargetScenarios(cdp, baseUrl) {
+  const summary = [];
 
   for (const scenario of scenarios) {
-    await browser.cdp.send("Emulation.setDeviceMetricsOverride", {
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
       width: scenario.width,
       height: scenario.height,
       deviceScaleFactor: 1,
       mobile: scenario.mobile,
     });
-    await browser.cdp.send("Emulation.setTouchEmulationEnabled", { enabled: scenario.touch });
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: scenario.touch });
 
-    const loaded = browser.cdp.once("Page.loadEventFired");
-    await browser.cdp.send("Page.navigate", { url: `${baseUrl}?scenario=${scenario.name}` });
+    const loaded = cdp.once("Page.loadEventFired");
+    await cdp.send("Page.navigate", { url: `${baseUrl}?scenario=${scenario.name}` });
     await loaded;
     await sleep(250);
 
-    const evaluated = await browser.cdp.send("Runtime.evaluate", {
+    const evaluated = await cdp.send("Runtime.evaluate", {
       awaitPromise: true,
       returnByValue: true,
       expression: `(async () => {
@@ -351,10 +346,26 @@ try {
       `${scenario.name}: header=${data.header.length} demo=${data.demoControls.length} keycast=${data.keycastButtons.length} footer=${data.footerLinks.length} scrollWidth=${data.scrollWidth}/${data.innerWidth}`,
     );
   }
-} finally {
-  await browser.close();
-  await new Promise((resolve) => server.close(resolve));
+  return summary;
 }
 
-for (const line of summary) console.log(`  ${line}`);
-console.log("check-touch-targets: >=44x44 targets and zero 320px/360px overflow OK");
+export async function withBrowserSession(task) {
+  const browser = await launchBrowser(findBrowser());
+  const { server, baseUrl } = await startStaticServer();
+  try {
+    await browser.cdp.send("Page.enable");
+    await browser.cdp.send("Runtime.enable");
+    return await task({ cdp: browser.cdp, baseUrl });
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+const isMainModule =
+  process.argv[1] !== undefined && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+if (isMainModule) {
+  const lines = await withBrowserSession(({ cdp, baseUrl }) => runTouchTargetScenarios(cdp, baseUrl));
+  for (const line of lines) console.log(`  ${line}`);
+  console.log("check-touch-targets: >=44x44 targets and zero 320px/360px overflow OK");
+}
