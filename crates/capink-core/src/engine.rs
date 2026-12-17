@@ -107,6 +107,12 @@ pub struct EngineConfig {
     pub fading_lifetime_ms: u64,
     pub palm_rejection: PalmRejectionConfig,
     pub quality_policy: QualityPolicy,
+    /// User-configured software-renderer worker cap from
+    /// `performance.max_worker_threads` (0 = hardware recommendation).
+    /// Carried on the engine so live software-render paths (headless
+    /// snapshot PNG) can honour it, not only smoke/bench (#138).
+    #[serde(default)]
+    pub max_worker_threads: usize,
 }
 
 impl Default for EngineConfig {
@@ -117,6 +123,7 @@ impl Default for EngineConfig {
             fading_lifetime_ms: 2_200,
             palm_rejection: PalmRejectionConfig::default(),
             quality_policy: QualityPolicy::default(),
+            max_worker_threads: 0,
         }
     }
 }
@@ -1447,6 +1454,7 @@ impl CapInkEngine {
         self.quality = QualityController::with_max_tier(clean.performance.quality_policy, max_tier);
         self.quality.set_on_battery(self.on_battery);
 
+        self.config.max_worker_threads = clean.performance.max_worker_threads;
         self.max_undo_depth = clean.performance.max_undo_depth;
         self.history.set_max_depth(self.max_undo_depth);
         for page in &mut self.pages {
@@ -4624,7 +4632,9 @@ mod tests {
         cfg.input.palm_rejection.strict_stylus_only = false;
         cfg.input.palm_rejection.post_lift_guard_ms = 200;
         cfg.performance.max_undo_depth = 20;
+        cfg.performance.max_worker_threads = 7;
         engine.apply_app_config(&cfg);
+        assert_eq!(engine.config.max_worker_threads, 7);
 
         assert!(engine.shape_filled);
         assert_eq!(engine.stroke_style, StrokeStyleKind::Dashed);
