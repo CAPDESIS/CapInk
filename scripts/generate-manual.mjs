@@ -8,11 +8,13 @@
  * Usage:
  *   node scripts/generate-manual.mjs          # Generate/update all 3 files
  *   node scripts/generate-manual.mjs --check  # Verify byte-identical sync & PDF validity
+ *   node scripts/generate-manual.mjs --bundle-dir dist  # Stage manuals at the Cargo workspace version
  */
 
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -22,9 +24,29 @@ const MD_PATH = path.join(ROOT, "docs", "USER_MANUAL.md");
 const DOCS_PDF_PATH = path.join(ROOT, "docs", "CapInk-User-Manual.pdf");
 const SITE_PDF_PATH = path.join(ROOT, "web", "site", "public", "CapInk-User-Manual.pdf");
 
-const VERSION = "0.2.1";
+const PUBLISHED_VERSION = "0.2.1";
+const isDirectRun =
+  process.argv[1] !== undefined && path.resolve(process.argv[1]) === __filename;
+const options = isDirectRun
+  ? parseArgs({ options: { check: { type: "boolean" }, "bundle-dir": { type: "string" } } }).values
+  : {};
+const bundleDir = options["bundle-dir"];
+if (bundleDir !== undefined && (!bundleDir.trim() || options.check)) {
+  throw new Error("--bundle-dir requires a non-empty path and cannot be combined with --check");
+}
+
+function workspaceVersion() {
+  const manifest = fs.readFileSync(path.join(ROOT, "Cargo.toml"), "utf8");
+  const workspace = manifest.split(/^\[workspace\.package\]\s*$/m)[1]?.split(/^\[/m)[0];
+  const version = workspace?.match(/^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*$/m)?.[1];
+  if (!version) throw new Error("Expected a workspace version in Cargo.toml");
+  return version;
+}
+
+const VERSION = bundleDir ? workspaceVersion() : PUBLISHED_VERSION;
+const OVERLAY_ROADMAP = bundleDir ? "previsto" : "en v0.3+";
 const ARCH_VERSION = "2.1";
-const DOC_TITLE = "CapInk v0.2.1 - Manual Oficial de Usuario";
+const DOC_TITLE = `CapInk v${VERSION} - Manual Oficial de Usuario`;
 const DOC_SUBTITLE =
   "Anotación en pantalla en tiempo real sobre Rust nativo · Windows Direct2D GPU · macOS / Linux Core & CLI · FFI Móvil · Stream Deck SDK v2";
 
@@ -37,7 +59,7 @@ const SECTIONS = [
       "En Windows 10 y Windows 11 (x86_64 y arm64), CapInk utiliza Direct2D 1.1, DirectWrite y DirectComposition con respaldo de renderizador tiled multi-núcleo en CPU (hasta 64 hilos lógicos) para garantizar trazos fluidos desde 60 Hz hasta 480 Hz+.",
     ],
     table: {
-      headers: ["Plataforma / Módulo", "Estado actual (v0.2.1)", "Capacidades principales"],
+      headers: ["Plataforma / Módulo", `Estado actual (v${VERSION})`, "Capacidades principales"],
       rows: [
         [
           "Windows 10/11 (x64 & ARM64)",
@@ -47,12 +69,12 @@ const SECTIONS = [
         [
           "macOS (Universal / ARM64 / x64)",
           "Core / CLI / Bridge listos",
-          "Motor vectorial, exportador PDF/PNG, OSC/TCP Stream Deck, licencia Ed25519 y suite P01-P09. Overlay Cocoa/Metal en v0.3+.",
+          `Motor vectorial, exportador PDF/PNG, OSC/TCP Stream Deck, licencia Ed25519 y suite P01-P09. Overlay Cocoa/Metal ${OVERLAY_ROADMAP}.`,
         ],
         [
           "Linux (x86_64 & ARM64)",
           "Core / CLI / Bridge listos",
-          "Mismas capacidades Core/CLI/OSC/PDF/PNG compiladas con Full RELRO. Overlay nativo Wayland/XShape en v0.3+.",
+          `Mismas capacidades Core/CLI/OSC/PDF/PNG compiladas con Full RELRO. Overlay nativo Wayland/XShape ${OVERLAY_ROADMAP}.`,
         ],
         [
           "Android & iOS / iPadOS",
@@ -62,7 +84,7 @@ const SECTIONS = [
       ],
     },
     callout:
-      "En v0.2.1, el overlay interactivo de pantalla completa se ejecuta de forma nativa en Windows 10/11; macOS y Linux ejecutan el motor Core, exportación PDF/PNG, puente remoto Stream Deck y benchmark P01-P09 mientras los shells nativos de ventana completan su desarrollo para v0.3+.",
+      `En v${VERSION}, el overlay interactivo de pantalla completa se ejecuta de forma nativa en Windows 10/11; macOS y Linux ejecutan el motor Core, exportación PDF/PNG, puente remoto Stream Deck y benchmark P01-P09 mientras los shells nativos de ventana ${bundleDir ? "siguen en desarrollo" : "completan su desarrollo para v0.3+"}.`,
   },
   {
     id: "02",
@@ -265,7 +287,7 @@ const SECTIONS = [
       "Consultar estado sin exponer tu token: capink --account-status --json (nunca imprime el token completo).",
       "Verificar manifiesto de actualización firmado: capink --verify-update-manifest manifest.json [--artifact paquete.zip].",
       "Clave pública de verificación: las builds release verifican licencias y manifiestos únicamente contra la clave pública Ed25519 embebida en el binario al compilar; no se indica ninguna clave por línea de comandos y una build sin clave embebida falla cerrada (sin Pro). El flag --pubkey-hex (y las variables CAPINK_LICENSE_PUBKEY_HEX / CAPINK_UPDATE_PUBKEY_HEX) solo se aceptan en builds debug para desarrollo y pruebas; en release --pubkey-hex se rechaza con error y las variables de entorno se ignoran.",
-      "Hoja de ruta v0.3+: Portal web en capink.pro con Checkout de Stripe, inicio de sesión en Cloudflare y distribución en Microsoft Store (MSIX), Apple App Store y Google Play entregando el mismo paquete App + Manual PDF.",
+      `Hoja de ruta${bundleDir ? "" : " v0.3+"}: Portal web en capink.pro con Checkout de Stripe, inicio de sesión en Cloudflare y distribución en Microsoft Store (MSIX), Apple App Store y Google Play entregando el mismo paquete App + Manual PDF.`,
     ],
   },
   {
@@ -811,7 +833,6 @@ function validateManualMarkdown(mdText) {
 }
 
 function main() {
-  const isCheck = process.argv.includes("--check");
   const mdText = buildMarkdown();
   validateManualMarkdown(mdText);
   const mdBuf = Buffer.from(mdText, "utf8");
@@ -822,7 +843,15 @@ function main() {
     throw new Error(`Expected >= 4 pages in User Manual PDF, got ${pageCount}`);
   }
 
-  if (isCheck) {
+  if (bundleDir) {
+    fs.mkdirSync(bundleDir, { recursive: true });
+    fs.writeFileSync(path.join(bundleDir, "USER_MANUAL.md"), mdBuf);
+    fs.writeFileSync(path.join(bundleDir, "CapInk-User-Manual.pdf"), pdfBuf);
+    console.log(`MANUAL_STAGED: v${VERSION}, ${pageCount} pages, PDF ${pdfBuf.length} B, Markdown ${mdBuf.length} B`);
+    return;
+  }
+
+  if (options.check) {
     for (const [label, filePath, expected] of [
       ["USER_MANUAL.md", MD_PATH, mdBuf],
       ["docs/CapInk-User-Manual.pdf", DOCS_PDF_PATH, pdfBuf],
@@ -855,9 +884,6 @@ function main() {
     `MANUAL_GENERATED: ${pageCount} pages, PDF ${pdfBuf.length} B, Markdown ${mdBuf.length} B`,
   );
 }
-
-const isDirectRun =
-  process.argv[1] !== undefined && path.resolve(process.argv[1]) === __filename;
 
 if (isDirectRun) {
   main();
