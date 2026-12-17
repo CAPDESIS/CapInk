@@ -436,8 +436,22 @@ fn main() -> Result<()> {
         }
         let settings_json = capink_diag::scrub_sensitive(&serde_json::to_string(&diag_cfg)?);
         let log_dir = capink_log_dir(&config_path);
+        let logger = init_rolling_logger(log_dir.clone(), fallback_log_dir);
         let logs_raw = read_latest_rolling_log(&log_dir);
-        export_diag_zip(&zip_path, &sys, &ring.summary(), &settings_json, &logs_raw)?;
+        if let Err(err) =
+            export_diag_zip(&zip_path, &sys, &ring.summary(), &settings_json, &logs_raw)
+        {
+            // RollingLogger::append_line scrubs the message via scrub_sensitive.
+            if let Some(lg) = logger.as_ref()
+                && let Err(log_err) = lg.append_line(
+                    "ERROR",
+                    &format!("Failed to export diag zip to {}: {err}", zip_path.display()),
+                )
+            {
+                eprintln!("[capink] Rolling log append failed: {log_err}");
+            }
+            return Err(err.into());
+        }
         println!("Exported scrubbed diagnostics to {}", zip_path.display());
         return Ok(());
     }
