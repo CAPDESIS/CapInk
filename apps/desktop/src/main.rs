@@ -2367,9 +2367,68 @@ fn handle_osc_datagram(
     handle_osc_datagram_with_cooldown(buf, engine, net_cfg, None)
 }
 
+const LOG_APPEND_FAILURE_REPORT_EVERY: u64 = 100;
+static LOG_APPEND_FAILURE_COUNT: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(test)]
+thread_local! {
+    static LOG_FAILURE_CAPTURE: std::cell::RefCell<Option<Vec<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn log_append_failure_should_report(consecutive_failures: u64) -> bool {
+    consecutive_failures == 1
+        || (consecutive_failures > 0
+            && consecutive_failures.is_multiple_of(LOG_APPEND_FAILURE_REPORT_EVERY))
+}
+
+fn format_log_append_failure(
+    level: LogLevel,
+    err: &dyn std::fmt::Display,
+    failures: u64,
+) -> String {
+    let clean_level = level.as_str();
+    let clean_err = capink_diag::scrub_sensitive(&err.to_string()).replace(['\r', '\n'], " ");
+    if failures > 1 {
+        format!(
+            "[capink] Rolling log append failed (level={clean_level}): {clean_err}; {failures} consecutive failures, will report again every {LOG_APPEND_FAILURE_REPORT_EVERY} failures"
+        )
+    } else {
+        format!(
+            "[capink] Rolling log append failed (level={clean_level}): {clean_err}; repeated failures are suppressed until failure #{LOG_APPEND_FAILURE_REPORT_EVERY}"
+        )
+    }
+}
+
+fn emit_log_line_failure(line: &str) {
+    #[cfg(test)]
+    {
+        let captured = LOG_FAILURE_CAPTURE.with(|cell| {
+            if let Some(buf) = cell.borrow_mut().as_mut() {
+                buf.push(line.to_owned());
+                true
+            } else {
+                false
+            }
+        });
+        if captured {
+            return;
+        }
+    }
+    eprintln!("{line}");
+}
+
 fn log_line(logger: Option<&Arc<RollingLogger>>, level: LogLevel, message: &str) {
     if let Some(lg) = logger {
-        let _ = lg.append_line(level, message);
+        match lg.append_line(level, message) {
+            Ok(()) => LOG_APPEND_FAILURE_COUNT.store(0, Ordering::Relaxed),
+            Err(err) => {
+                let failures = LOG_APPEND_FAILURE_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+                if log_append_failure_should_report(failures) {
+                    emit_log_line_failure(&format_log_append_failure(level, &err, failures));
+                }
+            }
+        }
     }
 }
 
@@ -4281,6 +4340,86 @@ mod tests {
         assert!(latest.contains("<EMAIL>"));
 
         let _ = std::fs::remove_dir_all(cfg_path.parent().unwrap());
+    }
+
+    fn capture_log_failures(f: impl FnOnce()) -> Vec<String> {
+        LOG_FAILURE_CAPTURE.with(|cell| *cell.borrow_mut() = Some(Vec::new()));
+        f();
+        LOG_FAILURE_CAPTURE
+            .with(|cell| cell.borrow_mut().take())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn log_line_reports_append_failure_without_leaking_message_or_panicking() {
+        let temp = TempDirGuard::new("capink_log_line_failure");
+        let log_dir = temp.0.join("logs");
+        let logger = Arc::new(RollingLogger::new(log_dir.clone()).unwrap());
+        let good_logger = Arc::new(RollingLogger::new(temp.0.join("good_logs")).unwrap());
+
+        // Replace the log directory with a regular file so append_line fails
+        // deterministically on every platform, even under elevated privileges.
+        std::fs::remove_dir_all(&log_dir).unwrap();
+        std::fs::write(&log_dir, b"not a directory").unwrap();
+
+        // None logger and successful appends remain silent.
+        assert!(capture_log_failures(|| log_line(None, LogLevel::Info, "ignored")).is_empty());
+        assert!(
+            capture_log_failures(|| log_line(Some(&good_logger), LogLevel::Info, "healthy line"))
+                .is_empty()
+        );
+
+        LOG_APPEND_FAILURE_COUNT.store(0, Ordering::SeqCst);
+        let sensitive = "CAPINK1.secret-payload alice@example.com auth_token=hunter2";
+        let reported = capture_log_failures(|| {
+            log_line(Some(&logger), LogLevel::Info, sensitive);
+        });
+        assert_eq!(
+            reported.len(),
+            1,
+            "append failure must be reported visibly, got {reported:?}"
+        );
+        let line = &reported[0];
+        assert!(line.contains("Rolling log append failed"));
+        assert!(line.contains("level=INFO"));
+        assert!(
+            line.contains("I/O failure"),
+            "error detail missing from report: {line}"
+        );
+        assert!(!line.contains("secret-payload"));
+        assert!(!line.contains("alice@example.com"));
+        assert!(!line.contains("hunter2"));
+        assert!(!line.contains("CAPINK1"));
+    }
+
+    #[test]
+    fn log_append_failure_rate_limit_reports_first_and_every_hundredth() {
+        assert!(log_append_failure_should_report(1));
+        for n in 2..LOG_APPEND_FAILURE_REPORT_EVERY {
+            assert!(
+                !log_append_failure_should_report(n),
+                "failure #{n} should be suppressed"
+            );
+        }
+        assert!(log_append_failure_should_report(
+            LOG_APPEND_FAILURE_REPORT_EVERY
+        ));
+        assert!(!log_append_failure_should_report(
+            LOG_APPEND_FAILURE_REPORT_EVERY + 1
+        ));
+        assert!(log_append_failure_should_report(
+            LOG_APPEND_FAILURE_REPORT_EVERY * 2
+        ));
+        assert!(!log_append_failure_should_report(0));
+
+        let first = format_log_append_failure(LogLevel::Info, &"disk full", 1);
+        assert!(first.contains("Rolling log append failed"));
+        assert!(first.contains("level=INFO"));
+        assert!(first.contains("disk full"));
+        assert!(first.contains("suppressed"));
+        let burst = format_log_append_failure(LogLevel::Warn, &"disk full", 100);
+        assert!(burst.contains("level=WARN"));
+        assert!(burst.contains("100 consecutive failures"));
     }
 
     #[test]
