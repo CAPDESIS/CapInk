@@ -489,6 +489,26 @@ fn render_surface_and_record(
     }
 }
 
+fn apply_overlay_resize(
+    surf: &mut WindowsD2dSurface,
+    surface_dims: &mut (u32, u32),
+    width: u32,
+    height: u32,
+    dpi_scale: f32,
+) {
+    let _ = crate::resize_guard::apply_surface_resize(
+        surface_dims,
+        (width, height),
+        surf.resize(width, height, dpi_scale),
+        |requested, kept, err| {
+            eprintln!(
+                "capink: overlay surface resize to {}x{} failed; keeping {}x{} for retry: {err}",
+                requested.0, requested.1, kept.0, kept.1
+            );
+        },
+    );
+}
+
 fn sync_animation_timer(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, has_animations: bool) {
     let action = {
         let Ok(st) = rc.try_borrow() else {
@@ -1907,8 +1927,7 @@ fn apply_resolved_monitor(
             eng.set_target_frame_budget_us(budget_us);
             eng.mark_all_dirty();
             if let Some(surf) = surface.as_mut() {
-                let _ = surf.resize(phys_w, phys_h, updated.dpi_scale);
-                *surface_dims = (phys_w, phys_h);
+                apply_overlay_resize(surf, surface_dims, phys_w, phys_h, updated.dpi_scale);
                 render_surface_and_record(surf, &mut eng, telemetry);
             }
         }
@@ -5961,8 +5980,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 let mut eng = engine.lock();
                 eng.mark_all_dirty();
                 if let Some(surf) = surface.as_mut() {
-                    let _ = surf.resize(w, h, dpi_scale);
-                    *surface_dims = (w, h);
+                    apply_overlay_resize(surf, surface_dims, w, h, dpi_scale);
                     render_surface_and_record(surf, &mut eng, telemetry);
                 }
             }
@@ -6033,8 +6051,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         eng.set_target_frame_budget_us(budget_us);
                         eng.mark_all_dirty();
                         if let Some(surf) = surface.as_mut() {
-                            let _ = surf.resize(phys_w, phys_h, new_dpi);
-                            *surface_dims = (phys_w, phys_h);
+                            apply_overlay_resize(surf, surface_dims, phys_w, phys_h, new_dpi);
                             render_surface_and_record(surf, &mut eng, telemetry);
                         }
                     }
@@ -6118,8 +6135,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     eng.set_target_frame_budget_us(budget_us);
                     eng.mark_all_dirty();
                     if let Some(surf) = surface.as_mut() {
-                        let _ = surf.resize(phys_w, phys_h, updated.dpi_scale);
-                        *surface_dims = (phys_w, phys_h);
+                        apply_overlay_resize(surf, surface_dims, phys_w, phys_h, updated.dpi_scale);
                         render_surface_and_record(surf, &mut eng, telemetry);
                     }
                 }
