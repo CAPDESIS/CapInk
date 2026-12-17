@@ -316,6 +316,7 @@ where
 }
 
 fn main() -> Result<()> {
+    capink_platform::panic_log::install_panic_hook();
     #[cfg(target_os = "windows")]
     {
         let _ = capink_platform::windows::harden_dll_search_path();
