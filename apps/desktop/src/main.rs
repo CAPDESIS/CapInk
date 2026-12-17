@@ -123,6 +123,18 @@ struct Cli {
     #[arg(long, requires = "verify_update_manifest")]
     artifact: Option<PathBuf>,
 
+    /// Minimum accepted manifest version (default: binary version; rejects downgrades).
+    #[arg(long, requires = "verify_update_manifest")]
+    min_version: Option<String>,
+
+    /// Expected manifest platform tag (default: host OS-architecture).
+    #[arg(long, requires = "verify_update_manifest")]
+    platform: Option<String>,
+
+    /// Expected manifest channel (default: configured update channel).
+    #[arg(long, requires = "verify_update_manifest")]
+    channel: Option<String>,
+
     /// 64-character hex Ed25519 public key for `--activate`, `--account-status`, or `--verify-update-manifest`.
     #[arg(long)]
     pubkey_hex: Option<String>,
@@ -325,13 +337,16 @@ fn main() -> Result<()> {
     }
 
     let startup_rss_kb = current_process_rss_kb().unwrap_or(0);
-
     let cli = Cli::parse();
+    run_cli(&cli, startup_rss_kb)
+}
+
+fn run_cli(cli: &Cli, startup_rss_kb: u64) -> Result<()> {
     let config_path = cli.config.clone().unwrap_or_else(AppConfig::default_path);
     // Drop orphaned `config.json.<pid>.<seq>.tmp` files left by a crash mid-save.
     let _ = capink_core::tmpsweep::sweep_config_tmp(&config_path);
     let mut app_config = AppConfig::load_or_default(&config_path);
-    apply_cli_overrides(&mut app_config, &cli);
+    apply_cli_overrides(&mut app_config, cli);
 
     if cli.check_env {
         let caps = probe_platform_capabilities();
@@ -406,7 +421,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    if let Some(zip_path) = cli.diag_zip {
+    if let Some(zip_path) = cli.diag_zip.as_deref() {
         let caps = probe_platform_capabilities();
         let ring =
             collect_diag_telemetry(caps.monitors.first().copied().unwrap_or(MonitorRect::new(
@@ -437,7 +452,7 @@ fn main() -> Result<()> {
         let settings_json = capink_diag::scrub_sensitive(&serde_json::to_string(&diag_cfg)?);
         let log_dir = capink_log_dir(&config_path);
         let logs_raw = read_latest_rolling_log(&log_dir);
-        export_diag_zip(&zip_path, &sys, &ring.summary(), &settings_json, &logs_raw)?;
+        export_diag_zip(zip_path, &sys, &ring.summary(), &settings_json, &logs_raw)?;
         println!("Exported scrubbed diagnostics to {}", zip_path.display());
         return Ok(());
     }
@@ -504,11 +519,18 @@ fn main() -> Result<()> {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         let now_unix = app_config.account.observe_time(wall_unix);
+        let overrides = UpdateManifestPolicyOverrides {
+            min_version: cli.min_version.as_deref(),
+            platform: cli.platform.as_deref(),
+            channel: cli.channel.as_deref(),
+        };
         let manifest = verify_update_manifest_files(
             manifest_path,
             cli.artifact.as_deref(),
             &pk_hex,
             now_unix,
+            app_config.account.update_channel,
+            &overrides,
         )?;
         if cli.json {
             println!("{}", serde_json::to_string_pretty(&manifest)?);
@@ -777,6 +799,70 @@ fn build_account_status_report(
 /// HTTPS hosts a signed update manifest may point its download at.
 const UPDATE_ALLOWED_HOSTS: &[&str] = &["capink.pro", "github.com"];
 
+/// Explicit overrides for offline cross-platform/channel manifest audits (`--verify-update-manifest`).
+/// Unset fields fall back to this binary's version, host platform, and configured update channel,
+/// so manifest policy checks are never disabled by default.
+#[derive(Debug, Clone, Copy, Default)]
+struct UpdateManifestPolicyOverrides<'a> {
+    min_version: Option<&'a str>,
+    platform: Option<&'a str>,
+    channel: Option<&'a str>,
+}
+
+/// Canonical `CAPINK-UPDATE-V1` platform tag for the current host (`<os>-<arch>`),
+/// e.g. `windows-x86_64`, `macos-aarch64`, or `linux-x86_64`.
+fn current_update_platform_tag() -> String {
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        "windows-x86_64".to_owned()
+    }
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        "windows-aarch64".to_owned()
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        "macos-aarch64".to_owned()
+    }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        "macos-x86_64".to_owned()
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        "linux-x86_64".to_owned()
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        "linux-aarch64".to_owned()
+    }
+    #[cfg(not(any(
+        all(
+            target_os = "windows",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(
+            target_os = "macos",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        )
+    )))]
+    {
+        format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+    }
+}
+
+/// Canonical update manifest channel tag for the configured account update channel.
+fn update_channel_tag(channel: UpdateChannel) -> &'static str {
+    match channel {
+        UpdateChannel::ManualOss => "manual-oss",
+        UpdateChannel::ProAutoUpdate => "pro-auto-update",
+    }
+}
+
 /// Renders a short real incremental-stroke workload on this host so a one-shot `--diag-zip`
 /// export carries measured frame timings (`sample_count > 0`) instead of an empty ring.
 fn collect_diag_telemetry(mon: MonitorRect) -> TelemetryRing {
@@ -811,6 +897,8 @@ fn verify_update_manifest_files(
     artifact_path: Option<&Path>,
     pubkey_hex: &str,
     now_unix: u64,
+    configured_channel: UpdateChannel,
+    overrides: &UpdateManifestPolicyOverrides<'_>,
 ) -> Result<SignedUpdateManifest> {
     const MAX_MANIFEST_BYTES: usize = 256 * 1024;
     const MAX_ARTIFACT_BYTES: u64 = capink_license::MAX_ARTIFACT_VERIFY_BYTES;
@@ -841,11 +929,19 @@ fn verify_update_manifest_files(
         )
     })?;
     let pk = parse_hex_32(pubkey_hex).map_err(|e| anyhow::anyhow!("invalid --pubkey-hex: {e}"))?;
+    let default_platform = current_update_platform_tag();
+    let expected_platform = overrides.platform.unwrap_or(default_platform.as_str());
+    let expected_channel = overrides
+        .channel
+        .unwrap_or(update_channel_tag(configured_channel));
+    let min_version = overrides.min_version.unwrap_or(env!("CARGO_PKG_VERSION"));
     let policy = UpdatePolicy {
         allowed_hosts: UPDATE_ALLOWED_HOSTS,
+        expected_channel: Some(expected_channel),
+        expected_platform: Some(expected_platform),
+        min_version: Some(min_version),
         now_unix: Some(now_unix),
         max_age_secs: Some(capink_license::DEFAULT_MANIFEST_MAX_AGE_SECS),
-        ..UpdatePolicy::default()
     };
     verify_manifest_with_policy(&manifest, &pk, &policy)
         .map_err(|e| anyhow::anyhow!("manifest verification failed: {e}"))?;
@@ -3516,18 +3612,355 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let missing = dir.join("nope.json");
         let pk = "00".repeat(32);
-        let err = verify_update_manifest_files(&missing, None, &pk, 1_760_000_100).unwrap_err();
+        let overrides = UpdateManifestPolicyOverrides::default();
+        let err = verify_update_manifest_files(
+            &missing,
+            None,
+            &pk,
+            1_760_000_100,
+            UpdateChannel::ManualOss,
+            &overrides,
+        )
+        .unwrap_err();
         let msg = format!("{err:#}");
         assert!(msg.contains("nope.json"), "{msg}");
         assert!(msg.contains("cannot open update manifest"), "{msg}");
 
         let bad = dir.join("bad.json");
         std::fs::write(&bad, "{ not json").unwrap();
-        let err = verify_update_manifest_files(&bad, None, &pk, 1_760_000_100).unwrap_err();
+        let err = verify_update_manifest_files(
+            &bad,
+            None,
+            &pk,
+            1_760_000_100,
+            UpdateChannel::ManualOss,
+            &overrides,
+        )
+        .unwrap_err();
         let msg = format!("{err:#}");
         assert!(msg.contains("bad.json"), "{msg}");
         assert!(msg.contains("not a valid CAPINK-UPDATE-V1"), "{msg}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn update_policy_temp_dir(tag: &str) -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "capink-update-policy-{tag}-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_signed_manifest(
+        dir: &Path,
+        file_name: &str,
+        seed: &[u8; 32],
+        version: &str,
+        channel: &str,
+        platform: &str,
+        issued_at_unix: u64,
+    ) -> (PathBuf, String) {
+        let pk = public_key_from_seed(seed).unwrap();
+        let pk_hex = pk.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let mut manifest = SignedUpdateManifest {
+            version: version.to_owned(),
+            channel: channel.to_owned(),
+            platform: platform.to_owned(),
+            artifact_name: "capink-pro.zip".to_owned(),
+            sha256_hex: "ab".repeat(32),
+            download_url: format!("https://capink.pro/releases/v{version}/capink-pro.zip"),
+            issued_at_unix,
+            signature_b64: String::new(),
+        };
+        capink_license::sign_manifest(&mut manifest, seed).unwrap();
+        let path = dir.join(file_name);
+        std::fs::write(&path, serde_json::to_string(&manifest).unwrap()).unwrap();
+        (path, pk_hex)
+    }
+
+    #[test]
+    fn update_policy_defaults_reject_downgrade_wrong_platform_and_channel() {
+        let dir = update_policy_temp_dir("defaults");
+        let seed = [31u8; 32];
+        let issued = 1_760_000_000u64;
+        let now = 1_760_000_100u64;
+        let current_version = env!("CARGO_PKG_VERSION");
+        let host_platform = current_update_platform_tag();
+        assert_eq!(
+            host_platform,
+            format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+        );
+        assert_eq!(update_channel_tag(UpdateChannel::ManualOss), "manual-oss");
+        assert_eq!(
+            update_channel_tag(UpdateChannel::ProAutoUpdate),
+            "pro-auto-update"
+        );
+        let defaults = UpdateManifestPolicyOverrides::default();
+
+        // 4. Matching current version + host platform + configured channel passes.
+        let (valid_path, pk_hex) = write_signed_manifest(
+            &dir,
+            "valid.json",
+            &seed,
+            current_version,
+            "manual-oss",
+            &host_platform,
+            issued,
+        );
+        let verified = verify_update_manifest_files(
+            &valid_path,
+            None,
+            &pk_hex,
+            now,
+            UpdateChannel::ManualOss,
+            &defaults,
+        )
+        .unwrap();
+        assert_eq!(verified.version, current_version);
+
+        // A newer version for the same host/channel is also accepted.
+        let (newer_path, _) = write_signed_manifest(
+            &dir,
+            "newer.json",
+            &seed,
+            "99.0.0",
+            "manual-oss",
+            &host_platform,
+            issued,
+        );
+        let newer = verify_update_manifest_files(
+            &newer_path,
+            None,
+            &pk_hex,
+            now,
+            UpdateChannel::ManualOss,
+            &defaults,
+        )
+        .unwrap();
+        assert_eq!(newer.version, "99.0.0");
+
+        // Configured Pro channel expects `pro-auto-update` and rejects manual-oss.
+        let (pro_path, _) = write_signed_manifest(
+            &dir,
+            "pro.json",
+            &seed,
+            current_version,
+            "pro-auto-update",
+            &host_platform,
+            issued,
+        );
+        verify_update_manifest_files(
+            &pro_path,
+            None,
+            &pk_hex,
+            now,
+            UpdateChannel::ProAutoUpdate,
+            &defaults,
+        )
+        .unwrap();
+        let err = verify_update_manifest_files(
+            &pro_path,
+            None,
+            &pk_hex,
+            now,
+            UpdateChannel::ManualOss,
+            &defaults,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("channel"), "{err}");
+
+        // 1. Older signed manifest with a fresh timestamp is rejected as a downgrade.
+        let (downgrade_path, _) = write_signed_manifest(
+            &dir,
+            "downgrade.json",
+            &seed,
+            "0.1.0",
+            "manual-oss",
+            &host_platform,
+            issued,
+        );
+        let err = verify_update_manifest_files(
+            &downgrade_path,
+            None,
+            &pk_hex,
+            now,
+            UpdateChannel::ManualOss,
+            &defaults,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("downgrade"), "{err}");
+
+        // 2. Signed manifest for another OS/architecture is rejected by default.
+        let wrong_platform = if host_platform == "windows-x86_64" {
+            "linux-x86_64"
+        } else {
+            "windows-x86_64"
+        };
+        let (platform_path, _) = write_signed_manifest(
+            &dir,
+            "platform.json",
+            &seed,
+            current_version,
+            "manual-oss",
+            wrong_platform,
+            issued,
+        );
+        let err = verify_update_manifest_files(
+            &platform_path,
+            None,
+            &pk_hex,
+            now,
+            UpdateChannel::ManualOss,
+            &defaults,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("platform"), "{err}");
+
+        // 3. Signed manifest for another channel is rejected by default.
+        let (channel_path, _) = write_signed_manifest(
+            &dir,
+            "channel.json",
+            &seed,
+            current_version,
+            "canary",
+            &host_platform,
+            issued,
+        );
+        let err = verify_update_manifest_files(
+            &channel_path,
+            None,
+            &pk_hex,
+            now,
+            UpdateChannel::ManualOss,
+            &defaults,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("channel"), "{err}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_policy_overrides_enable_explicit_offline_cross_audits() {
+        let dir = update_policy_temp_dir("overrides");
+        let seed = [42u8; 32];
+        let issued = 1_760_000_000u64;
+        let now = 1_760_000_100u64;
+        let (man_path, pk_hex) = write_signed_manifest(
+            &dir,
+            "cross.json",
+            &seed,
+            "0.1.0",
+            "canary",
+            "windows-x86_64",
+            issued,
+        );
+        let configured = UpdateChannel::ManualOss;
+
+        // Without overrides the cross-platform/old-version/other-channel manifest is rejected.
+        let err = verify_update_manifest_files(
+            &man_path,
+            None,
+            &pk_hex,
+            now,
+            configured,
+            &UpdateManifestPolicyOverrides::default(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("policy check"), "{err}");
+
+        // Explicit offline audit overrides accept the exact expected values.
+        let overrides = UpdateManifestPolicyOverrides {
+            min_version: Some("0.1.0"),
+            platform: Some("windows-x86_64"),
+            channel: Some("canary"),
+        };
+        let verified =
+            verify_update_manifest_files(&man_path, None, &pk_hex, now, configured, &overrides)
+                .unwrap();
+        assert_eq!(verified.version, "0.1.0");
+        assert_eq!(verified.platform, "windows-x86_64");
+        assert_eq!(verified.channel, "canary");
+
+        // Overrides keep each check active against the explicitly requested value.
+        let higher_min = UpdateManifestPolicyOverrides {
+            min_version: Some("0.2.1"),
+            ..overrides
+        };
+        let err =
+            verify_update_manifest_files(&man_path, None, &pk_hex, now, configured, &higher_min)
+                .unwrap_err()
+                .to_string();
+        assert!(err.contains("downgrade"), "{err}");
+
+        let other_platform = UpdateManifestPolicyOverrides {
+            platform: Some("linux-x86_64"),
+            ..overrides
+        };
+        let err = verify_update_manifest_files(
+            &man_path,
+            None,
+            &pk_hex,
+            now,
+            configured,
+            &other_platform,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("platform"), "{err}");
+
+        let other_channel = UpdateManifestPolicyOverrides {
+            channel: Some("beta"),
+            ..overrides
+        };
+        let err =
+            verify_update_manifest_files(&man_path, None, &pk_hex, now, configured, &other_channel)
+                .unwrap_err()
+                .to_string();
+        assert!(err.contains("channel"), "{err}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_policy_cli_flags_require_verify_update_manifest_and_override_defaults() {
+        let cli = Cli::try_parse_from([
+            "capink",
+            "--verify-update-manifest",
+            "manifest.json",
+            "--min-version",
+            "0.1.0",
+            "--platform",
+            "windows-x86_64",
+            "--channel",
+            "canary",
+        ])
+        .unwrap();
+        assert_eq!(cli.min_version.as_deref(), Some("0.1.0"));
+        assert_eq!(cli.platform.as_deref(), Some("windows-x86_64"));
+        assert_eq!(cli.channel.as_deref(), Some("canary"));
+        for flag in ["--min-version", "--platform", "--channel"] {
+            assert!(
+                Cli::try_parse_from(["capink", flag, "x"]).is_err(),
+                "{flag} must require --verify-update-manifest"
+            );
+        }
+        let help = <Cli as clap::CommandFactory>::command()
+            .render_long_help()
+            .to_string();
+        for flag in ["--min-version", "--platform", "--channel"] {
+            assert!(help.contains(flag), "help omits {flag}: {help}");
+        }
     }
 
     #[test]
@@ -4939,6 +5372,9 @@ mod tests {
             account_status: false,
             verify_update_manifest: None,
             artifact: None,
+            min_version: None,
+            platform: None,
+            channel: None,
             pubkey_hex: None,
         };
         let mut cfg = AppConfig::default();
@@ -5066,29 +5502,45 @@ mod tests {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
+        let manifest_version = env!("CARGO_PKG_VERSION");
         let mut manifest = SignedUpdateManifest {
-            version: "0.2.0".to_owned(),
+            version: manifest_version.to_owned(),
             channel: "pro-auto-update".to_owned(),
-            platform: "windows-x86_64".to_owned(),
+            platform: current_update_platform_tag(),
             artifact_name: "capink-pro.zip".to_owned(),
             sha256_hex: sha_hex,
-            download_url: "https://capink.pro/releases/v0.2.0/capink-pro.zip".to_owned(),
+            download_url: format!("https://capink.pro/releases/v{manifest_version}/capink-pro.zip"),
             issued_at_unix: 1_760_000_000,
             signature_b64: String::new(),
         };
         capink_license::sign_manifest(&mut manifest, &seed).unwrap();
         let man_path = dir.join("manifest.json");
         std::fs::write(&man_path, serde_json::to_string(&manifest).unwrap()).unwrap();
+        let policy_defaults = UpdateManifestPolicyOverrides::default();
+        let expected_channel = act.update_channel;
 
-        let verified =
-            verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex, 1_760_000_100)
-                .unwrap();
-        assert_eq!(verified.version, "0.2.0");
+        let verified = verify_update_manifest_files(
+            &man_path,
+            Some(&art_path),
+            &pk_hex,
+            1_760_000_100,
+            expected_channel,
+            &policy_defaults,
+        )
+        .unwrap();
+        assert_eq!(verified.version, manifest_version);
 
         std::fs::write(&art_path, b"corrupted").unwrap();
         assert!(
-            verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex, 1_760_000_100)
-                .is_err()
+            verify_update_manifest_files(
+                &man_path,
+                Some(&art_path),
+                &pk_hex,
+                1_760_000_100,
+                expected_channel,
+                &policy_defaults,
+            )
+            .is_err()
         );
 
         // The CLI verifier enforces the update policy: a validly signed manifest pointing at a
@@ -5098,14 +5550,29 @@ mod tests {
         evil.download_url = "https://evil.example/releases/capink-pro.zip".to_owned();
         capink_license::sign_manifest(&mut evil, &seed).unwrap();
         std::fs::write(&man_path, serde_json::to_string(&evil).unwrap()).unwrap();
-        let err = verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex, 1_760_000_100)
-            .unwrap_err()
-            .to_string();
+        let err = verify_update_manifest_files(
+            &man_path,
+            Some(&art_path),
+            &pk_hex,
+            1_760_000_100,
+            expected_channel,
+            &policy_defaults,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(err.contains("host"), "{err}");
         std::fs::write(&man_path, serde_json::to_string(&manifest).unwrap()).unwrap();
         let stale_now = 1_760_000_000 + capink_license::DEFAULT_MANIFEST_MAX_AGE_SECS + 86_400;
         assert!(
-            verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex, stale_now).is_err()
+            verify_update_manifest_files(
+                &man_path,
+                Some(&art_path),
+                &pk_hex,
+                stale_now,
+                expected_channel,
+                &policy_defaults,
+            )
+            .is_err()
         );
 
         // should_attach_cli_console distinguishes GUI launch flags from CLI commands
