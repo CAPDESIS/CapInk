@@ -24,11 +24,11 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
     GetSystemMetrics, HICON, HMENU, IDI_APPLICATION, LR_DEFAULTCOLOR, LoadIconW, MF_CHECKED,
-    MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, PostMessageW, SM_CXSMICON,
-    SM_CYSMICON, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
+    MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, PostMessageW,
+    RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SetForegroundWindow, TPM_BOTTOMALIGN,
+    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
 };
-use windows::core::PCWSTR;
+use windows::core::{PCWSTR, w};
 
 /// Custom window message dispatched when the user interacts with the CapInk system tray icon.
 pub const WM_APP_TRAY: u32 = WM_APP + 100;
@@ -385,6 +385,7 @@ pub struct TrayMenuState {
 pub struct TrayIcon {
     nid: NOTIFYICONDATAW,
     added: bool,
+    taskbar_created_msg: u32,
     custom_hicon: Option<HICON>,
 }
 
@@ -455,93 +456,94 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
         }
 
         // Group 1: Live Overlay Controls
-        append_str_item(
-            hmenu,
-            state.overlay_visible,
-            IDM_TOGGLE_OVERLAY,
-            tr(loc, UiKey::MenuToggleOverlay),
-        );
-        append_str_item(
-            hmenu,
-            state.click_through,
-            IDM_TOGGLE_CLICK_THROUGH,
-            tr(loc, UiKey::MenuToggleClickThrough),
-        );
-        append_str_item(
-            hmenu,
-            state.frozen,
-            IDM_FREEZE_ZOOM,
-            tr(loc, UiKey::MenuFreezeZoom),
-        );
-        append_str_item(
-            hmenu,
-            state.toolbar_excluded_from_capture,
-            IDM_TOGGLE_TOOLBAR_CAPTURE,
-            tr(loc, UiKey::MenuHideFromCaptureObs),
-        );
+        for (cmd, checked, key) in [
+            (
+                IDM_TOGGLE_OVERLAY,
+                state.overlay_visible,
+                UiKey::MenuToggleOverlay,
+            ),
+            (
+                IDM_TOGGLE_CLICK_THROUGH,
+                state.click_through,
+                UiKey::MenuToggleClickThrough,
+            ),
+            (IDM_FREEZE_ZOOM, state.frozen, UiKey::MenuFreezeZoom),
+            (
+                IDM_TOGGLE_TOOLBAR_CAPTURE,
+                state.toolbar_excluded_from_capture,
+                UiKey::MenuHideFromCaptureObs,
+            ),
+        ] {
+            append_str_item(hmenu, checked, cmd, tr(loc, key));
+        }
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
 
         // Group 2A: Drawing & Canvas submenu
         if let Ok(hdrawing_menu) = CreatePopupMenu() {
             if let Ok(hboard_menu) = CreatePopupMenu() {
-                append_str_item(
-                    hboard_menu,
-                    state.board_mode == BoardMode::Transparent,
-                    IDM_BOARD_TRANSPARENT,
-                    tr(loc, UiKey::BoardTransparentOverlay),
-                );
-                append_str_item(
-                    hboard_menu,
-                    state.board_mode == BoardMode::Whiteboard,
-                    IDM_BOARD_WHITEBOARD,
-                    tr(loc, UiKey::BoardWhiteboard),
-                );
-                append_str_item(
-                    hboard_menu,
-                    state.board_mode == BoardMode::Blackboard,
-                    IDM_BOARD_BLACKBOARD,
-                    tr(loc, UiKey::BoardBlackboard),
-                );
-                append_str_item(
-                    hboard_menu,
-                    state.board_mode == BoardMode::CustomColor,
-                    IDM_BOARD_CUSTOM_COLOR,
-                    tr(loc, UiKey::BoardCustomColor),
-                );
+                for (cmd, mode, key) in [
+                    (
+                        IDM_BOARD_TRANSPARENT,
+                        BoardMode::Transparent,
+                        UiKey::BoardTransparentOverlay,
+                    ),
+                    (
+                        IDM_BOARD_WHITEBOARD,
+                        BoardMode::Whiteboard,
+                        UiKey::BoardWhiteboard,
+                    ),
+                    (
+                        IDM_BOARD_BLACKBOARD,
+                        BoardMode::Blackboard,
+                        UiKey::BoardBlackboard,
+                    ),
+                    (
+                        IDM_BOARD_CUSTOM_COLOR,
+                        BoardMode::CustomColor,
+                        UiKey::BoardCustomColor,
+                    ),
+                ] {
+                    append_str_item(hboard_menu, state.board_mode == mode, cmd, tr(loc, key));
+                }
                 let _ = AppendMenuW(hboard_menu, MF_SEPARATOR, 0, None);
                 let cbc = state.custom_board_color;
-                for (id, col, label) in [
+                for (id, col, hex, key) in [
                     (
                         IDM_BOARD_COLOR_SLATE,
                         BOARD_COLOR_SLATE,
-                        format!("#1E293B {}", tr(loc, UiKey::BoardColorSlate)),
+                        "#1E293B",
+                        UiKey::BoardColorSlate,
                     ),
                     (
                         IDM_BOARD_COLOR_NAVY,
                         BOARD_COLOR_NAVY,
-                        format!("#0F172A {}", tr(loc, UiKey::BoardColorNavy)),
+                        "#0F172A",
+                        UiKey::BoardColorNavy,
                     ),
                     (
                         IDM_BOARD_COLOR_FOREST,
                         BOARD_COLOR_FOREST,
-                        format!("#0B2E24 {}", tr(loc, UiKey::BoardColorForest)),
+                        "#0B2E24",
+                        UiKey::BoardColorForest,
                     ),
                     (
                         IDM_BOARD_COLOR_WARM,
                         BOARD_COLOR_WARM,
-                        format!("#1F1714 {}", tr(loc, UiKey::BoardColorStudio)),
+                        "#1F1714",
+                        UiKey::BoardColorStudio,
                     ),
                     (
                         IDM_BOARD_COLOR_PAPER,
                         BOARD_COLOR_PAPER,
-                        format!("#FAF7F2 {}", tr(loc, UiKey::BoardColorPaper)),
+                        "#FAF7F2",
+                        UiKey::BoardColorPaper,
                     ),
                 ] {
                     append_str_item(
                         hboard_menu,
                         (cbc.r, cbc.g, cbc.b) == (col.r, col.g, col.b),
                         id,
-                        &label,
+                        &format!("{hex} {}", tr(loc, key)),
                     );
                 }
                 if let Ok(hgrid_menu) = CreatePopupMenu() {
@@ -585,24 +587,25 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
             );
 
             if let Ok(hstroke_menu) = CreatePopupMenu() {
-                append_str_item(
-                    hstroke_menu,
-                    state.stroke_style == StrokeStyleKind::Solid,
-                    IDM_STROKE_SOLID,
-                    tr(loc, UiKey::StrokeStyleSolid),
-                );
-                append_str_item(
-                    hstroke_menu,
-                    state.stroke_style == StrokeStyleKind::Dashed,
-                    IDM_STROKE_DASHED,
-                    tr(loc, UiKey::StrokeStyleDashed),
-                );
-                append_str_item(
-                    hstroke_menu,
-                    state.stroke_style == StrokeStyleKind::Dotted,
-                    IDM_STROKE_DOTTED,
-                    tr(loc, UiKey::StrokeStyleDotted),
-                );
+                for (cmd, style, key) in [
+                    (
+                        IDM_STROKE_SOLID,
+                        StrokeStyleKind::Solid,
+                        UiKey::StrokeStyleSolid,
+                    ),
+                    (
+                        IDM_STROKE_DASHED,
+                        StrokeStyleKind::Dashed,
+                        UiKey::StrokeStyleDashed,
+                    ),
+                    (
+                        IDM_STROKE_DOTTED,
+                        StrokeStyleKind::Dotted,
+                        UiKey::StrokeStyleDotted,
+                    ),
+                ] {
+                    append_str_item(hstroke_menu, state.stroke_style == style, cmd, tr(loc, key));
+                }
                 append_popup_menu(hdrawing_menu, hstroke_menu, tr(loc, UiKey::MenuStrokeStyle));
             }
 
@@ -693,30 +696,30 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
                     tr(loc, UiKey::MenuCursorHaloToggle),
                 );
                 let _ = AppendMenuW(hhalo_menu, MF_SEPARATOR, 0, None);
-                append_str_item(
-                    hhalo_menu,
-                    state.cursor_highlight.shape == CursorHighlightShape::Circle,
-                    IDM_HALO_SHAPE_CIRCLE,
-                    tr(loc, UiKey::MenuHaloShapeCircle),
-                );
-                append_str_item(
-                    hhalo_menu,
-                    state.cursor_highlight.shape == CursorHighlightShape::Squircle,
-                    IDM_HALO_SHAPE_SQUIRCLE,
-                    tr(loc, UiKey::MenuHaloShapeSquircle),
-                );
-                append_str_item(
-                    hhalo_menu,
-                    !state.cursor_highlight.dashed,
-                    IDM_HALO_STYLE_SOLID,
-                    tr(loc, UiKey::MenuHaloStyleSolid),
-                );
-                append_str_item(
-                    hhalo_menu,
-                    state.cursor_highlight.dashed,
-                    IDM_HALO_STYLE_DASHED,
-                    tr(loc, UiKey::MenuHaloStyleDashed),
-                );
+                for (cmd, checked, key) in [
+                    (
+                        IDM_HALO_SHAPE_CIRCLE,
+                        state.cursor_highlight.shape == CursorHighlightShape::Circle,
+                        UiKey::MenuHaloShapeCircle,
+                    ),
+                    (
+                        IDM_HALO_SHAPE_SQUIRCLE,
+                        state.cursor_highlight.shape == CursorHighlightShape::Squircle,
+                        UiKey::MenuHaloShapeSquircle,
+                    ),
+                    (
+                        IDM_HALO_STYLE_SOLID,
+                        !state.cursor_highlight.dashed,
+                        UiKey::MenuHaloStyleSolid,
+                    ),
+                    (
+                        IDM_HALO_STYLE_DASHED,
+                        state.cursor_highlight.dashed,
+                        UiKey::MenuHaloStyleDashed,
+                    ),
+                ] {
+                    append_str_item(hhalo_menu, checked, cmd, tr(loc, key));
+                }
                 let _ = AppendMenuW(hhalo_menu, MF_SEPARATOR, 0, None);
                 append_str_item(
                     hhalo_menu,
@@ -742,52 +745,48 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
                 }
                 let _ = AppendMenuW(hhalo_menu, MF_SEPARATOR, 0, None);
                 let hc = state.cursor_highlight.color;
-                append_str_item(
-                    hhalo_menu,
-                    (hc.r, hc.g, hc.b)
-                        == (HALO_COLOR_AMBER.r, HALO_COLOR_AMBER.g, HALO_COLOR_AMBER.b),
-                    IDM_HALO_COLOR_AMBER,
-                    tr(loc, UiKey::MenuHaloColorAmber),
-                );
-                append_str_item(
-                    hhalo_menu,
-                    (hc.r, hc.g, hc.b) == (HALO_COLOR_BLUE.r, HALO_COLOR_BLUE.g, HALO_COLOR_BLUE.b),
-                    IDM_HALO_COLOR_BLUE,
-                    tr(loc, UiKey::MenuHaloColorBlue),
-                );
-                append_str_item(
-                    hhalo_menu,
-                    (hc.r, hc.g, hc.b) == (HALO_COLOR_PINK.r, HALO_COLOR_PINK.g, HALO_COLOR_PINK.b),
-                    IDM_HALO_COLOR_PINK,
-                    tr(loc, UiKey::MenuHaloColorPink),
-                );
-                append_str_item(
-                    hhalo_menu,
-                    (hc.r, hc.g, hc.b)
-                        == (HALO_COLOR_GREEN.r, HALO_COLOR_GREEN.g, HALO_COLOR_GREEN.b),
-                    IDM_HALO_COLOR_GREEN,
-                    tr(loc, UiKey::MenuHaloColorGreen),
-                );
+                for (cmd, col, key) in [
+                    (
+                        IDM_HALO_COLOR_AMBER,
+                        HALO_COLOR_AMBER,
+                        UiKey::MenuHaloColorAmber,
+                    ),
+                    (
+                        IDM_HALO_COLOR_BLUE,
+                        HALO_COLOR_BLUE,
+                        UiKey::MenuHaloColorBlue,
+                    ),
+                    (
+                        IDM_HALO_COLOR_PINK,
+                        HALO_COLOR_PINK,
+                        UiKey::MenuHaloColorPink,
+                    ),
+                    (
+                        IDM_HALO_COLOR_GREEN,
+                        HALO_COLOR_GREEN,
+                        UiKey::MenuHaloColorGreen,
+                    ),
+                ] {
+                    append_str_item(
+                        hhalo_menu,
+                        (hc.r, hc.g, hc.b) == (col.r, col.g, col.b),
+                        cmd,
+                        tr(loc, key),
+                    );
+                }
                 let _ = AppendMenuW(hhalo_menu, MF_SEPARATOR, 0, None);
                 let hr = state.cursor_highlight.radius_dip;
-                append_str_item(
-                    hhalo_menu,
-                    hr < 24.0,
-                    IDM_HALO_SIZE_SMALL,
-                    tr(loc, UiKey::MenuHaloSizeSmall),
-                );
-                append_str_item(
-                    hhalo_menu,
-                    (24.0..=34.0).contains(&hr),
-                    IDM_HALO_SIZE_MEDIUM,
-                    tr(loc, UiKey::MenuHaloSizeMedium),
-                );
-                append_str_item(
-                    hhalo_menu,
-                    hr > 34.0,
-                    IDM_HALO_SIZE_LARGE,
-                    tr(loc, UiKey::MenuHaloSizeLarge),
-                );
+                for (cmd, checked, key) in [
+                    (IDM_HALO_SIZE_SMALL, hr < 24.0, UiKey::MenuHaloSizeSmall),
+                    (
+                        IDM_HALO_SIZE_MEDIUM,
+                        (24.0..=34.0).contains(&hr),
+                        UiKey::MenuHaloSizeMedium,
+                    ),
+                    (IDM_HALO_SIZE_LARGE, hr > 34.0, UiKey::MenuHaloSizeLarge),
+                ] {
+                    append_str_item(hhalo_menu, checked, cmd, tr(loc, key));
+                }
                 append_popup_menu(hpresenter_menu, hhalo_menu, tr(loc, UiKey::MenuCursorHalo));
             }
 
@@ -799,42 +798,40 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
                     tr(loc, UiKey::MenuCameraToggle),
                 );
                 let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
-                append_str_item(
-                    hcamera_menu,
-                    state.camera.shape == CameraShape::Circle,
-                    IDM_CAMERA_SHAPE_CIRCLE,
-                    tr(loc, UiKey::MenuCameraShapeCircle),
-                );
-                append_str_item(
-                    hcamera_menu,
-                    state.camera.shape == CameraShape::RoundedSquare,
-                    IDM_CAMERA_SHAPE_SQUARE,
-                    tr(loc, UiKey::MenuCameraShapeSquare),
-                );
-                append_str_item(
-                    hcamera_menu,
-                    state.camera.shape == CameraShape::Squircle,
-                    IDM_CAMERA_SHAPE_SQUIRCLE,
-                    tr(loc, UiKey::MenuCameraShapeSquircle),
-                );
-                append_str_item(
-                    hcamera_menu,
-                    state.camera.shape == CameraShape::Oval,
-                    IDM_CAMERA_SHAPE_OVAL,
-                    tr(loc, UiKey::MenuCameraShapeOval),
-                );
-                append_str_item(
-                    hcamera_menu,
-                    state.camera.shape == CameraShape::Portrait,
-                    IDM_CAMERA_SHAPE_PORTRAIT,
-                    tr(loc, UiKey::MenuCameraShapePortrait),
-                );
-                append_str_item(
-                    hcamera_menu,
-                    state.camera.shape == CameraShape::Wide16x9,
-                    IDM_CAMERA_SHAPE_WIDE,
-                    tr(loc, UiKey::MenuCameraShapeWide),
-                );
+                for (cmd, shape, key) in [
+                    (
+                        IDM_CAMERA_SHAPE_CIRCLE,
+                        CameraShape::Circle,
+                        UiKey::MenuCameraShapeCircle,
+                    ),
+                    (
+                        IDM_CAMERA_SHAPE_SQUARE,
+                        CameraShape::RoundedSquare,
+                        UiKey::MenuCameraShapeSquare,
+                    ),
+                    (
+                        IDM_CAMERA_SHAPE_SQUIRCLE,
+                        CameraShape::Squircle,
+                        UiKey::MenuCameraShapeSquircle,
+                    ),
+                    (
+                        IDM_CAMERA_SHAPE_OVAL,
+                        CameraShape::Oval,
+                        UiKey::MenuCameraShapeOval,
+                    ),
+                    (
+                        IDM_CAMERA_SHAPE_PORTRAIT,
+                        CameraShape::Portrait,
+                        UiKey::MenuCameraShapePortrait,
+                    ),
+                    (
+                        IDM_CAMERA_SHAPE_WIDE,
+                        CameraShape::Wide16x9,
+                        UiKey::MenuCameraShapeWide,
+                    ),
+                ] {
+                    append_str_item(hcamera_menu, state.camera.shape == shape, cmd, tr(loc, key));
+                }
                 let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
                 if let Ok(hzoom_menu) = CreatePopupMenu() {
                     let z = state.camera.zoom;
@@ -929,64 +926,50 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
                     append_popup_menu(hcamera_menu, hop_menu, tr(loc, UiKey::MenuCameraOpacity));
                 }
                 let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
-                append_str_item(
-                    hcamera_menu,
-                    state.camera.mirror,
-                    IDM_CAMERA_MIRROR,
-                    tr(loc, UiKey::MenuCameraMirror),
-                );
-                append_str_item(
-                    hcamera_menu,
-                    state.camera.border_enabled,
-                    IDM_CAMERA_BORDER,
-                    tr(loc, UiKey::MenuCameraBorder),
-                );
-                append_str_item(
-                    hcamera_menu,
-                    state.camera.shadow_enabled,
-                    IDM_CAMERA_SHADOW,
-                    tr(loc, UiKey::MenuCameraShadow),
-                );
-                append_str_item(
-                    hcamera_menu,
-                    state.camera.label_enabled,
-                    IDM_CAMERA_LABEL,
-                    tr(loc, UiKey::MenuCameraLabel),
-                );
-                append_str_item(
-                    hcamera_menu,
-                    state.camera.excluded_from_capture,
-                    IDM_CAMERA_EXCLUDE_CAPTURE,
-                    tr(loc, UiKey::MenuCameraExcludeCapture),
-                );
+                for (cmd, checked, key) in [
+                    (
+                        IDM_CAMERA_MIRROR,
+                        state.camera.mirror,
+                        UiKey::MenuCameraMirror,
+                    ),
+                    (
+                        IDM_CAMERA_BORDER,
+                        state.camera.border_enabled,
+                        UiKey::MenuCameraBorder,
+                    ),
+                    (
+                        IDM_CAMERA_SHADOW,
+                        state.camera.shadow_enabled,
+                        UiKey::MenuCameraShadow,
+                    ),
+                    (
+                        IDM_CAMERA_LABEL,
+                        state.camera.label_enabled,
+                        UiKey::MenuCameraLabel,
+                    ),
+                    (
+                        IDM_CAMERA_EXCLUDE_CAPTURE,
+                        state.camera.excluded_from_capture,
+                        UiKey::MenuCameraExcludeCapture,
+                    ),
+                ] {
+                    append_str_item(hcamera_menu, checked, cmd, tr(loc, key));
+                }
                 let _ = AppendMenuW(hcamera_menu, MF_SEPARATOR, 0, None);
                 let cs = state.camera.size_dip;
                 let cam_size_idx = camera_bubble_size_preset_index(cs);
                 let cam_size_labels = camera_bubble_size_menu_labels(loc);
-                append_str_item(
-                    hcamera_menu,
-                    cam_size_idx == 0,
+                for (idx, cmd) in [
                     IDM_CAMERA_SIZE_SMALL,
-                    cam_size_labels[0],
-                );
-                append_str_item(
-                    hcamera_menu,
-                    cam_size_idx == 1,
                     IDM_CAMERA_SIZE_MEDIUM,
-                    cam_size_labels[1],
-                );
-                append_str_item(
-                    hcamera_menu,
-                    cam_size_idx == 2,
                     IDM_CAMERA_SIZE_LARGE,
-                    cam_size_labels[2],
-                );
-                append_str_item(
-                    hcamera_menu,
-                    cam_size_idx == 3,
                     IDM_CAMERA_SIZE_XL,
-                    cam_size_labels[3],
-                );
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    append_str_item(hcamera_menu, cam_size_idx == idx, cmd, cam_size_labels[idx]);
+                }
                 append_str_item(
                     hcamera_menu,
                     false,
@@ -1190,30 +1173,26 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
                 tr(loc, UiKey::MenuTimerReset),
             );
             let _ = AppendMenuW(hpresenter_menu, MF_SEPARATOR, 0, None);
-            append_str_item(
-                hpresenter_menu,
-                state.loupe_enabled,
-                IDM_TOGGLE_LOUPE,
-                tr(loc, UiKey::MenuLoupe),
-            );
-            append_str_item(
-                hpresenter_menu,
-                state.click_ripples,
-                IDM_TOGGLE_RIPPLES,
-                tr(loc, UiKey::MenuClickRipples),
-            );
-            append_str_item(
-                hpresenter_menu,
-                state.cursor_ring,
-                IDM_TOGGLE_CURSOR_RING,
-                tr(loc, UiKey::MenuCursorRing),
-            );
-            append_str_item(
-                hpresenter_menu,
-                state.presenter_hud,
-                IDM_TOGGLE_ACTION_HUD,
-                tr(loc, UiKey::MenuPresenterHud),
-            );
+            for (cmd, checked, key) in [
+                (IDM_TOGGLE_LOUPE, state.loupe_enabled, UiKey::MenuLoupe),
+                (
+                    IDM_TOGGLE_RIPPLES,
+                    state.click_ripples,
+                    UiKey::MenuClickRipples,
+                ),
+                (
+                    IDM_TOGGLE_CURSOR_RING,
+                    state.cursor_ring,
+                    UiKey::MenuCursorRing,
+                ),
+                (
+                    IDM_TOGGLE_ACTION_HUD,
+                    state.presenter_hud,
+                    UiKey::MenuPresenterHud,
+                ),
+            ] {
+                append_str_item(hpresenter_menu, checked, cmd, tr(loc, key));
+            }
 
             append_popup_menu(
                 hmenu,
@@ -1288,52 +1267,29 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
             }
 
             if let Ok(htheme_menu) = CreatePopupMenu() {
-                append_str_item(
-                    htheme_menu,
-                    state.theme == ToolbarTheme::System,
-                    IDM_THEME_SYSTEM,
-                    tr(loc, UiKey::ThemeSystem),
-                );
-                append_str_item(
-                    htheme_menu,
-                    state.theme == ToolbarTheme::Dark,
-                    IDM_THEME_DARK,
-                    tr(loc, UiKey::ThemeDark),
-                );
-                append_str_item(
-                    htheme_menu,
-                    state.theme == ToolbarTheme::Light,
-                    IDM_THEME_LIGHT,
-                    tr(loc, UiKey::ThemeLight),
-                );
-                append_str_item(
-                    htheme_menu,
-                    state.theme == ToolbarTheme::HighContrast,
-                    IDM_THEME_HIGH_CONTRAST,
-                    tr(loc, UiKey::ThemeHighContrast),
-                );
+                for (cmd, theme, key) in [
+                    (IDM_THEME_SYSTEM, ToolbarTheme::System, UiKey::ThemeSystem),
+                    (IDM_THEME_DARK, ToolbarTheme::Dark, UiKey::ThemeDark),
+                    (IDM_THEME_LIGHT, ToolbarTheme::Light, UiKey::ThemeLight),
+                    (
+                        IDM_THEME_HIGH_CONTRAST,
+                        ToolbarTheme::HighContrast,
+                        UiKey::ThemeHighContrast,
+                    ),
+                ] {
+                    append_str_item(htheme_menu, state.theme == theme, cmd, tr(loc, key));
+                }
                 append_popup_menu(hsys_menu, htheme_menu, tr(loc, UiKey::MenuTheme));
             }
 
             if let Ok(hlang_menu) = CreatePopupMenu() {
-                append_str_item(
-                    hlang_menu,
-                    state.language == LanguageSetting::System,
-                    IDM_LANG_SYSTEM,
-                    tr(loc, UiKey::LangSystem),
-                );
-                append_str_item(
-                    hlang_menu,
-                    state.language == LanguageSetting::En,
-                    IDM_LANG_EN,
-                    tr(loc, UiKey::LangEnglish),
-                );
-                append_str_item(
-                    hlang_menu,
-                    state.language == LanguageSetting::Es,
-                    IDM_LANG_ES,
-                    tr(loc, UiKey::LangSpanish),
-                );
+                for (cmd, lang, key) in [
+                    (IDM_LANG_SYSTEM, LanguageSetting::System, UiKey::LangSystem),
+                    (IDM_LANG_EN, LanguageSetting::En, UiKey::LangEnglish),
+                    (IDM_LANG_ES, LanguageSetting::Es, UiKey::LangSpanish),
+                ] {
+                    append_str_item(hlang_menu, state.language == lang, cmd, tr(loc, key));
+                }
                 append_popup_menu(hsys_menu, hlang_menu, tr(loc, UiKey::MenuLanguage));
             }
 
@@ -1380,24 +1336,21 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
             }
 
             let _ = AppendMenuW(hsys_menu, MF_SEPARATOR, 0, None);
-            append_str_item(
-                hsys_menu,
-                state.auto_hide_while_drawing,
-                IDM_TOGGLE_AUTO_HIDE,
-                tr(loc, UiKey::MenuAutoHideDrawing),
-            );
-            append_str_item(
-                hsys_menu,
-                state.reduced_motion,
-                IDM_TOGGLE_REDUCED_MOTION,
-                tr(loc, UiKey::MenuReducedMotion),
-            );
-            append_str_item(
-                hsys_menu,
-                state.autostart,
-                IDM_TOGGLE_AUTOSTART,
-                tr(loc, UiKey::MenuAutostart),
-            );
+            for (cmd, checked, key) in [
+                (
+                    IDM_TOGGLE_AUTO_HIDE,
+                    state.auto_hide_while_drawing,
+                    UiKey::MenuAutoHideDrawing,
+                ),
+                (
+                    IDM_TOGGLE_REDUCED_MOTION,
+                    state.reduced_motion,
+                    UiKey::MenuReducedMotion,
+                ),
+                (IDM_TOGGLE_AUTOSTART, state.autostart, UiKey::MenuAutostart),
+            ] {
+                append_str_item(hsys_menu, checked, cmd, tr(loc, key));
+            }
 
             append_popup_menu(hmenu, hsys_menu, tr(loc, UiKey::MenuGroupAppearanceSystem));
         }
@@ -1441,6 +1394,8 @@ fn fill_tray_tip(nid: &mut NOTIFYICONDATAW, locale: Locale) {
 impl TrayIcon {
     /// Registers a localized Win32 system tray icon bound to `hwnd` (`WM_APP_TRAY`).
     pub fn create_localized(hwnd: HWND, locale: Locale) -> Result<Self, PlatformError> {
+        // SAFETY: `w!` yields a static NUL-terminated UTF-16 `TaskbarCreated` string.
+        let taskbar_created_msg = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
         let custom_hicon = create_tray_app_icon();
         let hicon = custom_hicon.unwrap_or_else(|| {
             // SAFETY: Falling back to standard Win32 application icon handle if embedded icon fails.
@@ -1475,12 +1430,24 @@ impl TrayIcon {
         Ok(Self {
             nid,
             added,
+            taskbar_created_msg,
             custom_hicon,
         })
     }
 
     pub fn create(hwnd: HWND) -> Result<Self, PlatformError> {
         Self::create_localized(hwnd, Locale::En)
+    }
+
+    /// Re-adds the tray icon when `msg` is the registered `TaskbarCreated` broadcast.
+    pub fn handle_taskbar_created(&mut self, msg: u32) -> bool {
+        if self.taskbar_created_msg == 0 || msg != self.taskbar_created_msg {
+            return false;
+        }
+        self.nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        // SAFETY: Re-registering the initialized `NOTIFYICONDATAW` after Explorer restarted.
+        self.added = unsafe { Shell_NotifyIconW(NIM_ADD, &self.nid) }.as_bool();
+        true
     }
 
     /// Updates the system tray tooltip text when UI language changes at runtime.
@@ -1756,7 +1723,6 @@ impl Drop for TrayIcon {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::core::w;
 
     #[test]
     fn tray_menu_id_mapping_covers_all_actions_and_rejects_unknown() {
@@ -2287,6 +2253,48 @@ mod tests {
         let owner = HiddenTrayOwnerHwnd::new();
         match TrayIcon::create_localized(owner.0, Locale::Es) {
             Ok(mut tray) => {
+                assert!(tray.added);
+                assert_ne!(tray.taskbar_created_msg, 0);
+                tray.update_tooltip(Locale::En);
+                drop(tray);
+            }
+            Err(PlatformError::Os(msg)) => {
+                assert!(
+                    msg.contains("Shell_NotifyIconW"),
+                    "unexpected OS error message: {msg}"
+                );
+            }
+            Err(other) => panic!("unexpected TrayIcon::create error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn tray_taskbar_created_readds_icon_and_matches_registered_message() {
+        use windows::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW;
+
+        // SAFETY: Querying the registered `TaskbarCreated` message ID with a static UTF-16 literal.
+        let expected_msg = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+        assert_ne!(expected_msg, 0);
+
+        let owner = HiddenTrayOwnerHwnd::new();
+        match TrayIcon::create_localized(owner.0, Locale::Es) {
+            Ok(mut tray) => {
+                let msg = tray.taskbar_created_msg;
+                assert_ne!(msg, 0);
+                assert_eq!(msg, expected_msg);
+                assert!(tray.added);
+
+                // Unrelated messages (including WM_NULL) never re-add or change state.
+                assert!(!tray.handle_taskbar_created(0));
+                assert!(!tray.handle_taskbar_created(msg.wrapping_add(1)));
+                assert!(tray.added);
+
+                // Simulate Explorer restart losing the icon while `added` is still true.
+                // SAFETY: Removing the test-created icon from the shell before broadcasting TaskbarCreated.
+                unsafe {
+                    let _ = Shell_NotifyIconW(NIM_DELETE, &tray.nid);
+                }
+                assert!(tray.handle_taskbar_created(msg));
                 assert!(tray.added);
                 tray.update_tooltip(Locale::En);
                 drop(tray);
