@@ -1,6 +1,10 @@
 import { translations, type Lang } from "../data/i18n";
 import type { ToolId } from "../data/demo";
 import { BOARD_MODES, CanvasEngine, type BoardMode, type DrawItem, type Point } from "./canvasEngine";
+import {
+  KEYCAST_REPEAT_BADGE_CLASS,
+  KEYCAST_REPEAT_BADGE_CONTRAST_CLASS,
+} from "./keycastBadge.mjs";
 import { canTriggerAction, prefersReducedMotion } from "./preferences";
 
 export interface DemoControllerDeps {
@@ -262,8 +266,8 @@ export function initDemoController(deps: DemoControllerDeps) {
       repEl = document.createElement("span");
       repEl.className =
         keycastStyle === "contrast"
-          ? "ml-1 rounded-full bg-white px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-black"
-          : "ml-1 rounded-full bg-[#4F7CFF] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white";
+          ? KEYCAST_REPEAT_BADGE_CONTRAST_CLASS
+          : KEYCAST_REPEAT_BADGE_CLASS;
       repEl.textContent = `x${repeatCount}`;
       row.appendChild(repEl);
     }
@@ -288,8 +292,8 @@ export function initDemoController(deps: DemoControllerDeps) {
         const rep = document.createElement("span");
         rep.className =
           keycastStyle === "contrast"
-            ? "ml-1 rounded-full bg-white px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-black"
-            : "ml-1 rounded-full bg-[#4F7CFF] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white";
+            ? KEYCAST_REPEAT_BADGE_CONTRAST_CLASS
+            : KEYCAST_REPEAT_BADGE_CLASS;
         lastKcEntry.el.appendChild(rep);
         lastKcEntry.repEl = rep;
       }
