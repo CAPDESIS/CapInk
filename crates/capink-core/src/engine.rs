@@ -3230,11 +3230,11 @@ impl CapInkEngine {
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some(op) = self.history.pop_undo() else {
+        let Some(mut op) = self.history.pop_undo() else {
             return false;
         };
         let tilt_mult = self.stroke_dirty_tilt_mult();
-        match &op {
+        match &mut op {
             HistoryOp::AddStroke(s) => {
                 if let Some(pos) = self.doc.strokes.iter().rposition(|x| x.id == s.id) {
                     let removed = self.doc.strokes.remove(pos);
@@ -3312,10 +3312,12 @@ impl CapInkEngine {
                 texts,
                 steps,
             } => {
-                self.doc.strokes = strokes.clone();
-                self.doc.shapes = shapes.clone();
-                self.doc.texts = texts.clone();
-                self.doc.steps = steps.clone();
+                // Move the saved board out of the history op instead of cloning every stroke,
+                // shape, text and step. `redo` moves the document vectors back into the op.
+                self.doc.strokes = std::mem::take(strokes);
+                self.doc.shapes = std::mem::take(shapes);
+                self.doc.texts = std::mem::take(texts);
+                self.doc.steps = std::mem::take(steps);
                 self.fading_stroke_count = self.doc.strokes.iter().filter(|s| s.fading).count();
                 self.tiles.mark_all_dirty();
             }
@@ -3330,11 +3332,11 @@ impl CapInkEngine {
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(op) = self.history.pop_redo() else {
+        let Some(mut op) = self.history.pop_redo() else {
             return false;
         };
         let tilt_mult = self.stroke_dirty_tilt_mult();
-        match &op {
+        match &mut op {
             HistoryOp::AddStroke(s) => {
                 if s.fading {
                     self.fading_stroke_count += 1;
@@ -3402,11 +3404,18 @@ impl CapInkEngine {
                     mark_step_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
                 }
             }
-            HistoryOp::ClearBoard { .. } => {
-                self.doc.strokes.clear();
-                self.doc.shapes.clear();
-                self.doc.texts.clear();
-                self.doc.steps.clear();
+            HistoryOp::ClearBoard {
+                strokes,
+                shapes,
+                texts,
+                steps,
+            } => {
+                // Capture the current board by move so a following undo restores it without
+                // cloning; the undo stack owns the op until it is popped again.
+                *strokes = std::mem::take(&mut self.doc.strokes);
+                *shapes = std::mem::take(&mut self.doc.shapes);
+                *texts = std::mem::take(&mut self.doc.texts);
+                *steps = std::mem::take(&mut self.doc.steps);
                 self.fading_stroke_count = 0;
                 self.tiles.mark_all_dirty();
             }
@@ -6823,5 +6832,198 @@ mod tests {
             .map(|s| s.base_width_dip)
             .collect();
         assert_eq!(widths, vec![crate::model::MAX_STROKE_WIDTH_DIP, 0.0, 6.5]);
+    }
+
+    fn draw_pen_stroke_with_points(
+        engine: &mut CapInkEngine,
+        base_x: f32,
+        base_y: f32,
+        points: usize,
+        timestamp_us: u64,
+    ) {
+        engine.active_tool = ToolKind::Pen;
+        for index in 0..points {
+            let phase = if index == 0 {
+                PointerPhase::Down
+            } else if index + 1 == points {
+                PointerPhase::Up
+            } else {
+                PointerPhase::Move
+            };
+            let step = index as f32 * 0.001;
+            assert_eq!(
+                engine.handle_pointer(
+                    PointerSource::Pen,
+                    PenButton::Primary,
+                    phase,
+                    PointSample::new(
+                        base_x + step,
+                        base_y + step * 0.5,
+                        0.5,
+                        timestamp_us + index as u64 * 1_000,
+                    ),
+                ),
+                PointerResolution::Applied
+            );
+        }
+    }
+
+    #[test]
+    fn clear_board_undo_redo_swaps_owned_vectors_and_restores_fading_across_cycles() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+
+        // 90 solid strokes + 10 fading strokes, each with 10 points.
+        for id in 1..=100u64 {
+            let fading = id > 90;
+            let points = (0..10)
+                .map(|point| {
+                    PointSample::new(
+                        0.02 + (id % 10) as f32 * 0.09 + point as f32 * 0.002,
+                        0.05 + (id / 10) as f32 * 0.08 + point as f32 * 0.001,
+                        0.5,
+                        id * 100_000 + point as u64 * 1_000,
+                    )
+                })
+                .collect();
+            engine.doc.strokes.push(Stroke {
+                id,
+                tool: ToolKind::Pen,
+                points,
+                fading,
+                created_at_us: id * 100_000,
+                ..Stroke::default()
+            });
+        }
+        // 2 solid + 1 fading shape, text and step badge.
+        for id in 201..=203u64 {
+            let fading = id == 203;
+            engine.doc.shapes.push(ShapeItem {
+                id,
+                fading,
+                ..ShapeItem::default()
+            });
+            engine.doc.texts.push(TextItem {
+                id,
+                markdown: format!("Note {id}"),
+                fading,
+                ..TextItem::default()
+            });
+            engine.doc.steps.push(StepBadgeItem {
+                id,
+                number: (id - 200) as u32,
+                fading,
+                ..StepBadgeItem::default()
+            });
+        }
+        engine.recount_fading();
+
+        assert_eq!(engine.doc.strokes.len(), 100);
+        assert_eq!(engine.doc.shapes.len(), 3);
+        assert_eq!(engine.doc.texts.len(), 3);
+        assert_eq!(engine.doc.steps.len(), 3);
+        assert_eq!(
+            engine
+                .doc
+                .strokes
+                .iter()
+                .map(|s| s.points.len())
+                .sum::<usize>(),
+            1_000
+        );
+        assert_eq!(engine.fading_stroke_count, 10);
+        assert_eq!(engine.fading_item_count, 3);
+        assert!(engine.has_active_animations());
+
+        let expected_strokes = engine.doc.strokes.clone();
+        let expected_shapes = engine.doc.shapes.clone();
+        let expected_texts = engine.doc.texts.clone();
+        let expected_steps = engine.doc.steps.clone();
+        let stroke_ids: Vec<u64> = expected_strokes.iter().map(|s| s.id).collect();
+
+        engine.clear();
+        assert!(engine.doc.strokes.is_empty());
+        assert!(engine.doc.shapes.is_empty());
+        assert!(engine.doc.texts.is_empty());
+        assert!(engine.doc.steps.is_empty());
+        assert_eq!(engine.fading_stroke_count, 0);
+        assert_eq!(engine.fading_item_count, 0);
+        assert!(!engine.has_active_animations());
+        assert!(!engine.take_dirty_tiles().is_empty());
+
+        // Multiple undo/redo cycles must move the same owned vectors back and forth.
+        for cycle in 0..4 {
+            let rev_before_undo = engine.committed_revision();
+            assert!(engine.undo(), "undo cycle {cycle}");
+            assert_eq!(engine.doc.strokes, expected_strokes, "cycle {cycle}");
+            assert_eq!(
+                engine.doc.strokes.iter().map(|s| s.id).collect::<Vec<_>>(),
+                stroke_ids,
+                "stroke order/ids cycle {cycle}"
+            );
+            assert_eq!(engine.doc.shapes, expected_shapes, "cycle {cycle}");
+            assert_eq!(engine.doc.texts, expected_texts, "cycle {cycle}");
+            assert_eq!(engine.doc.steps, expected_steps, "cycle {cycle}");
+            assert_eq!(engine.fading_stroke_count, 10, "cycle {cycle}");
+            assert_eq!(engine.fading_item_count, 3, "cycle {cycle}");
+            assert!(engine.has_active_animations(), "cycle {cycle}");
+            assert_eq!(engine.committed_revision(), rev_before_undo + 1);
+            assert!(!engine.take_dirty_tiles().is_empty(), "cycle {cycle}");
+
+            let rev_before_redo = engine.committed_revision();
+            assert!(engine.redo(), "redo cycle {cycle}");
+            assert!(engine.doc.strokes.is_empty(), "cycle {cycle}");
+            assert!(engine.doc.shapes.is_empty(), "cycle {cycle}");
+            assert!(engine.doc.texts.is_empty(), "cycle {cycle}");
+            assert!(engine.doc.steps.is_empty(), "cycle {cycle}");
+            assert_eq!(engine.fading_stroke_count, 0, "cycle {cycle}");
+            assert_eq!(engine.fading_item_count, 0, "cycle {cycle}");
+            assert!(!engine.has_active_animations(), "cycle {cycle}");
+            assert_eq!(engine.committed_revision(), rev_before_redo + 1);
+            assert!(!engine.take_dirty_tiles().is_empty(), "cycle {cycle}");
+        }
+
+        // A final undo after redo must still restore the complete board (redo captured it).
+        assert!(engine.undo());
+        assert_eq!(engine.doc.strokes, expected_strokes);
+        assert_eq!(engine.doc.shapes, expected_shapes);
+        assert_eq!(engine.doc.texts, expected_texts);
+        assert_eq!(engine.doc.steps, expected_steps);
+        assert_eq!(engine.fading_stroke_count, 10);
+        assert_eq!(engine.fading_item_count, 3);
+        assert!(engine.redo());
+        assert!(engine.doc.strokes.is_empty());
+        assert!(!engine.redo());
+    }
+
+    #[test]
+    fn clear_board_undo_then_new_edit_drops_redo_and_keeps_history_consistent() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        draw_pen_stroke_with_points(&mut engine, 0.1, 0.1, 4, 1_000);
+        draw_pen_stroke_with_points(&mut engine, 0.3, 0.3, 4, 10_000);
+        engine.add_text_block((0.5, 0.5), 16.0, "Keep".into());
+        let expected_strokes = engine.doc.strokes.clone();
+        let expected_texts = engine.doc.texts.clone();
+
+        engine.clear();
+        assert!(engine.undo());
+        assert_eq!(engine.doc.strokes, expected_strokes);
+        assert_eq!(engine.doc.texts, expected_texts);
+
+        // A new edit after undo must invalidate the pending ClearBoard redo.
+        draw_pen_stroke_with_points(&mut engine, 0.7, 0.7, 4, 20_000);
+        assert_eq!(engine.doc.strokes.len(), expected_strokes.len() + 1);
+        assert_eq!(engine.doc.texts, expected_texts);
+        assert!(!engine.redo());
+        assert_eq!(engine.doc.strokes.len(), expected_strokes.len() + 1);
+        assert_eq!(engine.doc.texts, expected_texts);
+
+        // Undo removes the new stroke, leaving the restored board untouched.
+        assert!(engine.undo());
+        assert_eq!(engine.doc.strokes, expected_strokes);
+        assert_eq!(engine.doc.texts, expected_texts);
+        assert!(engine.redo());
+        assert_eq!(engine.doc.strokes.len(), expected_strokes.len() + 1);
     }
 }
