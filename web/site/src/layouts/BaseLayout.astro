@@ -4,6 +4,18 @@ import { SITE, SOFTWARE_SCHEMA } from "../data/site";
 import { translations } from "../data/i18n";
 
 const en = translations.en;
+
+// Optional per-page overrides (404 page); homepage defaults are unchanged.
+interface Props {
+  title?: string;
+  description?: string;
+  robots?: string;
+}
+const {
+  title = en.page_title,
+  description = en.meta_description,
+  robots = "index, follow",
+} = Astro.props;
 ---
 <!doctype html>
 <html lang="en">
@@ -16,12 +28,12 @@ const en = translations.en;
     />
     <script is:inline src="/theme-init.js"></script>
     <meta name="referrer" content="strict-origin-when-cross-origin" />
-    <meta name="robots" content="index, follow" />
+    <meta name="robots" content={robots} />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafbfc" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0e17" />
-    <title>{en.page_title}</title>
-    <meta id="meta-description" name="description" content={en.meta_description} />
+    <title>{title}</title>
+    <meta id="meta-description" name="description" content={description} />
     <link rel="canonical" href={SITE.url} />
     <link rel="alternate" hreflang="en" href={SITE.url} />
     <link rel="alternate" hreflang="es" href={SITE.url} />
@@ -29,17 +41,17 @@ const en = translations.en;
     <meta property="og:site_name" content={SITE.name} />
     <meta id="meta-og-locale" property="og:locale" content="en_US" />
     <meta id="meta-og-locale-alt" property="og:locale:alternate" content="es_MX" />
-    <meta property="og:title" content={en.page_title} />
-    <meta property="og:description" content={en.meta_description} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
     <meta property="og:url" content={SITE.url} />
     <meta property="og:image" content={`${SITE.url}og-preview.png`} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content={en.page_title} />
+    <meta property="og:image:alt" content={title} />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content={en.page_title} />
-    <meta name="twitter:description" content={en.meta_description} />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={`${SITE.url}og-preview.png`} />
     <link rel="icon" sizes="any" href="/favicon.ico" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
