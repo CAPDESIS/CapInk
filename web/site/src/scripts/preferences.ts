@@ -208,8 +208,32 @@ export function initPreferences(hooks: {
   });
 
   document.querySelectorAll(".mobile-nav-link").forEach((link) => {
-    link.addEventListener("click", () => setMobileMenu(false));
+    link.addEventListener("click", () => {
+      // #165: link-click close returns focus to the toggle, matching
+      // the closeMobileMenu() API below. The timeout runs after the
+      // anchor's default jump (which moves focus to the target section)
+      // so the toggle keeps the final focus.
+      setMobileMenu(false);
+      setTimeout(() => mobileToggle?.focus(), 0);
+    });
   });
+
+  // #165: close on outside click (the toggle handles its own clicks via
+  // the contains() guard) and when the viewport grows to desktop (xl:
+  // 1280px), so the menu cannot resurrect open back on mobile widths.
+  document.addEventListener("click", (event) => {
+    if (!state.mobileMenuOpen) return;
+    const target = event.target as Node;
+    if (mobileNav?.contains(target) || mobileToggle?.contains(target)) return;
+    setMobileMenu(false);
+  });
+
+  const desktopQuery = window.matchMedia ? window.matchMedia("(min-width: 1280px)") : null;
+  if (desktopQuery && typeof desktopQuery.addEventListener === "function") {
+    desktopQuery.addEventListener("change", () => {
+      if (desktopQuery.matches && state.mobileMenuOpen) setMobileMenu(false);
+    });
+  }
 
   applyTheme(state.themePref, false);
   applyLanguage(state.lang);
