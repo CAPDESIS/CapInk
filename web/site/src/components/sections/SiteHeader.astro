@@ -67,7 +67,7 @@ const navLinks: readonly { href: string; key: TranslationKey }[] = [
           title={en.theme_system_label}
           data-i18n-aria-label="theme_system_label"
           data-i18n-title="theme_system_label"
-          class="theme-btn inline-flex h-8 w-7 items-center justify-center rounded-md bg-[var(--accent)] text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] sm:w-8"
+          class="theme-btn inline-flex min-h-11 min-w-11 items-center justify-center rounded-md bg-[var(--accent)] text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
           <Icon name="monitor" />
         </button>
@@ -79,7 +79,7 @@ const navLinks: readonly { href: string; key: TranslationKey }[] = [
           title={en.theme_light_label}
           data-i18n-aria-label="theme_light_label"
           data-i18n-title="theme_light_label"
-          class="theme-btn inline-flex h-8 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] sm:w-8"
+          class="theme-btn inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
           <Icon name="sun" />
         </button>
@@ -91,7 +91,7 @@ const navLinks: readonly { href: string; key: TranslationKey }[] = [
           title={en.theme_dark_label}
           data-i18n-aria-label="theme_dark_label"
           data-i18n-title="theme_dark_label"
-          class="theme-btn inline-flex h-8 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] sm:w-8"
+          class="theme-btn inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
           <Icon name="moon" />
         </button>
@@ -109,7 +109,7 @@ const navLinks: readonly { href: string; key: TranslationKey }[] = [
           aria-pressed="true"
           aria-label={en.lang_en_label}
           data-i18n-aria-label="lang_en_label"
-          class="lang-btn min-h-8 rounded-md bg-[var(--accent)] px-2 text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] sm:px-2.5"
+          class="lang-btn min-h-11 min-w-11 rounded-md bg-[var(--accent)] px-2 text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] sm:px-2.5"
         >
           EN
         </button>
@@ -119,7 +119,7 @@ const navLinks: readonly { href: string; key: TranslationKey }[] = [
           aria-pressed="false"
           aria-label={en.lang_es_label}
           data-i18n-aria-label="lang_es_label"
-          class="lang-btn min-h-8 rounded-md px-2 text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] sm:px-2.5"
+          class="lang-btn min-h-11 min-w-11 rounded-md px-2 text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] sm:px-2.5"
         >
           ES
         </button>
@@ -129,7 +129,7 @@ const navLinks: readonly { href: string; key: TranslationKey }[] = [
         href={SITE.repoUrl}
         target="_blank"
         rel="noopener noreferrer"
-        class="hidden min-h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--surface-control-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] xl:inline-flex"
+        class="hidden min-h-11 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--surface-control-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] xl:inline-flex"
       >
         <Icon name="github" class="h-3.5 w-3.5" />
         <span data-i18n="nav_github">{en.nav_github}</span>
@@ -139,7 +139,7 @@ const navLinks: readonly { href: string; key: TranslationKey }[] = [
         href={SITE.releasesUrl}
         target="_blank"
         rel="noopener noreferrer"
-        class="hidden min-h-9 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] xl:inline-flex"
+        class="hidden min-h-11 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] xl:inline-flex"
       >
         <Icon name="download" class="h-3.5 w-3.5" />
         <span data-i18n="nav_download">{en.nav_download}</span>
@@ -151,7 +151,7 @@ const navLinks: readonly { href: string; key: TranslationKey }[] = [
         aria-expanded="false"
         aria-controls="mobile-nav"
         aria-label={en.nav_menu_open}
-        class="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] xl:hidden"
+        class="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] xl:hidden"
       >
         <Icon id="mobile-menu-icon-open" name="menu" class="h-5 w-5" />
         <Icon id="mobile-menu-icon-close" name="close" class="hidden h-5 w-5" />
