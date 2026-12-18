@@ -38,7 +38,7 @@ const en = translations.en;
             title={en[tool.titleKey]}
             data-i18n-title={tool.titleKey}
             class:list={[
-              "demo-tool group inline-flex min-h-9 shrink-0 items-center whitespace-nowrap rounded-lg px-1.5 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]",
+              "demo-tool group inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-lg px-1.5 py-1.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]",
               tool.active
                 ? "bg-[var(--accent)] text-white"
                 : "text-[var(--text-secondary)]",
@@ -60,7 +60,7 @@ const en = translations.en;
           title={en.demo_undo_title}
           data-i18n-aria-label="demo_undo_aria"
           data-i18n-title="demo_undo_title"
-          class="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--surface-control-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          class="inline-flex min-h-11 min-w-11 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--surface-control-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
           <Icon name="undo" class="h-3.5 w-3.5" />
           <span data-i18n="demo_undo">{en.demo_undo}</span>
@@ -70,7 +70,7 @@ const en = translations.en;
           type="button"
           title={en.demo_clear_title}
           data-i18n-title="demo_clear_title"
-          class="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-red-500/12 hover:text-red-700 dark:hover:text-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+          class="inline-flex min-h-11 min-w-11 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-red-500/12 hover:text-red-700 dark:hover:text-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
         >
           <Icon name="clear" class="h-3.5 w-3.5" />
           <span data-i18n="demo_clear">{en.demo_clear}</span>
@@ -81,7 +81,7 @@ const en = translations.en;
           aria-pressed="false"
           title={en.demo_fullscreen_title}
           data-i18n-title="demo_fullscreen_title"
-          class="inline-flex min-h-8 items-center gap-1 rounded-lg border border-[var(--border-strong)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          class="inline-flex min-h-11 min-w-11 items-center gap-1 rounded-lg border border-[var(--border-strong)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
           <Icon id="demo-fs-enter-icon" name="fullscreen" class="h-3.5 w-3.5" />
           <Icon id="demo-fs-exit-icon" name="fullscreenExit" class="hidden h-3.5 w-3.5" />
@@ -112,7 +112,7 @@ const en = translations.en;
               aria-label={en[swatch.labelKey]}
               data-i18n-aria-label={swatch.labelKey}
               aria-pressed={swatch.active ? "true" : "false"}
-              class="color-swatch-btn inline-flex h-8 w-8 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              class="color-swatch-btn inline-flex min-h-11 min-w-11 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
               <span
                 class="color-swatch h-4 w-4 rounded-full border border-white/25 shadow-sm"
@@ -127,7 +127,7 @@ const en = translations.en;
           aria-pressed="false"
           title={en.demo_fill_title}
           data-i18n-title="demo_fill_title"
-          class="demo-mode-toggle inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          class="demo-mode-toggle inline-flex min-h-11 min-w-11 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
           <Icon name="fill" class="h-3.5 w-3.5" />
           <span data-i18n="demo_fill">{en.demo_fill}</span>
@@ -154,7 +154,7 @@ const en = translations.en;
               data-i18n-aria-label={preset.labelKey}
               aria-pressed={preset.active ? "true" : "false"}
               class:list={[
-                "width-preset-btn min-h-7 rounded-md px-2 text-[11px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]",
+                "width-preset-btn min-h-11 min-w-11 rounded-md px-2 text-[11px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]",
                 preset.active
                   ? "bg-[var(--accent)] font-semibold text-white"
                   : "font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
@@ -172,7 +172,7 @@ const en = translations.en;
             title={en.demo_width_dec_aria}
             data-i18n-aria-label="demo_width_dec_aria"
             data-i18n-title="demo_width_dec_aria"
-            class="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[var(--surface-control)] font-mono text-sm text-[var(--text-primary)] hover:bg-[var(--surface-control-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            class="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md bg-[var(--surface-control)] font-mono text-sm text-[var(--text-primary)] hover:bg-[var(--surface-control-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
             -
           </button>
@@ -194,7 +194,7 @@ const en = translations.en;
             title={en.demo_width_inc_aria}
             data-i18n-aria-label="demo_width_inc_aria"
             data-i18n-title="demo_width_inc_aria"
-            class="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[var(--surface-control)] font-mono text-sm text-[var(--text-primary)] hover:bg-[var(--surface-control-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            class="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md bg-[var(--surface-control)] font-mono text-sm text-[var(--text-primary)] hover:bg-[var(--surface-control-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
             +
           </button>
@@ -214,7 +214,7 @@ const en = translations.en;
           title={en.demo_font_title}
           data-i18n-aria-label="demo_font_aria"
           data-i18n-title="demo_font_title"
-          class="h-7 cursor-pointer rounded-md border border-[var(--border-subtle)] bg-[var(--surface-control)] px-2 text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          class="min-h-11 cursor-pointer rounded-md border border-[var(--border-subtle)] bg-[var(--surface-control)] px-2 text-xs font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
           <option value="sans" selected>Segoe UI / Sans</option>
           <option value="mono">Consolas / Mono</option>
@@ -230,7 +230,7 @@ const en = translations.en;
           title={en.demo_bold_title}
           data-i18n-aria-label="demo_bold_aria"
           data-i18n-title="demo_bold_title"
-          class="demo-mode-toggle inline-flex h-7 min-w-7 items-center justify-center rounded-md px-2 text-xs font-bold text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          class="demo-mode-toggle inline-flex min-h-11 min-w-11 items-center justify-center rounded-md px-2 text-xs font-bold text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
           B
         </button>
@@ -240,7 +240,7 @@ const en = translations.en;
           aria-pressed="false"
           title={en.demo_text_backdrop_title}
           data-i18n-title="demo_text_backdrop_title"
-          class="demo-mode-toggle inline-flex h-7 items-center rounded-md px-2 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          class="demo-mode-toggle inline-flex min-h-11 min-w-11 items-center rounded-md px-2 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
           <span data-i18n="demo_text_backdrop">{en.demo_text_backdrop}</span>
         </button>
@@ -261,7 +261,7 @@ const en = translations.en;
         aria-pressed="false"
         title={en.demo_halo_title}
         data-i18n-title="demo_halo_title"
-        class="demo-mode-toggle inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        class="demo-mode-toggle inline-flex min-h-11 min-w-11 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
       >
         <Icon name="halo" class="h-3.5 w-3.5" />
         <span data-i18n="demo_halo">{en.demo_halo}</span>
@@ -272,7 +272,7 @@ const en = translations.en;
         aria-pressed="false"
         title={en.demo_camera_title}
         data-i18n-title="demo_camera_title"
-        class="demo-mode-toggle inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        class="demo-mode-toggle inline-flex min-h-11 min-w-11 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
       >
         <Icon name="camera" class="h-3.5 w-3.5" />
         <span data-i18n="demo_camera">{en.demo_camera}</span>
@@ -283,7 +283,7 @@ const en = translations.en;
         aria-pressed="false"
         title={en.demo_keycast_title}
         data-i18n-title="demo_keycast_title"
-        class="demo-mode-toggle inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        class="demo-mode-toggle inline-flex min-h-11 min-w-11 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
       >
         <Icon name="keycast" class="h-3.5 w-3.5" />
         <span data-i18n="demo_keycast">{en.demo_keycast}</span>
@@ -294,7 +294,7 @@ const en = translations.en;
         aria-pressed="false"
         title={en.demo_ripples_title}
         data-i18n-title="demo_ripples_title"
-        class="demo-mode-toggle inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        class="demo-mode-toggle inline-flex min-h-11 min-w-11 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
       >
         <Icon name="ripples" class="h-3.5 w-3.5" />
         <span data-i18n="demo_ripples">{en.demo_ripples}</span>
@@ -305,7 +305,7 @@ const en = translations.en;
         aria-pressed="false"
         title={en.demo_timer_title}
         data-i18n-title="demo_timer_title"
-        class="demo-mode-toggle inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        class="demo-mode-toggle inline-flex min-h-11 min-w-11 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
       >
         <Icon name="timer" class="h-3.5 w-3.5" />
         <span data-i18n="demo_timer">{en.demo_timer}</span>
@@ -316,7 +316,7 @@ const en = translations.en;
         aria-pressed="false"
         title={en.demo_rainbow_title}
         data-i18n-title="demo_rainbow_title"
-        class="demo-mode-toggle inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        class="demo-mode-toggle inline-flex min-h-11 min-w-11 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
       >
         <Icon name="rainbow" class="h-3.5 w-3.5" />
         <span data-i18n="demo_rainbow">{en.demo_rainbow}</span>
@@ -327,7 +327,7 @@ const en = translations.en;
           type="button"
           title={en.board_cycle_title}
           data-i18n-title="board_cycle_title"
-          class="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--surface-control-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          class="inline-flex min-h-11 min-w-11 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--surface-control-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
           <Icon name="board" class="h-3.5 w-3.5" />
           <span id="demo-board-label" data-i18n="board_code">{en.board_code}</span>
@@ -338,7 +338,7 @@ const en = translations.en;
           aria-pressed="false"
           title={en.tiles_toggle_title}
           data-i18n-title="tiles_toggle_title"
-          class="demo-mode-toggle inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          class="demo-mode-toggle inline-flex min-h-11 min-w-11 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
           <Icon name="tiles" class="h-3.5 w-3.5" />
           <span data-i18n="demo_tiles">{en.demo_tiles}</span>
