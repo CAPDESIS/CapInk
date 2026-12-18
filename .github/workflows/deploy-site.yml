@@ -34,6 +34,10 @@ jobs:
           npm audit --audit-level=moderate
           npm run build
           node check-dist.mjs
+          # /version.json carries the deployed commit for SHA parity checks (#192).
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "ERROR: GITHUB_SHA must be 40 hex chars" >&2; exit 1; }
+          printf '{"sha":"%s","revision":"%s","built_at":"%s"}\n' "$GITHUB_SHA" "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist/version.json
+          grep -Eq '"sha":"[0-9a-f]{40}"' dist/version.json
       - name: Resolve published release size claim
         id: release
         env:
@@ -78,6 +82,8 @@ jobs:
           grep -Fq '<meta http-equiv="Content-Security-Policy"' web/site/dist/index.html
           test -f web/site/dist/.htaccess
           grep -Fq "frame-ancestors 'none'" web/site/dist/.htaccess
+          test -f web/site/dist/version.json
+          python3 -c 'import json,pathlib; d=json.loads(pathlib.Path("web/site/dist/version.json").read_text("utf-8")); assert d.get("sha")==d.get("revision") and len(d.get("sha",""))==40 and all(c in "0123456789abcdef" for c in d["sha"]) and d.get("built_at"), d; print("version.json OK:", d["sha"][:12])'
           grep -Fq "Strict-Transport-Security" web/site/dist/.htaccess
           grep -Fq "upgrade-insecure-requests" web/site/dist/_headers
           grep -Fq 'application/ld+json' web/site/dist/index.html
@@ -246,6 +252,20 @@ jobs:
           printf '%s' "$PDF_TAIL" | grep -Fq "%%EOF"
           PDF_HDRS="$(curl -fsSLI --max-time 20 "https://capink.pro/CapInk-User-Manual.pdf")"
           printf '%s' "$PDF_HDRS" | grep -iq '^x-content-type-options:[[:space:]]*nosniff'
+
+          for attempt in 1 2 3 4 5; do
+            if VERSION_JSON="$(curl -fsSL --max-time 20 "https://capink.pro/version.json" 2>/dev/null)" \
+              && printf '%s' "$VERSION_JSON" | grep -Fq "\"sha\":\"$GITHUB_SHA\"" \
+              && printf '%s' "$VERSION_JSON" | grep -Fq "\"revision\":\"$GITHUB_SHA\""; then
+              echo "Verified /version.json -> sha=${GITHUB_SHA:0:12}…"
+              break
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              echo "ERROR: https://capink.pro/version.json did not serve deployed sha $GITHUB_SHA after 5 attempts" >&2
+              exit 1
+            fi
+            sleep 5
+          done
 
           CSS_MATCH="$(grep -oE '/_astro/[^"'"'"' >]+\.css' "$TMP_HTML")"
           CSS_PATH="${CSS_MATCH%%$'\n'*}"
