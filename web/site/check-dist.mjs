@@ -20,7 +20,27 @@ for (const key of ["xs", "s", "m", "l", "xl"]) {
     `width preset ${key} needs a localized aria-label`,
   );
 }
-assert.ok(/hreflang="es"/.test(html) && /hreflang="x-default"/.test(html), "hreflang alternates present");
+// #193: hreflang alternates must never map two languages to the same URL
+// (the site serves one English SSR document; Spanish is client-side, so an
+// es alternate to the same href was a contract violation). x-default is
+// exempt: pairing it with the default language URL is the standard form.
+const hreflangByLang = new Map(
+  [...html.matchAll(/<link\b[^>]*>/g)]
+    .map((m) => m[0])
+    .filter((tag) => /rel="alternate"/.test(tag) && /hreflang="[^"]+"/.test(tag))
+    .map((tag) => [
+      tag.match(/hreflang="([^"]+)"/)[1],
+      tag.match(/href="([^"]+)"/)[1],
+    ]),
+);
+assert.ok(hreflangByLang.has("en") && hreflangByLang.has("x-default"), "hreflang en + x-default present");
+for (const [lang, href] of hreflangByLang) {
+  if (lang === "x-default") continue;
+  for (const [other, otherHref] of hreflangByLang) {
+    if (other === "x-default" || other === lang) continue;
+    assert.ok(href !== otherHref, `hreflang ${lang} and ${other} must not share href ${href}`);
+  }
+}
 assert.ok(/id="meta-og-locale"/.test(html), "og:locale is script-updatable");
 assert.ok(/<canvas[^>]*id="ink-canvas"[^>]*role="application"/s.test(html) || /<canvas[^>]*role="application"[^>]*id="ink-canvas"/s.test(html), "canvas has an interactive role");
 const demo = html.match(/<div[^>]*id="demo"[^>]*>/)?.[0];
