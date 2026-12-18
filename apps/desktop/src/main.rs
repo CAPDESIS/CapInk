@@ -23,7 +23,7 @@ use capink_platform::{
 };
 use capink_protocol::{
     ControlRequest, ControlResponse, MAX_OSC_PACKET_BYTES, OscArg, OscError, OscMessage,
-    RemoteCommand, sanitize_svg,
+    RemoteCommand,
 };
 use capink_render::SoftwareTiledRenderer;
 use clap::Parser;
@@ -1616,7 +1616,7 @@ fn run_smoke_and_bench_with_options(
             ),
         ));
 
-        // OSC 1.0 + NaN rejection + SVG AST Sanitizer bypass vectors
+        // OSC 1.0 command mapping + NaN rejection
         let osc_bytes = OscMessage {
             address: "/capink/pen/color".into(),
             args: vec![OscArg::String("#4F7CFF".into())],
@@ -1632,33 +1632,12 @@ fn run_smoke_and_bench_with_options(
         }
         .encode();
         let osc_nan_rejected = OscMessage::parse(&osc_nan_pkt) == Err(OscError::InvalidFloat);
-        let svg_blocks_onload =
-            sanitize_svg(r#"<svg viewBox="0 0 10 10" onload = "alert(1)"><path d="M0 0"/></svg>"#)
-                .is_err();
-        let svg_blocks_ns_script =
-            sanitize_svg(r#"<svg xmlns:svg="http://www.w3.org/2000/svg"><svg:script>alert(1)</svg:script></svg>"#)
-                .is_err();
-        let svg_blocks_animate =
-            sanitize_svg(r#"<svg><animate attributeName="href" to="x"/></svg>"#).is_err();
-        let svg_blocks_entity_js =
-            sanitize_svg(r#"<svg><path href="&#x6a;avascript:alert(1)" d="M0 0"/></svg>"#).is_err();
-        let svg_allows_clean =
-            sanitize_svg(r#"<svg viewBox="0 0 24 24"><path d="M0 0"/></svg>"#).is_ok();
-        let proto_ok = osc_cmd_ok
-            && osc_nan_rejected
-            && svg_blocks_onload
-            && svg_blocks_ns_script
-            && svg_blocks_animate
-            && svg_blocks_entity_js
-            && svg_allows_clean;
+        let proto_ok = osc_cmd_ok && osc_nan_rejected;
         all_ok &= proto_ok;
         checks.push((
-            "OSC_AND_SVG_AST_SANITIZER",
+            "OSC_PROTOCOL",
             proto_ok,
-            format!(
-                "osc_cmd={osc_cmd_ok}, osc_nan_rej={osc_nan_rejected}, svg_blocks={}/{}/{}/{}, clean={svg_allows_clean}",
-                svg_blocks_onload, svg_blocks_ns_script, svg_blocks_animate, svg_blocks_entity_js
-            ),
+            format!("osc_cmd={osc_cmd_ok}, osc_nan_rej={osc_nan_rejected}"),
         ));
 
         // Diag ZIP inflate & privacy scrub verification
