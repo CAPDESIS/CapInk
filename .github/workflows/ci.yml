@@ -364,34 +364,10 @@ jobs:
             }
             console.log("Validated Stream Deck Icon/CategoryIcon + 23 actions, all @1x/@2x icons, and bridge.js UUID mappings.");
           '
-          node -e '
-            const http = require("http");
-            const crypto = require("crypto");
-            const assert = require("assert");
-            const bridge = require("./plugins/streamdeck/com.capdesis.capink.sdPlugin/bridge.js");
-            assert.strictEqual(bridge.parsePortString("9002"), 9002);
-            assert.strictEqual(bridge.parsePortString("9002abc"), null);
-            assert.strictEqual(bridge.isLoopbackHost(" 127.0.0.1 "), true);
-            const server = http.createServer();
-            server.on("upgrade", (req, socket) => {
-              const key = req.headers["sec-websocket-key"];
-              const accept = crypto.createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
-              socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n");
-              const msg = Buffer.from(JSON.stringify({ event: "keyDown", action: "com.capdesis.capink.pen", context: "ctx1", payload: { settings: { port: 1 } } }), "utf8");
-              const hdr = Buffer.from([0x81, msg.length]);
-              socket.write(Buffer.concat([hdr, msg]));
-            });
-            server.listen(0, "127.0.0.1", () => {
-              const { port } = server.address();
-              const prevWs = globalThis.WebSocket;
-              globalThis.WebSocket = undefined;
-              const ws = bridge.startStreamDeckPlugin(["-port", String(port), "-pluginUUID", "u1", "-registerEvent", "reg"]);
-              assert(ws, "Expected fallback localhost WebSocket client when globalThis.WebSocket is undefined");
-              setTimeout(() => { ws.close(); if (server.closeAllConnections) server.closeAllConnections(); server.close(); globalThis.WebSocket = prevWs; console.log("Verified Stream Deck Node 20 RFC 6455 fallback."); process.exit(0); }, 350);
-            });
-          '
       - name: Verify Stream Deck bridge reconnect
         run: node plugins/streamdeck/bridge.reconnect.test.js
+      - name: Verify Stream Deck keyDown dispatch and Property Inspector (#211)
+        run: node --test plugins/streamdeck/bridge.keydown.test.js plugins/streamdeck/pi.test.js
       - name: Verify User Manual Markdown & PDF determinism
         run: |
           node scripts/generate-manual.mjs --check
