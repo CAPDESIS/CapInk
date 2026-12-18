@@ -1455,6 +1455,20 @@ fn negotiate_reader_format(reader: &IMFSourceReader) -> (u32, u32, i32, RawVideo
     (w, h, stride, fmt)
 }
 
+/// Resolves the requested camera index against the enumerated device
+/// count. An out-of-range request (e.g. the selected camera was just
+/// disconnected) yields `None` — the caller must treat the camera as
+/// unavailable instead of silently clamping to a different physical
+/// device (#202).
+fn resolve_requested_device_index(device_index: u32, enumerated_count: u32) -> Option<usize> {
+    let requested = device_index as usize;
+    if requested < enumerated_count as usize {
+        Some(requested)
+    } else {
+        None
+    }
+}
+
 fn clear_camera_slot_on_disconnect(hwnd: HWND, slot: &Arc<Mutex<CameraFrameSlot>>) {
     if let Ok(mut guard) = slot.lock() {
         guard.width = 0;
@@ -1518,8 +1532,7 @@ fn capture_worker_loop(
                 if MFEnumDeviceSources(&attr, &mut devs_ptr, &mut count).is_ok()
                     && !devs_ptr.is_null()
                 {
-                    if count > 0 {
-                        let chosen = (device_index as usize).min((count as usize) - 1);
+                    if let Some(chosen) = resolve_requested_device_index(device_index, count) {
                         if let Some(act) = &*devs_ptr.add(chosen)
                             && let Ok(src) = act.ActivateObject::<IMFMediaSource>()
                         {
@@ -1546,7 +1559,6 @@ fn capture_worker_loop(
                 }
             }
 
-            let mut received_frames = false;
             if let Some(r) = &reader {
                 let (fw, fh, stride, fmt) = negotiate_reader_format(r);
                 if fw > 0 && fh > 0 {
@@ -1586,7 +1598,6 @@ fn capture_worker_loop(
                                         guard.data.extend_from_slice(bytes);
                                         seq = seq.saturating_add(1);
                                         guard.seq = seq;
-                                        received_frames = true;
                                         backoff_ms = 500;
                                     }
                                     drop(_lock_guard);
@@ -1615,9 +1626,11 @@ fn capture_worker_loop(
             if stop.load(Ordering::Relaxed) {
                 break;
             }
-            if received_frames {
-                clear_camera_slot_on_disconnect(hwnd, &slot);
-            }
+            // Always clear on the retry path (#202): a failed device
+            // open must not leave the previous camera's last frame frozen
+            // in the shared slot while the bubble should show the
+            // camera-unavailable placeholder.
+            clear_camera_slot_on_disconnect(hwnd, &slot);
             sleep_stop_responsive(&stop, Duration::from_millis(backoff_ms));
             backoff_ms = (backoff_ms * 2).min(8_000);
         }
@@ -2285,6 +2298,11 @@ impl CameraWindow {
         }
         if restart_capture && self.capture.is_some() && (dev_changed || fps_changed) {
             self.capture = None;
+            if dev_changed {
+                // Never leave the previous camera's frame frozen in the
+                // shared slot while the new device opens (#202).
+                clear_camera_slot_on_disconnect(self.hwnd, &slot);
+            }
             self.capture = Some(MediaFoundationCapture::start(
                 self.hwnd, dev_idx, fps_val, slot,
             ));
@@ -2308,6 +2326,7 @@ impl CameraWindow {
                 )
             };
             self.capture = None;
+            clear_camera_slot_on_disconnect(self.hwnd, &slot);
             self.capture = Some(MediaFoundationCapture::start(
                 self.hwnd, dev_idx, fps_val, slot,
             ));
@@ -3250,5 +3269,40 @@ mod tests {
                 );
             }
         }
+    }
+    #[test]
+    fn resolve_requested_device_index_never_clamps_to_another_camera() {
+        // Requested camera still present.
+        assert_eq!(resolve_requested_device_index(0, 1), Some(0));
+        assert_eq!(resolve_requested_device_index(1, 2), Some(1));
+        assert_eq!(resolve_requested_device_index(2, 3), Some(2));
+        // Selected camera disconnected: unavailable, not a silent
+        // redirect to a different physical device (#202).
+        assert_eq!(resolve_requested_device_index(1, 1), None);
+        assert_eq!(resolve_requested_device_index(3, 2), None);
+        // No devices enumerated at all.
+        assert_eq!(resolve_requested_device_index(0, 0), None);
+    }
+
+    #[test]
+    fn clear_camera_slot_on_disconnect_empties_the_stale_frame() {
+        // A slot preloaded with a valid frame from the previous camera
+        // must be emptied so the bubble renders the unavailable
+        // placeholder instead of freezing that frame (#202). The null
+        // HWND makes the refresh PostMessage a no-op in the test.
+        let slot = Arc::new(Mutex::new(CameraFrameSlot {
+            width: 640,
+            height: 480,
+            stride: 640 * 4,
+            format: CameraFrameSlot::default().format,
+            data: vec![7u8; 640 * 480 * 4],
+            seq: 42,
+        }));
+        clear_camera_slot_on_disconnect(HWND(std::ptr::null_mut()), &slot);
+        let guard = slot.lock().expect("slot lock");
+        assert_eq!(guard.seq, 0);
+        assert_eq!(guard.width, 0);
+        assert_eq!(guard.height, 0);
+        assert!(guard.data.is_empty());
     }
 }
