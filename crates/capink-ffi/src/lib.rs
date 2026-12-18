@@ -81,6 +81,11 @@ static LIVE_HANDLES: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 /// here and ignores the caller-supplied one, so a wrong `len` can no longer corrupt the heap.
 static LIVE_BYTES: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
 
+/// Addresses of JSON C strings handed out by `capink_engine_export_json` and not yet freed.
+/// `capink_string_free` only reclaims registered addresses, so a second free (or a foreign
+/// pointer) is ignored instead of reconstructing a freed `CString` — double-free UB (#216).
+static LIVE_STRINGS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
 /// Opaque thread-safe handle to a `CapInkEngine` instance.
 pub struct CapInkHandle {
     engine: Mutex<CapInkEngine>,
@@ -733,9 +738,14 @@ pub unsafe extern "C" fn capink_engine_export_json(handle: *const CapInkHandle) 
         let Ok(json) = unsafe { &(*handle).engine }.lock().save_json() else {
             return std::ptr::null_mut();
         };
-        CString::new(json)
-            .map(CString::into_raw)
-            .unwrap_or(std::ptr::null_mut())
+        match CString::new(json) {
+            Ok(cstring) => {
+                let raw = cstring.into_raw();
+                LIVE_STRINGS.lock().push(raw as usize);
+                raw
+            }
+            Err(_) => std::ptr::null_mut(),
+        }
     }))
     .unwrap_or(std::ptr::null_mut())
 }
@@ -839,13 +849,30 @@ pub unsafe extern "C" fn capink_bytes_free(ptr: *mut u8, _len: usize) {
     }));
 }
 
+/// Frees a C string previously returned by `capink_engine_export_json`. Only registered
+/// addresses are reclaimed; a pointer that is unknown or already freed is ignored.
+///
 /// # Safety
 /// `ptr` must be null or created by `capink_engine_export_json`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_string_free(ptr: *mut c_char) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        if !ptr.is_null() {
-            // SAFETY: Pointer came from `CString::into_raw`.
+        if ptr.is_null() {
+            return;
+        }
+        let was_live = {
+            let mut live = LIVE_STRINGS.lock();
+            match live.iter().position(|addr| *addr == ptr as usize) {
+                Some(i) => {
+                    live.swap_remove(i);
+                    true
+                }
+                None => false,
+            }
+        };
+        if was_live {
+            // SAFETY: Pointer came from `CString::into_raw` in
+            // `capink_engine_export_json` and was still registered, so it has not been freed before.
             drop(unsafe { CString::from_raw(ptr) });
         }
     }));
@@ -1149,6 +1176,25 @@ mod tests {
             assert!(!LIVE_BYTES.lock().iter().any(|(a, _)| *a == p as usize));
             capink_bytes_free(p, len);
             capink_bytes_free(0x10 as *mut u8, 5);
+            capink_engine_free(h);
+        }
+    }
+
+    #[test]
+    fn string_free_ignores_double_free_and_foreign_pointer() {
+        // SAFETY: handle and string come from the library; the fake address is never dereferenced.
+        unsafe {
+            let h = capink_engine_new(800, 600, 1.0);
+            assert!(!h.is_null());
+            let s = capink_engine_export_json(h);
+            assert!(!s.is_null());
+            assert!(LIVE_STRINGS.lock().contains(&(s as usize)));
+            capink_string_free(s);
+            assert!(!LIVE_STRINGS.lock().contains(&(s as usize)));
+            // Second free of the same pointer must be ignored, not UB.
+            capink_string_free(s);
+            capink_string_free(0x10 as *mut c_char);
+            capink_string_free(std::ptr::null_mut());
             capink_engine_free(h);
         }
     }
