@@ -24,7 +24,10 @@ const en = translations.en;
     <meta id="meta-description" name="description" content={en.meta_description} />
     <link rel="canonical" href={SITE.url} />
     <link rel="alternate" hreflang="en" href={SITE.url} />
-    <link rel="alternate" hreflang="es" href={SITE.url} />
+    <!-- No hreflang="es": the only served document is the English SSR page
+         at SITE.url (Spanish is applied client-side), so an es alternate
+         pointing at the same URL violates the hreflang contract (#193).
+         Re-add it together with a real /es/ route, not before. -->
     <link rel="alternate" hreflang="x-default" href={SITE.url} />
     <meta property="og:site_name" content={SITE.name} />
     <meta id="meta-og-locale" property="og:locale" content="en_US" />
