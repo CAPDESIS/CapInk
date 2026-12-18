@@ -268,7 +268,6 @@ mod tests {
             let decoded: ControlResponse = serde_json::from_str(&json).unwrap();
             assert_eq!(decoded, resp);
         }
-
     }
 
     #[test]
@@ -420,6 +419,5 @@ mod tests {
             pkt.sample = bad_sample;
             assert!(pkt.validate().is_err());
         }
-
     }
 }
