@@ -95,35 +95,6 @@ pub struct ControlResponse {
     pub message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PairingChallenge {
-    pub device_name: String,
-    pub pin_6: String,
-    pub protocol_version: u16,
-}
-
-impl PairingChallenge {
-    pub fn is_valid_pin(&self) -> bool {
-        self.pin_6.len() == 6 && self.pin_6.bytes().all(|b| b.is_ascii_digit())
-    }
-
-    pub fn validate(&self) -> Result<(), &'static str> {
-        if self.device_name.trim().is_empty() {
-            return Err("device_name must not be empty");
-        }
-        if self.device_name.len() > 128 {
-            return Err("device_name must be <= 128 bytes");
-        }
-        if self.device_name.chars().any(|c| c.is_control()) {
-            return Err("device_name must not contain control characters");
-        }
-        if !self.is_valid_pin() {
-            return Err("pin_6 must be 6 ASCII digits");
-        }
-        Ok(())
-    }
-}
-
 /// Low-latency LAN packet sent by iPadOS (`PencilKit`) or Android Companion at 120Hz+.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MobileStrokePacket {
@@ -184,14 +155,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mobile_stroke_packet_roundtrip_and_pin_validation() {
-        let challenge = PairingChallenge {
-            device_name: "iPad Pro M4".to_owned(),
-            pin_6: "482910".to_owned(),
-            protocol_version: 1,
-        };
-        assert!(challenge.is_valid_pin());
-
+    fn mobile_stroke_packet_roundtrip() {
         let pkt = MobileStrokePacket {
             session_id: "sess-1".to_owned(),
             seq: 42,
@@ -207,16 +171,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_pins_and_phases_and_parses_auth_token() {
-        for bad_pin in ["", "12345", "1234567", "12a456", "482 10"] {
-            let challenge = PairingChallenge {
-                device_name: "Android Tablet".to_owned(),
-                pin_6: bad_pin.to_owned(),
-                protocol_version: 1,
-            };
-            assert!(!challenge.is_valid_pin(), "pin {bad_pin:?} must be invalid");
-        }
-
+    fn rejects_invalid_phases_and_parses_auth_token() {
         for (raw, expected) in [
             ("down", Some(PointerPhase::Down)),
             ("move", Some(PointerPhase::Move)),
@@ -314,16 +269,6 @@ mod tests {
             assert_eq!(decoded, resp);
         }
 
-        let challenge = PairingChallenge {
-            device_name: "Classroom iPad".to_owned(),
-            pin_6: "ééé".to_owned(),
-            protocol_version: 2,
-        };
-        assert_eq!(challenge.pin_6.len(), 6);
-        assert!(!challenge.is_valid_pin());
-        let challenge_json = serde_json::to_string(&challenge).unwrap();
-        let decoded_challenge: PairingChallenge = serde_json::from_str(&challenge_json).unwrap();
-        assert_eq!(decoded_challenge, challenge);
     }
 
     #[test]
@@ -408,7 +353,7 @@ mod tests {
     }
 
     #[test]
-    fn mobile_packet_range_bounds_and_pairing_challenge_validation() {
+    fn mobile_packet_range_bounds() {
         let base_pkt = MobileStrokePacket {
             session_id: "ipad-classroom-1".to_owned(),
             seq: 1,
@@ -476,29 +421,5 @@ mod tests {
             assert!(pkt.validate().is_err());
         }
 
-        // PairingChallenge validation
-        let valid_challenge = PairingChallenge {
-            device_name: "a".repeat(128),
-            pin_6: "012345".to_owned(),
-            protocol_version: 1,
-        };
-        assert!(valid_challenge.validate().is_ok());
-
-        for bad_name in [
-            "".to_owned(),
-            "   \t ".to_owned(),
-            "a".repeat(129),
-            "iPad\nPro".to_owned(),
-            "iPad\x00Pro".to_owned(),
-            "iPad\x7FPro".to_owned(),
-        ] {
-            let mut c = valid_challenge.clone();
-            c.device_name = bad_name;
-            assert!(c.validate().is_err());
-        }
-
-        let mut bad_pin = valid_challenge;
-        bad_pin.pin_6 = "12ab56".to_owned();
-        assert!(bad_pin.validate().is_err());
     }
 }
