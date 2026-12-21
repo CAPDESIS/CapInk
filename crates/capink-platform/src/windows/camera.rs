@@ -6,7 +6,7 @@ use capink_core::config::{
 };
 use capink_core::i18n::{
     CAMERA_BUBBLE_SIZE_PRESETS_DIP, Locale, UiKey, camera_bubble_size_menu_labels,
-    camera_bubble_size_preset_index, clamp_camera_bubble_size_dip, tr,
+    camera_bubble_size_preset_index, camera_window_title, clamp_camera_bubble_size_dip, tr,
 };
 use capink_core::{ColorRgba, MonitorId, MonitorRect};
 use std::cell::RefCell;
@@ -48,11 +48,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     HTCAPTION, IDC_SIZEALL, IsWindow, LoadCursorW, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR,
     MF_STRING, MF_UNCHECKED, PostMessageW, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE,
     SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowDisplayAffinity, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-    ULW_ALPHA, UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_APP, WM_DPICHANGED,
-    WM_EXITSIZEMOVE, WM_LBUTTONDBLCLK, WM_MOUSEWHEEL, WM_MOVE, WM_NCCREATE, WM_NCDESTROY,
-    WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCRBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    SetWindowPos, SetWindowTextW, ShowWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenu, ULW_ALPHA, UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_APP,
+    WM_DPICHANGED, WM_EXITSIZEMOVE, WM_LBUTTONDBLCLK, WM_MOUSEWHEEL, WM_MOVE, WM_NCCREATE,
+    WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCRBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{GUID, PCWSTR, PWSTR, w};
 
@@ -2193,7 +2193,7 @@ impl CameraWindow {
             win_w: w as u32,
             win_h: h as u32,
         }));
-        let title = to_wide_z("CapInk Camera");
+        let title = to_wide_z(camera_window_title(locale));
         let mut init_state = Some(Rc::clone(&state));
         let raw_ptr = (&raw mut init_state).cast::<c_void>();
         // SAFETY: Creating layered topmost tool window without stealing keyboard focus.
@@ -2252,11 +2252,21 @@ impl CameraWindow {
         restart_capture: bool,
     ) {
         next.sanitize();
-        let (dev_changed, fps_changed, excl_changed, excl_val, dev_idx, fps_val, slot) = {
+        let (
+            dev_changed,
+            fps_changed,
+            excl_changed,
+            excl_val,
+            dev_idx,
+            fps_val,
+            locale_changed,
+            slot,
+        ) = {
             let mut st = self.state.borrow_mut();
             if st.config == next && st.locale == locale {
                 return;
             }
+            let locale_changed = st.locale != locale;
             let dev_changed = st.config.device_index != next.device_index;
             let fps_changed = st.config.target_fps != next.target_fps;
             let excl_changed = st.config.excluded_from_capture != next.excluded_from_capture;
@@ -2273,9 +2283,17 @@ impl CameraWindow {
                 excl_val,
                 dev_idx,
                 fps_val,
+                locale_changed,
                 Arc::clone(&st.frame_slot),
             )
         };
+        if locale_changed {
+            let title = to_wide_z(camera_window_title(locale));
+            // SAFETY: Updating title of live owned camera window HWND after releasing state borrow.
+            unsafe {
+                let _ = SetWindowTextW(self.hwnd, PCWSTR(title.as_ptr()));
+            }
+        }
         if excl_changed {
             apply_camera_capture_visibility(self.hwnd, excl_val);
         }
@@ -2838,7 +2856,7 @@ mod tests {
     use super::*;
     use capink_core::MonitorId;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, SendMessageW};
+    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, GetWindowTextW, SendMessageW};
 
     #[test]
     fn pixel_converters_cover_rgb32_rgb24_nv12_yuy2_mirror_and_bounds() {
@@ -3009,6 +3027,13 @@ mod tests {
             false,
         )
         .unwrap();
+        let read_title = |hwnd| {
+            let mut buf = [0u16; 64];
+            // SAFETY: Querying the window title of a live hidden test HWND into a stack buffer.
+            let len = unsafe { GetWindowTextW(hwnd, &mut buf) };
+            String::from_utf16_lossy(&buf[..len.clamp(0, buf.len() as i32) as usize])
+        };
+        assert_eq!(read_title(cam.hwnd), camera_window_title(Locale::Es));
 
         // Populate a synthetic frame & trigger WM_APP_CAMERA_FRAME, WM_LBUTTONDBLCLK, WM_MOUSEWHEEL, WM_NCHITTEST
         {
@@ -3071,6 +3096,7 @@ mod tests {
         next_cfg.ring_light = CameraRingLight::Daylight;
         cam.update_config(next_cfg, Locale::En, false);
         assert!(!cam.config().mirror);
+        assert_eq!(read_title(cam.hwnd), camera_window_title(Locale::En));
 
         drop(cam);
         // SAFETY: Cleaning up hidden owner window.
