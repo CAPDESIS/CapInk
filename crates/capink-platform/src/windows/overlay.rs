@@ -7981,8 +7981,12 @@ mod tests {
         let start = Instant::now();
         let deadline = start + Duration::from_secs(15);
         let mut quit_dispatched = false;
+        let mut attempts = 0u32;
+        let mut hwnd_seen_nonzero = false;
         while !worker.is_finished() && Instant::now() < deadline {
             if OVERLAY_HWND.load(Ordering::Acquire) != 0 {
+                hwnd_seen_nonzero = true;
+                attempts += 1;
                 notify_overlay_wakeup();
                 if notify_overlay_exec_action(EXEC_ACTION_QUIT) {
                     quit_dispatched = true;
@@ -7991,10 +7995,21 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
 
-        assert!(
-            quit_dispatched,
-            "the event loop was running but the quit request could not be dispatched"
-        );
+        if !quit_dispatched {
+            let hwnd_now = OVERLAY_HWND.load(Ordering::Acquire);
+            let finished = worker.is_finished();
+            let outcome = if finished {
+                format!("{:?}", worker.join())
+            } else {
+                "still running".to_owned()
+            };
+            panic!(
+                "the event loop was running but the quit request could not be dispatched \
+                 (attempts={attempts}, hwnd_seen_nonzero={hwnd_seen_nonzero}, hwnd_now={hwnd_now}, \
+                 worker_finished={finished}, worker_outcome={outcome}, elapsed={:?})",
+                start.elapsed()
+            );
+        }
         let join_res = worker.join().expect("overlay worker thread panicked");
         let elapsed = start.elapsed();
         let _ = std::fs::remove_dir_all(&temp_dir);
