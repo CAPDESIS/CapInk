@@ -5975,37 +5975,56 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             let new_dpi = ((wparam.0 & 0xFFFF) as u32).max(96) as f32 / 96.0;
             // SAFETY: `lparam` is non-null and points to Windows-suggested RECT for the new DPI.
             let suggested = unsafe { *(lparam.0 as *const RECT) };
-            let phys_w = suggested.right.saturating_sub(suggested.left).max(1) as u32;
-            let phys_h = suggested.bottom.saturating_sub(suggested.top).max(1) as u32;
-            let dip_x = ((suggested.left as f32) / new_dpi).round() as i32;
-            let dip_y = ((suggested.top as f32) / new_dpi).round() as i32;
+
+            let (mon_id, prev_hz, prev_monitor) = rc
+                .try_borrow()
+                .map_or((capink_core::MonitorId(1), 60u16, None), |st| {
+                    (st.monitor.id, st.monitor.refresh_rate_hz, Some(st.monitor))
+                });
+            let enumerated = enumerate_monitors();
+            let probed_hz = enumerated
+                .iter()
+                .find(|m| m.id == mon_id)
+                .map_or(prev_hz, |m| m.refresh_rate_hz);
+            // Under Per-Monitor-V2 the suggested RECT is scaled by
+            // new_dpi/old_dpi; it is not the monitor's physical geometry
+            // (#195). Resolve real geometry from enumeration (falling back
+            // to the previously resolved monitor, and only then to the
+            // suggested RECT) and take only the new scale from this message.
+            let real = enumerated
+                .iter()
+                .find(|m| m.id == mon_id)
+                .copied()
+                .or(prev_monitor);
+            let (phys_x, phys_y, phys_w, phys_h) = match real {
+                Some(m) => (m.phys_x, m.phys_y, m.physical_width(), m.physical_height()),
+                None => (
+                    suggested.left,
+                    suggested.top,
+                    suggested.right.saturating_sub(suggested.left).max(1) as u32,
+                    suggested.bottom.saturating_sub(suggested.top).max(1) as u32,
+                ),
+            };
+            let dip_x = ((phys_x as f32) / new_dpi).round() as i32;
+            let dip_y = ((phys_y as f32) / new_dpi).round() as i32;
             let dip_w = ((phys_w as f32) / new_dpi).round().max(1.0) as u32;
             let dip_h = ((phys_h as f32) / new_dpi).round().max(1.0) as u32;
 
-            let (mon_id, prev_hz) = rc
-                .try_borrow()
-                .map_or((capink_core::MonitorId(1), 60u16), |st| {
-                    (st.monitor.id, st.monitor.refresh_rate_hz)
-                });
-            let probed_hz = enumerate_monitors()
-                .into_iter()
-                .find(|m| m.id == mon_id)
-                .map_or(prev_hz, |m| m.refresh_rate_hz);
-
+            let mut resolved_pos: Option<(i32, i32, u32, u32)> = None;
             if let Ok(mut updated) = MonitorRect::with_physical_bounds(
-                mon_id,
-                dip_x,
-                dip_y,
-                dip_w,
-                dip_h,
-                suggested.left,
-                suggested.top,
-                phys_w,
-                phys_h,
-                new_dpi,
+                mon_id, dip_x, dip_y, dip_w, dip_h, phys_x, phys_y, phys_w, phys_h, new_dpi,
             ) {
                 updated = updated.with_refresh_rate_hz(probed_hz).unwrap_or(updated);
+                resolved_pos = Some((
+                    updated.phys_x,
+                    updated.phys_y,
+                    updated.physical_width(),
+                    updated.physical_height(),
+                ));
                 let (tb_opt, wt_opt) = if let Ok(mut st) = rc.try_borrow_mut() {
+                    if !enumerated.is_empty() {
+                        st.monitors = enumerated;
+                    }
                     st.monitor = updated;
                     let eff_profile = match st.perf_profile {
                         PerformanceProfile::Auto => st.recommended_profile,
@@ -6064,17 +6083,27 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 }
             }
             if is_overlay_alive(hwnd) {
+                let (pos_x, pos_y, pos_w, pos_h) =
+                    resolved_pos.unwrap_or((suggested.left, suggested.top, phys_w, phys_h));
+                if let Ok(mut st) = rc.try_borrow_mut() {
+                    st.suppress_dpi_reentry = true;
+                }
                 // SAFETY: Repositions overlay window without activation or holding any borrow.
                 unsafe {
                     let _ = SetWindowPos(
                         hwnd,
                         None,
-                        suggested.left,
-                        suggested.top,
-                        phys_w as i32,
-                        phys_h as i32,
+                        pos_x,
+                        pos_y,
+                        pos_w as i32,
+                        pos_h as i32,
                         SWP_NOZORDER | SWP_NOACTIVATE,
                     );
+                }
+                if is_overlay_alive(hwnd)
+                    && let Ok(mut st) = rc.try_borrow_mut()
+                {
+                    st.suppress_dpi_reentry = false;
                 }
             }
             LRESULT(0)
@@ -6148,6 +6177,9 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             }
             let phys_w = updated.physical_width();
             let phys_h = updated.physical_height();
+            if let Ok(mut st) = rc.try_borrow_mut() {
+                st.suppress_dpi_reentry = true;
+            }
             // SAFETY: Updating overlay bounds to match new display geometry with zero borrows held.
             unsafe {
                 let _ = SetWindowPos(
@@ -6159,6 +6191,11 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     phys_h as i32,
                     SWP_NOACTIVATE,
                 );
+            }
+            if is_overlay_alive(hwnd)
+                && let Ok(mut st) = rc.try_borrow_mut()
+            {
+                st.suppress_dpi_reentry = false;
             }
             LRESULT(0)
         }
@@ -7446,7 +7483,13 @@ mod tests {
                 Some(LPARAM((&suggested as *const RECT) as isize)),
             );
             assert!((rc.borrow().monitor.dpi_scale - 1.5).abs() < 1e-4);
-            assert_eq!(rc.borrow().surface_dims, (360, 240));
+            // #195: the suggested RECT is DPI-scaled, not physical geometry;
+            // surface dims must follow the enumerated monitor, not 360x240.
+            let enumerated_dims = enumerate_monitors()
+                .into_iter()
+                .find(|m| m.id == rc.borrow().monitor.id)
+                .map(|m| (m.physical_width(), m.physical_height()));
+            assert_eq!(Some(rc.borrow().surface_dims), enumerated_dims);
 
             // WM_DISPLAYCHANGE re-enumerates monitors safely
             SendMessageW(
