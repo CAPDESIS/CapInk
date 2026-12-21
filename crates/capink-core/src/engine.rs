@@ -1250,6 +1250,16 @@ impl CapInkEngine {
     }
 
     pub fn set_monitor(&mut self, monitor: MonitorRect) {
+        // A monitor change mid-gesture (disconnect/rotate/retarget) must
+        // not carry the in-progress interaction or a frozen frame captured
+        // at the old resolution/orientation across the geometry jump
+        // (#201). Cancel the gesture against the old geometry first, then
+        // leave FrozenScreen exactly like set_board_mode does on exit
+        // (frame dropped, zoom reset).
+        self.cancel_active_interaction();
+        if self.doc.mode == BoardMode::FrozenScreen {
+            self.set_board_mode(BoardMode::Transparent);
+        }
         self.doc.monitor = monitor;
         self.doc.recompute_all_bounds();
         for page in &mut self.pages {
@@ -5654,6 +5664,47 @@ mod tests {
             PointSample::new(0.5, 0.2, 0.5, 3_000),
         );
         assert!(engine.doc.strokes.is_empty());
+    }
+
+    #[test]
+    fn set_monitor_cancels_interaction_and_invalidates_frozen_frame() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+
+        // Mid-gesture stroke in progress when the monitor changes.
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.5, 1_000_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Move,
+            PointSample::new(0.3, 0.25, 0.5, 1_100_000),
+        );
+        assert!(engine.active_stroke().is_some());
+
+        // Frozen frame captured at the old resolution/orientation.
+        engine.set_frozen_frame(Some(FrozenFrame {
+            width: 2,
+            height: 2,
+            rgba: vec![255; 16],
+        }));
+        engine.set_board_mode(BoardMode::FrozenScreen);
+        assert_eq!(engine.doc.mode, BoardMode::FrozenScreen);
+        assert!(engine.frozen_frame.is_some());
+
+        // Rotate to portrait geometry: the gesture and the frozen frame
+        // belong to the old monitor and must not survive the jump (#201).
+        let mon2 = MonitorRect::new(MonitorId(1), 0, 0, 720, 1280, 1.0).unwrap();
+        engine.set_monitor(mon2);
+
+        assert!(engine.active_stroke().is_none());
+        assert_ne!(engine.doc.mode, BoardMode::FrozenScreen);
+        assert!(engine.frozen_frame.is_none());
+        assert_eq!(engine.doc.monitor, mon2);
     }
 
     #[test]
