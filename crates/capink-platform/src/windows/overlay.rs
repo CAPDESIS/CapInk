@@ -1941,6 +1941,14 @@ fn apply_resolved_monitor(
             return;
         };
         st.active_monitor_idx = idx;
+        // Monitor retarget mid-gesture: drop pointer state before the
+        // geometry jump; capture is released below, outside the borrow,
+        // and the engine cancels its own interaction in set_monitor (#201).
+        st.mouse_down = false;
+        st.panning = false;
+        st.active_pen_contact = None;
+        st.pacing_flush_pending = false;
+        st.coalesced_moves = 0;
         st.monitor = updated;
         let phys_w = updated.physical_width();
         let phys_h = updated.physical_height();
@@ -1976,6 +1984,12 @@ fn apply_resolved_monitor(
     let phys_h = updated.physical_height();
     if let Ok(mut st) = rc.try_borrow_mut() {
         st.suppress_dpi_reentry = true;
+    }
+    // SAFETY: Releasing any pointer capture held across the monitor jump
+    // so the gesture cannot continue against stale geometry (#201).
+    // Windows does not guarantee WM_CAPTURECHANGED for topology changes.
+    unsafe {
+        let _ = ReleaseCapture();
     }
     // SAFETY: Updating overlay window origin & physical dimensions with zero `RefCell` borrows held.
     unsafe {
@@ -6193,6 +6207,15 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 let (resolved_idx, updated) =
                     resolve_target_monitor(&st.monitors, st.monitor_target);
                 st.active_monitor_idx = resolved_idx;
+                // Topology change mid-gesture: drop pointer state before
+                // the geometry jump; capture is released below, outside
+                // the borrow, and the engine cancels its interaction in
+                // set_monitor (#201).
+                st.mouse_down = false;
+                st.panning = false;
+                st.active_pen_contact = None;
+                st.pacing_flush_pending = false;
+                st.coalesced_moves = 0;
                 st.monitor = updated;
                 let phys_w = updated.physical_width();
                 let phys_h = updated.physical_height();
@@ -6251,6 +6274,12 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             let phys_h = updated.physical_height();
             if let Ok(mut st) = rc.try_borrow_mut() {
                 st.suppress_dpi_reentry = true;
+            }
+            // SAFETY: Releasing any pointer capture held across the topology
+            // change so the gesture cannot continue against stale geometry
+            // (#201). Windows does not guarantee WM_CAPTURECHANGED here.
+            unsafe {
+                let _ = ReleaseCapture();
             }
             // SAFETY: Updating overlay bounds to match new display geometry with zero borrows held.
             unsafe {
