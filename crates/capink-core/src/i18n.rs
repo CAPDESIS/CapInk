@@ -1584,9 +1584,9 @@ pub const fn tr(locale: Locale, key: UiKey) -> &'static str {
         (Locale::En, UiKey::HudReadyStartup) => "CapInk ready · Ctrl+Shift+D toggle",
         (Locale::Es, UiKey::HudReadyStartup) => "CapInk listo · Ctrl+Shift+D alternar",
         (Locale::En, UiKey::HudHotkeyConflict) => {
-            "Hotkey already in use by another app — check Settings"
+            "Hotkey already in use by another app. Check Settings"
         }
-        (Locale::Es, UiKey::HudHotkeyConflict) => "Atajo ya en uso por otra app — revisa Ajustes",
+        (Locale::Es, UiKey::HudHotkeyConflict) => "Atajo ya en uso por otra app. Revisa Ajustes",
         (Locale::En, UiKey::MenuGroupDrawingCanvas) => "Drawing & Canvas",
         (Locale::Es, UiKey::MenuGroupDrawingCanvas) => "Dibujo y Lienzo",
         (Locale::En, UiKey::MenuGroupPresenterStudio) => "Presenter Studio",

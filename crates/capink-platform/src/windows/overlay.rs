@@ -1095,12 +1095,21 @@ fn unregister_hotkeys_for_scope(hwnd: HWND, scope: HotkeyScope, map: &mut BTreeM
 }
 
 fn sync_escape_hotkey(hwnd: HWND, st: &mut OverlayState, want: bool) {
+    sync_escape_hotkey_with(hwnd, st, want, &register_hotkey_win32);
+}
+
+fn sync_escape_hotkey_with(
+    hwnd: HWND,
+    st: &mut OverlayState,
+    want: bool,
+    register: &dyn Fn(HWND, i32, HOT_KEY_MODIFIERS, u32) -> Result<(), u32>,
+) {
     if want == st.escape_hotkey_registered {
         return;
     }
     if want {
-        // SAFETY: Registers VK_ESCAPE only while interactive drawing is active and text editing is inactive.
-        match register_hotkey_win32(
+        // Registers VK_ESCAPE only while interactive drawing is active and text editing is inactive.
+        match register(
             hwnd,
             ESCAPE_EXIT_DRAW_HOTKEY_ID,
             MOD_NOREPEAT,
@@ -1111,18 +1120,25 @@ fn sync_escape_hotkey(hwnd: HWND, st: &mut OverlayState, want: bool) {
                 st.hotkey_conflicts.retain(|c| c.action.is_some());
             }
             Err(win32_error) => {
-                // Never swallow this (#203): Escape is the quick exit, so
-                // a lost registration must surface in state (and the log).
-                record_hotkey_conflict(
-                    &mut st.hotkey_conflicts,
-                    HotkeyConflict {
-                        action: None,
-                        scope: HotkeyScope::WhenCanvasInteractive,
-                        mods: MOD_NOREPEAT.0,
-                        vk: u32::from(VK_ESCAPE.0),
-                        win32_error,
-                    },
-                );
+                // Never swallow this (#203): Escape is the quick exit, so a lost
+                // registration must surface in state, in the log and as a HUD. Every sync
+                // retries while the key stays lost, so only the first failure speaks.
+                if !st.hotkey_conflicts.iter().any(|c| c.action.is_none()) {
+                    record_hotkey_conflict(
+                        &mut st.hotkey_conflicts,
+                        HotkeyConflict {
+                            action: None,
+                            scope: HotkeyScope::WhenCanvasInteractive,
+                            mods: MOD_NOREPEAT.0,
+                            vk: u32::from(VK_ESCAPE.0),
+                            win32_error,
+                        },
+                    );
+                    st.engine.lock().push_action_hud_always(
+                        tr(st.locale, UiKey::HudHotkeyConflict),
+                        qpc_now_us(),
+                    );
+                }
             }
         }
     } else {
@@ -2601,7 +2617,7 @@ fn rearm_hotkeys_after_settings_close(
             st.hotkey_conflicts.extend(rearm_report.conflicts);
             if critical {
                 let mut eng = st.engine.lock();
-                eng.push_action_hud(tr(st.locale, UiKey::HudHotkeyConflict), qpc_now_us());
+                eng.push_action_hud_always(tr(st.locale, UiKey::HudHotkeyConflict), qpc_now_us());
             }
         }
         let canvas_active = ov && !ct;
@@ -3277,6 +3293,7 @@ pub fn run_overlay_event_loop_with_config_path(
             st.tray = tray_opt;
             st.wintab = wintab_opt;
 
+            let mut startup_conflict = false;
             if let Some(profile) = st.hotkey_profile.clone() {
                 let mut startup_report = HotkeyRegistrationReport::default();
                 register_hotkeys_for_scope(
@@ -3314,20 +3331,21 @@ pub fn run_overlay_event_loop_with_config_path(
                 }
                 st.hotkey_conflicts
                     .extend(startup_report.conflicts.iter().cloned());
-                if startup_report.has_critical() {
-                    // A lost always-global binding means another app owns
-                    // the shortcut; say so instead of failing silently.
-                    let mut eng = st.engine.lock();
-                    eng.push_action_hud(
-                        tr(resolved_locale, UiKey::HudHotkeyConflict),
-                        qpc_now_us(),
-                    );
-                }
+                startup_conflict = startup_report.has_critical();
             }
             if init_canvas_hotkeys {
                 sync_escape_hotkey(hwnd, &mut st, true);
             }
-            if init_visible && clean_cfg.canvas.presenter_hud {
+            if startup_conflict {
+                // A lost always-global binding means another app owns the shortcut. The
+                // notice goes last (after the Escape sync) and the "ready" HUD is skipped,
+                // so nothing overwrites it before the user can read it (#203).
+                let mut eng = st.engine.lock();
+                eng.push_action_hud_always(
+                    tr(resolved_locale, UiKey::HudHotkeyConflict),
+                    qpc_now_us(),
+                );
+            } else if init_visible && clean_cfg.canvas.presenter_hud {
                 let mut eng = st.engine.lock();
                 eng.push_action_hud(tr(resolved_locale, UiKey::HudReadyStartup), qpc_now_us());
             }
@@ -8589,6 +8607,47 @@ mod tests {
         assert!(report.conflicts.is_empty());
         assert!(!report.has_critical());
         assert_eq!(report.registered, out.len());
+    }
+
+    #[test]
+    fn escape_hotkey_conflict_warns_once_and_does_not_repeat_on_resync() {
+        let _lock = OVERLAY_TEST_LOCK.lock();
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(None);
+        let attempts = std::cell::Cell::new(0u32);
+        let busy = |_hwnd: HWND, _id: i32, _mods: HOT_KEY_MODIFIERS, _vk: u32| {
+            attempts.set(attempts.get() + 1);
+            Err(1409u32)
+        };
+        {
+            let mut st = rc.borrow_mut();
+            st.hotkey_conflicts.clear();
+            st.escape_hotkey_registered = false;
+            sync_escape_hotkey_with(hwnd, &mut st, true, &busy);
+            assert_eq!(st.hotkey_conflicts.len(), 1);
+            assert!(st.hotkey_conflicts[0].action.is_none());
+            assert_eq!(st.hotkey_conflicts[0].win32_error, 1409);
+            assert!(!st.escape_hotkey_registered);
+        }
+        // The first loss shows the always-visible conflict HUD.
+        assert_eq!(
+            engine.lock().active_action_hud(qpc_now_us()),
+            Some(tr(Locale::En, UiKey::HudHotkeyConflict))
+        );
+
+        // A second sync retries the registration but stays silent: one conflict, no new HUD.
+        engine.lock().action_hud.label = None;
+        {
+            let mut st = rc.borrow_mut();
+            sync_escape_hotkey_with(hwnd, &mut st, true, &busy);
+            assert_eq!(st.hotkey_conflicts.len(), 1, "no duplicate conflict entry");
+        }
+        assert_eq!(
+            attempts.get(),
+            2,
+            "every sync still retries the registration"
+        );
+        assert_eq!(engine.lock().active_action_hud(qpc_now_us()), None);
+        dispatch_tray_action(hwnd, &rc, TrayAction::Quit);
     }
 
     #[test]
