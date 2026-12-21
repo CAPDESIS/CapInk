@@ -7,7 +7,8 @@
     "dev": "astro dev",
     "build": "astro build",
     "postbuild": "node check-contrast.mjs",
-    "preview": "astro preview"
+    "preview": "astro preview",
+    "test": "vitest run"
   },
   "dependencies": {
     "@astrojs/sitemap": "^3.7.8",
@@ -15,7 +16,9 @@
     "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.3.5"
+    "@tailwindcss/vite": "^4.3.5",
+    "happy-dom": "^21.0.4",
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "css-what": "^8.1.0"

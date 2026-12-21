@@ -9,13 +9,13 @@ use capink_core::i18n::{
     CAMERA_BUBBLE_SIZE_PRESETS_DIP, Locale, UiKey, camera_bubble_size_menu_labels,
     camera_bubble_size_preset_index, camera_window_title, clamp_camera_bubble_size_dip, tr,
 };
-use capink_core::{ColorRgba, MonitorId, MonitorRect};
+use capink_core::{ColorRgba, MonitorRect};
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{
@@ -25,9 +25,8 @@ use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
     CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection, CreateFontW,
     DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteDC,
-    DeleteObject, DrawTextW, FF_SWISS, FW_SEMIBOLD, GetDC, GetMonitorInfoW, HBITMAP, HDC, HFONT,
-    HGDIOBJ, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW, MonitorFromWindow, OUT_DEFAULT_PRECIS,
-    ReleaseDC, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    DeleteObject, DrawTextW, FF_SWISS, FW_SEMIBOLD, GetDC, HBITMAP, HDC, HFONT, HGDIOBJ,
+    OUT_DEFAULT_PRECIS, ReleaseDC, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::Media::MediaFoundation::{
     IMFActivate, IMFAttributes, IMFMediaBuffer, IMFMediaSource, IMFSourceReader,
@@ -36,13 +35,12 @@ use windows::Win32::Media::MediaFoundation::{
     MF_MT_SUBTYPE, MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_VIDEO_STREAM,
     MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR, MFCreateAttributes, MFCreateMediaType,
     MFCreateSourceReaderFromMediaSource, MFEnumDeviceSources, MFSTARTUP_LITE, MFShutdown,
-    MFShutdownObject, MFStartup, MFVideoFormat_MJPG, MFVideoFormat_NV12, MFVideoFormat_RGB24,
-    MFVideoFormat_RGB32, MFVideoFormat_YUY2,
+    MFStartup, MFVideoFormat_MJPG, MFVideoFormat_NV12, MFVideoFormat_RGB24, MFVideoFormat_RGB32,
+    MFVideoFormat_YUY2,
 };
 use windows::Win32::System::Com::{
     COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
 };
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CREATESTRUCTW, CS_DBLCLKS, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
     DestroyMenu, DestroyWindow, GWLP_USERDATA, GetCursorPos, GetWindowLongPtrW, GetWindowRect,
@@ -1263,11 +1261,106 @@ pub fn enumerate_video_devices() -> Vec<String> {
     names
 }
 
+/// Number of MediaFoundation capture workers currently alive. Tests use it
+/// to prove Drop/restart never overlap two workers on the same device (#125).
+static ACTIVE_CAPTURE_WORKERS: AtomicUsize = AtomicUsize::new(0);
+
+struct CaptureWorkerGuard {
+    done: Arc<AtomicBool>,
+}
+
+impl CaptureWorkerGuard {
+    /// Counts this worker only if no other worker is alive (atomic 0 to 1), so two workers can
+    /// never overlap on the same device (#125).
+    fn try_acquire(done: Arc<AtomicBool>) -> Option<Self> {
+        ACTIVE_CAPTURE_WORKERS
+            .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| Self { done })
+    }
+}
+
+impl Drop for CaptureWorkerGuard {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::SeqCst);
+        ACTIVE_CAPTURE_WORKERS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Worker handles detached after a bounded stop timed out. Kept joinable so
+/// they can be reaped later; while any is alive the device stays excluded
+/// because a replacement worker waits for the old one before opening it.
+static PENDING_WORKER_JOINS: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
+
+fn reap_pending_worker_joins() {
+    if let Ok(mut pending) = PENDING_WORKER_JOINS.lock() {
+        let mut idx = 0;
+        while idx < pending.len() {
+            if pending[idx].is_finished() {
+                let handle = pending.remove(idx);
+                let _ = handle.join();
+            } else {
+                idx += 1;
+            }
+        }
+    }
+}
+
+/// Waits at most `timeout` for the worker marked by `done`, joining it when
+/// finished. Returns false on timeout with the handle left in `join` so the
+/// caller can park it as pending instead of blocking the UI thread forever.
+fn wait_worker_done(
+    done: &AtomicBool,
+    join: &mut Option<JoinHandle<()>>,
+    timeout: Duration,
+) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if done.load(Ordering::SeqCst) || join.is_none() {
+            if let Some(handle) = join.take() {
+                let _ = handle.join();
+            }
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// `IMFMediaSource` handle shared between the capture worker and the
+/// control thread solely to publish the live source for shutdown.
+///
+/// SAFETY: Media Foundation objects are free-threaded; the only cross-thread
+/// operations performed through this wrapper are COM reference counting
+/// (`Clone`) and `IMFMediaSource::Shutdown` from `stop_and_join`. The interface
+/// does not opt into `Send` itself (raw vtable pointer field), hence the
+/// explicit assertion, scoped to this shutdown-only use.
+struct SharedMediaSource(IMFMediaSource);
+
+impl Clone for SharedMediaSource {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+// SAFETY: see `SharedMediaSource` doc comment.
+unsafe impl Send for SharedMediaSource {}
+
 struct MediaFoundationCapture {
     stop_flag: Arc<AtomicBool>,
-    done_signal: Arc<(Mutex<bool>, Condvar)>,
+    done_flag: Arc<AtomicBool>,
+    /// Live media source published by the worker so `stop_and_join` can shut
+    /// it down from the control thread, unblocking a pending `ReadSample`.
+    source_slot: Arc<Mutex<Option<SharedMediaSource>>>,
     join: Option<JoinHandle<()>>,
 }
+
+/// Upper bound for the control-thread stop wait in `Drop`. A cooperative
+/// worker exits in milliseconds once stopped/shut down; a wedged one is
+/// parked as pending instead of freezing the UI indefinitely.
+const CAPTURE_STOP_TIMEOUT: Duration = Duration::from_secs(1);
 
 impl MediaFoundationCapture {
     fn start(
@@ -1277,9 +1370,15 @@ impl MediaFoundationCapture {
         frame_slot: Arc<Mutex<CameraFrameSlot>>,
     ) -> Self {
         let stop_flag = Arc::new(AtomicBool::new(false));
-        let done_signal = Arc::new((Mutex::new(false), Condvar::new()));
+        let source_slot: Arc<Mutex<Option<SharedMediaSource>>> = Arc::new(Mutex::new(None));
+        reap_pending_worker_joins();
+        // A previous worker may still be stopping (bounded stop timed out). The new worker is
+        // always spawned: it waits inside `capture_worker_loop` until the old one has exited
+        // before opening the device, so the camera is never left without a capture (#125).
+        let done_flag = Arc::new(AtomicBool::new(false));
         let stop_worker = Arc::clone(&stop_flag);
-        let done_worker = Arc::clone(&done_signal);
+        let source_worker = Arc::clone(&source_slot);
+        let done_worker = Arc::clone(&done_flag);
         let hwnd_raw = hwnd.0 as isize;
         let fps = target_fps.clamp(15, 60);
         let join = thread::Builder::new()
@@ -1291,42 +1390,65 @@ impl MediaFoundationCapture {
                     fps,
                     stop_worker,
                     frame_slot,
+                    source_worker,
+                    done_worker,
                 );
-                let (lock, cv) = &*done_worker;
-                if let Ok(mut done) = lock.lock() {
-                    *done = true;
-                    cv.notify_all();
-                }
             })
             .ok();
         Self {
             stop_flag,
-            done_signal,
+            done_flag,
+            source_slot,
             join,
+        }
+    }
+
+    /// Signals stop and shuts the published media source down so a worker
+    /// blocked in `ReadSample` (or still creating its reader) wakes up.
+    /// `Shutdown` errors are logged, not swallowed.
+    fn request_stop(&mut self) {
+        self.stop_flag.store(true, Ordering::SeqCst);
+        let published = self.source_slot.lock().ok().and_then(|slot| slot.clone());
+        if let Some(src) = published {
+            // SAFETY: `src` is a live IMFMediaSource published by the worker;
+            // `IMFMediaSource::Shutdown` is what interrupts its blocking reads
+            // (`MFShutdownObject` only queries `IMFShutdown`). The worker may
+            // race to shut it down too; a repeated Shutdown is harmless.
+            unsafe {
+                if let Err(e) = src.0.Shutdown() {
+                    eprintln!("[capink] camera media source Shutdown failed: {e}");
+                }
+            }
+        }
+    }
+
+    /// Requests stop, then waits at most `timeout` for the worker to exit
+    /// and joins it. Returns false on timeout (handle retained by caller).
+    fn stop_and_join_bounded(&mut self, timeout: Duration) -> bool {
+        self.request_stop();
+        wait_worker_done(&self.done_flag, &mut self.join, timeout)
+    }
+
+    /// Bounded stop used by `Drop`: joins the worker when it exits within
+    /// `CAPTURE_STOP_TIMEOUT`; otherwise parks the handle as pending so the
+    /// UI thread stays responsive. While parked, a replacement worker waits
+    /// without opening the device until the old one exits (#125).
+    fn stop_and_join(&mut self) {
+        if self.stop_and_join_bounded(CAPTURE_STOP_TIMEOUT) {
+            return;
+        }
+        eprintln!("[capink] camera worker still stopping after timeout; parking handle");
+        if let Some(handle) = self.join.take()
+            && let Ok(mut pending) = PENDING_WORKER_JOINS.lock()
+        {
+            pending.push(handle);
         }
     }
 }
 
 impl Drop for MediaFoundationCapture {
     fn drop(&mut self) {
-        self.stop_flag.store(true, Ordering::SeqCst);
-        let (lock, cv) = &*self.done_signal;
-        let exited = if let Ok(guard) = lock.lock() {
-            if *guard {
-                true
-            } else {
-                cv.wait_timeout_while(guard, Duration::from_millis(60), |done| !*done)
-                    .map(|(g, _)| *g)
-                    .unwrap_or(false)
-            }
-        } else {
-            false
-        };
-        if let Some(h) = self.join.take()
-            && exited
-        {
-            let _ = h.join();
-        }
+        self.stop_and_join();
     }
 }
 
@@ -1452,6 +1574,20 @@ fn negotiate_reader_format(reader: &IMFSourceReader) -> (u32, u32, i32, RawVideo
     (w, h, stride, fmt)
 }
 
+/// Resolves the requested camera index against the enumerated device
+/// count. An out-of-range request (e.g. the selected camera was just
+/// disconnected) yields `None`, so the caller must treat the camera as
+/// unavailable instead of silently clamping to a different physical
+/// device (#202).
+fn resolve_requested_device_index(device_index: u32, enumerated_count: u32) -> Option<usize> {
+    let requested = device_index as usize;
+    if requested < enumerated_count as usize {
+        Some(requested)
+    } else {
+        None
+    }
+}
+
 fn clear_camera_slot_on_disconnect(hwnd: HWND, slot: &Arc<Mutex<CameraFrameSlot>>) {
     if let Ok(mut guard) = slot.lock() {
         guard.width = 0;
@@ -1478,7 +1614,21 @@ fn capture_worker_loop(
     target_fps: u16,
     stop: Arc<AtomicBool>,
     slot: Arc<Mutex<CameraFrameSlot>>,
+    source_slot: Arc<Mutex<Option<SharedMediaSource>>>,
+    done: Arc<AtomicBool>,
 ) {
+    // Wait for any previous worker to exit before touching the device; a stop requested while
+    // waiting ends this worker without ever opening it.
+    let _worker_guard = loop {
+        if stop.load(Ordering::SeqCst) {
+            done.store(true, Ordering::SeqCst);
+            return;
+        }
+        if let Some(guard) = CaptureWorkerGuard::try_acquire(Arc::clone(&done)) {
+            break guard;
+        }
+        thread::sleep(Duration::from_millis(50));
+    };
     // SAFETY: Worker-thread COM + Media Foundation initialization and deterministic shutdown on exit.
     unsafe {
         let com_hr = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -1515,25 +1665,30 @@ fn capture_worker_loop(
                 if MFEnumDeviceSources(&attr, &mut devs_ptr, &mut count).is_ok()
                     && !devs_ptr.is_null()
                 {
-                    if count > 0 {
-                        let chosen = (device_index as usize).min((count as usize) - 1);
-                        if let Some(act) = &*devs_ptr.add(chosen)
-                            && let Ok(src) = act.ActivateObject::<IMFMediaSource>()
+                    if let Some(chosen) = resolve_requested_device_index(device_index, count)
+                        && let Some(act) = &*devs_ptr.add(chosen)
+                        && let Ok(src) = act.ActivateObject::<IMFMediaSource>()
+                    {
+                        // Publish immediately, before reader creation:
+                        // a stop requested during activation/reader
+                        // creation can then shut the source down instead
+                        // of waiting with an empty slot (#125).
+                        if let Ok(mut published) = source_slot.lock() {
+                            *published = Some(SharedMediaSource(src.clone()));
+                        }
+                        let mut reader_attrs: Option<IMFAttributes> = None;
+                        if MFCreateAttributes(&mut reader_attrs, 1).is_ok()
+                            && let Some(ra) = reader_attrs
                         {
-                            let mut reader_attrs: Option<IMFAttributes> = None;
-                            if MFCreateAttributes(&mut reader_attrs, 1).is_ok()
-                                && let Some(ra) = reader_attrs
-                            {
-                                let _ = ra.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1);
-                                if let Ok(r) = MFCreateSourceReaderFromMediaSource(&src, &ra) {
-                                    reader = Some(r);
-                                    media_source = Some(src);
-                                } else {
-                                    let _ = MFShutdownObject(&src);
-                                }
+                            let _ = ra.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1);
+                            if let Ok(r) = MFCreateSourceReaderFromMediaSource(&src, &ra) {
+                                reader = Some(r);
+                                media_source = Some(src);
                             } else {
-                                let _ = MFShutdownObject(&src);
+                                let _ = src.Shutdown();
                             }
+                        } else {
+                            let _ = src.Shutdown();
                         }
                     }
                     for idx in 0..(count as usize) {
@@ -1543,7 +1698,6 @@ fn capture_worker_loop(
                 }
             }
 
-            let mut received_frames = false;
             if let Some(r) = &reader {
                 let (fw, fh, stride, fmt) = negotiate_reader_format(r);
                 if fw > 0 && fh > 0 {
@@ -1583,7 +1737,6 @@ fn capture_worker_loop(
                                         guard.data.extend_from_slice(bytes);
                                         seq = seq.saturating_add(1);
                                         guard.seq = seq;
-                                        received_frames = true;
                                         backoff_ms = 500;
                                     }
                                     drop(_lock_guard);
@@ -1605,16 +1758,21 @@ fn capture_worker_loop(
             }
 
             drop(reader);
+            if let Ok(mut published) = source_slot.lock() {
+                let _ = published.take();
+            }
             if let Some(src) = media_source {
-                let _ = MFShutdownObject(&src);
+                let _ = src.Shutdown();
                 drop(src);
             }
             if stop.load(Ordering::Relaxed) {
                 break;
             }
-            if received_frames {
-                clear_camera_slot_on_disconnect(hwnd, &slot);
-            }
+            // Always clear on the retry path (#202): a failed device
+            // open must not leave the previous camera's last frame frozen
+            // in the shared slot while the bubble should show the
+            // camera-unavailable placeholder.
+            clear_camera_slot_on_disconnect(hwnd, &slot);
             sleep_stop_responsive(&stop, Duration::from_millis(backoff_ms));
             backoff_ms = (backoff_ms * 2).min(8_000);
         }
@@ -1728,47 +1886,26 @@ pub fn clamp_custom_corner_to_work_rect(
     )
 }
 
-fn monitor_for_hwnd(hwnd: HWND, fallback: MonitorRect) -> MonitorRect {
-    // SAFETY: Querying nearest HMONITOR and effective DPI for the window's current position.
-    unsafe {
-        let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        if hmon.is_invalid() {
-            return fallback;
-        }
-        let mut info = MONITORINFOEXW::default();
-        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
-        if !GetMonitorInfoW(hmon, &mut info.monitorInfo).as_bool() {
-            return fallback;
-        }
-        let mut dx = 96u32;
-        let mut dy = 96u32;
-        let scale = if GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_ok() && dx > 0
-        {
-            (dx as f32 / 96.0).clamp(0.5, 8.0)
-        } else {
-            fallback.dpi_scale
-        };
-        let r = info.monitorInfo.rcMonitor;
-        let phys_w = r.right.saturating_sub(r.left).max(1) as u32;
-        let phys_h = r.bottom.saturating_sub(r.top).max(1) as u32;
-        let dip_x = ((r.left as f32) / scale).round() as i32;
-        let dip_y = ((r.top as f32) / scale).round() as i32;
-        let dip_w = ((phys_w as f32) / scale).round().max(1.0) as u32;
-        let dip_h = ((phys_h as f32) / scale).round().max(1.0) as u32;
-        MonitorRect::with_physical_bounds(
-            MonitorId(fallback.id.0),
-            dip_x,
-            dip_y,
-            dip_w,
-            dip_h,
-            r.left,
-            r.top,
-            phys_w,
-            phys_h,
-            scale,
-        )
-        .unwrap_or(fallback)
-    }
+/// Keeps a window of `w` x `h` fully inside `work` (x, y, width, height), preferring the given
+/// origin so a dragged bubble stays where the user left it across a DPI change.
+fn clamp_window_origin_to_work_rect(
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    work: (i32, i32, u32, u32),
+) -> (i32, i32) {
+    let max_x = work
+        .0
+        .saturating_add(work.2 as i32)
+        .saturating_sub(w)
+        .max(work.0);
+    let max_y = work
+        .1
+        .saturating_add(work.3 as i32)
+        .saturating_sub(h)
+        .max(work.1);
+    (x.clamp(work.0, max_x), y.clamp(work.1, max_y))
 }
 
 fn apply_camera_capture_visibility(hwnd: HWND, excluded: bool) {
@@ -2094,15 +2231,19 @@ impl CameraWindowState {
         }
     }
 
-    fn apply_rect_and_redraw(&mut self, hwnd: HWND) {
+    fn camera_window_rect(&self) -> (i32, i32, i32, i32) {
         let wr = work_rect_for_monitor(&self.monitor);
-        let (x, y, w, h) = compute_camera_window_rect(
+        compute_camera_window_rect(
             wr,
             self.config.shape,
             self.config.size_dip,
             self.monitor.dpi_scale,
             self.config.corner,
-        );
+        )
+    }
+
+    fn apply_rect_and_redraw(&mut self, hwnd: HWND) {
+        let (x, y, w, h) = self.camera_window_rect();
         self.win_x = x;
         self.win_y = y;
         self.win_w = w as u32;
@@ -2300,6 +2441,11 @@ impl CameraWindow {
         }
         if restart_capture && self.capture.is_some() && (dev_changed || fps_changed) {
             self.capture = None;
+            if dev_changed {
+                // Never leave the previous camera's frame frozen in the
+                // shared slot while the new device opens (#202).
+                clear_camera_slot_on_disconnect(self.hwnd, &slot);
+            }
             self.capture = Some(MediaFoundationCapture::start(
                 self.hwnd, dev_idx, fps_val, slot,
             ));
@@ -2323,6 +2469,7 @@ impl CameraWindow {
                 )
             };
             self.capture = None;
+            clear_camera_slot_on_disconnect(self.hwnd, &slot);
             self.capture = Some(MediaFoundationCapture::start(
                 self.hwnd, dev_idx, fps_val, slot,
             ));
@@ -2781,7 +2928,7 @@ unsafe extern "system" fn camera_wnd_proc(
                     if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok()
                         && let Ok(mut st) = st_rc.try_borrow_mut()
                     {
-                        let mon = monitor_for_hwnd(hwnd, st.monitor);
+                        let mon = super::monitors::monitor_for_hwnd(hwnd, st.monitor);
                         st.monitor = mon;
                         let wr = work_rect_for_monitor(&mon);
                         let w_px = rect.right.saturating_sub(rect.left).max(st.win_w as i32);
@@ -2796,13 +2943,55 @@ unsafe extern "system" fn camera_wnd_proc(
                     Some(LRESULT(0))
                 }
                 WM_DPICHANGED => {
-                    if lparam.0 != 0
-                        && let Ok(mut st) = st_rc.try_borrow_mut()
-                    {
-                        let dpi = ((wparam.0 >> 16) as u32).max(96);
-                        st.monitor.dpi_scale = (dpi as f32 / 96.0).clamp(0.5, 8.0);
-                        st.apply_rect_and_redraw(hwnd);
-                        st.notify_owner(false);
+                    if lparam.0 != 0 {
+                        // For WM_DPICHANGED, `lparam` points to the suggested RECT, valid for
+                        // the duration of this message (#196).
+                        // SAFETY: Windows guarantees a readable RECT behind a non-null lparam.
+                        let suggested = unsafe { *(lparam.0 as *const RECT) };
+                        // Resolve the bubble geometry against the monitor the window is on NOW
+                        // (drags across monitors fire this mid-drag), keep the dragged position,
+                        // then drop the borrow before SetWindowPos: the synchronous
+                        // WM_MOVE/WM_DPICHANGED reentry must be able to re-borrow and resync.
+                        let rect = {
+                            let Ok(mut st) = st_rc.try_borrow_mut() else {
+                                return Some(LRESULT(0));
+                            };
+                            let dpi = ((wparam.0 >> 16) as u32).max(96);
+                            st.monitor = super::monitors::monitor_for_hwnd(hwnd, st.monitor);
+                            st.monitor.dpi_scale = (dpi as f32 / 96.0).clamp(0.5, 8.0);
+                            let (_, _, w, h) = st.camera_window_rect();
+                            let (x, y) = clamp_window_origin_to_work_rect(
+                                suggested.left,
+                                suggested.top,
+                                w,
+                                h,
+                                work_rect_for_monitor(&st.monitor),
+                            );
+                            st.win_x = x;
+                            st.win_y = y;
+                            st.win_w = w as u32;
+                            st.win_h = h as u32;
+                            (x, y, w, h)
+                        };
+                        // SAFETY: Repositioning owned layered window cleanly without activation.
+                        unsafe {
+                            let _ = SetWindowPos(
+                                hwnd,
+                                None,
+                                rect.0,
+                                rect.1,
+                                rect.2,
+                                rect.3,
+                                SWP_NOZORDER | SWP_NOACTIVATE,
+                            );
+                        }
+                        // SAFETY: `hwnd` is the live camera window owned by this handler.
+                        if unsafe { IsWindow(Some(hwnd)).as_bool() }
+                            && let Ok(mut st) = st_rc.try_borrow_mut()
+                        {
+                            st.present_to_hwnd(hwnd, true, true);
+                            st.notify_owner(false);
+                        }
                     }
                     Some(LRESULT(0))
                 }
@@ -2862,6 +3051,122 @@ mod tests {
     use capink_core::MonitorId;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, GetWindowTextW, SendMessageW};
+
+    fn wait_for_active_workers(want: usize) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while ACTIVE_CAPTURE_WORKERS.load(Ordering::SeqCst) != want {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "active capture workers did not reach {want}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    static CAPTURE_WORKER_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    // Drop must stop/join the worker within a bounded wait, so a restart can
+    // never run two workers on the same device at once (#125). Runs without
+    // a camera: the worker loops on device enumeration until stopped, which
+    // also covers a stop requested during initialization (empty slot).
+    #[test]
+    fn capture_drop_joins_worker_before_restart_no_overlap() {
+        let _serial = CAPTURE_WORKER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let slot = Arc::new(Mutex::new(CameraFrameSlot::default()));
+        let first = MediaFoundationCapture::start(HWND::default(), 0, 30, Arc::clone(&slot));
+        wait_for_active_workers(1);
+        let started = Instant::now();
+        drop(first);
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "bounded stop must not hang the control thread"
+        );
+        wait_for_active_workers(0);
+
+        let second = MediaFoundationCapture::start(HWND::default(), 0, 30, slot);
+        wait_for_active_workers(1);
+        drop(second);
+        wait_for_active_workers(0);
+    }
+
+    // A worker that never responds to stop (parked thread, done never set)
+    // must time out bounded, keep its handle for pending reap, and join once
+    // released (#125 review).
+    // A replacement started while the previous worker lingers must not be inert: it waits for
+    // the old worker to exit and then captures for real (#125).
+    #[test]
+    fn start_while_previous_worker_lingers_waits_then_runs() {
+        let _serial = CAPTURE_WORKER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let old = CaptureWorkerGuard::try_acquire(Arc::new(AtomicBool::new(false)))
+            .expect("no other capture worker may be active");
+        let slot = Arc::new(Mutex::new(CameraFrameSlot::default()));
+        let cap = MediaFoundationCapture::start(HWND::default(), 0, 30, slot);
+        assert!(cap.join.is_some(), "replacement worker must really start");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            ACTIVE_CAPTURE_WORKERS.load(Ordering::SeqCst),
+            1,
+            "replacement must not overlap the lingering worker"
+        );
+        drop(old);
+        wait_for_active_workers(1);
+        drop(cap);
+        wait_for_active_workers(0);
+    }
+
+    // Stopping a replacement that is still waiting ends it without it ever being counted.
+    #[test]
+    fn stop_while_waiting_for_previous_worker_exits_without_overlap() {
+        let _serial = CAPTURE_WORKER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let old = CaptureWorkerGuard::try_acquire(Arc::new(AtomicBool::new(false)))
+            .expect("no other capture worker may be active");
+        let slot = Arc::new(Mutex::new(CameraFrameSlot::default()));
+        let cap = MediaFoundationCapture::start(HWND::default(), 0, 30, slot);
+        let started = Instant::now();
+        drop(cap);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(ACTIVE_CAPTURE_WORKERS.load(Ordering::SeqCst), 1);
+        drop(old);
+        wait_for_active_workers(0);
+    }
+
+    #[test]
+    fn wait_worker_done_times_out_without_hanging() {
+        let _serial = CAPTURE_WORKER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let done = Arc::new(AtomicBool::new(false));
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let done_worker = Arc::clone(&done);
+        let mut handle = Some(thread::spawn(move || {
+            let _guard = CaptureWorkerGuard::try_acquire(done_worker)
+                .expect("no other capture worker may be active");
+            let _ = release_rx.recv_timeout(Duration::from_secs(10));
+        }));
+        wait_for_active_workers(1);
+
+        let started = Instant::now();
+        assert!(!wait_worker_done(
+            &done,
+            &mut handle,
+            Duration::from_millis(150)
+        ));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "bounded wait must not hang"
+        );
+        assert!(handle.is_some(), "handle retained for pending reap");
+
+        let _ = release_tx.send(());
+        assert!(wait_worker_done(&done, &mut handle, Duration::from_secs(5)));
+        wait_for_active_workers(0);
+    }
 
     #[test]
     fn pixel_converters_cover_rgb32_rgb24_nv12_yuy2_mirror_and_bounds() {
@@ -2932,6 +3237,26 @@ mod tests {
             true
         ));
         assert_eq!(&dst[0..4], &[0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn dpi_change_keeps_dragged_origin_inside_the_new_work_rect() {
+        let work = (1920, 0, 2560u32, 1400u32);
+        // A dragged origin inside the new monitor is preserved, not snapped to a corner.
+        assert_eq!(
+            clamp_window_origin_to_work_rect(2500, 600, 300, 300, work),
+            (2500, 600)
+        );
+        // Overshooting the right/bottom edge is pulled back so the whole bubble fits.
+        assert_eq!(
+            clamp_window_origin_to_work_rect(4400, 1390, 300, 300, work),
+            (1920 + 2560 - 300, 1400 - 300)
+        );
+        // An origin left of the monitor is pulled to its left/top edge.
+        assert_eq!(
+            clamp_window_origin_to_work_rect(-50, -9, 300, 300, work),
+            (1920, 0)
+        );
     }
 
     #[test]
@@ -3110,6 +3435,111 @@ mod tests {
         }
     }
 
+    fn with_hidden_camera(start_capture: bool, body: impl FnOnce(&mut CameraWindow)) {
+        let _lock = super::super::WIN32_HWND_TEST_LOCK.lock();
+        // SAFETY: Creating hidden Win32 owner HWND on test UI thread.
+        let hinstance: HINSTANCE = unsafe { GetModuleHandleW(None) }.unwrap().into();
+        // SAFETY: Creating standard hidden static owner window.
+        let owner = unsafe {
+            CreateWindowExW(
+                Default::default(),
+                w!("Static"),
+                w!("CamOwner"),
+                WS_POPUP,
+                0,
+                0,
+                64,
+                64,
+                None,
+                None,
+                Some(hinstance),
+                None,
+            )
+        }
+        .unwrap();
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut cam = CameraWindow::create(
+            hinstance,
+            owner,
+            mon,
+            CameraBubbleConfig::default(),
+            Locale::En,
+            start_capture,
+        )
+        .unwrap();
+        body(&mut cam);
+        drop(cam);
+        // SAFETY: Cleaning up hidden owner window.
+        unsafe {
+            let _ = DestroyWindow(owner);
+        }
+    }
+
+    // Switching the camera device must clear the previous camera's last frame from the shared
+    // slot instead of leaving it frozen while the new device opens (#202).
+    #[test]
+    fn update_config_with_new_device_index_clears_the_frame_slot() {
+        let _serial = CAPTURE_WORKER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        with_hidden_camera(true, |cam| {
+            let slot = Arc::clone(&cam.state.borrow().frame_slot);
+            {
+                let mut g = slot.lock().unwrap();
+                g.width = 4;
+                g.height = 4;
+                g.stride = 16;
+                g.format = RawVideoFormat::Rgb32;
+                g.data = vec![200u8; 4 * 4 * 4];
+                g.seq = 42;
+            }
+            let mut next = cam.config();
+            next.device_index = next.device_index.wrapping_add(7);
+            cam.update_config(next, Locale::En, true);
+            let g = slot.lock().unwrap();
+            assert_eq!(g.seq, 0, "slot sequence must be reset on device change");
+            assert!(g.data.is_empty(), "stale frame must be cleared");
+        });
+    }
+
+    // A DPI change mid-drag keeps the dragged position (suggested RECT clamped to the monitor
+    // work area) instead of snapping the bubble back to its configured corner (#196).
+    #[test]
+    fn dpi_changed_keeps_suggested_position_instead_of_corner() {
+        with_hidden_camera(false, |cam| {
+            let work = {
+                let st = cam.state.borrow();
+                work_rect_for_monitor(&st.monitor)
+            };
+            let suggested = RECT {
+                left: work.0 + 120,
+                top: work.1 + 90,
+                right: work.0 + 420,
+                bottom: work.1 + 390,
+            };
+            let wparam = WPARAM(((144u32 << 16) | 144u32) as usize);
+            // SAFETY: Synchronous Win32 message; lparam points to a RECT that outlives the call.
+            unsafe {
+                let _ = SendMessageW(
+                    cam.hwnd,
+                    WM_DPICHANGED,
+                    Some(wparam),
+                    Some(LPARAM(&suggested as *const RECT as isize)),
+                );
+            }
+            let st = cam.state.borrow();
+            let (_, _, w, h) = st.camera_window_rect();
+            let expected = clamp_window_origin_to_work_rect(
+                suggested.left,
+                suggested.top,
+                w,
+                h,
+                work_rect_for_monitor(&st.monitor),
+            );
+            assert_eq!((st.win_x, st.win_y), expected);
+        });
+    }
+
     #[test]
     fn camera_mask_cache_all_shapes_filters_zoom_and_clamp_math_work() {
         // 1. All 6 CameraShape variants + RingLight + Shadow in CameraMaskCache
@@ -3286,5 +3716,40 @@ mod tests {
                 );
             }
         }
+    }
+    #[test]
+    fn resolve_requested_device_index_never_clamps_to_another_camera() {
+        // Requested camera still present.
+        assert_eq!(resolve_requested_device_index(0, 1), Some(0));
+        assert_eq!(resolve_requested_device_index(1, 2), Some(1));
+        assert_eq!(resolve_requested_device_index(2, 3), Some(2));
+        // Selected camera disconnected: unavailable, not a silent
+        // redirect to a different physical device (#202).
+        assert_eq!(resolve_requested_device_index(1, 1), None);
+        assert_eq!(resolve_requested_device_index(3, 2), None);
+        // No devices enumerated at all.
+        assert_eq!(resolve_requested_device_index(0, 0), None);
+    }
+
+    #[test]
+    fn clear_camera_slot_on_disconnect_empties_the_stale_frame() {
+        // A slot preloaded with a valid frame from the previous camera
+        // must be emptied so the bubble renders the unavailable
+        // placeholder instead of freezing that frame (#202). The null
+        // HWND makes the refresh PostMessage a no-op in the test.
+        let slot = Arc::new(Mutex::new(CameraFrameSlot {
+            width: 640,
+            height: 480,
+            stride: 640 * 4,
+            format: CameraFrameSlot::default().format,
+            data: vec![7u8; 640 * 480 * 4],
+            seq: 42,
+        }));
+        clear_camera_slot_on_disconnect(HWND(std::ptr::null_mut()), &slot);
+        let guard = slot.lock().expect("slot lock");
+        assert_eq!(guard.seq, 0);
+        assert_eq!(guard.width, 0);
+        assert_eq!(guard.height, 0);
+        assert!(guard.data.is_empty());
     }
 }
