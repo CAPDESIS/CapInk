@@ -1633,14 +1633,12 @@ fn apply_and_save_settings(state: &mut SettingsState) {
         state.draft_cfg.toolbar.full_items = ToolbarConfig::default_full_items();
     }
 
-    if let Some(ref path) = state.config_path
-        && let Err(e) = state.draft_cfg.save_locked(path)
-    {
-        eprintln!("capink: settings save failed: {e}");
-        state.status_text = tr(state.locale, UiKey::HudSettingsSaveFailed).to_owned();
-        state.status_is_error = true;
-        refresh_shortcuts_list_and_capture(state);
-        return;
+    if let Some(ref path) = state.config_path {
+        // Queue the write instead of blocking the UI thread on disk I/O
+        // (#190); failures surface through the config save error hook.
+        let draft = state.draft_cfg.clone();
+        let path = path.clone();
+        AppConfig::enqueue_update_locked(&path, move |cfg| *cfg = draft);
     }
 
     *state.pending_apply.lock() = Some(PendingSettingsUpdate {
