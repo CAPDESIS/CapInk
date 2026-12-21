@@ -1,6 +1,7 @@
 // Asserts served-HTML contracts for accessibility/SEO regressions. Run after `astro build`.
 import fs from "node:fs";
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 import { runTouchTargetScenarios, withBrowserSession } from "./check-touch-targets.mjs";
 
 const html = fs.readFileSync(new URL("./dist/index.html", import.meta.url), "utf8");
@@ -25,6 +26,44 @@ assert.match(
   /X-Forwarded-Proto/,
   "dist .htaccess https rule must respect X-Forwarded-Proto (no loop behind Cloudflare)",
 );
+
+// Issue 157: every content file in dist must carry an explicit Cache-Control
+// rule in public/_headers (Cloudflare Pages) and a matching FilesMatch in
+// public/.htaccess (Apache fallback); no heuristic TTLs. The server config
+// files themselves (_headers, .htaccess) are not content.
+{
+  const headersSrc = fs.readFileSync(new URL("./public/_headers", import.meta.url), "utf8");
+  const ccPatterns = [];
+  let current = null;
+  for (const line of headersSrc.split("\n")) {
+    if (line && !/^\s/.test(line) && !line.startsWith("#")) {
+      current = { pattern: line.trim(), cache: false };
+      ccPatterns.push(current);
+    } else if (current && line.includes("Cache-Control:")) {
+      current.cache = true;
+    }
+  }
+  const patterns = ccPatterns.filter((r) => r.cache).map((r) => r.pattern);
+  const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const matches = (pattern, path) => {
+    if (pattern === path) return true;
+    if (pattern.endsWith("/*")) return path.startsWith(pattern.slice(0, -1));
+    if (pattern.includes("*")) return new RegExp(`^${escapeRe(pattern).replace(/\\\*/g, ".*")}$`).test(path);
+    return false;
+  };
+  const distDir = fileURLToPath(new URL("./dist", import.meta.url));
+  const walk = (dir, prefix) =>
+    fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory() ? walk(`${dir}/${e.name}`, `${prefix}/${e.name}`) : [`${prefix}/${e.name}`]);
+  const distFiles = walk(distDir, "").filter((f) => f !== "/_headers" && f !== "/.htaccess");
+  const uncovered = distFiles.filter((f) => !patterns.some((p) => matches(p, f)));
+  assert.deepEqual(uncovered, [], `dist files without Cache-Control rule (issue 157): ${uncovered.join(", ")}`);
+
+  const htaccess = fs.readFileSync(new URL("./public/.htaccess", import.meta.url), "utf8");
+  for (const needle of ["\\.html$", "^theme-init", "\\.pdf$", "\\.(xml|txt)$", "\\.(ico|svg|png)$", "immutable"]) {
+    assert.ok(htaccess.includes(needle), `.htaccess missing Cache-Control coverage: ${needle}`);
+  }
+}
 
 const panelTags = html.match(/<div[^>]*data-eng-panel="[^"]+"[^>]*>/g) ?? [];
 assert.ok(panelTags.length >= 4, "engineering panels must be rendered");
