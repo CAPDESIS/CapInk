@@ -5035,8 +5035,11 @@ mod tests {
         } = create_hidden_full_toolbar(&owner, Some(tmp.0.clone()));
         let stale = MonitorRect::new(MonitorId(9999), 7000, 7000, 640, 480, 1.0).unwrap();
         let real = super::super::monitors::monitor_for_hwnd(tb.hwnd, stale);
+        // `monitor_for_hwnd` keeps the caller's id, so staleness shows in the physical geometry.
+        let geometry = |m: &MonitorRect| (m.phys_x, m.phys_y, m.phys_width, m.phys_height);
         assert_ne!(
-            real.id, stale.id,
+            geometry(&real),
+            geometry(&stale),
             "the real monitor must differ from the stale one"
         );
 
@@ -5059,7 +5062,8 @@ mod tests {
         {
             let st = rc.borrow();
             assert_eq!(
-                st.monitor.id, real.id,
+                geometry(&st.monitor),
+                geometry(&real),
                 "DPI change must refresh the monitor"
             );
             assert_eq!(
@@ -5074,8 +5078,8 @@ mod tests {
             let _ = SendMessageW(tb.hwnd, WM_EXITSIZEMOVE, Some(WPARAM(0)), Some(LPARAM(0)));
         }
         assert_eq!(
-            rc.borrow().monitor.id,
-            real.id,
+            geometry(&rc.borrow().monitor),
+            geometry(&real),
             "end of drag must refresh the monitor before saving the position"
         );
     }
