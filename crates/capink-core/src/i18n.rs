@@ -268,6 +268,7 @@ pub enum UiKey {
     SettingsApplySaveBtn,
     SettingsCloseBtn,
     SettingsSavedOk,
+    SettingsErrApplyNotifyFailed,
     SettingsErrDuplicate,
     SettingsErrAltGr,
     SettingsErrInvalidKey,
@@ -645,6 +646,7 @@ impl UiKey {
         Self::SettingsApplySaveBtn,
         Self::SettingsCloseBtn,
         Self::SettingsSavedOk,
+        Self::SettingsErrApplyNotifyFailed,
         Self::SettingsErrDuplicate,
         Self::SettingsErrAltGr,
         Self::SettingsErrInvalidKey,
@@ -1254,6 +1256,12 @@ pub const fn tr(locale: Locale, key: UiKey) -> &'static str {
         (Locale::Es, UiKey::SettingsCloseBtn) => "Cerrar",
         (Locale::En, UiKey::SettingsSavedOk) => "Settings and shortcuts saved.",
         (Locale::Es, UiKey::SettingsSavedOk) => "Configuración y atajos guardados.",
+        (Locale::En, UiKey::SettingsErrApplyNotifyFailed) => {
+            "Saved, but applying failed. Press Apply & Save again."
+        }
+        (Locale::Es, UiKey::SettingsErrApplyNotifyFailed) => {
+            "Guardado, pero falló la aplicación. Pulsa Aplicar y Guardar de nuevo."
+        }
         (Locale::En, UiKey::SettingsErrDuplicate) => "Shortcut already used by another action:",
         (Locale::Es, UiKey::SettingsErrDuplicate) => "Ese atajo ya está asignado a otra acción:",
         (Locale::En, UiKey::SettingsErrAltGr) => {
