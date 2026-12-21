@@ -4392,6 +4392,15 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     };
 
+    // `RegisterWindowMessageW` IDs live in 0xC000..=0xFFFF; handle Explorer's TaskbarCreated broadcast.
+    if (0xC000..=0xFFFF).contains(&msg)
+        && let Ok(mut st) = rc.try_borrow_mut()
+        && let Some(tray) = st.tray.as_mut()
+        && tray.handle_taskbar_created(msg)
+    {
+        return LRESULT(0);
+    }
+
     match msg {
         WM_TABLET_QUERYSYSTEMGESTURESTATUS => {
             // Suppress Windows press-and-hold / flicks so pen strokes have zero artificial delay.
