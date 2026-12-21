@@ -2,7 +2,7 @@ use crate::PlatformError;
 use capink_render::encode_rgba_png;
 use std::mem::size_of;
 use std::path::Path;
-use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
     DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SRCCOPY, SelectObject,
@@ -13,6 +13,7 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
+use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
 
 pub struct ScreenSnapshot {
     pub width: u32,
@@ -271,12 +272,27 @@ pub(crate) fn build_cf_dib_hglobal(
 
 /// Copies an RGBA8 image to the Windows clipboard as standard bottom-up `CF_DIB` (`BITMAPINFOHEADER` + BGRA pixels).
 pub fn copy_rgba_to_clipboard(width: u32, height: u32, rgba: &[u8]) -> Result<(), PlatformError> {
+    // SAFETY: `GetDesktopWindow` returns the desktop window handle, a valid
+    // non-null clipboard owner for callers without a window of their own.
+    copy_rgba_to_clipboard_with_owner(width, height, rgba, unsafe { GetDesktopWindow() })
+}
+
+/// Copies an RGBA8 image to the clipboard with `owner` as the clipboard
+/// owner window. The owner must be a valid (non-null) `HWND`: opening the
+/// clipboard with a null owner leaves `EmptyClipboard` with a null owner,
+/// and `SetClipboardData` then fails even when the clipboard was free.
+pub fn copy_rgba_to_clipboard_with_owner(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    owner: HWND,
+) -> Result<(), PlatformError> {
     let hmem = build_cf_dib_hglobal(width, height, rgba)?;
 
     // SAFETY: `hmem` is a valid unlocked GMEM_MOVEABLE CF_DIB block; `GlobalFree` is called on every
     // failure path before `SetClipboardData` takes ownership.
     unsafe {
-        if let Err(e) = OpenClipboard(None) {
+        if let Err(e) = OpenClipboard(Some(owner)) {
             let _ = GlobalFree(Some(hmem));
             return Err(PlatformError::Os(e.to_string()));
         }
@@ -850,6 +866,63 @@ mod tests {
                 255, 0, 0, 255, 255, 255, 255, 128, // bottom row first (BGRA)
                 0, 0, 255, 255, 0, 255, 0, 255, // top row second (BGRA)
             ]
+        );
+    }
+
+    static CLIPBOARD_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn copy_rgba_to_clipboard_places_real_cf_dib() {
+        let _serial = CLIPBOARD_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // 1x1 opaque red RGBA: exercises the real owner/open/set path.
+        copy_rgba_to_clipboard(1, 1, &[255, 0, 0, 255]).expect("real clipboard copy must succeed");
+        // SAFETY: Reading back the CF_DIB just placed; clipboard closed on all paths.
+        unsafe {
+            assert!(
+                OpenClipboard(None).is_ok(),
+                "clipboard must reopen for readback"
+            );
+            let handle = GetClipboardData(8);
+            assert!(handle.is_ok(), "CF_DIB must be present after copy");
+            let handle = handle.unwrap();
+            assert!(!handle.0.is_null());
+            let size = GlobalSize(HGLOBAL(handle.0));
+            let _ = CloseClipboard();
+            assert_eq!(size, size_of::<BITMAPINFOHEADER>() + 4);
+        }
+    }
+
+    #[test]
+    fn copy_rgba_to_clipboard_errors_while_clipboard_is_held() {
+        let _serial = CLIPBOARD_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (held_tx, held_rx) = std::sync::mpsc::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            // SAFETY: Holding the clipboard open so the copy must fail.
+            unsafe {
+                if OpenClipboard(None).is_ok() {
+                    let _ = held_tx.send(());
+                    let _ = release_rx.recv_timeout(std::time::Duration::from_secs(10));
+                    let _ = CloseClipboard();
+                }
+            }
+        });
+        assert!(
+            held_rx
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .is_ok(),
+            "holder thread must open the clipboard"
+        );
+        let result = copy_rgba_to_clipboard(1, 1, &[0, 0, 0, 255]);
+        let _ = release_tx.send(());
+        let _ = holder.join();
+        assert!(
+            result.is_err(),
+            "copy must report an error while the clipboard is held"
         );
     }
 }
