@@ -287,6 +287,28 @@ jobs:
           echo "Verified ${JS_PATH} -> HTTP ${JS_STATUS}"
           test "$JS_STATUS" = "200"
 
+          # #158/#199: canonical host + scheme + cache contract. www
+          # must 301 to the https apex (never serve a duplicate 200),
+          # plain http must land on https, hashed assets must be
+          # immutable for a year, and the HTML shell must revalidate.
+          WWW_RESULT="$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 20 "https://www.capink.pro/")"
+          echo "www.capink.pro -> ${WWW_RESULT}"
+          case "$WWW_RESULT" in
+            "301 https://capink.pro/"|"301 https://capink.pro") ;;
+            *) echo "ERROR: https://www.capink.pro/ must 301 to the https apex, got ${WWW_RESULT}"; exit 1 ;;
+          esac
+          HTTP_RESULT="$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 20 "http://capink.pro/")"
+          echo "http://capink.pro -> ${HTTP_RESULT}"
+          case "$HTTP_RESULT" in
+            "301 https://capink.pro/"|"301 https://capink.pro") ;;
+            *) echo "ERROR: http://capink.pro/ must 301 to the https apex, got ${HTTP_RESULT}"; exit 1 ;;
+          esac
+          CSS_HEADERS="$(curl -fsSLI --max-time 20 "https://capink.pro${CSS_PATH}")"
+          echo "$CSS_HEADERS" | grep -iq '^cache-control:.*immutable'
+          echo "$CSS_HEADERS" | grep -iq '^cache-control:.*max-age=31536000'
+          ROOT_HEADERS="$(curl -fsSLI --max-time 20 "https://capink.pro/")"
+          echo "$ROOT_HEADERS" | grep -Eiq '^cache-control:.*(no-cache|max-age=0)'
+
           HEADERS="$(curl -fsSLI --max-time 20 "https://capink.pro/")"
           echo "$HEADERS" | grep -iq '^strict-transport-security:'
           echo "$HEADERS" | grep -iq '^x-content-type-options:[[:space:]]*nosniff'
