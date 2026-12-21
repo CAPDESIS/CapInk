@@ -65,6 +65,13 @@ assert.match(
   }
 }
 
+// #156: the branded 404 page must be built (host serves its own generic
+// error otherwise) and must not be indexable.
+const notFound = fs.readFileSync(new URL("./dist/404.html", import.meta.url), "utf8");
+assert.ok(notFound.includes("Page not found | CapInk"), "dist/404.html must carry the CapInk 404 title");
+assert.ok(notFound.includes('content="noindex, follow"'), "404 page must be noindex");
+assert.ok(/<a[^>]*href="\/"[^>]*data-i18n="nf_home_label"/.test(notFound), "404 page must link home");
+
 const panelTags = html.match(/<div[^>]*data-eng-panel="[^"]+"[^>]*>/g) ?? [];
 assert.ok(panelTags.length >= 4, "engineering panels must be rendered");
 for (const tag of panelTags) {
