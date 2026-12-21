@@ -1852,9 +1852,11 @@ impl CapInkEngine {
         if self.spotlight_pos.take().is_some() {
             self.tiles.mark_all_dirty();
         }
-        if let Some(session) = self.active_text_session.take() {
-            self.mark_text_session_dirty(&session);
-        }
+        // Cancelling a text re-edit must restore the original item that was
+        // removed from the document when the session opened; dropping the
+        // session here would permanently lose it (not even undoable),
+        // e.g. when clear() snapshots the board right after cancelling (#188).
+        self.cancel_text_edit();
         self.filter.reset();
     }
 
@@ -6277,6 +6279,45 @@ mod tests {
         engine.set_active_tool(ToolKind::Pen);
         assert!(engine.active_shape_preview().is_none());
         assert!(engine.doc.shapes.is_empty());
+    }
+
+    #[test]
+    fn cancel_and_clear_during_text_reedit_restore_original_item() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        engine.add_text_block((0.1, 0.1), 24.0, "T0".to_string());
+        engine.add_text_block((0.1, 0.4), 24.0, "T1".to_string());
+        let ids: Vec<u64> = engine.doc.texts.iter().map(|t| t.id).collect();
+
+        // Cancelling the interaction mid-reedit restores the original item
+        // (unedited) instead of discarding it with the session (#188).
+        assert!(engine.begin_reedit_text_at((0.11, 0.4)));
+        engine.text_insert_str(" edited");
+        assert_eq!(engine.doc.texts.len(), 1);
+        engine.cancel_active_interaction();
+        assert!(engine.active_text_session().is_none());
+        let restored: Vec<(u64, &str)> = engine
+            .doc
+            .texts
+            .iter()
+            .map(|t| (t.id, t.markdown.as_str()))
+            .collect();
+        assert_eq!(restored, [(ids[0], "T0"), (ids[1], "T1")]);
+
+        // Clearing mid-reedit snapshots the restored original into the
+        // ClearBoard history op, so undo recovers it (no permanent loss).
+        assert!(engine.begin_reedit_text_at((0.11, 0.4)));
+        engine.text_insert_str(" edited again");
+        engine.clear();
+        assert!(engine.doc.texts.is_empty());
+        assert!(engine.undo());
+        let restored: Vec<(u64, &str)> = engine
+            .doc
+            .texts
+            .iter()
+            .map(|t| (t.id, t.markdown.as_str()))
+            .collect();
+        assert_eq!(restored, [(ids[0], "T0"), (ids[1], "T1")]);
     }
 
     #[test]
