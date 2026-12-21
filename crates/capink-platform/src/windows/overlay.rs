@@ -6651,6 +6651,12 @@ mod tests {
         Arc<Mutex<CapInkEngine>>,
         TestOverlayGuard,
     ) {
+        // Every overlay window (re)writes the process-wide OVERLAY_HWND; a test that creates one
+        // without the lock races the event-loop e2e test and breaks its quit dispatch.
+        assert!(
+            OVERLAY_TEST_LOCK.is_locked(),
+            "tests that create an overlay must hold OVERLAY_TEST_LOCK"
+        );
         // SAFETY: Clearing any stale queued messages before creating a hidden overlay window.
         unsafe {
             drain_thread_messages();
@@ -8527,6 +8533,25 @@ mod tests {
         assert_eq!(PathBuf::from(&found), local_pdf);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn destroying_a_stale_overlay_window_keeps_the_live_overlay_hwnd() {
+        let _lock = OVERLAY_TEST_LOCK.lock();
+        let (stale, _rc_a, _engine_a, _guard_a) = create_hidden_test_overlay(None);
+        let (live, _rc_b, _engine_b, _guard_b) = create_hidden_test_overlay(None);
+        assert_eq!(OVERLAY_HWND.load(Ordering::Acquire), live.0 as isize);
+
+        // SAFETY: Destroying the older hidden overlay window on its owning (test) thread.
+        unsafe {
+            let _ = DestroyWindow(stale);
+        }
+        assert_eq!(
+            OVERLAY_HWND.load(Ordering::Acquire),
+            live.0 as isize,
+            "destroying an old overlay must not clear the HWND of the live one"
+        );
+        assert!(notify_overlay_exec_action(EXEC_ACTION_TOGGLE_OVERLAY));
     }
 
     #[test]
