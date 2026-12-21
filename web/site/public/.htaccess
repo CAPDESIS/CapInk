@@ -10,6 +10,10 @@
     Header set Cache-Control "no-cache, must-revalidate"
   </FilesMatch>
 
+  <FilesMatch "^version\.json$">
+    Header set Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
+  </FilesMatch>
+
   <FilesMatch "\.pdf$">
     Header always set Content-Security-Policy "default-src 'self'; object-src 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
     Header set Content-Disposition "inline"
