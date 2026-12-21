@@ -141,5 +141,94 @@ await withBrowserSession(async ({ cdp, baseUrl }) => {
     assert.strictEqual(state.priceVisible, true, "visible Pro price element must be rendered in the browser");
     assert.strictEqual(state.price, expectedPrice, `visible Pro price must match the JSON-LD offer (${expectedPrice}) after selecting ${lang}`);
   }
+
+  // #165: the mobile menu must close on an outside click and when the
+  // viewport grows to desktop (xl), stay closed when shrinking back to
+  // mobile, and a link-click close must return focus to the toggle.
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 360, height: 640, deviceScaleFactor: 1, mobile: true,
+  });
+  const menuLoaded = cdp.once("Page.loadEventFired");
+  await cdp.send("Page.navigate", { url: `${baseUrl}?scenario=menu165` });
+  await menuLoaded;
+  const menuPhase1 = await cdp.send("Runtime.evaluate", {
+    awaitPromise: true,
+    returnByValue: true,
+    expression: `(async () => {
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const toggle = document.getElementById("mobile-menu-toggle");
+      const nav = document.getElementById("mobile-nav");
+      const expanded = () => toggle?.getAttribute("aria-expanded");
+      if (!toggle || !nav) throw new Error("mobile menu markup missing");
+      toggle.click(); await sleep(250);
+      const opened = expanded();
+      document.querySelector("main")?.click(); await sleep(50);
+      const afterOutsideClick = expanded();
+      toggle.click(); await sleep(250);
+      const reopened = expanded();
+      nav.querySelector(".mobile-nav-link")?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      await sleep(50);
+      return {
+        opened,
+        afterOutsideClick,
+        reopened,
+        afterLinkClick: expanded(),
+        focusAfterLink: document.activeElement === toggle,
+      };
+    })()`,
+  });
+  if (menuPhase1.exceptionDetails) {
+    throw new Error(`menu scenario (phase 1) failed: ${JSON.stringify(menuPhase1.exceptionDetails.exception ?? menuPhase1.exceptionDetails)}`);
+  }
+  const m1 = menuPhase1.result.value;
+  assert.strictEqual(m1.opened, "true", "#165 menu opens from the toggle");
+  assert.strictEqual(m1.afterOutsideClick, "false", "#165 outside click closes the menu");
+  assert.strictEqual(m1.reopened, "true", "#165 menu reopens from the toggle");
+  assert.strictEqual(m1.afterLinkClick, "false", "#165 link click closes the menu");
+  assert.strictEqual(m1.focusAfterLink, true, "#165 link-click close returns focus to the toggle");
+
+  const reopen = await cdp.send("Runtime.evaluate", {
+    awaitPromise: true,
+    returnByValue: true,
+    expression: `(async () => {
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const toggle = document.getElementById("mobile-menu-toggle");
+      await sleep(250);
+      toggle?.click();
+      await sleep(50);
+      return toggle?.getAttribute("aria-expanded");
+    })()`,
+  });
+  if (reopen.exceptionDetails) {
+    throw new Error(`menu scenario (reopen) failed: ${JSON.stringify(reopen.exceptionDetails.exception ?? reopen.exceptionDetails)}`);
+  }
+  assert.strictEqual(reopen.result.value, "true", "#165 menu opens again before resize");
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1280, height: 800, deviceScaleFactor: 1, mobile: false,
+  });
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 360, height: 640, deviceScaleFactor: 1, mobile: true,
+  });
+  const afterResize = await cdp.send("Runtime.evaluate", {
+    awaitPromise: true,
+    returnByValue: true,
+    expression: `(async () => {
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      await sleep(150);
+      const toggle = document.getElementById("mobile-menu-toggle");
+      const nav = document.getElementById("mobile-nav");
+      return {
+        expanded: toggle?.getAttribute("aria-expanded"),
+        navHidden: nav?.classList.contains("hidden"),
+      };
+    })()`,
+  });
+  if (afterResize.exceptionDetails) {
+    throw new Error(`menu scenario (resize) failed: ${JSON.stringify(afterResize.exceptionDetails.exception ?? afterResize.exceptionDetails)}`);
+  }
+  assert.strictEqual(afterResize.result.value.expanded, "false", "#165 growing to desktop xl closes the menu");
+  assert.strictEqual(afterResize.result.value.navHidden, true, "#165 menu stays closed back on mobile width");
+  await cdp.send("Emulation.clearDeviceMetricsOverride", {});
+  console.log("check-mobile-menu: outside-click/resize close + toggle focus restore OK");
 });
 console.log("check-dist: served HTML contracts OK");
