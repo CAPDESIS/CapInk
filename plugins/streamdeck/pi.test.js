@@ -1,5 +1,5 @@
 "use strict";
-// #211: Property Inspector (pi.js) coverage — port/host validation, corrupt
+// #211: Property Inspector (pi.js) coverage: port/host validation, corrupt
 // settings on load, and setGlobalSettings emission. pi.js is a browser IIFE,
 // so it runs in a vm context with minimal document/window/WebSocket stubs.
 const assert = require("assert");

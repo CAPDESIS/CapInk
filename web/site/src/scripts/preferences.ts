@@ -96,8 +96,14 @@ export function initPreferences(hooks: {
     state.lang = lang;
     document.documentElement.lang = lang;
     const dict = translations[lang];
-    document.title = dict.page_title;
-    document.getElementById("meta-description")?.setAttribute("content", dict.meta_description);
+    // The 404 page keeps its own title and description when the language changes.
+    const root = document.documentElement;
+    const titleKey = (root.dataset.titleKey ?? "page_title") as keyof typeof dict;
+    const descriptionKey = (root.dataset.descriptionKey ?? "meta_description") as keyof typeof dict;
+    document.title = dict[titleKey] ?? dict.page_title;
+    document
+      .getElementById("meta-description")
+      ?.setAttribute("content", dict[descriptionKey] ?? dict.meta_description);
     document
       .getElementById("meta-og-locale")
       ?.setAttribute("content", lang === "es" ? "es_MX" : "en_US");

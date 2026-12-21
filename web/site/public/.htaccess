@@ -1,3 +1,6 @@
+# Serve the branded 404 page (#156) instead of the host generic error page.
+ErrorDocument 404 /404.html
+
 # Canonical host (#199): www.capink.pro 301-redirects to the apex so both
 # hosts never serve duplicate content (they would split localStorage and
 # SEO signals). The scheme rule trusts X-Forwarded-Proto when present so

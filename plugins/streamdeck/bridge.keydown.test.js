@@ -187,8 +187,8 @@ test("keyDown dispatch over fake Stream Deck socket to real TCP", async () => {
     const alert = ws.sent.find((m) => m.event === "showAlert");
     assert.deepStrictEqual(alert, { event: "showAlert", context: "ctx-2" });
 
-    // Boundary port in per-key settings is dropped (falls back to default
-    // 9002, where nothing listens here) and still alerts instead of crashing.
+    // An out-of-range port in per-key settings fails closed (no fallback to the
+    // default 9002): no server receives the request and the key still alerts.
     await ws.onmessage({
       data: JSON.stringify({
         event: "keyDown",

@@ -228,6 +228,12 @@ jobs:
             sleep 5
           done
 
+          NOT_FOUND_BODY="$(mktemp)"
+          NOT_FOUND_STATUS="$(curl -sS -o "$NOT_FOUND_BODY" -w '%{http_code}' --max-time 20 "https://capink.pro/this-page-does-not-exist-$GITHUB_SHA")"
+          test "$NOT_FOUND_STATUS" = "404"
+          grep -Fq "Page not found | CapInk" "$NOT_FOUND_BODY"
+          rm -f "$NOT_FOUND_BODY"
+
           THEME_JS="$(curl -fsSL --max-time 20 "https://capink.pro/theme-init.js")"
           echo "Verified /theme-init.js -> ${#THEME_JS} B"
           printf '%s' "$THEME_JS" | grep -Fq "capink-theme"

@@ -11,8 +11,10 @@ const en = translations.en;
   title={en.nf_page_title}
   description={en.nf_meta_description}
   robots="noindex, follow"
+  titleKey="nf_page_title"
+  descriptionKey="nf_meta_description"
 >
-  <SiteHeader />
+  <SiteHeader rooted />
   <main id="main-content">
     <section class="hero-glow pt-8 pb-12 sm:pt-12 sm:pb-16">
       <div class="mx-auto max-w-3xl px-4 sm:px-6">
@@ -33,7 +35,7 @@ const en = translations.en;
       </div>
     </section>
   </main>
-  <SiteFooter />
+  <SiteFooter rooted />
   <script>
     import { initApp } from "../scripts/main";
     initApp();

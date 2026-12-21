@@ -71,6 +71,16 @@ const notFound = fs.readFileSync(new URL("./dist/404.html", import.meta.url), "u
 assert.ok(notFound.includes("Page not found | CapInk"), "dist/404.html must carry the CapInk 404 title");
 assert.ok(notFound.includes('content="noindex, follow"'), "404 page must be noindex");
 assert.ok(/<a[^>]*href="\/"[^>]*data-i18n="nf_home_label"/.test(notFound), "404 page must link home");
+assert.match(
+  fs.readFileSync(new URL("./public/.htaccess", import.meta.url), "utf8"),
+  /^ErrorDocument 404 \/404\.html$/m,
+  ".htaccess must serve the branded 404 page (#156)",
+);
+const notFoundHeaderLinks = notFound.match(/<nav[^>]*data-i18n-aria-label="primary_nav_label"[\s\S]*?<\/nav>/)?.[0] ?? "";
+assert.ok(
+  notFoundHeaderLinks.includes('href="/#demo"') && !/href="#/.test(notFoundHeaderLinks),
+  "404 header links must be rooted (/#section) so they reach the home page sections",
+);
 
 const panelTags = html.match(/<div[^>]*data-eng-panel="[^"]+"[^>]*>/g) ?? [];
 assert.ok(panelTags.length >= 4, "engineering panels must be rendered");
@@ -227,6 +237,42 @@ await withBrowserSession(async ({ cdp, baseUrl }) => {
     }
     assert.strictEqual(state.priceVisible, true, "visible Pro price element must be rendered in the browser");
     assert.strictEqual(state.price, expectedPrice, `visible Pro price must match the JSON-LD offer (${expectedPrice}) after selecting ${lang}`);
+  }
+
+  // #156: the 404 page keeps its own title and description after a language change
+  // (the language switcher used to overwrite them with the home page ones).
+  for (const [lang, title] of [
+    ["es", "Página no encontrada | CapInk"],
+    ["en", "Page not found | CapInk"],
+  ]) {
+    const nfLoaded = cdp.once("Page.loadEventFired");
+    await cdp.send("Page.navigate", { url: `${baseUrl}404.html?scenario=nf-${lang}` });
+    await nfLoaded;
+    const nf = await cdp.send("Runtime.evaluate", {
+      awaitPromise: true,
+      returnByValue: true,
+      expression: `(async () => {
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        document.querySelector('[data-lang-btn="${lang}"]')?.click();
+        await sleep(150);
+        return {
+          title: document.title,
+          description: document.getElementById("meta-description")?.getAttribute("content") ?? null,
+        };
+      })()`,
+    });
+    if (nf.exceptionDetails) {
+      throw new Error(`404 scenario failed (${lang}): ${JSON.stringify(nf.exceptionDetails.exception ?? nf.exceptionDetails)}`);
+    }
+    assert.strictEqual(nf.result.value.title, title, `404 title must stay localized (${lang})`);
+    assert.ok(
+      nf.result.value.description && !nf.result.value.description.includes("Draw, highlight") && nf.result.value.description.length > 10,
+      `404 description must not be replaced by the home description (${lang})`,
+    );
+    const expectedDescription = lang === "es"
+      ? "Esta página de CapInk no existe o se movió. Vuelve al inicio."
+      : "This CapInk page does not exist or has moved. Head back home.";
+    assert.strictEqual(nf.result.value.description, expectedDescription, `404 meta description (${lang})`);
   }
 
   // #165: the mobile menu must close on an outside click and when the
