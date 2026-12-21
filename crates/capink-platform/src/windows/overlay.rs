@@ -8610,6 +8610,55 @@ mod tests {
     }
 
     #[test]
+    fn display_change_with_new_geometry_clears_pointer_state_and_frozen_frame() {
+        let _lock = OVERLAY_TEST_LOCK.lock();
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(None);
+        // A stale geometry the real monitor can never match, so the message is a real change.
+        let stale = MonitorRect::new(MonitorId(9999), 123, 45, 640, 480, 1.0).unwrap();
+        {
+            let mut st = rc.borrow_mut();
+            st.monitor = stale;
+            st.mouse_down = true;
+            st.panning = true;
+            st.active_pen_contact = Some((
+                PointerSource::Pen,
+                PenButton::Primary,
+                PointSample::new(0.4, 0.4, 0.5, 1_000),
+            ));
+        }
+        {
+            let mut eng = engine.lock();
+            eng.set_monitor(stale);
+            eng.set_frozen_frame(Some(FrozenFrame {
+                width: 2,
+                height: 2,
+                rgba: vec![255; 16],
+            }));
+        }
+        // SAFETY: Synchronous Win32 message to the live hidden overlay HWND.
+        unsafe {
+            SendMessageW(hwnd, WM_DISPLAYCHANGE, Some(WPARAM(32)), Some(LPARAM(0)));
+        }
+        let st = rc.borrow();
+        assert!(!st.mouse_down, "mouse gesture must be dropped");
+        assert!(!st.panning, "panning must be dropped");
+        assert!(
+            st.active_pen_contact.is_none(),
+            "pen contact must be dropped"
+        );
+        assert_ne!(
+            st.monitor.id, stale.id,
+            "monitor follows the enumerated geometry"
+        );
+        assert!(
+            engine.lock().frozen_frame_generation().is_none(),
+            "frozen frame from the old geometry must be gone"
+        );
+        drop(st);
+        dispatch_tray_action(hwnd, &rc, TrayAction::Quit);
+    }
+
+    #[test]
     fn escape_hotkey_conflict_warns_once_and_does_not_repeat_on_resync() {
         let _lock = OVERLAY_TEST_LOCK.lock();
         let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(None);

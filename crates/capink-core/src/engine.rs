@@ -1267,15 +1267,27 @@ impl CapInkEngine {
     }
 
     pub fn set_monitor(&mut self, monitor: MonitorRect) {
-        // A monitor change mid-gesture (disconnect/rotate/retarget) must
-        // not carry the in-progress interaction or a frozen frame captured
-        // at the old resolution/orientation across the geometry jump
-        // (#201). Cancel the gesture against the old geometry first, then
-        // leave FrozenScreen exactly like set_board_mode does on exit
-        // (frame dropped, zoom reset).
-        self.cancel_active_interaction();
-        if self.doc.mode == BoardMode::FrozenScreen {
-            self.set_board_mode(BoardMode::Transparent);
+        // A real geometry change (other monitor, origin or physical size) mid-gesture must not
+        // carry the in-progress interaction or a frozen frame captured at the old
+        // resolution/orientation across the jump (#201). WM_DISPLAYCHANGE also arrives for
+        // changes on OTHER monitors, so an identical geometry keeps strokes, text editing and
+        // the frozen screen untouched.
+        let current = self.doc.monitor;
+        let geometry_changed = current.id != monitor.id
+            || current.phys_x != monitor.phys_x
+            || current.phys_y != monitor.phys_y
+            || current.physical_width() != monitor.physical_width()
+            || current.physical_height() != monitor.physical_height();
+        if geometry_changed {
+            self.cancel_active_interaction();
+            // Magnifier and Redact also read `frozen_frame` outside FrozenScreen, so drop it
+            // and reset the zoom whatever the mode is.
+            self.frozen_frame = None;
+            self.zoom_scale = 1.0;
+            self.zoom_center = (0.5, 0.5);
+            if self.doc.mode == BoardMode::FrozenScreen {
+                self.set_board_mode(BoardMode::Transparent);
+            }
         }
         self.doc.monitor = monitor;
         self.doc.recompute_all_bounds();
@@ -5736,6 +5748,57 @@ mod tests {
         assert_ne!(engine.doc.mode, BoardMode::FrozenScreen);
         assert!(engine.frozen_frame.is_none());
         assert_eq!(engine.doc.monitor, mon2);
+    }
+
+    #[test]
+    fn set_monitor_with_same_geometry_keeps_stroke_and_frozen_screen() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.5, 1_000_000),
+        );
+        engine.set_frozen_frame(Some(FrozenFrame {
+            width: 2,
+            height: 2,
+            rgba: vec![255; 16],
+        }));
+        engine.set_board_mode(BoardMode::FrozenScreen);
+        engine.set_zoom(2.0, (0.3, 0.4));
+
+        // Same id, origin and physical size: a display change on
+        // another monitor must not wipe the user's work.
+        let same = MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap();
+        engine.set_monitor(same);
+
+        assert!(engine.active_stroke().is_some());
+        assert_eq!(engine.doc.mode, BoardMode::FrozenScreen);
+        assert!(engine.frozen_frame.is_some());
+        assert_eq!(engine.zoom_scale, 2.0);
+    }
+
+    #[test]
+    fn set_monitor_geometry_change_drops_frozen_frame_outside_frozen_mode() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        // Magnifier/Redact style use: a frozen frame while the board is Transparent.
+        engine.set_frozen_frame(Some(FrozenFrame {
+            width: 2,
+            height: 2,
+            rgba: vec![255; 16],
+        }));
+        engine.set_zoom(2.0, (0.3, 0.4));
+        assert_eq!(engine.doc.mode, BoardMode::Transparent);
+        assert!(engine.frozen_frame.is_some());
+
+        let moved = MonitorRect::new(MonitorId(2), 1280, 0, 1280, 720, 1.0).unwrap();
+        engine.set_monitor(moved);
+
+        assert!(engine.frozen_frame.is_none());
+        assert_eq!(engine.zoom_scale, 1.0);
+        assert_eq!(engine.zoom_center, (0.5, 0.5));
     }
 
     #[test]
