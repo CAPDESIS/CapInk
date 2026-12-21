@@ -12,7 +12,7 @@ This guide defines the non-negotiable architecture, safety, localization, themin
 |---|---|---|
 | `crates/capink-core` | Vector ink model (`BoardDeck`, `BoardDocument`, `Stroke`, `ShapeItem`, `TextItem`, `StepBadgeItem`), `OneEuroFilter2D`, `PalmRejectionState`, `256×256` `TileGrid` bitset, `QualityController` (`Q3Ultra`→`Q0LowLatency`), `HardwareProfileSpec` / `PerformanceProfile`, `i18n` (`Locale`, `UiKey`, `tr`), `ToolbarPalette` / `ResponsiveToolbarLayout`, `ActionDebouncer`, US/LATAM hotkeys, `AppConfig`, WinAnsi PDF 1.4 export | **`#![forbid(unsafe_code)]`** |
 | `crates/capink-license` | Pure-Rust constant-time RFC 8032 Ed25519 offline verifier (`CAPINK1.<payload>.<sig>`, small-order point rejection, `subtle` + `zeroize`) & `CAPINK-UPDATE-V1` manifest + constant-time SHA-256 verification | **`#![forbid(unsafe_code)]`** |
-| `crates/capink-protocol` | Hardened OSC 1.0 UDP parser (`127.0.0.1:9001`), TCP JSON-RPC bridge (`127.0.0.1:9002`), LAN Mobile Companion stroke packets, XML-AST allowlist `sanitize_svg` | **`#![forbid(unsafe_code)]`** |
+| `crates/capink-protocol` | Hardened OSC 1.0 UDP parser (`127.0.0.1:9001`), TCP JSON-RPC bridge (`127.0.0.1:9002`), LAN Mobile Companion stroke packets | **`#![forbid(unsafe_code)]`** |
 | `crates/capink-diag` | `TelemetryRing` (`p50/p95/p99`), daily `RollingLogger`, `scrub_sensitive` (home paths, emails, `CAPINK1.*`, `auth_token`, `license_token`), pure-Rust `diag.zip` builder | **`#![forbid(unsafe_code)]`** |
 | `apps/desktop` | `capink` binary: CLI (`--smoke`, `--bench`, `--json`, `--check-env`, `--diag-zip`, `--config`, `--activate`, `--account-status`, `--verify-update-manifest`), `AppConfig` persistence, OSC/TCP listeners, overlay + tray + hotkeys launch | **`#![forbid(unsafe_code)]`** (`apps/desktop/src/main.rs`) |
 | `crates/capink-render` | `SoftwareTiledRenderer` (`256×256` per-tile clipping, PNG encoder) + `WindowsD2dSurface` (`Direct2D 1.1 + DirectWrite + DirectComposition`, `committed_cache`, Freeze+Zoom) | Safe CPU; Win32/COM `unsafe` isolated to `windows_d2d.rs` with `// SAFETY:` |
@@ -141,7 +141,7 @@ For `web/site` or `plugins/streamdeck`:
 
 - `crates/capink-core` (`#![forbid(unsafe_code)]`): Vector model (`BoardDeck`), `OneEuroFilter2D`, `PalmRejectionState`, `256×256` `TileGrid`, `QualityController` (`Q3Ultra`→`Q0LowLatency`), `HardwareProfileSpec`/`PerformanceProfile`, `i18n` (`Locale::{En, Es}`, `UiKey`, `tr`), `ToolbarPalette` (`Dark`/`Light`/`HighContrast`), `ActionDebouncer`, US/LATAM hotkeys, `AppConfig`, WinAnsi PDF 1.4 export.
 - `crates/capink-license` (`#![forbid(unsafe_code)]`): Pure-Rust constant-time RFC 8032 Ed25519 offline verifier (`CAPINK1.*`, small-order rejection) + `CAPINK-UPDATE-V1` manifest verification.
-- `crates/capink-protocol` (`#![forbid(unsafe_code)]`): OSC 1.0 UDP (`127.0.0.1:9001`), TCP JSON-RPC (`127.0.0.1:9002`), LAN mobile packets, XML-AST `sanitize_svg`.
+- `crates/capink-protocol` (`#![forbid(unsafe_code)]`): OSC 1.0 UDP (`127.0.0.1:9001`), TCP JSON-RPC (`127.0.0.1:9002`), LAN mobile packets.
 - `crates/capink-diag` (`#![forbid(unsafe_code)]`): `TelemetryRing`, `RollingLogger`, `scrub_sensitive` (`CAPINK1.*`, `auth_token`, `license_token`), `diag.zip` generator.
 - `crates/capink-render`: `SoftwareTiledRenderer` (`256×256` per-tile clipping, PNG export) + `WindowsD2dSurface` (`Direct2D 1.1 + DirectWrite + DirectComposition`, `committed_cache`, Freeze+Zoom).
 - `crates/capink-platform`: Trait adapters (`traits.rs`: `DisplayProbe`) + `windows/`, `macos.rs`, `linux.rs`.
