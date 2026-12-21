@@ -142,6 +142,13 @@ pub fn notify_overlay_wakeup_persist() {
 }
 
 /// Dispatches an execution action (`EXEC_ACTION_*`) to the active Win32 overlay UI thread.
+/// Clears `OVERLAY_HWND` only while it still names `hwnd`. A destroyed window must not erase the
+/// handle of a newer overlay that already registered itself (the destroy of an old window can
+/// run after the new one was created).
+fn clear_overlay_hwnd_if_current(hwnd: HWND) {
+    let _ = OVERLAY_HWND.compare_exchange(hwnd.0 as isize, 0, Ordering::AcqRel, Ordering::Acquire);
+}
+
 pub fn notify_overlay_exec_action(exec_code: usize) -> bool {
     let raw = OVERLAY_HWND.load(Ordering::Acquire);
     if raw == 0 {
@@ -4601,7 +4608,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
     }
 
     if msg == WM_NCDESTROY {
-        OVERLAY_HWND.store(0, Ordering::Release);
+        clear_overlay_hwnd_if_current(hwnd);
         // SAFETY: Reclaiming owning `Rc<RefCell<OverlayState>>` from `GWLP_USERDATA` and zeroing slot.
         // Any outer stack frame holding a cloned `Rc` keeps `OverlayState` valid until it returns.
         unsafe {
@@ -6452,7 +6459,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             LRESULT(0)
         }
         WM_DESTROY => {
-            OVERLAY_HWND.store(0, Ordering::Release);
+            clear_overlay_hwnd_if_current(hwnd);
             let (
                 was_timer,
                 was_halo_timer,
@@ -6623,7 +6630,7 @@ mod tests {
                     drain_thread_messages();
                 }
             }
-            OVERLAY_HWND.store(0, Ordering::Release);
+            clear_overlay_hwnd_if_current(self.hwnd);
             for dir in &self.temp_dirs {
                 let _ = std::fs::remove_dir_all(dir);
             }
@@ -6649,7 +6656,11 @@ mod tests {
         LPARAM((((y as u16 as usize) << 16) | (x as u16 as usize)) as isize)
     }
 
+    // Every overlay window (re)writes the process-wide OVERLAY_HWND, so creating one without
+    // holding OVERLAY_TEST_LOCK races the event-loop e2e test. Requiring the guard as a
+    // parameter turns a missing lock into a compile error instead of an intermittent failure.
     fn create_hidden_test_overlay(
+        _lock_proof: &parking_lot::MutexGuard<'_, ()>,
         export_dir: Option<PathBuf>,
     ) -> (
         HWND,
@@ -7030,7 +7041,8 @@ mod tests {
     fn hidden_overlay_wm_create_and_all_dispatch_action_variants() {
         let _lock = OVERLAY_TEST_LOCK.lock();
         let export_dir = make_test_temp_dir("pdf");
-        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(Some(export_dir.clone()));
+        let (hwnd, rc, engine, _guard) =
+            create_hidden_test_overlay(&_lock, Some(export_dir.clone()));
 
         assert!(is_overlay_alive(hwnd));
         assert_eq!(OVERLAY_HWND.load(Ordering::Acquire), hwnd.0 as isize);
@@ -7216,7 +7228,7 @@ mod tests {
         )
         .unwrap();
 
-        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(Some(temp_dir.clone()));
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(&_lock, Some(temp_dir.clone()));
         rc.borrow_mut().config_path = Some(cfg_path);
 
         // ToggleOverlay & ToggleClickThrough & ToggleToolbarCaptureVisibility
@@ -7323,7 +7335,8 @@ mod tests {
         // Success: zip written under the override dir and the success HUD
         // flag pends for the UI thread (#124).
         let temp_dir = make_test_temp_dir("diag_success");
-        let (hwnd, rc, _engine, _guard) = create_hidden_test_overlay(Some(temp_dir.clone()));
+        let (hwnd, rc, _engine, _guard) =
+            create_hidden_test_overlay(&_lock, Some(temp_dir.clone()));
         dispatch_tray_action(hwnd, &rc, TrayAction::ExportDiagnostics);
         let zips: Vec<PathBuf> = std::fs::read_dir(&temp_dir)
             .unwrap()
@@ -7345,7 +7358,7 @@ mod tests {
         let blocker_dir = make_test_temp_dir("diag_failure");
         let blocker = blocker_dir.join("not-a-directory");
         std::fs::write(&blocker, b"x").unwrap();
-        let (hwnd, rc, _engine, _guard) = create_hidden_test_overlay(Some(blocker.clone()));
+        let (hwnd, rc, _engine, _guard) = create_hidden_test_overlay(&_lock, Some(blocker.clone()));
         dispatch_tray_action(hwnd, &rc, TrayAction::ExportDiagnostics);
         assert!(EXPORT_FAILURE_PENDING.swap(false, Ordering::AcqRel));
         assert!(!EXPORT_SUCCESS_PENDING.swap(false, Ordering::AcqRel));
@@ -7357,7 +7370,7 @@ mod tests {
         let _lock = OVERLAY_TEST_LOCK.lock();
         EXPORT_FAILURE_PENDING.store(false, Ordering::Release);
         let (hwnd, rc, engine, _guard) =
-            create_hidden_test_overlay(Some(make_test_temp_dir("clipboard_feedback")));
+            create_hidden_test_overlay(&_lock, Some(make_test_temp_dir("clipboard_feedback")));
 
         // Failure (e.g. clipboard occupied): the export-failure HUD pends.
         report_clipboard_result(&rc, &Err(PlatformError::Os("clipboard busy".to_string())));
@@ -7392,7 +7405,7 @@ mod tests {
     #[test]
     fn hidden_overlay_mouse_stroke_capture_changed_and_wheel_zoom() {
         let _lock = OVERLAY_TEST_LOCK.lock();
-        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(None);
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(&_lock, None);
 
         // SAFETY: Sending mouse stroke sequence to hidden overlay HWND.
         unsafe {
@@ -7494,7 +7507,7 @@ mod tests {
     #[test]
     fn hidden_overlay_text_block_session_char_surrogate_keys_killfocus_and_tool_switch() {
         let _lock = OVERLAY_TEST_LOCK.lock();
-        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(None);
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(&_lock, None);
 
         dispatch_action(hwnd, &rc, Action::SelectTool(ToolKind::TextBlock));
 
@@ -7615,7 +7628,7 @@ mod tests {
     #[test]
     fn hidden_overlay_fading_ink_timer_and_pointer_wintab_proximity_lifecycle() {
         let _lock = OVERLAY_TEST_LOCK.lock();
-        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(None);
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(&_lock, None);
 
         // 1. Fading ink stroke arms WM_TIMER and expires cleanly
         engine.lock().fading_ink_enabled = true;
@@ -7729,7 +7742,7 @@ mod tests {
     #[test]
     fn hidden_overlay_window_messages_and_isolated_obscure_hotkeys() {
         let _lock = OVERLAY_TEST_LOCK.lock();
-        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(None);
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(&_lock, None);
 
         // SAFETY: Exercising Win32 window message handlers on hidden overlay HWND.
         unsafe {
@@ -7987,8 +8000,12 @@ mod tests {
         let start = Instant::now();
         let deadline = start + Duration::from_secs(15);
         let mut quit_dispatched = false;
+        let mut attempts = 0u32;
+        let mut hwnd_seen_nonzero = false;
         while !worker.is_finished() && Instant::now() < deadline {
             if OVERLAY_HWND.load(Ordering::Acquire) != 0 {
+                hwnd_seen_nonzero = true;
+                attempts += 1;
                 notify_overlay_wakeup();
                 if notify_overlay_exec_action(EXEC_ACTION_QUIT) {
                     quit_dispatched = true;
@@ -7997,10 +8014,21 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
 
-        assert!(
-            quit_dispatched,
-            "the event loop was running but the quit request could not be dispatched"
-        );
+        if !quit_dispatched {
+            let hwnd_now = OVERLAY_HWND.load(Ordering::Acquire);
+            let finished = worker.is_finished();
+            let outcome = if finished {
+                format!("{:?}", worker.join())
+            } else {
+                "still running".to_owned()
+            };
+            panic!(
+                "the event loop was running but the quit request could not be dispatched \
+                 (attempts={attempts}, hwnd_seen_nonzero={hwnd_seen_nonzero}, hwnd_now={hwnd_now}, \
+                 worker_finished={finished}, worker_outcome={outcome}, elapsed={:?})",
+                start.elapsed()
+            );
+        }
         let join_res = worker.join().expect("overlay worker thread panicked");
         let elapsed = start.elapsed();
         let _ = std::fs::remove_dir_all(&temp_dir);
@@ -8016,7 +8044,7 @@ mod tests {
     #[test]
     fn action_debouncer_and_multimonitor_and_tray_settings_persist() {
         let _lock = OVERLAY_TEST_LOCK.lock();
-        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(None);
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(&_lock, None);
         let temp_dir = make_test_temp_dir("tray_persist");
         let cfg_path = temp_dir.join("config.json");
         let m1 =
@@ -8109,7 +8137,7 @@ mod tests {
         let _lock = OVERLAY_TEST_LOCK.lock();
         let temp_dir = make_test_temp_dir("wave4_overlay");
         let cfg_path = temp_dir.join("config.json");
-        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(Some(temp_dir.clone()));
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(&_lock, Some(temp_dir.clone()));
         rc.borrow_mut().config_path = Some(cfg_path.clone());
 
         // 1. SelectTool clears click_through immediately
@@ -8363,7 +8391,7 @@ mod tests {
         }
 
         let _lock = OVERLAY_TEST_LOCK.lock();
-        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(None);
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(&_lock, None);
 
         // Create a real backing target HWND behind our visible 120x120 test overlay at (40, 40)
         // SAFETY: Creating backing window and positioning/showing the test overlay at (40, 40) 120x120.
@@ -8524,8 +8552,28 @@ mod tests {
     }
 
     #[test]
+    fn destroying_a_stale_overlay_window_keeps_the_live_overlay_hwnd() {
+        let _lock = OVERLAY_TEST_LOCK.lock();
+        let (stale, _rc_a, _engine_a, _guard_a) = create_hidden_test_overlay(&_lock, None);
+        let (live, _rc_b, _engine_b, _guard_b) = create_hidden_test_overlay(&_lock, None);
+        assert_eq!(OVERLAY_HWND.load(Ordering::Acquire), live.0 as isize);
+
+        // SAFETY: Destroying the older hidden overlay window on its owning (test) thread.
+        unsafe {
+            let _ = DestroyWindow(stale);
+        }
+        assert_eq!(
+            OVERLAY_HWND.load(Ordering::Acquire),
+            live.0 as isize,
+            "destroying an old overlay must not clear the HWND of the live one"
+        );
+        assert!(notify_overlay_exec_action(EXEC_ACTION_TOGGLE_OVERLAY));
+    }
+
+    #[test]
     fn cursor_halo_timer_keycast_and_camera_toggle_lifecycle() {
-        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(None);
+        let _lock = OVERLAY_TEST_LOCK.lock();
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(&_lock, None);
 
         // 1. Enabling Cursor Halo while click-through arms CURSOR_HALO_TIMER_ID
         dispatch_action(hwnd, &rc, Action::ToggleClickThrough);
@@ -8644,7 +8692,7 @@ mod tests {
     #[test]
     fn display_change_with_new_geometry_clears_pointer_state_and_frozen_frame() {
         let _lock = OVERLAY_TEST_LOCK.lock();
-        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(None);
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(&_lock, None);
         // A stale geometry the real monitor can never match, so the message is a real change.
         let stale = MonitorRect::new(MonitorId(9999), 123, 45, 640, 480, 1.0).unwrap();
         {
@@ -8697,7 +8745,7 @@ mod tests {
     #[test]
     fn escape_hotkey_conflict_warns_once_and_does_not_repeat_on_resync() {
         let _lock = OVERLAY_TEST_LOCK.lock();
-        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(None);
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(&_lock, None);
         let attempts = std::cell::Cell::new(0u32);
         let busy = |_hwnd: HWND, _id: i32, _mods: HOT_KEY_MODIFIERS, _vk: u32| {
             attempts.set(attempts.get() + 1);
