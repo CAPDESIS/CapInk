@@ -424,11 +424,17 @@ describe("preferences: mobile navigation menu", () => {
 
   it("keeps the toggle aria-label localized while the menu is open", async () => {
     const { initPreferences } = await loadPreferences();
+    // The outside-click handler closes the menu when the language button lives outside
+    // #mobile-nav, so exercise the language switch from a button inside the open menu.
+    const esBtn = document.createElement("button");
+    esBtn.type = "button";
+    esBtn.dataset.langBtn = "es";
+    page.mobileNav.appendChild(esBtn);
     initPreferences({ onThemeChanged: vi.fn(), onLanguageChanged: vi.fn() });
     clickElement(page.mobileToggle);
     expect(page.mobileToggle.getAttribute("aria-label")).toBe(translations.en.nav_menu_close);
-    const esBtn = page.langButtons.find((b) => b.dataset.langBtn === "es")!;
     clickElement(esBtn);
+    expect(page.mobileToggle.getAttribute("aria-expanded")).toBe("true");
     expect(page.mobileToggle.getAttribute("aria-label")).toBe(translations.es.nav_menu_close);
     h.advance(181);
     clickElement(page.mobileToggle);

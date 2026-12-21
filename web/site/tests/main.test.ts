@@ -126,7 +126,8 @@ describe("main: initApp wiring", () => {
     expect(page.engPanels[2].hidden).toBe(false);
     expect(page.engPanels[0].hidden).toBe(true);
 
-    // No demo means no window/document demo listeners should be attached.
-    expect(h.globalListenerCount()).toBe(0);
+    // No demo means no demo listeners; the only global listener left is the mobile menu
+    // outside-click handler registered by preferences.
+    expect(h.trackedGlobalListeners()).toEqual([{ target: "document", type: "click" }]);
   });
 });
