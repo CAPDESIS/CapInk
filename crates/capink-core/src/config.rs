@@ -1568,7 +1568,7 @@ fn config_writer_loop(rx: mpsc::Receiver<ConfigWriteJob>) {
     while let Ok(job) = rx.recv() {
         match job {
             ConfigWriteJob::Update { id, path, mutate } => {
-                let result = AppConfig::update_locked(&path, |cfg| mutate(cfg));
+                let result = AppConfig::update_locked_at(&path, &mut |cfg| mutate(cfg));
                 finish_pending_update(id);
                 if let Err(e) = result {
                     report_config_write_error(&e.to_string());
@@ -1660,7 +1660,11 @@ impl AppConfig {
     /// Loads config from `path`, falling back to `Self::default()` if missing or malformed,
     /// recovering unaffected sections if only one section fails to parse, and always runs `sanitize()`.
     pub fn load_or_default(path: impl AsRef<Path>) -> Self {
-        let path = path.as_ref();
+        Self::load_or_default_at(path.as_ref())
+    }
+
+    // Non-generic body: one copy in the binary instead of one per path type.
+    fn load_or_default_at(path: &Path) -> Self {
         if let Ok(meta) = fs::metadata(path)
             && meta.len() > Self::MAX_CONFIG_BYTES
         {
@@ -1722,8 +1726,20 @@ impl AppConfig {
         path: impl AsRef<Path>,
         mutate: impl FnOnce(&mut AppConfig),
     ) -> Result<(), ConfigError> {
+        let mut mutate = Some(mutate);
+        Self::update_locked_at(path.as_ref(), &mut |cfg| {
+            if let Some(m) = mutate.take() {
+                m(cfg);
+            }
+        })
+    }
+
+    // Non-generic body: one copy in the binary instead of one per path/closure type.
+    fn update_locked_at(
+        path: &Path,
+        mutate: &mut dyn FnMut(&mut AppConfig),
+    ) -> Result<(), ConfigError> {
         static IN_PROCESS_LOCK: Mutex<()> = Mutex::new(());
-        let path = path.as_ref();
         let _guard = IN_PROCESS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
         if let Some(parent) = path.parent()
@@ -1743,10 +1759,10 @@ impl AppConfig {
             .open(&lock_path)?;
         lock_file.lock()?;
 
-        let mut cfg = Self::load_or_default(path);
+        let mut cfg = Self::load_or_default_at(path);
         mutate(&mut cfg);
         cfg.sanitize();
-        let result = cfg.save_atomic(path);
+        let result = cfg.save_atomic_at(path);
         let _ = lock_file.unlock();
         result
     }
@@ -1788,7 +1804,7 @@ impl AppConfig {
         if let Err(mpsc::SendError(job)) = config_writer_sender().send(job) {
             match job {
                 ConfigWriteJob::Update { id, path, mutate } => {
-                    let result = Self::update_locked(&path, |cfg| mutate(cfg));
+                    let result = Self::update_locked_at(&path, &mut |cfg| mutate(cfg));
                     finish_pending_update(id);
                     if let Err(e) = result {
                         report_config_write_error(&e.to_string());
@@ -1803,7 +1819,10 @@ impl AppConfig {
     /// so a reader never starts from data older than what the user already changed. Never waits
     /// for the writer or for the file lock.
     pub fn load_with_pending(path: impl AsRef<Path>) -> AppConfig {
-        let path = path.as_ref();
+        Self::load_with_pending_at(path.as_ref())
+    }
+
+    fn load_with_pending_at(path: &Path) -> AppConfig {
         // Snapshot the queue BEFORE reading the file: an update that finishes in between is then
         // applied twice (harmless, mutations are idempotent) instead of being missed.
         let queued: Vec<ConfigMutation> = PENDING_CONFIG_UPDATES
@@ -1816,7 +1835,7 @@ impl AppConfig {
                     .collect()
             })
             .unwrap_or_default();
-        let mut cfg = Self::load_or_default(path);
+        let mut cfg = Self::load_or_default_at(path);
         for mutate in queued {
             mutate(&mut cfg);
         }
@@ -1866,9 +1885,13 @@ impl AppConfig {
 
     /// Atomically saves a sanitized copy of this config using a unique temp file -> `sync_all()` -> `rename`.
     pub fn save_atomic(&self, path: impl AsRef<Path>) -> Result<(), ConfigError> {
+        self.save_atomic_at(path.as_ref())
+    }
+
+    // Non-generic body: one copy in the binary instead of one per path type.
+    fn save_atomic_at(&self, path: &Path) -> Result<(), ConfigError> {
         static SAVE_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
-        let path = path.as_ref();
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
