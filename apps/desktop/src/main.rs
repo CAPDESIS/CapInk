@@ -453,18 +453,14 @@ fn run_cli(cli: &Cli, startup_rss_kb: u64) -> Result<()> {
         let log_dir = capink_log_dir(&config_path);
         let logger = init_rolling_logger(log_dir.clone(), fallback_log_dir);
         let logs_raw = read_latest_rolling_log(&log_dir);
-        if let Err(err) = export_diag_zip(zip_path, &sys, &ring.summary(), &settings_json, &logs_raw)
+        if let Err(err) =
+            export_diag_zip(zip_path, &sys, &ring.summary(), &settings_json, &logs_raw)
         {
             // RollingLogger::append_line scrubs the message via scrub_sensitive.
             // The cause goes before the path: the home-path redactor consumes the rest of the line.
             if let Some(lg) = logger.as_ref()
-                && let Err(log_err) = lg.append_line(
-                    "ERROR",
-                    &format!(
-                        "Failed to export diag zip: {err} (destination: {})",
-                        zip_path.display()
-                    ),
-                )
+                && let Err(log_err) =
+                    lg.append_line(LogLevel::Error, &diag_zip_failure_line(&err, zip_path))
             {
                 eprintln!("[capink] Rolling log append failed: {log_err}");
             }
@@ -991,6 +987,15 @@ fn verify_update_artifact_file(
             capink_license::UpdateError::ArtifactIo(msg) => anyhow::anyhow!("{msg}"),
             other => anyhow::anyhow!("{other}"),
         },
+    )
+}
+
+/// Log line for a failed `--diag-zip` export. The cause goes before the destination because the
+/// home-path redactor consumes everything after a home path.
+fn diag_zip_failure_line(err: &dyn std::fmt::Display, zip_path: &Path) -> String {
+    format!(
+        "Failed to export diag zip: {err} (destination: {})",
+        zip_path.display()
     )
 }
 
@@ -3537,6 +3542,20 @@ mod tests {
         assert_eq!(engine.config.base_pen_width_dip, 7.5);
 
         let _ = std::fs::remove_dir_all(cfg_path.parent().unwrap());
+    }
+
+    #[test]
+    fn diag_zip_failure_line_keeps_cause_after_home_path_redaction() {
+        let line = diag_zip_failure_line(
+            &"I/O failure: not a directory",
+            Path::new(r"C:\Users\alice\Desktop\diag.zip"),
+        );
+        let scrubbed = capink_diag::scrub_sensitive(&line);
+        assert!(
+            scrubbed.contains("I/O failure: not a directory"),
+            "{scrubbed}"
+        );
+        assert!(!scrubbed.contains("alice"), "{scrubbed}");
     }
 
     #[test]

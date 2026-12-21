@@ -249,8 +249,10 @@ fn cli_diag_zip_failure_exits_nonzero_and_logs_scrubbed_error() {
         !log_txt.contains("secretuser999@example.com"),
         "sensitive destination path leaked into rolling log: {log_txt}"
     );
+    // On Windows the temp dir lives under a home path, so the home-path redactor may consume the
+    // destination (including the email) as <USER> before the email scrubber runs.
     assert!(
-        log_txt.contains("<EMAIL>"),
+        log_txt.contains("<EMAIL>") || log_txt.contains("<USER>"),
         "scrubbed destination marker missing: {log_txt}"
     );
 }
