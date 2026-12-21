@@ -70,12 +70,13 @@ pub use i18n::{
     keycast_style_label, tr,
 };
 pub use model::{
-    Aabb2D, ActiveTextSession, BoardDeck, BoardDocument, BoardMode, CHUNK_SIZE, ColorRgba,
-    DEFAULT_TEXT_FONT_FAMILY, FontGenericCategory, FrozenFrame, GridStyle, MAX_STROKE_WIDTH_DIP,
-    MarkdownBlock, MarkdownLine, MarkdownLineRef, ModelError, MonitorId, MonitorRect,
-    PRESET_FONT_FAMILIES, PointSample, SegmentChunk, ShapeItem, ShapeKind, StepBadgeItem, Stroke,
-    StrokeStyleKind, TextItem, ToolKind, classify_font_family, default_text_font_family,
-    hsv_to_rgba, iter_markdown_lines, parse_markdown_lines, rainbow_color_at_arc,
+    Aabb2D, ActiveTextSession, BRIGHT_LUMA_THRESHOLD, BoardDeck, BoardDocument, BoardMode,
+    CHUNK_SIZE, ColorRgba, DEFAULT_TEXT_FONT_FAMILY, FontGenericCategory, FrozenFrame, GridStyle,
+    MAX_STROKE_WIDTH_DIP, MarkdownBlock, MarkdownLine, MarkdownLineRef, ModelError, MonitorId,
+    MonitorRect, PRESET_FONT_FAMILIES, PointSample, SegmentChunk, ShapeItem, ShapeKind,
+    StepBadgeItem, Stroke, StrokeStyleKind, TextItem, ToolKind, classify_font_family,
+    contrast_text_color, default_text_font_family, hsv_to_rgba, is_bright_color,
+    iter_markdown_lines, parse_markdown_lines, perceived_luma, rainbow_color_at_arc,
     sanitize_font_family,
 };
 pub use palm::{PalmDecision, PalmRejectionConfig, PalmRejectionState, PenButton, PointerSource};
@@ -93,8 +94,8 @@ pub use toolbar::{
     button_tooltip_for_slot_localized, compute_responsive_toolbar_layout,
     compute_responsive_toolbar_layout_oriented, compute_toolbar_origin_for_dims,
     compute_toolbar_origin_in_rect, compute_toolbar_origin_responsive, effective_scale,
-    hit_test_slot_index, hit_test_slot_index_layout, hit_test_slot_index_oriented,
-    is_divider_before, is_tool_slot, item_matches_tool, lerp_color, scale_px_with, slot_bounds_px,
-    slot_bounds_px_layout, slot_left_px, slot_left_px_layout, slot_rect_px_oriented,
-    tool_slot_index, toolbar_dimensions_for, toolbar_dimensions_for_scale,
+    highlighter_swatch_color, hit_test_slot_index, hit_test_slot_index_layout,
+    hit_test_slot_index_oriented, is_divider_before, is_tool_slot, item_matches_tool, lerp_color,
+    scale_px_with, slot_bounds_px, slot_bounds_px_layout, slot_left_px, slot_left_px_layout,
+    slot_rect_px_oriented, tool_slot_index, toolbar_dimensions_for, toolbar_dimensions_for_scale,
 };
