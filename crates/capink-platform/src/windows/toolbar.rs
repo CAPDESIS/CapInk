@@ -5067,6 +5067,68 @@ mod tests {
         );
     }
 
+    // The stored monitor goes stale when the window is dragged to another monitor; both
+    // WM_DPICHANGED and WM_EXITSIZEMOVE must refresh it from the HWND (#196).
+    #[test]
+    fn dpi_changed_and_exit_size_move_refresh_a_stale_monitor_from_the_hwnd() {
+        use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+
+        let _hwnd_lock = super::super::WIN32_HWND_TEST_LOCK.lock();
+        let owner = HiddenOwnerWindow::new();
+        let tmp = TempConfigGuard::new("stale_monitor");
+        let TestToolbarFixture {
+            engine: _engine,
+            tb,
+            guard: _guard,
+            rc,
+        } = create_hidden_full_toolbar(&owner, Some(tmp.0.clone()));
+        let stale = MonitorRect::new(MonitorId(9999), 7000, 7000, 640, 480, 1.0).unwrap();
+        let real = super::super::monitors::monitor_for_hwnd(tb.hwnd, stale);
+        assert_ne!(
+            real.id, stale.id,
+            "the real monitor must differ from the stale one"
+        );
+
+        rc.borrow_mut().monitor = stale;
+        let mut suggested = RECT {
+            left: 120,
+            top: 80,
+            right: 1120,
+            bottom: 180,
+        };
+        // SAFETY: Synchronous messages to the live hidden toolbar HWND; lparam outlives the call.
+        unsafe {
+            let _ = SendMessageW(
+                tb.hwnd,
+                WM_DPICHANGED,
+                Some(WPARAM((144 << 16) | 144)),
+                Some(LPARAM((&mut suggested as *mut RECT) as isize)),
+            );
+        }
+        {
+            let st = rc.borrow();
+            assert_eq!(
+                st.monitor.id, real.id,
+                "DPI change must refresh the monitor"
+            );
+            assert_eq!(
+                st.work_rect,
+                super::super::monitors::work_rect_for_monitor(&st.monitor)
+            );
+        }
+
+        rc.borrow_mut().monitor = stale;
+        // SAFETY: Synchronous message to the live hidden toolbar HWND.
+        unsafe {
+            let _ = SendMessageW(tb.hwnd, WM_EXITSIZEMOVE, Some(WPARAM(0)), Some(LPARAM(0)));
+        }
+        assert_eq!(
+            rc.borrow().monitor.id,
+            real.id,
+            "end of drag must refresh the monitor before saving the position"
+        );
+    }
+
     #[test]
     fn pillar2_wndproc_hittest_cursor_nc_tooltip_hover_and_timer_settle() {
         use windows::Win32::UI::WindowsAndMessaging::{HTCLIENT, IsWindowVisible, SendMessageW};
