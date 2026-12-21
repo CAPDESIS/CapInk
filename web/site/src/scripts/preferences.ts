@@ -133,6 +133,13 @@ export function initPreferences(hooks: {
       }
     });
 
+    document.querySelectorAll<HTMLAnchorElement>("[data-i18n-href]").forEach((el) => {
+      const key = el.getAttribute("data-i18n-href") as keyof typeof dict | null;
+      if (key && dict[key] !== undefined) {
+        el.setAttribute("href", dict[key]);
+      }
+    });
+
     if (textInput) {
       textInput.placeholder = dict.text_placeholder;
     }

@@ -104,7 +104,7 @@ Rendered directly by `SoftwareTiledRenderer::export_png_bytes()` from `CapInkEng
 
 ## Measured Multi-Platform Benchmarks & Coverage
 
-- **Test Suite & Code Coverage (CI run [`48624236792`](https://github.com/CAPDESIS/CapInk/actions/runs/48624236792), `main` @ `22304c0`):** `346` passing workspace tests on Windows (`windows-x86_64` and `windows-arm64`) and `250` on Linux and macOS (`0` failed). Raw `cargo llvm-cov` line coverage: **`92.20%` Linux / `86.30%` Windows** (`TOTAL` row of the `Code Coverage` jobs). The CI gate (`--fail-under-lines 85`) now runs on `ubuntu-latest`, `windows-latest` and `macos-latest`, with extra per-module floors for the Windows overlay and camera modules. These figures change with every merge: the latest values are always in the Step Summary of the newest `CI` run on `main`.
+- **Test Suite & Code Coverage (CI run [`48624236792`](https://github.com/CAPDESIS/CapInk/actions/runs/48624236792), `main` @ `22304c0`):** `346` passing workspace tests on Windows (`windows-x86_64` and `windows-arm64`) and `250` on Linux and macOS (`0` failed). Raw `cargo llvm-cov` line coverage: **`92.20%` Linux / `86.30%` Windows** (`TOTAL` row of the `Code Coverage` jobs). The CI gate (`--fail-under-lines 85`) now runs on `ubuntu-latest`, `windows-latest` and `macos-latest`, with extra per-module floors for the Windows overlay and camera modules (`windows/overlay.rs` `>= 65%`, `windows/camera.rs` `>= 60%`) and the macOS platform module (`capink-platform/src/macos.rs` `>= 85%`). These figures change with every merge: the latest values are always in the Step Summary of the newest `CI` run on `main`.
 - **Measured `--smoke --bench --json` Results (same CI run `48624236792`, GitHub-hosted runners, release builds; `P03` = 10k-segment frame bench, `P09` = startup RSS):**
 
 | Target / Environment | `P03` 10k-Seg `p50` | `P03` 10k-Seg `p95` | `P09` Startup RSS | Throughput | Status / Gate (`< 16 ms p95`, `< 2.5 MiB`) |
@@ -245,3 +245,19 @@ Dual-licensed under either:
 - Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
 
 at your option. Copyright (c) 2026 **CAPDESIS S.A. de C.V.**
+
+The dual-license SPDX expression `MIT OR Apache-2.0` is declared in `Cargo.toml`
+(`[workspace.package] license`). Both full license texts are kept at the repository
+root: `LICENSE-MIT` and `LICENSE-APACHE`. There is no separate root `LICENSE` file
+because neither option replaces the other.
+
+**GitHub license metadata note:** GitHub's license detector may report `Other`
+(`NOASSERTION`) for this dual-license layout until it recognizes the two separate
+license files as `MIT OR Apache-2.0`. That metadata does not change the license
+terms above. You can verify the declared SPDX expression in `Cargo.toml` and inspect
+the current GitHub metadata with:
+
+```bash
+gh api repos/CAPDESIS/CapInk/license --jq '.license.spdx_id' # may report NOASSERTION
+gh api repos/CAPDESIS/CapInk/contents/Cargo.toml --jq '.content' | base64 --decode | grep '^license'
+```

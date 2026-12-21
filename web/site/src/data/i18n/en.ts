@@ -403,7 +403,7 @@ export const en = {
   tier1_list_lead: "Included free",
   tier2_name: "Pro Edition · Automatic Signed Updates",
   tier2_badge: "Optional Supporter Tier",
-  tier2_price: "$19",
+  tier2_price: "$19 USD",
   tier2_price_unit: "one-time (no subscription)",
   tier2_desc:
     "Exact same unlocked app plus automatic verified updates and priority support while directly backing future Mac, Linux, and mobile releases.",
@@ -429,4 +429,13 @@ export const en = {
   footer_github: "GitHub Repository",
   footer_manual: "User Manual (PDF)",
   footer_monetization: "Updates & Licensing Docs",
+  footer_col_legal: "Legal",
+  footer_privacy: "Privacy Notice",
+  footer_terms: "Terms of Use",
+  footer_refunds: "Refund Policy",
+  footer_support: "Support & Privacy Rights",
+  footer_responsible: "Operated by CAPDESIS S.A. de C.V.",
+  footer_privacy_url: "https://capdesis.com/en/software/privacy/",
+  footer_terms_url: "https://capdesis.com/en/software/terms/",
+  footer_refunds_url: "https://capdesis.com/en/software/refunds/",
 } as const;

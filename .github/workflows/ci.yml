@@ -396,6 +396,10 @@ jobs:
         run: |
           node scripts/generate-manual.mjs --check
           node --test scripts/generate-manual.test.mjs
+      - name: Verify documentation coverage and test-count claims match CI
+        run: |
+          node scripts/check-docs-claims.mjs
+          node --test scripts/check-docs-claims.test.mjs
       - working-directory: web/site
         run: |
           npm ci
@@ -440,3 +444,7 @@ jobs:
               assert "innerHTML" not in txt, f"Disallowed innerHTML in {p}"
               assert "\u2014" not in txt, f"Unexpected em dash in {p}"
           '
+      - name: Verify security compliance CET claim matches Cargo and release config
+        run: |
+          node scripts/check-security-cet-claims.mjs
+          node --test scripts/check-security-cet-claims.test.mjs

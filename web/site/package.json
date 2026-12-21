@@ -10,8 +10,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@astrojs/sitemap": "^3.7.5",
-    "astro": "7.5.0",
+    "@astrojs/sitemap": "^3.7.8",
+    "astro": "7.5.2",
     "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
