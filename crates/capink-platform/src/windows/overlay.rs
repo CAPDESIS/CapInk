@@ -141,7 +141,6 @@ pub fn notify_overlay_wakeup_persist() {
     }
 }
 
-/// Dispatches an execution action (`EXEC_ACTION_*`) to the active Win32 overlay UI thread.
 /// Clears `OVERLAY_HWND` only while it still names `hwnd`. A destroyed window must not erase the
 /// handle of a newer overlay that already registered itself (the destroy of an old window can
 /// run after the new one was created).
@@ -149,6 +148,7 @@ fn clear_overlay_hwnd_if_current(hwnd: HWND) {
     let _ = OVERLAY_HWND.compare_exchange(hwnd.0 as isize, 0, Ordering::AcqRel, Ordering::Acquire);
 }
 
+/// Dispatches an execution action (`EXEC_ACTION_*`) to the active Win32 overlay UI thread.
 pub fn notify_overlay_exec_action(exec_code: usize) -> bool {
     let raw = OVERLAY_HWND.load(Ordering::Acquire);
     if raw == 0 {
@@ -2251,7 +2251,7 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
         keycast_cfg,
         camera_cfg,
     ) = snapshot;
-    if let Err(e) = AppConfig::update_locked(&path, |cfg| {
+    AppConfig::enqueue_update_locked(&path, move |cfg| {
         cfg.display.monitor_target = monitor_target;
         cfg.toolbar.theme = theme;
         cfg.toolbar.auto_hide_while_drawing = auto_hide_while_drawing;
@@ -2269,7 +2269,7 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
         cfg.canvas.loupe_scale = loupe_s;
         cfg.canvas.cursor_highlight = cursor_highlight;
         cfg.canvas.keycast = keycast_cfg;
-        cfg.camera = camera_cfg;
+        cfg.camera = camera_cfg.clone();
         cfg.tools.base_pen_width_dip = base_pen_w;
         cfg.tools.highlighter_width_dip = hl_w;
         cfg.tools.laser_width_dip = laser_w;
@@ -2279,21 +2279,19 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
         cfg.tools.rainbow_ink = rainbow_ink;
         cfg.tools.eraser_radius_norm = eraser_r;
         cfg.tools.text_font_size_dip = text_fs;
-        cfg.tools.text_font_family = text_font;
+        cfg.tools.text_font_family = text_font.clone();
         cfg.tools.text_bold = text_bold;
         cfg.tools.text_italic = text_italic;
         cfg.tools.text_background_pill = text_backdrop;
         cfg.tools.step_badge_radius_dip = badge_r;
-        cfg.tools.per_tool_widths = per_tool_w;
+        cfg.tools.per_tool_widths = per_tool_w.clone();
         cfg.system.language = language.canonical_tag().to_owned();
         cfg.system.autostart = autostart;
         cfg.accessibility.reduced_motion = motion_pref;
         cfg.accessibility.high_contrast = high_contrast;
         cfg.performance.profile = perf_profile;
         cfg.performance.target_fps = target_fps;
-    }) {
-        report_config_save_failure(&e.to_string());
-    }
+    });
 }
 
 fn schedule_persist_overlay_settings(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
@@ -2341,8 +2339,10 @@ fn switch_to_monitor(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, idx: usize) {
 }
 
 fn build_live_app_config_snapshot(st: &OverlayState) -> (AppConfig, bool, StrokeStyleKind) {
+    // Queued saves are applied on top of the file: a draft built from stale disk data would
+    // overwrite the pending changes when the user presses Save (#190).
     let mut cfg = match st.config_path.as_ref() {
-        Some(path) => AppConfig::load_or_default(path),
+        Some(path) => AppConfig::load_with_pending(path),
         None => AppConfig::default(),
     };
     let eng = st.engine.lock();
@@ -3084,6 +3084,9 @@ pub fn run_overlay_event_loop_with_config_path(
     config_path: Option<PathBuf>,
 ) -> Result<(), PlatformError> {
     let _ = enable_per_monitor_dpi_v2();
+    // Queued config writes (#190) report failures through the same UI path
+    // the old synchronous saves used.
+    AppConfig::set_config_save_error_hook(report_config_save_failure);
     warm_video_devices_async();
     let mut clean_cfg = config.clone();
     clean_cfg.sanitize();
@@ -6506,6 +6509,9 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             if flush_cfg {
                 persist_overlay_settings(&rc);
             }
+            // Drain queued async config writes before quitting so the last
+            // saves are not lost with the process (#190).
+            AppConfig::flush_pending_config_updates();
             if was_timer {
                 // SAFETY: Killing active animation timer prior to window destruction.
                 unsafe {
@@ -8109,6 +8115,7 @@ mod tests {
             );
         }
 
+        AppConfig::flush_pending_config_updates();
         let persisted = AppConfig::load_or_default(&cfg_path);
         assert_eq!(
             persisted.display.monitor_target,
@@ -8177,6 +8184,7 @@ mod tests {
         dispatch_tray_action(hwnd, &rc, TrayAction::TimerReset);
         dispatch_tray_action(hwnd, &rc, TrayAction::ToggleRainbowInk);
         dispatch_tray_action(hwnd, &rc, TrayAction::ToggleAutostart);
+        AppConfig::flush_pending_config_updates();
         let persisted = AppConfig::load_or_default(&cfg_path);
         assert_eq!(persisted.performance.profile, PerformanceProfile::Auto);
         assert!(persisted.toolbar.auto_hide_while_drawing);
@@ -8185,6 +8193,7 @@ mod tests {
         assert!(persisted.canvas.presenter_hud);
         dispatch_tray_action(hwnd, &rc, TrayAction::ToggleClickRipples);
         dispatch_tray_action(hwnd, &rc, TrayAction::TogglePresenterHud);
+        AppConfig::flush_pending_config_updates();
         let persisted2 = AppConfig::load_or_default(&cfg_path);
         assert!(!persisted2.canvas.click_ripples);
         assert!(!persisted2.canvas.presenter_hud);
