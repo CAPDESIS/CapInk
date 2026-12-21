@@ -2491,6 +2491,11 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                     let Ok(mut st) = rc.try_borrow_mut() else {
                         return LRESULT(0);
                     };
+                    // Refresh the monitor from the HWND first: after a drag
+                    // to another monitor the stored monitor is stale and
+                    // would clamp the saved Custom position into the old
+                    // monitor's work rect (#196).
+                    st.monitor = super::monitors::monitor_for_hwnd(hwnd, st.monitor);
                     let (wx, wy, ww, wh) = super::monitors::work_rect_for_monitor(&st.monitor);
                     let x_norm = ((rect.left - wx) as f32 / (ww.max(1) as f32)).clamp(0.0, 1.0);
                     let y_norm = ((rect.top - wy) as f32 / (wh.max(1) as f32)).clamp(0.0, 1.0);
@@ -2514,6 +2519,12 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                 };
                 let st_ref: &mut ToolbarState = &mut st;
                 st_ref.dpi = new_dpi;
+                // Mid-drag across monitors this message arrives while the
+                // window is already on the NEW monitor: refresh st.monitor
+                // from the HWND before computing the work rect, or the
+                // clamp below teleports the toolbar back to the old
+                // monitor (#196).
+                st_ref.monitor = super::monitors::monitor_for_hwnd(hwnd, st_ref.monitor);
                 st_ref.work_rect = super::monitors::work_rect_for_monitor(&st_ref.monitor);
                 let (wx, wy, ww, wh) = st_ref.work_rect;
                 let orient = st_ref.config.orientation;

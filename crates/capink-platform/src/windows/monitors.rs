@@ -1,9 +1,9 @@
 use capink_core::{MonitorId, MonitorRect};
 use std::mem::size_of;
-use windows::Win32::Foundation::{LPARAM, POINT, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplayMonitors, EnumDisplaySettingsW, GetMonitorInfoW,
-    HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW, MonitorFromPoint,
+    HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW, MonitorFromPoint, MonitorFromWindow,
 };
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
@@ -194,6 +194,53 @@ pub fn work_rect_for_monitor(monitor: &MonitorRect) -> (i32, i32, u32, u32) {
         }
     }
     fallback
+}
+
+/// Resolves the geometry of the monitor currently containing `hwnd`,
+/// keeping `fallback.id` (callers track identity separately). Used after
+/// drags across monitors so work-rect math never uses the previous
+/// monitor's geometry (#196).
+pub(crate) fn monitor_for_hwnd(hwnd: HWND, fallback: MonitorRect) -> MonitorRect {
+    // SAFETY: Querying nearest HMONITOR and effective DPI for the window's current position.
+    unsafe {
+        let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if hmon.is_invalid() {
+            return fallback;
+        }
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        if !GetMonitorInfoW(hmon, &mut info.monitorInfo).as_bool() {
+            return fallback;
+        }
+        let mut dx = 96u32;
+        let mut dy = 96u32;
+        let scale = if GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_ok() && dx > 0
+        {
+            (dx as f32 / 96.0).clamp(0.5, 8.0)
+        } else {
+            fallback.dpi_scale
+        };
+        let r = info.monitorInfo.rcMonitor;
+        let phys_w = r.right.saturating_sub(r.left).max(1) as u32;
+        let phys_h = r.bottom.saturating_sub(r.top).max(1) as u32;
+        let dip_x = ((r.left as f32) / scale).round() as i32;
+        let dip_y = ((r.top as f32) / scale).round() as i32;
+        let dip_w = ((phys_w as f32) / scale).round().max(1.0) as u32;
+        let dip_h = ((phys_h as f32) / scale).round().max(1.0) as u32;
+        MonitorRect::with_physical_bounds(
+            MonitorId(fallback.id.0),
+            dip_x,
+            dip_y,
+            dip_w,
+            dip_h,
+            r.left,
+            r.top,
+            phys_w,
+            phys_h,
+            scale,
+        )
+        .unwrap_or(fallback)
+    }
 }
 
 pub(crate) fn monitor_rect_from_win32_rect(

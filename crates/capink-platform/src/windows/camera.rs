@@ -8,7 +8,7 @@ use capink_core::i18n::{
     CAMERA_BUBBLE_SIZE_PRESETS_DIP, Locale, UiKey, camera_bubble_size_menu_labels,
     camera_bubble_size_preset_index, clamp_camera_bubble_size_dip, tr,
 };
-use capink_core::{ColorRgba, MonitorId, MonitorRect};
+use capink_core::{ColorRgba, MonitorRect};
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -24,9 +24,8 @@ use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
     CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection, CreateFontW,
     DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteDC,
-    DeleteObject, DrawTextW, FF_SWISS, FW_SEMIBOLD, GetDC, GetMonitorInfoW, HBITMAP, HDC, HFONT,
-    HGDIOBJ, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW, MonitorFromWindow, OUT_DEFAULT_PRECIS,
-    ReleaseDC, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    DeleteObject, DrawTextW, FF_SWISS, FW_SEMIBOLD, GetDC, HBITMAP, HDC, HFONT, HGDIOBJ,
+    OUT_DEFAULT_PRECIS, ReleaseDC, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::Media::MediaFoundation::{
     IMFActivate, IMFAttributes, IMFMediaBuffer, IMFMediaSource, IMFSourceReader,
@@ -41,7 +40,6 @@ use windows::Win32::Media::MediaFoundation::{
 use windows::Win32::System::Com::{
     COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
 };
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CREATESTRUCTW, CS_DBLCLKS, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
     DestroyMenu, DestroyWindow, GWLP_USERDATA, GetCursorPos, GetWindowLongPtrW, GetWindowRect,
@@ -1727,49 +1725,6 @@ pub fn clamp_custom_corner_to_work_rect(
     )
 }
 
-fn monitor_for_hwnd(hwnd: HWND, fallback: MonitorRect) -> MonitorRect {
-    // SAFETY: Querying nearest HMONITOR and effective DPI for the window's current position.
-    unsafe {
-        let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        if hmon.is_invalid() {
-            return fallback;
-        }
-        let mut info = MONITORINFOEXW::default();
-        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
-        if !GetMonitorInfoW(hmon, &mut info.monitorInfo).as_bool() {
-            return fallback;
-        }
-        let mut dx = 96u32;
-        let mut dy = 96u32;
-        let scale = if GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_ok() && dx > 0
-        {
-            (dx as f32 / 96.0).clamp(0.5, 8.0)
-        } else {
-            fallback.dpi_scale
-        };
-        let r = info.monitorInfo.rcMonitor;
-        let phys_w = r.right.saturating_sub(r.left).max(1) as u32;
-        let phys_h = r.bottom.saturating_sub(r.top).max(1) as u32;
-        let dip_x = ((r.left as f32) / scale).round() as i32;
-        let dip_y = ((r.top as f32) / scale).round() as i32;
-        let dip_w = ((phys_w as f32) / scale).round().max(1.0) as u32;
-        let dip_h = ((phys_h as f32) / scale).round().max(1.0) as u32;
-        MonitorRect::with_physical_bounds(
-            MonitorId(fallback.id.0),
-            dip_x,
-            dip_y,
-            dip_w,
-            dip_h,
-            r.left,
-            r.top,
-            phys_w,
-            phys_h,
-            scale,
-        )
-        .unwrap_or(fallback)
-    }
-}
-
 fn apply_camera_capture_visibility(hwnd: HWND, excluded: bool) {
     if hwnd.is_invalid() {
         return;
@@ -2093,15 +2048,19 @@ impl CameraWindowState {
         }
     }
 
-    fn apply_rect_and_redraw(&mut self, hwnd: HWND) {
+    fn camera_window_rect(&self) -> (i32, i32, i32, i32) {
         let wr = work_rect_for_monitor(&self.monitor);
-        let (x, y, w, h) = compute_camera_window_rect(
+        compute_camera_window_rect(
             wr,
             self.config.shape,
             self.config.size_dip,
             self.monitor.dpi_scale,
             self.config.corner,
-        );
+        )
+    }
+
+    fn apply_rect_and_redraw(&mut self, hwnd: HWND) {
+        let (x, y, w, h) = self.camera_window_rect();
         self.win_x = x;
         self.win_y = y;
         self.win_w = w as u32;
@@ -2760,7 +2719,7 @@ unsafe extern "system" fn camera_wnd_proc(
                 if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok()
                     && let Ok(mut st) = st_rc.try_borrow_mut()
                 {
-                    let mon = monitor_for_hwnd(hwnd, st.monitor);
+                    let mon = super::monitors::monitor_for_hwnd(hwnd, st.monitor);
                     st.monitor = mon;
                     let wr = work_rect_for_monitor(&mon);
                     let w_px = rect.right.saturating_sub(rect.left).max(st.win_w as i32);
@@ -2775,13 +2734,45 @@ unsafe extern "system" fn camera_wnd_proc(
                 Some(LRESULT(0))
             }
             WM_DPICHANGED => {
-                if lparam.0 != 0
-                    && let Ok(mut st) = st_rc.try_borrow_mut()
-                {
-                    let dpi = ((wparam.0 >> 16) as u32).max(96);
-                    st.monitor.dpi_scale = (dpi as f32 / 96.0).clamp(0.5, 8.0);
-                    st.apply_rect_and_redraw(hwnd);
-                    st.notify_owner(false);
+                if lparam.0 != 0 {
+                    // Resolve the bubble geometry against the monitor the
+                    // window is on NOW (drags across monitors fire this
+                    // message mid-drag), then drop the borrow before
+                    // SetWindowPos: the synchronous WM_MOVE/WM_DPICHANGED
+                    // reentry must be able to re-borrow and resync (#196).
+                    let rect = {
+                        let Ok(mut st) = st_rc.try_borrow_mut() else {
+                            return Some(LRESULT(0));
+                        };
+                        let dpi = ((wparam.0 >> 16) as u32).max(96);
+                        st.monitor = super::monitors::monitor_for_hwnd(hwnd, st.monitor);
+                        st.monitor.dpi_scale = (dpi as f32 / 96.0).clamp(0.5, 8.0);
+                        let rect = st.camera_window_rect();
+                        st.win_x = rect.0;
+                        st.win_y = rect.1;
+                        st.win_w = rect.2 as u32;
+                        st.win_h = rect.3 as u32;
+                        rect
+                    };
+                    // SAFETY: Repositioning owned layered window cleanly without activation.
+                    unsafe {
+                        let _ = SetWindowPos(
+                            hwnd,
+                            None,
+                            rect.0,
+                            rect.1,
+                            rect.2,
+                            rect.3,
+                            SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                    }
+                    // SAFETY: `hwnd` is the live camera window owned by this handler.
+                    if unsafe { IsWindow(Some(hwnd)).as_bool() }
+                        && let Ok(mut st) = st_rc.try_borrow_mut()
+                    {
+                        st.present_to_hwnd(hwnd, true, true);
+                        st.notify_owner(false);
+                    }
                 }
                 Some(LRESULT(0))
             }
