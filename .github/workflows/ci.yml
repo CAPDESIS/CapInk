@@ -48,6 +48,15 @@ jobs:
       - if: matrix.os == 'ubuntu-latest'
         name: Verify C11 FFI header syntax
         run: cc -std=c11 -Wall -Wextra -Werror -fsyntax-only crates/capink-ffi/include/capink.h
+      - if: matrix.os == 'ubuntu-latest'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+      - if: matrix.os == 'ubuntu-latest'
+        name: Verify README Homebrew install instructions match local formula
+        run: |
+          node scripts/check-homebrew-doc.mjs
+          node --test scripts/check-homebrew-doc.test.mjs
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - if: matrix.os == 'ubuntu-latest'
         name: Doc-tests must actually run (0 doc-tests in a documented crate is a vacuous pass)

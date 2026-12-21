@@ -194,11 +194,13 @@ cargo build --release --bin capink
 ./target/release/capink
 ```
 
-### Homebrew Release Formula (macOS / Linux)
+### Homebrew Formula (Local Checkout Only; No Public Tap)
 
-`distribution/homebrew/capink.rb` includes verified `v0.2.1` `sha256` checksums from `SHA256SUMS.txt`:
+There is no public Homebrew tap for CapInk (`brew tap CAPDESIS/capink` and `brew install capink` do not resolve). The formula lives in this repository at [`distribution/homebrew/capink.rb`](distribution/homebrew/capink.rb) and includes verified `v0.2.1` `sha256` checksums from `SHA256SUMS.txt`. Install it only from a local checkout by passing the formula path from the repository root:
 
 ```bash
+git clone https://github.com/CAPDESIS/CapInk.git
+cd CapInk
 brew install --formula distribution/homebrew/capink.rb
 ```
 
