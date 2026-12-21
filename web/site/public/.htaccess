@@ -1,3 +1,16 @@
+# Canonical host (#199): www.capink.pro 301-redirects to the apex so both
+# hosts never serve duplicate content (they would split localStorage and
+# SEO signals). The scheme rule trusts X-Forwarded-Proto when present so
+# the HTTPS enforcement cannot loop behind Cloudflare.
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{HTTP_HOST} ^www\.capink\.pro$ [NC]
+  RewriteRule ^(.*)$ https://capink.pro/$1 [R=301,L]
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+  RewriteRule ^(.*)$ https://capink.pro/$1 [R=301,L]
+</IfModule>
+
 <IfModule mod_headers.c>
   Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests"
   Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"

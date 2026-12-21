@@ -5,6 +5,27 @@ import { runTouchTargetScenarios, withBrowserSession } from "./check-touch-targe
 
 const html = fs.readFileSync(new URL("./dist/index.html", import.meta.url), "utf8");
 
+// #199: the served .htaccess must canonicalize www -> apex with a 301
+// (and enforce https without looping behind Cloudflare), or the same
+// site ends up reachable under two origins splitting storage and SEO.
+const htaccess = fs.readFileSync(new URL("./dist/.htaccess", import.meta.url), "utf8");
+assert.match(htaccess, /RewriteEngine On/, "dist .htaccess must enable mod_rewrite");
+assert.match(
+  htaccess,
+  /RewriteCond %\{HTTP_HOST\} \^www\\\.capink\\\.pro\$ \[NC\]/,
+  "dist .htaccess must match the www host for canonicalization",
+);
+assert.match(
+  htaccess,
+  /RewriteRule \^\(\.\*\)\$ https:\/\/capink\.pro\/\$1 \[R=301,L\]/,
+  "dist .htaccess must 301-redirect to the https apex",
+);
+assert.match(
+  htaccess,
+  /X-Forwarded-Proto/,
+  "dist .htaccess https rule must respect X-Forwarded-Proto (no loop behind Cloudflare)",
+);
+
 const panelTags = html.match(/<div[^>]*data-eng-panel="[^"]+"[^>]*>/g) ?? [];
 assert.ok(panelTags.length >= 4, "engineering panels must be rendered");
 for (const tag of panelTags) {
