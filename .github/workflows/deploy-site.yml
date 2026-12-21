@@ -307,7 +307,7 @@ jobs:
           echo "$CSS_HEADERS" | grep -iq '^cache-control:.*immutable'
           echo "$CSS_HEADERS" | grep -iq '^cache-control:.*max-age=31536000'
           ROOT_HEADERS="$(curl -fsSLI --max-time 20 "https://capink.pro/")"
-          echo "$ROOT_HEADERS" | grep -iq '^cache-control:.*no-cache'
+          echo "$ROOT_HEADERS" | grep -Eiq '^cache-control:.*(no-cache|max-age=0)'
 
           HEADERS="$(curl -fsSLI --max-time 20 "https://capink.pro/")"
           echo "$HEADERS" | grep -iq '^strict-transport-security:'

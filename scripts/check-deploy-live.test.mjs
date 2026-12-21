@@ -24,5 +24,16 @@ test("deploy-site live check covers www redirect, http->https and cache headers"
   // the HTML shell revalidates.
   assert.match(liveStep, /cache-control:.*immutable/i, "hashed CSS/JS must be verified immutable");
   assert.match(liveStep, /cache-control:.*max-age=31536000/i, "immutable assets must carry the one-year max-age");
-  assert.match(liveStep, /cache-control:.*no-cache/i, "HTML shell must be verified no-cache");
+  const rootCheck = liveStep.match(/"\$ROOT_HEADERS" \| grep -Eiq '([^']+)'/);
+  assert.ok(rootCheck, "HTML shell cache policy must be verified");
+  // The HTML policy shipped in .htaccess must satisfy the live check, or every
+  // landing deploy would end red (or the check would accept a cacheable shell).
+  const htmlPolicy = new RegExp(rootCheck[1], "i");
+  const htaccess = readFileSync(new URL("../web/site/public/.htaccess", import.meta.url), "utf8");
+  const block = htaccess.match(/<FilesMatch "[^"]*html[^"]*">([\s\S]*?)<\/FilesMatch>/i);
+  assert.ok(block, ".htaccess must set a cache policy for HTML");
+  const value = block[1].match(/Cache-Control\s+"([^"]+)"/i);
+  assert.ok(value, "HTML block must set Cache-Control");
+  assert.match(`cache-control: ${value[1]}`, htmlPolicy);
+  assert.doesNotMatch("cache-control: public, max-age=31536000, immutable", htmlPolicy);
 });
