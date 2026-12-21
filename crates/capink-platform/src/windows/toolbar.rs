@@ -1357,7 +1357,7 @@ fn save_toolbar_config_snapshot(path: Option<&PathBuf>, tb_cfg: &ToolbarConfig) 
     // Queue the write: disk I/O (OS lock + sync_all + rename retries) must
     // not block the UI thread or run under engine/state locks (#190).
     let tb_cfg = tb_cfg.clone();
-    AppConfig::enqueue_update_locked(path, move |cfg| cfg.toolbar = tb_cfg);
+    AppConfig::enqueue_update_locked(path, move |cfg| cfg.toolbar = tb_cfg.clone());
 }
 
 /// Owned copy of the engine tool-width values persisted by
@@ -1404,7 +1404,7 @@ fn save_toolbar_engine_widths(path: Option<&PathBuf>, snap: EngineWidthsSnapshot
         cfg.tools.eraser_radius_norm = snap.eraser_radius_norm;
         cfg.tools.text_font_size_dip = snap.text_font_size_dip;
         cfg.tools.step_badge_radius_dip = snap.step_badge_radius_dip;
-        cfg.tools.per_tool_widths = snap.per_tool_widths;
+        cfg.tools.per_tool_widths = snap.per_tool_widths.clone();
         cfg.canvas.spotlight.radius_norm = snap.spotlight_radius_norm;
         cfg.canvas.loupe_scale = snap.loupe_scale;
     });
@@ -1996,7 +1996,7 @@ fn save_toolbar_app_updates(
     };
     let tb_cfg = tb_cfg.clone();
     AppConfig::enqueue_update_locked(path, move |cfg| {
-        cfg.toolbar = tb_cfg;
+        cfg.toolbar = tb_cfg.clone();
         cfg.system.language = lang.canonical_tag().to_owned();
         cfg.accessibility.high_contrast = high_contrast;
         if let Some(motion) = motion_pref {
@@ -2034,23 +2034,21 @@ fn apply_toolbar_context_menu_selection(
     }
 
     if selected == IDM_TB_SHAPE_FILL {
-        let (ov_hwnd, next_filled) = {
+        // Copy what is needed, release every lock, then queue the write: disk I/O must not
+        // run on the UI thread or under the engine lock (#190).
+        let (ov_hwnd, next_filled, config_path) = {
             let Ok(st) = rc.try_borrow() else {
                 return;
             };
             let mut eng = st.engine.lock();
             eng.shape_filled = !eng.shape_filled;
-            let val = eng.shape_filled;
-            if let Some(ref path) = st.config_path
-                && let Err(e) = AppConfig::update_locked(path, |cfg| {
-                    cfg.tools.shape_filled_default = val;
-                })
-            {
-                super::overlay::report_config_save_failure(&e.to_string());
-            }
-            (st.overlay_hwnd, val)
+            (st.overlay_hwnd, eng.shape_filled, st.config_path.clone())
         };
-        let _ = next_filled;
+        if let Some(path) = config_path {
+            AppConfig::enqueue_update_locked(&path, move |cfg| {
+                cfg.tools.shape_filled_default = next_filled;
+            });
+        }
         // SAFETY: Repainting toolbar pill and syncing overlay after shape fill toggle.
         unsafe {
             let _ = InvalidateRect(Some(hwnd), None, false);
@@ -5430,6 +5428,7 @@ mod tests {
         if unsafe { GetWindowDisplayAffinity(tb.hwnd, &mut aff) }.is_ok() {
             assert_eq!(aff, WDA_EXCLUDEFROMCAPTURE.0);
         }
+        AppConfig::flush_pending_config_updates();
         let saved_cfg = AppConfig::load_or_default(&tmp.0);
         assert!(saved_cfg.toolbar.excluded_from_capture);
 
@@ -5503,6 +5502,7 @@ mod tests {
                 );
             }
         }
+        AppConfig::flush_pending_config_updates();
         assert!(AppConfig::load_or_default(&tmp.0).toolbar.compact);
 
         // Toggle back to full for capture-cancel & out-of-bounds checks
@@ -5676,6 +5676,7 @@ mod tests {
                 rc.borrow().config.position,
                 ToolbarPosition::Custom { .. }
             ));
+            AppConfig::flush_pending_config_updates();
             let saved = AppConfig::load_or_default(&tmp.0);
             assert!(matches!(
                 saved.toolbar.position,

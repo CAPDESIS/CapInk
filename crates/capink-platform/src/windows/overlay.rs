@@ -2256,7 +2256,7 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
         cfg.canvas.loupe_scale = loupe_s;
         cfg.canvas.cursor_highlight = cursor_highlight;
         cfg.canvas.keycast = keycast_cfg;
-        cfg.camera = camera_cfg;
+        cfg.camera = camera_cfg.clone();
         cfg.tools.base_pen_width_dip = base_pen_w;
         cfg.tools.highlighter_width_dip = hl_w;
         cfg.tools.laser_width_dip = laser_w;
@@ -2266,12 +2266,12 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
         cfg.tools.rainbow_ink = rainbow_ink;
         cfg.tools.eraser_radius_norm = eraser_r;
         cfg.tools.text_font_size_dip = text_fs;
-        cfg.tools.text_font_family = text_font;
+        cfg.tools.text_font_family = text_font.clone();
         cfg.tools.text_bold = text_bold;
         cfg.tools.text_italic = text_italic;
         cfg.tools.text_background_pill = text_backdrop;
         cfg.tools.step_badge_radius_dip = badge_r;
-        cfg.tools.per_tool_widths = per_tool_w;
+        cfg.tools.per_tool_widths = per_tool_w.clone();
         cfg.system.language = language.canonical_tag().to_owned();
         cfg.system.autostart = autostart;
         cfg.accessibility.reduced_motion = motion_pref;
@@ -2326,8 +2326,10 @@ fn switch_to_monitor(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, idx: usize) {
 }
 
 fn build_live_app_config_snapshot(st: &OverlayState) -> (AppConfig, bool, StrokeStyleKind) {
+    // Queued saves are applied on top of the file: a draft built from stale disk data would
+    // overwrite the pending changes when the user presses Save (#190).
     let mut cfg = match st.config_path.as_ref() {
-        Some(path) => AppConfig::load_or_default(path),
+        Some(path) => AppConfig::load_with_pending(path),
         None => AppConfig::default(),
     };
     let eng = st.engine.lock();
@@ -8058,6 +8060,7 @@ mod tests {
             );
         }
 
+        AppConfig::flush_pending_config_updates();
         let persisted = AppConfig::load_or_default(&cfg_path);
         assert_eq!(
             persisted.display.monitor_target,
@@ -8126,6 +8129,7 @@ mod tests {
         dispatch_tray_action(hwnd, &rc, TrayAction::TimerReset);
         dispatch_tray_action(hwnd, &rc, TrayAction::ToggleRainbowInk);
         dispatch_tray_action(hwnd, &rc, TrayAction::ToggleAutostart);
+        AppConfig::flush_pending_config_updates();
         let persisted = AppConfig::load_or_default(&cfg_path);
         assert_eq!(persisted.performance.profile, PerformanceProfile::Auto);
         assert!(persisted.toolbar.auto_hide_while_drawing);
@@ -8134,6 +8138,7 @@ mod tests {
         assert!(persisted.canvas.presenter_hud);
         dispatch_tray_action(hwnd, &rc, TrayAction::ToggleClickRipples);
         dispatch_tray_action(hwnd, &rc, TrayAction::TogglePresenterHud);
+        AppConfig::flush_pending_config_updates();
         let persisted2 = AppConfig::load_or_default(&cfg_path);
         assert!(!persisted2.canvas.click_ripples);
         assert!(!persisted2.canvas.presenter_hud);
