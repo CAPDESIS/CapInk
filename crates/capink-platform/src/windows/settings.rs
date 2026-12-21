@@ -1638,7 +1638,7 @@ fn apply_and_save_settings(state: &mut SettingsState) {
         // (#190); failures surface through the config save error hook.
         let draft = state.draft_cfg.clone();
         let path = path.clone();
-        AppConfig::enqueue_update_locked(&path, move |cfg| *cfg = draft);
+        AppConfig::enqueue_update_locked(&path, move |cfg| *cfg = draft.clone());
     }
 
     *state.pending_apply.lock() = Some(PendingSettingsUpdate {
@@ -4459,6 +4459,7 @@ mod tests {
                 Some(&HotkeyBinding::new(Modifiers::CTRL_SHIFT, KeyCode::Q))
             );
 
+            AppConfig::flush_pending_config_updates();
             let reloaded = AppConfig::load_or_default(&cfg_path);
             assert!(reloaded.tools.shape_filled_default);
             assert_eq!(reloaded.tools.default_stroke_style, StrokeStyleKind::Dashed);
