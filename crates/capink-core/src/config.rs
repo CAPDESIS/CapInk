@@ -1512,38 +1512,13 @@ impl Default for AppConfig {
 
 const CONFIG_WRITER_THREAD_NAME: &str = "capink-config-writer";
 
-type ConfigMutation = Arc<dyn Fn(&mut AppConfig) + Send + Sync>;
-
 enum ConfigWriteJob {
     Update {
-        id: u64,
         path: PathBuf,
-        mutate: ConfigMutation,
+        mutate: Box<dyn FnOnce(&mut AppConfig) + Send>,
     },
     Flush(mpsc::Sender<()>),
 }
-
-/// Updates queued on the writer thread that have not finished yet, oldest first. Readers that
-/// must not lag behind queued saves (the Settings snapshot) apply them on top of the file via
-/// [`AppConfig::load_with_pending`] instead of blocking on the writer.
-struct PendingConfigUpdate {
-    id: u64,
-    path: PathBuf,
-    mutate: ConfigMutation,
-}
-
-static PENDING_CONFIG_UPDATES: Mutex<Vec<PendingConfigUpdate>> = Mutex::new(Vec::new());
-static NEXT_PENDING_UPDATE_ID: AtomicU64 = AtomicU64::new(1);
-
-fn finish_pending_update(id: u64) {
-    if let Ok(mut pending) = PENDING_CONFIG_UPDATES.lock() {
-        pending.retain(|u| u.id != id);
-    }
-}
-
-/// Upper bound for [`AppConfig::flush_pending_config_updates`]: shutdown must not hang forever
-/// behind a config file whose OS lock another process keeps holding.
-const CONFIG_FLUSH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 static CONFIG_WRITER_TX: OnceLock<mpsc::Sender<ConfigWriteJob>> = OnceLock::new();
 
@@ -1567,10 +1542,8 @@ fn config_writer_sender() -> mpsc::Sender<ConfigWriteJob> {
 fn config_writer_loop(rx: mpsc::Receiver<ConfigWriteJob>) {
     while let Ok(job) = rx.recv() {
         match job {
-            ConfigWriteJob::Update { id, path, mutate } => {
-                let result = AppConfig::update_locked(&path, |cfg| mutate(cfg));
-                finish_pending_update(id);
-                if let Err(e) = result {
+            ConfigWriteJob::Update { path, mutate } => {
+                if let Err(e) = AppConfig::update_locked(&path, mutate) {
                     report_config_write_error(&e.to_string());
                 }
             }
@@ -1761,36 +1734,25 @@ impl AppConfig {
     /// thread and returns immediately. Jobs run FIFO through the exact same
     /// [`Self::update_locked`] path (in-process mutex + OS file lock +
     /// atomic rename), so ordering and durability semantics match the
-    /// synchronous call; only the waiting moves off the caller's thread.
+    /// synchronous call — only the waiting moves off the caller's thread.
     /// UI message pumps must use this instead of blocking on disk I/O
     /// (#190); failures are reported through the hook installed by
     /// [`Self::set_config_save_error_hook`]. If the writer thread is gone
     /// the update falls back to running synchronously so it is never
     /// silently dropped.
-    ///
-    /// The mutation must be idempotent (assign values, do not toggle): while it is queued,
-    /// [`Self::load_with_pending`] may apply it on top of a file that already contains it.
     pub fn enqueue_update_locked(
         path: impl AsRef<Path>,
-        mutate: impl Fn(&mut AppConfig) + Send + Sync + 'static,
+        mutate: impl FnOnce(&mut AppConfig) + Send + 'static,
     ) {
         let path = path.as_ref().to_path_buf();
-        let mutate: ConfigMutation = Arc::new(mutate);
-        let id = NEXT_PENDING_UPDATE_ID.fetch_add(1, Ordering::Relaxed);
-        if let Ok(mut pending) = PENDING_CONFIG_UPDATES.lock() {
-            pending.push(PendingConfigUpdate {
-                id,
-                path: path.clone(),
-                mutate: Arc::clone(&mutate),
-            });
-        }
-        let job = ConfigWriteJob::Update { id, path, mutate };
+        let job = ConfigWriteJob::Update {
+            path: path.clone(),
+            mutate: Box::new(mutate),
+        };
         if let Err(mpsc::SendError(job)) = config_writer_sender().send(job) {
             match job {
-                ConfigWriteJob::Update { id, path, mutate } => {
-                    let result = Self::update_locked(&path, |cfg| mutate(cfg));
-                    finish_pending_update(id);
-                    if let Err(e) = result {
+                ConfigWriteJob::Update { path, mutate } => {
+                    if let Err(e) = Self::update_locked(&path, mutate) {
                         report_config_write_error(&e.to_string());
                     }
                 }
@@ -1799,59 +1761,22 @@ impl AppConfig {
         }
     }
 
-    /// Loads `path` and applies the updates queued for it that the writer has not finished yet,
-    /// so a reader never starts from data older than what the user already changed. Never waits
-    /// for the writer or for the file lock.
-    pub fn load_with_pending(path: impl AsRef<Path>) -> AppConfig {
-        let path = path.as_ref();
-        // Snapshot the queue BEFORE reading the file: an update that finishes in between is then
-        // applied twice (harmless, mutations are idempotent) instead of being missed.
-        let queued: Vec<ConfigMutation> = PENDING_CONFIG_UPDATES
-            .lock()
-            .map(|pending| {
-                pending
-                    .iter()
-                    .filter(|u| u.path == path)
-                    .map(|u| Arc::clone(&u.mutate))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut cfg = Self::load_or_default(path);
-        for mutate in queued {
-            mutate(&mut cfg);
-        }
-        cfg.sanitize();
-        cfg
-    }
-
     /// Blocks until every update queued so far has been applied by the
-    /// writer thread, for at most [`CONFIG_FLUSH_TIMEOUT`]. Call at shutdown/teardown so queued
-    /// saves are not lost when the process exits. No-op when nothing was ever queued
-    /// or when called from the writer thread itself. On timeout (for example another process
-    /// keeps the file lock) the expiry is logged and the call returns.
+    /// writer thread. Call at shutdown/teardown so queued saves are not
+    /// lost when the process exits. No-op when nothing was ever queued
+    /// or when called from the writer thread itself.
     pub fn flush_pending_config_updates() {
-        if !Self::flush_pending_config_updates_within(CONFIG_FLUSH_TIMEOUT) {
-            eprintln!(
-                "capink: config flush timed out after {} s; queued saves may be lost",
-                CONFIG_FLUSH_TIMEOUT.as_secs()
-            );
-        }
-    }
-
-    /// Like [`Self::flush_pending_config_updates`] with an explicit bound; returns `false` when
-    /// the writer did not finish within `timeout`.
-    pub fn flush_pending_config_updates_within(timeout: std::time::Duration) -> bool {
         if std::thread::current().name() == Some(CONFIG_WRITER_THREAD_NAME) {
-            return true;
+            return;
         }
         let Some(tx) = CONFIG_WRITER_TX.get() else {
-            return true;
+            return;
         };
         let (ack_tx, ack_rx) = mpsc::channel();
         if tx.send(ConfigWriteJob::Flush(ack_tx)).is_err() {
-            return true;
+            return;
         }
-        ack_rx.recv_timeout(timeout).is_ok()
+        let _ = ack_rx.recv();
     }
 
     /// Installs the callback invoked (on the writer thread) when a queued
@@ -2059,73 +1984,8 @@ mod tests {
             .join("config.json")
     }
 
-    /// The config writer thread and its queue are process-wide: tests that hold the OS file
-    /// lock or flush must not interleave.
-    static WRITER_TEST_LOCK: Mutex<()> = Mutex::new(());
-
-    fn hold_os_lock(path: &Path) -> fs::File {
-        let mut lock_os = path.as_os_str().to_os_string();
-        lock_os.push(".lock");
-        let file = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(PathBuf::from(lock_os))
-            .unwrap();
-        file.lock().unwrap();
-        file
-    }
-
-    #[test]
-    fn enqueue_returns_without_waiting_for_a_held_lock_and_readers_see_the_change() {
-        let _serial = WRITER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let path = temp_config_path("enqueue_held_lock");
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        AppConfig::default().save_atomic(&path).unwrap();
-        let foreign = hold_os_lock(&path);
-
-        let started = std::time::Instant::now();
-        AppConfig::enqueue_update_locked(&path, |cfg| cfg.tools.base_pen_width_dip = 9.5);
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(1),
-            "enqueue must not wait for the OS file lock"
-        );
-
-        // The writer is stuck behind the foreign lock: disk is stale, the queued change is not.
-        assert_ne!(
-            AppConfig::load_or_default(&path).tools.base_pen_width_dip,
-            9.5
-        );
-        assert_eq!(
-            AppConfig::load_with_pending(&path).tools.base_pen_width_dip,
-            9.5,
-            "a Settings snapshot must include queued updates"
-        );
-        // A bounded flush gives up instead of hanging behind the lock.
-        assert!(!AppConfig::flush_pending_config_updates_within(
-            std::time::Duration::from_millis(200)
-        ));
-
-        foreign.unlock().unwrap();
-        assert!(AppConfig::flush_pending_config_updates_within(
-            std::time::Duration::from_secs(10)
-        ));
-        assert_eq!(
-            AppConfig::load_or_default(&path).tools.base_pen_width_dip,
-            9.5
-        );
-        assert!(
-            PENDING_CONFIG_UPDATES
-                .lock()
-                .unwrap()
-                .iter()
-                .all(|u| u.path != path)
-        );
-    }
-
     #[test]
     fn enqueue_update_applies_in_fifo_order_on_flush() {
-        let _serial = WRITER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let path = temp_config_path("enqueue_fifo");
         AppConfig::enqueue_update_locked(&path, |cfg| {
             cfg.tools.base_pen_width_dip = 3.25;
