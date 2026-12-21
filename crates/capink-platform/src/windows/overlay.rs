@@ -141,7 +141,6 @@ pub fn notify_overlay_wakeup_persist() {
     }
 }
 
-/// Dispatches an execution action (`EXEC_ACTION_*`) to the active Win32 overlay UI thread.
 /// Clears `OVERLAY_HWND` only while it still names `hwnd`. A destroyed window must not erase the
 /// handle of a newer overlay that already registered itself (the destroy of an old window can
 /// run after the new one was created).
@@ -149,6 +148,7 @@ fn clear_overlay_hwnd_if_current(hwnd: HWND) {
     let _ = OVERLAY_HWND.compare_exchange(hwnd.0 as isize, 0, Ordering::AcqRel, Ordering::Acquire);
 }
 
+/// Dispatches an execution action (`EXEC_ACTION_*`) to the active Win32 overlay UI thread.
 pub fn notify_overlay_exec_action(exec_code: usize) -> bool {
     let raw = OVERLAY_HWND.load(Ordering::Acquire);
     if raw == 0 {
