@@ -3431,11 +3431,28 @@ impl CapInkEngine {
         repair_board_document_ids(&mut doc);
         for text in &mut doc.texts {
             text.font_family = sanitize_font_family(&text.font_family);
+            text.font_size_dip = crate::model::clamp_finite_range(
+                text.font_size_dip,
+                18.0,
+                crate::model::MIN_TEXT_FONT_SIZE_DIP,
+                crate::model::MAX_TEXT_FONT_SIZE_DIP,
+            );
         }
         for stroke in &mut doc.strokes {
             stroke.base_width_dip = stroke
                 .base_width_dip
                 .clamp(0.0, crate::model::MAX_STROKE_WIDTH_DIP);
+        }
+        for shape in &mut doc.shapes {
+            shape.width_dip = crate::model::clamp_width_dip(shape.width_dip);
+        }
+        for step in &mut doc.steps {
+            step.radius_dip = crate::model::clamp_finite_range(
+                step.radius_dip,
+                14.0,
+                crate::model::MIN_STEP_RADIUS_DIP,
+                crate::model::MAX_STEP_RADIUS_DIP,
+            );
         }
         doc.recompute_all_bounds();
 
@@ -3493,6 +3510,14 @@ fn limit_err(msg: &str) -> serde_json::Error {
     <serde_json::Error as serde::de::Error>::custom(msg.to_string())
 }
 
+fn check_opacity(opacity: f32) -> Result<(), serde_json::Error> {
+    if (0.0..=1.0).contains(&opacity) {
+        Ok(())
+    } else {
+        Err(limit_err("opacity out of range in board document"))
+    }
+}
+
 fn coord_ok(v: f32) -> bool {
     (-LOAD_COORD_LIMIT..=LOAD_COORD_LIMIT).contains(&v)
 }
@@ -3516,9 +3541,7 @@ fn validate_board_document_limits(doc: &BoardDocument) -> Result<(), serde_json:
         if total_points > MAX_LOAD_TOTAL_POINTS {
             return Err(limit_err("too many stroke points in board document"));
         }
-        if !(0.0..=1.0).contains(&stroke.opacity) {
-            return Err(limit_err("stroke opacity out of range in board document"));
-        }
+        check_opacity(stroke.opacity)?;
         if stroke
             .points
             .iter()
@@ -3537,6 +3560,7 @@ fn validate_board_document_limits(doc: &BoardDocument) -> Result<(), serde_json:
         {
             return Err(limit_err("shape coordinate out of range in board document"));
         }
+        check_opacity(shape.opacity)?;
     }
     for text in &doc.texts {
         if text.markdown.len() > MAX_LOAD_TEXT_BYTES {
@@ -3545,11 +3569,13 @@ fn validate_board_document_limits(doc: &BoardDocument) -> Result<(), serde_json:
         if !coord_ok(text.pos.0) || !coord_ok(text.pos.1) {
             return Err(limit_err("text position out of range in board document"));
         }
+        check_opacity(text.opacity)?;
     }
     for step in &doc.steps {
         if !coord_ok(step.pos.0) || !coord_ok(step.pos.1) {
             return Err(limit_err("step position out of range in board document"));
         }
+        check_opacity(step.opacity)?;
     }
     Ok(())
 }
@@ -3611,6 +3637,7 @@ fn validate_board_document_finite(doc: &BoardDocument) -> Result<(), serde_json:
     }
     for shape in &doc.shapes {
         if !shape.width_dip.is_finite()
+            || !shape.opacity.is_finite()
             || !shape.start.0.is_finite()
             || !shape.start.1.is_finite()
             || !shape.end.0.is_finite()
@@ -3621,7 +3648,7 @@ fn validate_board_document_finite(doc: &BoardDocument) -> Result<(), serde_json:
             || !shape.bounds.max_y.is_finite()
         {
             return Err(<serde_json::Error as serde::de::Error>::custom(
-                "non-finite shape coordinate or width in board document",
+                "non-finite shape value in board document",
             ));
         }
     }
@@ -3629,20 +3656,25 @@ fn validate_board_document_finite(doc: &BoardDocument) -> Result<(), serde_json:
         if !text.pos.0.is_finite()
             || !text.pos.1.is_finite()
             || !text.font_size_dip.is_finite()
+            || !text.opacity.is_finite()
             || !text.bounds.min_x.is_finite()
             || !text.bounds.min_y.is_finite()
             || !text.bounds.max_x.is_finite()
             || !text.bounds.max_y.is_finite()
         {
             return Err(<serde_json::Error as serde::de::Error>::custom(
-                "non-finite text position or font_size in board document",
+                "non-finite text value in board document",
             ));
         }
     }
     for step in &doc.steps {
-        if !step.pos.0.is_finite() || !step.pos.1.is_finite() || !step.radius_dip.is_finite() {
+        if !step.pos.0.is_finite()
+            || !step.pos.1.is_finite()
+            || !step.radius_dip.is_finite()
+            || !step.opacity.is_finite()
+        {
             return Err(<serde_json::Error as serde::de::Error>::custom(
-                "non-finite step badge position or radius in board document",
+                "non-finite step badge value in board document",
             ));
         }
     }
@@ -3783,13 +3815,14 @@ fn mark_shape_dirty_zoomed(
     zoom_scale: f32,
     zoom_center: (f32, f32),
 ) {
+    let width_dip = crate::model::clamp_width_dip(shape.width_dip);
     let arrow_pad = if shape.kind == ShapeKind::Arrow {
-        (shape.width_dip * 3.5).max(12.0) * monitor.dpi_scale
+        (width_dip * 3.5).max(12.0) * monitor.dpi_scale
     } else {
         0.0
     };
-    let r =
-        ((shape.width_dip * 2.0 * monitor.dpi_scale).max(8.0) + arrow_pad) * zoom_scale.max(1.0);
+    let r = (((width_dip * 2.0 * monitor.dpi_scale).max(8.0) + arrow_pad) * zoom_scale.max(1.0))
+        .min(1_000_000.0);
     let (s0x, s0y) = doc_norm_to_screen(zoom_scale, zoom_center, shape.start.0, shape.start.1);
     let (s1x, s1y) = doc_norm_to_screen(zoom_scale, zoom_center, shape.end.0, shape.end.1);
     let (x0, y0) = monitor.normalized_to_physical(s0x, s0y);
@@ -3842,7 +3875,14 @@ fn mark_step_dirty_zoomed(
 ) {
     let (sx, sy) = doc_norm_to_screen(zoom_scale, zoom_center, step.pos.0, step.pos.1);
     let (px, py) = monitor.normalized_to_physical(sx, sy);
-    let r_px = ((step.radius_dip * monitor.dpi_scale).max(6.0) + 4.0) * zoom_scale.max(1.0);
+    let radius_dip = crate::model::clamp_finite_range(
+        step.radius_dip,
+        14.0,
+        crate::model::MIN_STEP_RADIUS_DIP,
+        crate::model::MAX_STEP_RADIUS_DIP,
+    );
+    let r_px =
+        (((radius_dip * monitor.dpi_scale).max(6.0) + 4.0) * zoom_scale.max(1.0)).min(1_000_000.0);
     tiles.mark_rect_f32(px, py, px, py, r_px);
 }
 
@@ -6517,6 +6557,120 @@ mod tests {
         assert!(engine.spotlight_pos.is_some());
         engine.set_active_tool(ToolKind::Pen);
         assert!(engine.spotlight_pos.is_none());
+    }
+
+    #[test]
+    fn load_json_clamps_corrupt_shape_width_text_font_and_step_radius() {
+        let mut engine = test_engine();
+        engine.doc.shapes = vec![ShapeItem::default(); 4];
+        engine.doc.texts = vec![TextItem::default(); 4];
+        engine.doc.steps = vec![StepBadgeItem::default(); 4];
+        let raw = doc_json_with(&engine, |d| {
+            for (shape, width) in d.shapes.iter_mut().zip([1e30, 2e38, -5.0, 6.5]) {
+                shape.width_dip = width;
+            }
+            for (text, size) in d.texts.iter_mut().zip([1e30, 2e38, 1.0, 18.0]) {
+                text.font_size_dip = size;
+            }
+            for (step, radius) in d.steps.iter_mut().zip([1e30, 2e38, -5.0, 14.0]) {
+                step.radius_dip = radius;
+            }
+        });
+        engine.load_json(&raw).unwrap();
+        let max_w = crate::model::MAX_STROKE_WIDTH_DIP;
+        let widths: Vec<f32> = engine.doc.shapes.iter().map(|s| s.width_dip).collect();
+        assert_eq!(widths, vec![max_w, max_w, 0.0, 6.5]);
+        let sizes: Vec<f32> = engine.doc.texts.iter().map(|t| t.font_size_dip).collect();
+        assert_eq!(
+            sizes,
+            vec![
+                crate::model::MAX_TEXT_FONT_SIZE_DIP,
+                crate::model::MAX_TEXT_FONT_SIZE_DIP,
+                crate::model::MIN_TEXT_FONT_SIZE_DIP,
+                18.0
+            ]
+        );
+        let radii: Vec<f32> = engine.doc.steps.iter().map(|s| s.radius_dip).collect();
+        assert_eq!(
+            radii,
+            vec![
+                crate::model::MAX_STEP_RADIUS_DIP,
+                crate::model::MAX_STEP_RADIUS_DIP,
+                crate::model::MIN_STEP_RADIUS_DIP,
+                14.0
+            ]
+        );
+    }
+
+    #[test]
+    fn load_json_rejects_item_opacity_out_of_range_and_non_finite_fields() {
+        let mut engine = test_engine();
+        engine.doc.shapes.push(ShapeItem::default());
+        engine.doc.texts.push(TextItem::default());
+        engine.doc.steps.push(StepBadgeItem::default());
+        for bad in [
+            doc_json_with(&engine, |d| d.shapes[0].opacity = 5.0),
+            doc_json_with(&engine, |d| d.texts[0].opacity = -0.5),
+            doc_json_with(&engine, |d| d.steps[0].opacity = 2.0),
+        ] {
+            assert!(engine.load_json(&bad).is_err());
+        }
+        let overflow = r#"{"schema_version":1,"monitor":{"id":1,"x":0,"y":0,"width":1920,"height":1080,"dpi_scale":1.0},"shapes":[{"id":1,"kind":"Rect","color":{"r":1,"g":2,"b":3,"a":255},"width_dip":1e39,"start":[0.1,0.1],"end":[0.2,0.2],"filled":false}]}"#;
+        assert!(engine.load_json(overflow).is_err());
+
+        // JSON cannot encode NaN/Inf, so exercise the finite validator via direct mutation.
+        let mut doc = engine.doc.clone();
+        validate_board_document_finite(&doc).unwrap();
+        doc.shapes[0].width_dip = f32::NAN;
+        assert!(validate_board_document_finite(&doc).is_err());
+        doc.shapes[0].width_dip = 4.0;
+        doc.shapes[0].opacity = f32::INFINITY;
+        assert!(validate_board_document_finite(&doc).is_err());
+        doc.shapes[0].opacity = 1.0;
+        doc.texts[0].font_size_dip = f32::NEG_INFINITY;
+        assert!(validate_board_document_finite(&doc).is_err());
+        doc.texts[0].font_size_dip = 18.0;
+        doc.texts[0].opacity = f32::NAN;
+        assert!(validate_board_document_finite(&doc).is_err());
+        doc.texts[0].opacity = 1.0;
+        doc.steps[0].radius_dip = f32::INFINITY;
+        assert!(validate_board_document_finite(&doc).is_err());
+        doc.steps[0].radius_dip = 14.0;
+        doc.steps[0].opacity = f32::NAN;
+        assert!(validate_board_document_finite(&doc).is_err());
+    }
+
+    #[test]
+    fn mark_shape_dirty_zoomed_bounds_huge_width_to_corner_tiles() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 4096, 4096, 1.0).unwrap();
+        let shape = |width_dip: f32| ShapeItem {
+            id: 1,
+            kind: ShapeKind::Arrow,
+            width_dip,
+            start: (0.01, 0.01),
+            end: (0.05, 0.03),
+            ..Default::default()
+        };
+        let dirty_for = |width_dip: f32, zoom: f32, center: (f32, f32)| {
+            let mut tiles = TileGrid::new(4096, 4096);
+            mark_shape_dirty_zoomed(&mon, &mut tiles, &shape(width_dip), zoom, center);
+            let mut dirty = tiles.take_dirty_tiles();
+            dirty.sort_unstable();
+            dirty
+        };
+        let legit = dirty_for(crate::model::MAX_STROKE_WIDTH_DIP, 1.0, (0.5, 0.5));
+        assert!(!legit.is_empty() && legit.len() < 64);
+        assert!(legit.iter().all(|t| t.tx < 4 && t.ty < 4));
+        for width in [1e30, 2e38, f32::MAX] {
+            assert_eq!(dirty_for(width, 1.0, (0.5, 0.5)), legit);
+        }
+        let zoomed = dirty_for(2e38, 2.0, (0.0, 0.0));
+        assert!(!zoomed.is_empty() && zoomed.len() < 256);
+        assert!(zoomed.iter().all(|t| t.tx < 8 && t.ty < 8));
+        for width in [-50.0, f32::NAN] {
+            let dirty = dirty_for(width, 1.0, (0.5, 0.5));
+            assert!(!dirty.is_empty() && dirty.len() < 64);
+        }
     }
 
     #[test]

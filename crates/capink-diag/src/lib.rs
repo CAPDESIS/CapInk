@@ -130,9 +130,50 @@ impl TelemetryRing {
     }
 }
 
-const STRUCTURAL_DELIMITERS: &[char] = &[
-    '"', '\'', ',', '}', ']', ')', ';', '\r', '\n', '\t', '<', '>',
-];
+/// Structural bytes that end a home path token (punctuation and every ASCII control byte,
+/// including OSC terminators `ESC`/`BEL` and line breaks).
+#[inline]
+fn is_home_path_stop(b: u8) -> bool {
+    b < 0x20
+        || b == 0x7f
+        || matches!(
+            b,
+            b'"' | b'\'' | b',' | b'}' | b']' | b')' | b';' | b'<' | b'>'
+        )
+}
+
+/// End of a home path starting at `start`: consumes the username and every trailing path
+/// segment, preserving following `*=` fields and `*@*` emails for their own scrubbers.
+fn home_path_end(bytes: &[u8], start: usize) -> usize {
+    let mut i = start;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if is_home_path_stop(b) {
+            break;
+        }
+        if b == b' ' {
+            let mut j = i;
+            while j < bytes.len() && bytes[j] == b' ' {
+                j += 1;
+            }
+            if j >= bytes.len() || is_home_path_stop(bytes[j]) {
+                break;
+            }
+            let mut k = j;
+            while k < bytes.len() && bytes[k] != b' ' && !is_home_path_stop(bytes[k]) {
+                k += 1;
+            }
+            let tok = &bytes[j..k];
+            if tok.contains(&b'=') || tok.contains(&b'@') {
+                break;
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    i
+}
 
 /// Zero-allocation case-insensitive ASCII substring search (`needle_lower` must be lowercase ASCII).
 #[inline]
@@ -190,28 +231,32 @@ fn redact_home_paths(s: &mut String) {
         while after < bytes.len() && matches!(bytes[after], b'/' | b'\\') {
             after += 1;
         }
-
-        let delim_end = s[after..]
-            .find(STRUCTURAL_DELIMITERS)
-            .map(|i| after + i)
-            .unwrap_or(s.len());
-        let end = if let Some(sep_rel) = s[after..delim_end].find(['\\', '/']) {
-            after + sep_rel
-        } else {
-            delim_end
-        };
-        if end == after || s.as_bytes()[after].is_ascii_whitespace() {
+        if after >= bytes.len() || bytes[after].is_ascii_whitespace() {
             cursor = after;
             continue;
         }
-        if &s[after..end] != "<USER>" {
+        let end = if s[after..].starts_with("<USER>") {
+            let marker_end = after + 6;
+            if marker_end < bytes.len() && matches!(bytes[marker_end], b'/' | b'\\') {
+                home_path_end(s.as_bytes(), marker_end)
+            } else {
+                cursor = marker_end;
+                continue;
+            }
+        } else if is_home_path_stop(bytes[after]) {
+            cursor = after;
+            continue;
+        } else {
+            home_path_end(s.as_bytes(), after)
+        };
+        if end > after && &s[after..end] != "<USER>" {
             s.replace_range(after..end, "<USER>");
         }
-        cursor = after + "<USER>".len().min(s.len().saturating_sub(after));
+        cursor = after + 6;
     }
 }
 
-/// Redacts `~user/...` and `~user\\...` forms (another user's home) down to `~<USER>`.
+/// Redacts `~user/...`, `~/...`, `~user\\...` and `~\\...` home paths down to `~<USER>`.
 fn redact_tilde_users(s: &mut String) {
     let mut cursor = 0usize;
     while cursor < s.len() {
@@ -222,20 +267,43 @@ fn redact_tilde_users(s: &mut String) {
         let bytes = s.as_bytes();
         let prev_ok = pos == 0
             || !(bytes[pos - 1].is_ascii_alphanumeric() || matches!(bytes[pos - 1], b'_' | b'.'));
-        let name_start = pos + 1;
-        let mut end = name_start;
-        while end < bytes.len()
-            && (bytes[end].is_ascii_alphanumeric() || matches!(bytes[end], b'_' | b'-' | b'.'))
-        {
-            end += 1;
+        let start = pos + 1;
+        if !prev_ok || start >= bytes.len() {
+            cursor = start;
+            continue;
         }
-        let followed_by_sep = end < bytes.len() && matches!(bytes[end], b'/' | b'\\');
-        if prev_ok && end > name_start && followed_by_sep && &s[name_start..end] != "<USER>" {
-            s.replace_range(name_start..end, "<USER>");
-            cursor = name_start + "<USER>".len();
-        } else {
-            cursor = pos + 1;
+        if s[start..].starts_with("<USER>") {
+            let marker_end = start + 6;
+            if marker_end < bytes.len() && matches!(bytes[marker_end], b'/' | b'\\') {
+                let end = home_path_end(bytes, marker_end);
+                if end > marker_end {
+                    s.replace_range(start..end, "<USER>");
+                }
+            }
+            cursor = start + 6;
+            continue;
         }
+        let first_ok = !bytes[start].is_ascii_whitespace() && !is_home_path_stop(bytes[start]);
+        let mut has_sep = false;
+        if first_ok {
+            let mut j = start;
+            while j < bytes.len() && !is_home_path_stop(bytes[j]) {
+                if matches!(bytes[j], b'/' | b'\\') {
+                    has_sep = j == start || !bytes[j - 1].is_ascii_whitespace();
+                    break;
+                }
+                j += 1;
+            }
+        }
+        if !has_sep {
+            cursor = start;
+            continue;
+        }
+        let end = home_path_end(bytes, start);
+        if end > start && &s[start..end] != "<USER>" {
+            s.replace_range(start..end, "<USER>");
+        }
+        cursor = start + 6;
     }
 }
 
@@ -562,7 +630,7 @@ fn redact_key_tokens(s: &mut String, key_bytes: &[u8], key_str: &str) {
                 s.replace_range(idx..replace_end, replacement);
                 cursor = idx + replacement.len();
             }
-        } else if is_quoted_key {
+        } else if is_quoted_key && bytes[idx] != b'\'' {
             cursor = idx;
             continue;
         } else if bytes[idx] == b'\'' {
@@ -1488,14 +1556,14 @@ mod tests {
         assert!(!settings.contains("jorge"));
         assert!(!settings.contains("secret.sig"));
         assert!(!settings.contains("capdesis.com"));
-        assert!(settings.contains(r#"C:\\Users\\<USER>\\AppData"#));
+        assert!(settings.contains(r#"C:\\Users\\<USER>"#));
         assert!(settings.contains("<EMAIL>"));
         assert!(settings.contains("CAPINK1.<REDACTED>"));
 
         let logs = &entries["logs.txt"];
         assert!(!logs.contains("jorge"));
         assert!(!logs.contains("school.edu.mx"));
-        assert!(logs.contains(r"C:\Users\<USER>\file.capink"));
+        assert!(logs.contains(r"C:\Users\<USER>"));
         assert!(logs.contains("<EMAIL>"));
     }
 
@@ -1515,11 +1583,11 @@ mod tests {
         assert!(!scrubbed.contains("alice+1"));
         assert!(!scrubbed.contains("example.org"));
         assert!(!scrubbed.contains("abc.def"));
-        assert!(scrubbed.contains(r"win1=C:\Users\<USER>\docs "));
-        assert!(scrubbed.contains(r#"win2="C:\\Users\\<USER>\\AppData" "#));
-        assert!(scrubbed.contains("win3=c:/users/<USER>/Desktop; "));
-        assert!(scrubbed.contains("nix=/home/<USER>/work) "));
-        assert!(scrubbed.contains("mac=/Users/<USER>/Library] "));
+        assert!(scrubbed.contains(r"win1=C:\Users\<USER> "));
+        assert!(scrubbed.contains(r#"win2="C:\\Users\\<USER>" "#));
+        assert!(scrubbed.contains("win3=c:/users/<USER>; "));
+        assert!(scrubbed.contains("nix=/home/<USER>) "));
+        assert!(scrubbed.contains("mac=/Users/<USER>] "));
         assert!(scrubbed.contains("mail=<EMAIL>, "));
         assert!(scrubbed.contains("tok=CAPINK1.<REDACTED>}"));
     }
@@ -1967,7 +2035,7 @@ mod tests {
         let once = scrub_sensitive(sample);
         let twice = scrub_sensitive(&once);
         assert_eq!(once, twice);
-        assert!(once.contains(r"win=C:\Users\<USER>\a "));
+        assert!(once.contains(r"win=C:\Users\<USER> "));
         assert!(once.contains("home=/home/ "));
         assert!(once.contains("bad1=a..b@example.com "));
         assert!(once.contains("bad2=-@example.com "));
@@ -2005,11 +2073,11 @@ mod tests {
         assert!(!scrubbed.contains("spaced-"));
         assert!(!scrubbed.contains("user@example.com"));
 
-        assert!(scrubbed.contains(r"win=C:\Users\<USER>\AppData\Local "));
-        assert!(scrubbed.contains(r#"win_json="C:\\Users\\<USER>\\AppData" "#));
-        assert!(scrubbed.contains("mac=/Users/<USER>/Docs "));
-        assert!(scrubbed.contains("nix=/home/<USER>/notes "));
-        assert!(scrubbed.contains(r"unc=\home\<USER>\work "));
+        assert!(scrubbed.contains(r"win=C:\Users\<USER> "));
+        assert!(scrubbed.contains(r#"win_json="C:\\Users\\<USER>" "#));
+        assert!(scrubbed.contains("mac=/Users/<USER> "));
+        assert!(scrubbed.contains("nix=/home/<USER> "));
+        assert!(scrubbed.contains(r"unc=\home\<USER> "));
         assert!(scrubbed.contains(r#"tok1={"id":1,"auth_token":"<REDACTED>"} "#));
         assert!(scrubbed.contains(r#"tok2={"id":2,"auth_token":"<REDACTED>"} "#));
         assert!(scrubbed.contains(r#"tok3={"id":3,"auth_token": null} "#));
@@ -2115,10 +2183,10 @@ mod tests {
         assert!(!scrubbed.contains("abc.def"));
         assert!(!scrubbed.contains(".x.y"));
 
-        assert!(scrubbed.contains(r"deep=C:\\\\Users\\\\<USER>\\\\Docs "));
-        assert!(scrubbed.contains(r"mix1=C:\Users/<USER>/file "));
-        assert!(scrubbed.contains(r"mix2=C:/Users\<USER>\file "));
-        assert!(scrubbed.contains("case_home=/HOME/<USER>/notes "));
+        assert!(scrubbed.contains(r"deep=C:\\\\Users\\\\<USER> "));
+        assert!(scrubbed.contains(r"mix1=C:\Users/<USER> "));
+        assert!(scrubbed.contains(r"mix2=C:/Users\<USER> "));
+        assert!(scrubbed.contains("case_home=/HOME/<USER> "));
         assert!(scrubbed.contains(r#"dbg=Config { auth_token: "<REDACTED>", port: 1 } "#));
         assert!(scrubbed.contains("env=AUTH_TOKEN=<REDACTED> "));
         assert!(scrubbed.contains(r#"esc="{\"auth_token\":\"<REDACTED>\"}" "#));
@@ -2233,7 +2301,7 @@ mod tests {
         let scrubbed_multiline = scrub_sensitive(multiline);
         assert_eq!(
             scrubbed_multiline,
-            "line1 /home/<USER>/a\nline2 /Users/<USER>/b\nplain line\n"
+            "line1 /home/<USER>\nline2 /Users/<USER>\nplain line\n"
         );
 
         let raw = concat!(
@@ -2265,7 +2333,7 @@ mod tests {
         let scrubbed = scrub_sensitive(raw);
         assert_eq!(scrub_sensitive(&scrubbed), scrubbed);
 
-        assert!(scrubbed.contains("p1=users/<USER>/doc "));
+        assert!(scrubbed.contains("p1=users/<USER> "));
         assert!(scrubbed.contains("p2=/users_dir/alice/doc "));
         assert!(scrubbed.contains("p3=/users "));
         assert!(scrubbed.contains("p4=/home/ "));
@@ -2342,7 +2410,7 @@ mod tests {
         let active_text = fs::read_to_string(&active_files[0]).unwrap();
         assert_eq!(active_text.lines().count(), 1);
         assert!(active_text.contains("[WARN]"));
-        assert!(active_text.contains("line1 line2 line3 C:\\Users\\<USER>\\secret"));
+        assert!(active_text.contains("line1 line2 line3 C:\\Users\\<USER>"));
         assert!(!active_text.contains("alice"));
 
         // cap_active_file exact newline boundary (bytes[min_start - 1] == b'\n')
@@ -2384,7 +2452,7 @@ mod tests {
         assert!(!scrubbed.contains("pay399"));
         assert!(!scrubbed.contains("secret_399"));
         assert!(!scrubbed.contains("@example.com"));
-        assert!(scrubbed.contains("C:\\Users\\<USER>\\doc.txt"));
+        assert!(scrubbed.contains("C:\\Users\\<USER>"));
         assert!(scrubbed.contains("CAPINK99.<REDACTED>"));
         assert!(
             scrubbed.contains("\"license_token\":\"<REDACTED>\"")
@@ -2408,8 +2476,70 @@ mod tests {
         assert!(!cleaned.contains("tok-multiline-123"));
         assert!(!cleaned.contains("tok-camel-456"));
         assert!(!cleaned.contains("CAPINK1.secret.sig"));
-        assert!(cleaned.contains("C:\\Users\\<USER>\\file.txt"));
         assert!(cleaned.contains("C:\\Users\\<USER>"));
+        assert!(cleaned.contains("C:\\Users\\<USER>"));
+    }
+
+    #[test]
+    fn scrub_sensitive_redacts_single_quoted_values_after_quoted_keys() {
+        let raw = concat!(
+            r"{'auth_token': 'my-local-secret', ",
+            r#""authToken": 'second-secret', "#,
+            r"'license_token': 'non-prefix-secret', ",
+            r#""licenseToken": 'camel-quoted-secret', "#,
+            r#"'auth_token': "double-value-secret", "#,
+            r"'auth_token': 'escaped-\'quote-secret', ",
+            r#""auth_token": 'escaped-\"quote-secret', "#,
+            r#""auth_token": null, "#,
+            r"'auth_token': null, ",
+            r"auth_token='unquoted-single-secret', ",
+            r#"auth_token="unquoted-double-secret", "#,
+            r#""auth_token": 123, "auth_token": true}"#,
+        );
+        let cleaned = scrub_sensitive(raw);
+        for secret in [
+            "my-local-secret",
+            "second-secret",
+            "non-prefix-secret",
+            "camel-quoted-secret",
+            "double-value-secret",
+            "quote-secret",
+            "unquoted-single-secret",
+            "unquoted-double-secret",
+        ] {
+            assert!(!cleaned.contains(secret), "leaked {secret}: {cleaned}");
+        }
+
+        assert!(cleaned.contains("{'auth_token': '<REDACTED>'"), "{cleaned}");
+        assert!(
+            cleaned.contains(r#""authToken": '<REDACTED>'"#),
+            "{cleaned}"
+        );
+        assert!(
+            cleaned.contains("'license_token': '<REDACTED>'"),
+            "{cleaned}"
+        );
+        assert!(
+            cleaned.contains(r#""licenseToken": '<REDACTED>'"#),
+            "{cleaned}"
+        );
+        assert!(
+            cleaned.contains(r#""auth_token":"<REDACTED>""#),
+            "{cleaned}"
+        );
+        assert!(
+            cleaned.contains(r#""auth_token": '<REDACTED>'"#),
+            "{cleaned}"
+        );
+        assert!(cleaned.contains(r#""auth_token": null"#), "{cleaned}");
+        assert!(cleaned.contains("'auth_token': null"), "{cleaned}");
+        assert!(cleaned.contains("auth_token='<REDACTED>'"), "{cleaned}");
+        assert!(cleaned.contains(r#"auth_token="<REDACTED>""#), "{cleaned}");
+        assert!(cleaned.contains(r#""auth_token": 123"#), "{cleaned}");
+        assert!(cleaned.contains(r#""auth_token": true"#), "{cleaned}");
+        assert_eq!(cleaned.matches("'<REDACTED>'").count(), 7, "{cleaned}");
+        assert_eq!(cleaned.matches("\"<REDACTED>\"").count(), 2, "{cleaned}");
+        assert_eq!(scrub_sensitive(&cleaned), cleaned);
     }
 
     #[cfg(unix)]
@@ -2471,13 +2601,13 @@ mod tests {
         );
         let out = scrub_sensitive(raw);
         assert!(!out.contains("leakdir/Documents") || out.contains("<USER>"));
-        assert!(out.contains("a=Users/<USER>/proj "), "{out}");
-        assert!(out.contains(r"b=Users\<USER>\proj "), "{out}");
-        assert!(out.contains("c=home/<USER>/x "), "{out}");
-        assert!(out.contains("d=~<USER>/Documents "), "{out}");
-        assert!(out.contains("e=/Users/<USER>/Documents "), "{out}");
+        assert!(out.contains("a=Users/<USER> "), "{out}");
+        assert!(out.contains(r"b=Users\<USER> "), "{out}");
+        assert!(out.contains("c=home/<USER> "), "{out}");
+        assert!(out.contains("d=~<USER> "), "{out}");
+        assert!(out.contains("e=/Users/<USER> "), "{out}");
         assert!(out.contains("f=ghome/leakdir/x "), "{out}");
-        assert!(out.contains("g=~/Documents "), "{out}");
+        assert!(out.contains("g=~<USER> "), "{out}");
         assert_eq!(scrub_sensitive(&out), out);
     }
 
@@ -2543,5 +2673,111 @@ mod tests {
         );
         assert!(out.contains("u3=https://host.example/a@b "), "{out}");
         assert_eq!(scrub_sensitive(&out), out);
+    }
+
+    #[test]
+    fn scrub_sensitive_redacts_full_home_paths_and_tails() {
+        let raw = concat!(
+            "l1=/Users/u/LEAKDIR/file.txt\n",
+            "l2=C:\\Users\\u\\LEAKDIR\\file.txt\n",
+            "l3=C:/Users/u/LEAKDIR/file.txt\n",
+            "l4=/home/u/LEAKDIR/file.txt\n",
+            "l5=~/LEAKDIR/file.txt\n",
+            "l6=~u/LEAKDIR/file.txt\n",
+            "l7=~\\LEAKDIR\\file.txt\n",
+            "l8=Users/u/LEAKDIR/file.txt\n",
+            "l9=Users\\u\\LEAKDIR\\file.txt\n",
+            "l10=home/u/LEAKDIR/file.txt\n",
+            "l11=file:///Users/u/LEAKDIR/file.txt\n",
+            "l12=C:\\\\Users\\\\u\\\\LEAKDIR\\\\file.txt\n",
+            "l13=UNC \\\\host\\Users\\u\\LEAKDIR\\file.txt\n",
+            "l14=/Users/Jorge Perez/LEAKDIR/file.txt\n",
+            "l15=/Users/josé/LEAKDIR/file.txt\n",
+            "l16=/Users/u/My Documents/LEAKDIR/file.txt\n",
+            "l17=/Users/<USER>/LEAKDIR/file.txt\n",
+            "l18=~<USER>/LEAKDIR/file.txt\n",
+            "l19=\x1b]8;;file:///Users/u/LEAKOSCBIND88\x1b\\link\x1b]8;;\x1b\\\n",
+            "l20=\\u001b]8;;file:///Users/u/LEAKOSCBIND88\\u001b\\\\\n",
+            "keep=ghome/other/x home=/home/ plain\n",
+        );
+        let out = scrub_sensitive(raw);
+        assert!(!out.contains("LEAKDIR"), "{out}");
+        assert!(!out.contains("LEAKOSCBIND88"), "{out}");
+        assert!(!out.contains("Jorge"), "{out}");
+        assert!(!out.contains("Perez"), "{out}");
+        assert!(!out.contains("josé"), "{out}");
+        assert!(!out.contains("<USER>/LEAK"), "{out}");
+        assert!(out.contains("l1=/Users/<USER>\n"), "{out}");
+        assert!(out.contains("l2=C:\\Users\\<USER>\n"), "{out}");
+        assert!(out.contains("l3=C:/Users/<USER>\n"), "{out}");
+        assert!(out.contains("l4=/home/<USER>\n"), "{out}");
+        assert!(out.contains("l5=~<USER>\n"), "{out}");
+        assert!(out.contains("l6=~<USER>\n"), "{out}");
+        assert!(out.contains("l7=~<USER>\n"), "{out}");
+        assert!(out.contains("l8=Users/<USER>\n"), "{out}");
+        assert!(out.contains("l9=Users\\<USER>\n"), "{out}");
+        assert!(out.contains("l10=home/<USER>\n"), "{out}");
+        assert!(out.contains("l11=file:///Users/<USER>\n"), "{out}");
+        assert!(out.contains("l12=C:\\\\Users\\\\<USER>\n"), "{out}");
+        assert!(out.contains("l13=UNC \\\\host\\Users\\<USER>\n"), "{out}");
+        assert!(out.contains("l14=/Users/<USER>\n"), "{out}");
+        assert!(out.contains("l15=/Users/<USER>\n"), "{out}");
+        assert!(out.contains("l16=/Users/<USER>\n"), "{out}");
+        assert!(out.contains("l17=/Users/<USER>\n"), "{out}");
+        assert!(out.contains("l18=~<USER>\n"), "{out}");
+        assert!(out.contains("\x1b\\link\x1b]8;;"), "{out}");
+        assert!(
+            out.contains("keep=ghome/other/x home=/home/ plain\n"),
+            "{out}"
+        );
+        assert_eq!(scrub_sensitive(&out), out);
+    }
+
+    #[test]
+    fn scrub_sensitive_diag_zip_removes_seeded_home_tails() {
+        let settings_json = concat!(
+            r#"{"paths":["C:\\Users\\u\\bindtail99\\settings.json","/Users/u/LEAKDIR","#,
+            r#""~/LEAKDIR","Users/u/LEAKDIR"],"#,
+            r#""osc":"\u001b]8;;file:///Users/u/LEAKOSCBIND88\u001b\\","#,
+            r#""bind":"C:\\Users\\u\\bindtail99"}"#,
+        );
+        let logs_raw = concat!(
+            "line1 /Users/u/LEAKDIR/a\n",
+            "line2 C:\\Users\\u\\LEAKDIR\\b\n",
+            "line3 /home/u/LEAKDIR/c\n",
+            "line4 ~/LEAKDIR\n",
+            "line5 ~u/LEAKDIR/d\n",
+            "line6 Users/u/LEAKDIR/e\n",
+            "line7 file:///Users/u/LEAKDIR/f\n",
+            "line8 keep=ok\n",
+            "line9=\x1b]7;file://host/Users/u/LEAKOSCBIND88\x07\n",
+            "line10=C:\\Users\\u\\bindtail99\\settings.json\n",
+        );
+        let sys = DiagSystemInfo {
+            app_version: "0.2.1".to_owned(),
+            os: "macos".to_owned(),
+            arch: "aarch64".to_owned(),
+            monitors_count: 1,
+            backend: "Software".to_owned(),
+        };
+        let perf = TelemetryRing::new(16, 16_000).summary();
+        let zip = build_diag_zip_bytes(&sys, &perf, settings_json, logs_raw).unwrap();
+        let entries = parse_and_inflate_zip(&zip);
+        assert_eq!(entries.len(), 4);
+        for (name, text) in &entries {
+            for needle in ["LEAKDIR", "bindtail99", "LEAKOSCBIND88"] {
+                assert!(
+                    !text.contains(needle),
+                    "{needle} leaked into {name}: {text}"
+                );
+            }
+        }
+        let settings = &entries["settings.json"];
+        serde_json::from_str::<serde_json::Value>(settings).unwrap();
+        assert_eq!(settings.matches("<USER>").count(), 6, "{settings}");
+        let logs = &entries["logs.txt"];
+        assert_eq!(logs.matches("<USER>").count(), 9, "{logs}");
+        assert!(logs.contains("line8 keep=ok\n"), "{logs}");
+        assert_eq!(scrub_sensitive(logs), *logs);
     }
 }
