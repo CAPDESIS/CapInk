@@ -8678,6 +8678,10 @@ mod tests {
             st.active_pen_contact.is_none(),
             "pen contact must be dropped"
         );
+        assert!(
+            !st.suppress_dpi_reentry,
+            "the DPI reentry guard must be released after the message"
+        );
         assert_ne!(
             st.monitor.id, stale.id,
             "monitor follows the enumerated geometry"

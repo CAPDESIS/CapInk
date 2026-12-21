@@ -1576,7 +1576,7 @@ fn negotiate_reader_format(reader: &IMFSourceReader) -> (u32, u32, i32, RawVideo
 
 /// Resolves the requested camera index against the enumerated device
 /// count. An out-of-range request (e.g. the selected camera was just
-/// disconnected) yields `None` — the caller must treat the camera as
+/// disconnected) yields `None`, so the caller must treat the camera as
 /// unavailable instead of silently clamping to a different physical
 /// device (#202).
 fn resolve_requested_device_index(device_index: u32, enumerated_count: u32) -> Option<usize> {
