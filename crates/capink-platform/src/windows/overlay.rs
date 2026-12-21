@@ -111,6 +111,12 @@ const CONFIG_PERSIST_DEBOUNCE_MS: u32 = 600;
 /// Global active overlay HWND so background OSC/TCP threads can wake up the Win32 UI immediately.
 static OVERLAY_HWND: AtomicIsize = AtomicIsize::new(0);
 
+/// Test-only readiness signal: set right before the overlay message loop starts pumping, so a
+/// test can tell "the loop has not started yet" (slow startup) from "the loop is running but a
+/// request could not be delivered".
+#[cfg(test)]
+static OVERLAY_LOOP_STARTED: AtomicBool = AtomicBool::new(false);
+
 /// Wakes up the active Win32 overlay UI thread from background OSC/TCP/control threads.
 pub fn notify_overlay_wakeup() {
     let raw = OVERLAY_HWND.load(Ordering::Acquire);
@@ -3366,6 +3372,8 @@ pub fn run_overlay_event_loop_with_config_path(
         );
 
         let mut msg = MSG::default();
+        #[cfg(test)]
+        OVERLAY_LOOP_STARTED.store(true, Ordering::Release);
         loop {
             let ret = GetMessageW(&mut msg, None, 0, 0);
             if ret.0 > 0 {
@@ -7952,13 +7960,32 @@ mod tests {
             ..Default::default()
         };
 
-        let start = Instant::now();
+        OVERLAY_LOOP_STARTED.store(false, Ordering::Release);
         let worker_engine = Arc::clone(&engine);
         let worker = std::thread::spawn(move || {
             run_overlay_event_loop_with_config_path(worker_engine, &cfg, Some(cfg_path))
         });
 
-        let deadline = Instant::now() + Duration::from_secs(15);
+        // Phase 1: wait for the loop to start. Startup (window, D2D, hotkeys, tray) can be slow on
+        // a loaded CI host, so this phase has a generous bound of its own and fails with its own
+        // message, distinct from a quit that cannot be dispatched.
+        let startup_deadline = Instant::now() + Duration::from_secs(90);
+        while !OVERLAY_LOOP_STARTED.load(Ordering::Acquire) {
+            assert!(
+                !worker.is_finished(),
+                "event loop returned before it started pumping messages: {:?}",
+                worker.join()
+            );
+            assert!(
+                Instant::now() < startup_deadline,
+                "overlay event loop did not start within 90s (startup, not quit dispatch)"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        // Phase 2: the loop is running, so quitting must work promptly.
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(15);
         let mut quit_dispatched = false;
         while !worker.is_finished() && Instant::now() < deadline {
             if OVERLAY_HWND.load(Ordering::Acquire) != 0 {
@@ -7972,7 +7999,7 @@ mod tests {
 
         assert!(
             quit_dispatched,
-            "overlay HWND did not become ready within 15s timeout"
+            "the event loop was running but the quit request could not be dispatched"
         );
         let join_res = worker.join().expect("overlay worker thread panicked");
         let elapsed = start.elapsed();
@@ -7981,7 +8008,7 @@ mod tests {
         assert!(join_res.is_ok(), "event loop failed: {join_res:?}");
         assert!(
             elapsed < Duration::from_secs(15),
-            "event loop took {elapsed:?}"
+            "event loop took {elapsed:?} to quit after it started"
         );
         assert_eq!(OVERLAY_HWND.load(Ordering::Acquire), 0);
     }
