@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
+    "postbuild": "node check-contrast.mjs",
     "preview": "astro preview"
   },
   "dependencies": {
