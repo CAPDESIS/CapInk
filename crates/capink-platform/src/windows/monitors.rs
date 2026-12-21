@@ -1,3 +1,4 @@
+use crate::panic_log::catch_panic;
 use capink_core::{MonitorId, MonitorRect};
 use std::mem::size_of;
 use windows::Win32::Foundation::{LPARAM, POINT, RECT};
@@ -219,51 +220,55 @@ unsafe extern "system" fn enum_monitor_cb(
     _rc: *mut RECT,
     lparam: LPARAM,
 ) -> BOOL {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let vec_ptr = lparam.0 as *mut Vec<(bool, MonitorRect)>;
-        if vec_ptr.is_null() {
-            return BOOL(0);
-        }
-        // SAFETY: Valid non-null pointer passed from `enumerate_monitors`.
-        let out = unsafe { &mut *vec_ptr };
+    catch_panic(
+        "monitor",
+        || {
+            let vec_ptr = lparam.0 as *mut Vec<(bool, MonitorRect)>;
+            if vec_ptr.is_null() {
+                return BOOL(0);
+            }
+            // SAFETY: Valid non-null pointer passed from `enumerate_monitors`.
+            let out = unsafe { &mut *vec_ptr };
 
-        let mut info = MONITORINFOEXW::default();
-        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
-        // SAFETY: Valid `MONITORINFOEXW` buffer passed to `GetMonitorInfoW`.
-        if unsafe { GetMonitorInfoW(hmon, &mut info.monitorInfo) }.as_bool() {
-            let mut dpi_x: u32 = 96;
-            let mut dpi_y: u32 = 96;
-            // SAFETY: Valid HMONITOR queried for effective DPI.
-            let _ = unsafe { GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
-            let scale = (dpi_x.max(96) as f32) / 96.0;
-            let r = info.monitorInfo.rcMonitor;
-            let is_primary = (info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0;
-            let id = MonitorId((out.len() as u32) + 1);
-            let mut dm = DEVMODEW {
-                dmSize: size_of::<DEVMODEW>() as u16,
-                ..Default::default()
-            };
-            // SAFETY: `info.szDevice` is NUL-terminated by `GetMonitorInfoW`; `dm.dmSize` is initialized.
-            let hz = if unsafe {
-                EnumDisplaySettingsW(
-                    PCWSTR(info.szDevice.as_ptr()),
-                    ENUM_CURRENT_SETTINGS,
-                    &mut dm,
-                )
+            let mut info = MONITORINFOEXW::default();
+            info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+            // SAFETY: Valid `MONITORINFOEXW` buffer passed to `GetMonitorInfoW`.
+            if unsafe { GetMonitorInfoW(hmon, &mut info.monitorInfo) }.as_bool() {
+                let mut dpi_x: u32 = 96;
+                let mut dpi_y: u32 = 96;
+                // SAFETY: Valid HMONITOR queried for effective DPI.
+                let _ =
+                    unsafe { GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
+                let scale = (dpi_x.max(96) as f32) / 96.0;
+                let r = info.monitorInfo.rcMonitor;
+                let is_primary = (info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0;
+                let id = MonitorId((out.len() as u32) + 1);
+                let mut dm = DEVMODEW {
+                    dmSize: size_of::<DEVMODEW>() as u16,
+                    ..Default::default()
+                };
+                // SAFETY: `info.szDevice` is NUL-terminated by `GetMonitorInfoW`; `dm.dmSize` is initialized.
+                let hz = if unsafe {
+                    EnumDisplaySettingsW(
+                        PCWSTR(info.szDevice.as_ptr()),
+                        ENUM_CURRENT_SETTINGS,
+                        &mut dm,
+                    )
+                }
+                .as_bool()
+                {
+                    normalize_win32_refresh_hz(dm.dmDisplayFrequency)
+                } else {
+                    60
+                };
+                if let Some(rect) = monitor_rect_from_win32_rect(id, r, scale) {
+                    out.push((is_primary, rect.with_refresh_rate_hz(hz).unwrap_or(rect)));
+                }
             }
-            .as_bool()
-            {
-                normalize_win32_refresh_hz(dm.dmDisplayFrequency)
-            } else {
-                60
-            };
-            if let Some(rect) = monitor_rect_from_win32_rect(id, r, scale) {
-                out.push((is_primary, rect.with_refresh_rate_hz(hz).unwrap_or(rect)));
-            }
-        }
-        BOOL(1)
-    }))
-    .unwrap_or(BOOL(1))
+            BOOL(1)
+        },
+        || BOOL(1),
+    )
 }
 
 #[cfg(test)]

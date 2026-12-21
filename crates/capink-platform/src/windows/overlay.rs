@@ -18,13 +18,15 @@ use super::settings::{
     current_settings_hwnd,
 };
 pub use super::toolbar::{
-    EXEC_ACTION_CAPTURE_LOUPE, EXEC_ACTION_EXPORT_PDF, EXEC_ACTION_OPEN_SETTINGS, EXEC_ACTION_QUIT,
-    EXEC_ACTION_SAVE_PNG, EXEC_ACTION_SCREENSHOT, EXEC_ACTION_TOGGLE_CAMERA,
-    EXEC_ACTION_TOGGLE_FREEZE_ZOOM, EXEC_ACTION_TOGGLE_LOUPE, EXEC_ACTION_TOGGLE_OVERLAY,
+    EXEC_ACTION_CAPTURE_LOUPE, EXEC_ACTION_CLEAR_BOARD, EXEC_ACTION_EXPORT_PDF,
+    EXEC_ACTION_OPEN_SETTINGS, EXEC_ACTION_QUIT, EXEC_ACTION_SAVE_PNG, EXEC_ACTION_SCREENSHOT,
+    EXEC_ACTION_TOGGLE_CAMERA, EXEC_ACTION_TOGGLE_FREEZE_ZOOM, EXEC_ACTION_TOGGLE_LOUPE,
+    EXEC_ACTION_TOGGLE_OVERLAY,
 };
 use super::toolbar::{ToolbarWindow, resolve_locale_from_setting, resolve_reduced_motion};
 use super::toolbar::{WM_APP_EXEC_ACTION, WM_APP_SYNC_AND_RENDER, toolbar_dimensions_for};
 use super::tray::{TrayAction, TrayIcon, TrayMenuState, WM_APP_TRAY, create_embedded_app_icon};
+use crate::panic_log::catch_panic;
 use crate::wide::to_wide_z;
 use crate::{CaptureVisibility, PlatformError, probe_hardware_spec};
 use capink_core::i18n::action_label;
@@ -487,6 +489,26 @@ fn render_surface_and_record(
         telemetry.record_frame_us(frame_us);
         telemetry.quality_tier = eng.quality_tier();
     }
+}
+
+fn apply_overlay_resize(
+    surf: &mut WindowsD2dSurface,
+    surface_dims: &mut (u32, u32),
+    width: u32,
+    height: u32,
+    dpi_scale: f32,
+) {
+    let _ = crate::resize_guard::apply_surface_resize(
+        surface_dims,
+        (width, height),
+        surf.resize(width, height, dpi_scale),
+        |requested, kept, err| {
+            eprintln!(
+                "capink: overlay surface resize to {}x{} failed; keeping {}x{} for retry: {err}",
+                requested.0, requested.1, kept.0, kept.1
+            );
+        },
+    );
 }
 
 fn sync_animation_timer(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, has_animations: bool) {
@@ -1230,6 +1252,13 @@ impl Drop for ResetBoolOnDrop {
 /// Set by export worker threads when a write failed; the UI thread shows a HUD on next wakeup.
 static EXPORT_FAILURE_PENDING: AtomicBool = AtomicBool::new(false);
 
+/// Set by the diagnostics export worker after a successful write; the UI
+/// thread shows a HUD confirming the export on next wakeup (#124). The full
+/// written path is recorded in the `report_export_success` log line: core
+/// HUD labels are `&'static str` (see `push_action_hud`), so the path
+/// itself cannot be embedded in the HUD label.
+static EXPORT_SUCCESS_PENDING: AtomicBool = AtomicBool::new(false);
+
 /// Set when a settings write failed on any thread; the UI thread shows a HUD on next wakeup.
 static CONFIG_SAVE_FAILURE_PENDING: AtomicBool = AtomicBool::new(false);
 
@@ -1244,6 +1273,14 @@ pub(crate) fn report_config_save_failure(detail: &str) {
 fn report_export_failure(detail: &str) {
     eprintln!("capink: export failed: {detail}");
     EXPORT_FAILURE_PENDING.store(true, Ordering::Release);
+    notify_overlay_wakeup();
+}
+
+/// Records a successful diagnostics export (stderr) and asks the UI thread
+/// to confirm the written path with a HUD (#124).
+fn report_export_success(path: &Path) {
+    eprintln!("capink: diagnostics exported: {}", path.display());
+    EXPORT_SUCCESS_PENDING.store(true, Ordering::Release);
     notify_overlay_wakeup();
 }
 
@@ -1723,8 +1760,9 @@ fn export_diagnostics_from_tray(rc: &Rc<RefCell<OverlayState>>) {
             report_export_failure("diagnostics zip: no free file name");
             return;
         };
-        if let Err(e) = export_diag_zip(&out_path, &sys, &perf, &settings_json, &logs_raw) {
-            report_export_failure(&format!("diagnostics zip: {e}"));
+        match export_diag_zip(&out_path, &sys, &perf, &settings_json, &logs_raw) {
+            Ok(()) => report_export_success(&out_path),
+            Err(e) => report_export_failure(&format!("diagnostics zip: {e}")),
         }
     });
 }
@@ -1907,8 +1945,7 @@ fn apply_resolved_monitor(
             eng.set_target_frame_budget_us(budget_us);
             eng.mark_all_dirty();
             if let Some(surf) = surface.as_mut() {
-                let _ = surf.resize(phys_w, phys_h, updated.dpi_scale);
-                *surface_dims = (phys_w, phys_h);
+                apply_overlay_resize(surf, surface_dims, phys_w, phys_h, updated.dpi_scale);
                 render_surface_and_record(surf, &mut eng, telemetry);
             }
         }
@@ -4297,13 +4334,14 @@ unsafe extern "system" fn overlay_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        overlay_wnd_proc_inner(hwnd, msg, wparam, lparam)
-    }))
-    .unwrap_or_else(|_| {
-        // SAFETY: Fallback to default Win32 window procedure if an unexpected panic occurred inside WndProc.
-        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-    })
+    catch_panic(
+        "overlay",
+        || overlay_wnd_proc_inner(hwnd, msg, wparam, lparam),
+        || {
+            // SAFETY: Fallback to default Win32 window procedure if an unexpected panic occurred inside WndProc.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        },
+    )
 }
 
 fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -4391,6 +4429,15 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
         // SAFETY: Forwarding messages before WM_CREATE / after WM_NCDESTROY to default Win32 proc.
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     };
+
+    // `RegisterWindowMessageW` IDs live in 0xC000..=0xFFFF; handle Explorer's TaskbarCreated broadcast.
+    if (0xC000..=0xFFFF).contains(&msg)
+        && let Ok(mut st) = rc.try_borrow_mut()
+        && let Some(tray) = st.tray.as_mut()
+        && tray.handle_taskbar_created(msg)
+    {
+        return LRESULT(0);
+    }
 
     match msg {
         WM_TABLET_QUERYSYSTEMGESTURESTATUS => {
@@ -4522,19 +4569,19 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             LRESULT(0)
         }
         WM_APP_SYNC_AND_RENDER => {
-            if EXPORT_FAILURE_PENDING.swap(false, Ordering::AcqRel)
-                && let Ok(st) = rc.try_borrow()
-            {
-                st.engine
-                    .lock()
-                    .push_action_hud(tr(st.locale, UiKey::HudExportFailed), qpc_now_us());
-            }
-            if CONFIG_SAVE_FAILURE_PENDING.swap(false, Ordering::AcqRel)
-                && let Ok(st) = rc.try_borrow()
-            {
-                st.engine
-                    .lock()
-                    .push_action_hud(tr(st.locale, UiKey::HudSettingsSaveFailed), qpc_now_us());
+            // One drain loop for every pending HUD flag keeps the code small (Windows size gate).
+            for (flag, key) in [
+                (&EXPORT_FAILURE_PENDING, UiKey::HudExportFailed),
+                (&EXPORT_SUCCESS_PENDING, UiKey::HudDiagnosticsExported),
+                (&CONFIG_SAVE_FAILURE_PENDING, UiKey::HudSettingsSaveFailed),
+            ] {
+                if flag.swap(false, Ordering::AcqRel)
+                    && let Ok(st) = rc.try_borrow()
+                {
+                    st.engine
+                        .lock()
+                        .push_action_hud(tr(st.locale, key), qpc_now_us());
+                }
             }
             sync_overlay_and_toolbar(hwnd, &rc);
             if wparam.0 != 0 && is_overlay_alive(hwnd) {
@@ -4570,6 +4617,9 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 }
                 EXEC_ACTION_TOGGLE_CAMERA => {
                     dispatch_action(hwnd, &rc, Action::ToggleCameraBubble);
+                }
+                EXEC_ACTION_CLEAR_BOARD => {
+                    dispatch_action(hwnd, &rc, Action::ClearBoard);
                 }
                 EXEC_ACTION_OPEN_SETTINGS => {
                     open_settings_window(hwnd, &rc);
@@ -5961,8 +6011,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 let mut eng = engine.lock();
                 eng.mark_all_dirty();
                 if let Some(surf) = surface.as_mut() {
-                    let _ = surf.resize(w, h, dpi_scale);
-                    *surface_dims = (w, h);
+                    apply_overlay_resize(surf, surface_dims, w, h, dpi_scale);
                     render_surface_and_record(surf, &mut eng, telemetry);
                 }
             }
@@ -6033,8 +6082,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         eng.set_target_frame_budget_us(budget_us);
                         eng.mark_all_dirty();
                         if let Some(surf) = surface.as_mut() {
-                            let _ = surf.resize(phys_w, phys_h, new_dpi);
-                            *surface_dims = (phys_w, phys_h);
+                            apply_overlay_resize(surf, surface_dims, phys_w, phys_h, new_dpi);
                             render_surface_and_record(surf, &mut eng, telemetry);
                         }
                     }
@@ -6118,8 +6166,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     eng.set_target_frame_budget_us(budget_us);
                     eng.mark_all_dirty();
                     if let Some(surf) = surface.as_mut() {
-                        let _ = surf.resize(phys_w, phys_h, updated.dpi_scale);
-                        *surface_dims = (phys_w, phys_h);
+                        apply_overlay_resize(surf, surface_dims, phys_w, phys_h, updated.dpi_scale);
                         render_surface_and_record(surf, &mut eng, telemetry);
                     }
                 }
@@ -7018,6 +7065,45 @@ mod tests {
         dispatch_tray_action(hwnd, &rc, TrayAction::Quit);
         assert!(!is_overlay_alive(hwnd));
         assert_eq!(OVERLAY_HWND.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn export_diagnostics_success_confirms_path_and_failure_signals_only_failure() {
+        let _lock = OVERLAY_TEST_LOCK.lock();
+        // Start from a clean feedback slate (statics are process-global).
+        EXPORT_FAILURE_PENDING.store(false, Ordering::Release);
+        let _ = EXPORT_SUCCESS_PENDING.swap(false, Ordering::AcqRel);
+
+        // Success: zip written under the override dir and the success HUD
+        // flag pends for the UI thread (#124).
+        let temp_dir = make_test_temp_dir("diag_success");
+        let (hwnd, rc, _engine, _guard) = create_hidden_test_overlay(Some(temp_dir.clone()));
+        dispatch_tray_action(hwnd, &rc, TrayAction::ExportDiagnostics);
+        let zips: Vec<PathBuf> = std::fs::read_dir(&temp_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("zip"))
+            .collect();
+        assert_eq!(zips.len(), 1);
+        assert!(!EXPORT_FAILURE_PENDING.load(Ordering::Acquire));
+        assert!(
+            EXPORT_SUCCESS_PENDING.swap(false, Ordering::AcqRel),
+            "success HUD pending"
+        );
+        assert!(!EXPORT_SUCCESS_PENDING.swap(false, Ordering::AcqRel));
+        dispatch_tray_action(hwnd, &rc, TrayAction::Quit);
+
+        // Failure: override points at a regular file, so joining the zip
+        // name under it cannot be written; only the failure HUD pends.
+        let blocker_dir = make_test_temp_dir("diag_failure");
+        let blocker = blocker_dir.join("not-a-directory");
+        std::fs::write(&blocker, b"x").unwrap();
+        let (hwnd, rc, _engine, _guard) = create_hidden_test_overlay(Some(blocker.clone()));
+        dispatch_tray_action(hwnd, &rc, TrayAction::ExportDiagnostics);
+        assert!(EXPORT_FAILURE_PENDING.swap(false, Ordering::AcqRel));
+        assert!(!EXPORT_SUCCESS_PENDING.swap(false, Ordering::AcqRel));
+        dispatch_tray_action(hwnd, &rc, TrayAction::Quit);
     }
 
     #[test]

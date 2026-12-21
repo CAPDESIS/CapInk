@@ -4,10 +4,14 @@ pub mod account_badge;
 pub(crate) mod export_io;
 pub mod linux;
 pub mod macos;
+pub mod panic_log;
 pub mod traits;
 pub(crate) mod wide;
 #[cfg(target_os = "windows")]
 pub mod windows;
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) mod resize_guard;
 
 pub use traits::{DisplayProbe, PlatformMonitorProbe};
 
@@ -342,6 +346,17 @@ pub fn current_process_rss_kb() -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camera_window_title_wiring_uses_localized_helper_not_literal() {
+        let camera_src = include_str!("windows/camera.rs");
+        let production = camera_src
+            .split("#[cfg(test)]")
+            .next()
+            .expect("camera.rs must keep production code before tests");
+        assert!(!production.contains("CapInk Camera"));
+        assert!(production.contains("camera_window_title(locale)"));
+    }
 
     #[test]
     fn macos_and_linux_capability_probes_report_truthful_stub_flags() {
