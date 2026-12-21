@@ -1262,11 +1262,6 @@ fn report_export_success(path: &Path) {
     notify_overlay_wakeup();
 }
 
-/// Drains the pending diagnostics-export success flag, if set.
-fn drain_export_success_pending() -> bool {
-    EXPORT_SUCCESS_PENDING.swap(false, Ordering::AcqRel)
-}
-
 fn dispatch_export_task(flag: &Arc<AtomicBool>, task: impl FnOnce() + Send + 'static) {
     if !try_begin_inflight(flag) {
         return;
@@ -4543,26 +4538,19 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             LRESULT(0)
         }
         WM_APP_SYNC_AND_RENDER => {
-            if EXPORT_FAILURE_PENDING.swap(false, Ordering::AcqRel)
-                && let Ok(st) = rc.try_borrow()
-            {
-                st.engine
-                    .lock()
-                    .push_action_hud(tr(st.locale, UiKey::HudExportFailed), qpc_now_us());
-            }
-            if drain_export_success_pending()
-                && let Ok(st) = rc.try_borrow()
-            {
-                st.engine
-                    .lock()
-                    .push_action_hud(tr(st.locale, UiKey::HudDiagnosticsExported), qpc_now_us());
-            }
-            if CONFIG_SAVE_FAILURE_PENDING.swap(false, Ordering::AcqRel)
-                && let Ok(st) = rc.try_borrow()
-            {
-                st.engine
-                    .lock()
-                    .push_action_hud(tr(st.locale, UiKey::HudSettingsSaveFailed), qpc_now_us());
+            // One drain loop for every pending HUD flag keeps the code small (Windows size gate).
+            for (flag, key) in [
+                (&EXPORT_FAILURE_PENDING, UiKey::HudExportFailed),
+                (&EXPORT_SUCCESS_PENDING, UiKey::HudDiagnosticsExported),
+                (&CONFIG_SAVE_FAILURE_PENDING, UiKey::HudSettingsSaveFailed),
+            ] {
+                if flag.swap(false, Ordering::AcqRel)
+                    && let Ok(st) = rc.try_borrow()
+                {
+                    st.engine
+                        .lock()
+                        .push_action_hud(tr(st.locale, key), qpc_now_us());
+                }
             }
             sync_overlay_and_toolbar(hwnd, &rc);
             if wparam.0 != 0 && is_overlay_alive(hwnd) {
@@ -7053,7 +7041,7 @@ mod tests {
         let _lock = OVERLAY_TEST_LOCK.lock();
         // Start from a clean feedback slate (statics are process-global).
         EXPORT_FAILURE_PENDING.store(false, Ordering::Release);
-        let _ = drain_export_success_pending();
+        let _ = EXPORT_SUCCESS_PENDING.swap(false, Ordering::AcqRel);
 
         // Success: zip written under the override dir and the success HUD
         // flag pends for the UI thread (#124).
@@ -7068,8 +7056,11 @@ mod tests {
             .collect();
         assert_eq!(zips.len(), 1);
         assert!(!EXPORT_FAILURE_PENDING.load(Ordering::Acquire));
-        assert!(drain_export_success_pending(), "success HUD pending");
-        assert!(!drain_export_success_pending());
+        assert!(
+            EXPORT_SUCCESS_PENDING.swap(false, Ordering::AcqRel),
+            "success HUD pending"
+        );
+        assert!(!EXPORT_SUCCESS_PENDING.swap(false, Ordering::AcqRel));
         dispatch_tray_action(hwnd, &rc, TrayAction::Quit);
 
         // Failure: override points at a regular file, so joining the zip
@@ -7080,7 +7071,7 @@ mod tests {
         let (hwnd, rc, _engine, _guard) = create_hidden_test_overlay(Some(blocker.clone()));
         dispatch_tray_action(hwnd, &rc, TrayAction::ExportDiagnostics);
         assert!(EXPORT_FAILURE_PENDING.swap(false, Ordering::AcqRel));
-        assert!(!drain_export_success_pending());
+        assert!(!EXPORT_SUCCESS_PENDING.swap(false, Ordering::AcqRel));
         dispatch_tray_action(hwnd, &rc, TrayAction::Quit);
     }
 
