@@ -1802,11 +1802,7 @@ fn run_smoke_and_bench_with_options(
         let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0)?;
         let mut engine = CapInkEngine::new(mon, EngineConfig::default());
         let mut renderer = SoftwareTiledRenderer::new(1920, 1080);
-        let workers = if max_worker_override > 0 {
-            max_worker_override.min(64)
-        } else {
-            hw_rec.max_worker_threads
-        };
+        let workers = effective_max_worker_threads(max_worker_override, hw_rec.max_worker_threads);
         if workers > 0 {
             renderer.set_max_threads(workers);
         }
@@ -2590,21 +2586,37 @@ fn write_private_new_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     file.flush()
 }
 
+/// Effective software-renderer worker cap: the user-configured
+/// `performance.max_worker_threads` override (sanitized to `1..=64` when
+/// set) wins over the hardware recommendation; `0` means no override (#138).
+fn effective_max_worker_threads(config_override: usize, hw_recommendation: usize) -> usize {
+    if config_override > 0 {
+        config_override.min(64)
+    } else {
+        hw_recommendation
+    }
+}
+
 fn render_headless_snapshot_png(
     engine: &Arc<Mutex<CapInkEngine>>,
     prefix: &str,
 ) -> Result<(u32, u32, usize, std::path::PathBuf), String> {
-    let (mon, doc_snapshot) = {
+    let (mon, doc_snapshot, max_worker_override) = {
         let eng = engine.lock();
-        (eng.doc.monitor, eng.doc.clone())
+        (
+            eng.doc.monitor,
+            eng.doc.clone(),
+            eng.config.max_worker_threads,
+        )
     };
     let hw_rec = recommend_profile(&probe_hardware_spec(), PerformanceProfile::Auto);
     let mut snap_engine = CapInkEngine::new(mon, EngineConfig::default());
     snap_engine.doc = doc_snapshot;
     snap_engine.mark_all_dirty();
     let mut renderer = SoftwareTiledRenderer::new(mon.physical_width(), mon.physical_height());
-    if hw_rec.max_worker_threads > 0 {
-        renderer.set_max_threads(hw_rec.max_worker_threads);
+    let workers = effective_max_worker_threads(max_worker_override, hw_rec.max_worker_threads);
+    if workers > 0 {
+        renderer.set_max_threads(workers);
     }
     let _ = renderer.render_incremental(&mut snap_engine);
     let (w, h) = renderer.dimensions();
@@ -4773,6 +4785,18 @@ mod tests {
                 "{cmd:?} must not require the side-effect cooldown"
             );
         }
+    }
+
+    #[test]
+    fn effective_max_worker_threads_prefers_config_override_capped_at_64() {
+        // Config override wins over the hardware recommendation (#138).
+        assert_eq!(effective_max_worker_threads(1, 8), 1);
+        assert_eq!(effective_max_worker_threads(7, 8), 7);
+        // No override -> hardware recommendation.
+        assert_eq!(effective_max_worker_threads(0, 8), 8);
+        assert_eq!(effective_max_worker_threads(0, 0), 0);
+        // Override is sanitized to the same 64 ceiling as bench/config.
+        assert_eq!(effective_max_worker_threads(512, 8), 64);
     }
 
     #[test]
