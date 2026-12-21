@@ -1,3 +1,4 @@
+use crate::panic_log::catch_panic;
 use crate::wide::to_wide_z;
 use crate::{CaptureVisibility, PlatformError};
 use capink_core::config::{MotionPreference, ToolbarTheme};
@@ -582,14 +583,17 @@ unsafe extern "system" fn tooltip_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // SAFETY: Dispatching tooltip window message inside a panic-safe FFI boundary.
-        unsafe { tooltip_wnd_proc_inner(hwnd, msg, wparam, lparam) }
-    }))
-    .unwrap_or_else(|_| {
-        // SAFETY: Falling back to default Win32 proc if tooltip WndProc panics.
-        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-    })
+    catch_panic(
+        "tooltip",
+        || {
+            // SAFETY: Dispatching tooltip window message inside a panic-safe FFI boundary.
+            unsafe { tooltip_wnd_proc_inner(hwnd, msg, wparam, lparam) }
+        },
+        || {
+            // SAFETY: Falling back to default Win32 proc if tooltip WndProc panics.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        },
+    )
 }
 
 unsafe fn tooltip_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -2236,14 +2240,17 @@ unsafe extern "system" fn toolbar_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // SAFETY: Dispatching toolbar window message inside a panic-safe FFI boundary.
-        unsafe { toolbar_wnd_proc_inner(hwnd, msg, wparam, lparam) }
-    }))
-    .unwrap_or_else(|_| {
-        // SAFETY: Falling back to default Win32 proc if toolbar WndProc panics.
-        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-    })
+    catch_panic(
+        "toolbar",
+        || {
+            // SAFETY: Dispatching toolbar window message inside a panic-safe FFI boundary.
+            unsafe { toolbar_wnd_proc_inner(hwnd, msg, wparam, lparam) }
+        },
+        || {
+            // SAFETY: Falling back to default Win32 proc if toolbar WndProc panics.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        },
+    )
 }
 
 unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {

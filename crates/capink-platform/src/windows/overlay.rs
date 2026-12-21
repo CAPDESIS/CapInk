@@ -26,6 +26,7 @@ pub use super::toolbar::{
 use super::toolbar::{ToolbarWindow, resolve_locale_from_setting, resolve_reduced_motion};
 use super::toolbar::{WM_APP_EXEC_ACTION, WM_APP_SYNC_AND_RENDER, toolbar_dimensions_for};
 use super::tray::{TrayAction, TrayIcon, TrayMenuState, WM_APP_TRAY, create_embedded_app_icon};
+use crate::panic_log::catch_panic;
 use crate::wide::to_wide_z;
 use crate::{CaptureVisibility, PlatformError, probe_hardware_spec};
 use capink_core::i18n::action_label;
@@ -4333,13 +4334,14 @@ unsafe extern "system" fn overlay_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        overlay_wnd_proc_inner(hwnd, msg, wparam, lparam)
-    }))
-    .unwrap_or_else(|_| {
-        // SAFETY: Fallback to default Win32 window procedure if an unexpected panic occurred inside WndProc.
-        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-    })
+    catch_panic(
+        "overlay",
+        || overlay_wnd_proc_inner(hwnd, msg, wparam, lparam),
+        || {
+            // SAFETY: Fallback to default Win32 window procedure if an unexpected panic occurred inside WndProc.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        },
+    )
 }
 
 fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {

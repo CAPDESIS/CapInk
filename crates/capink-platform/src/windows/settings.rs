@@ -1,6 +1,7 @@
 use super::monitors::work_rect_for_monitor;
 use super::toolbar::{ResolvedTheme, resolve_theme_from_config};
 use crate::PlatformError;
+use crate::panic_log::catch_panic;
 use crate::wide::to_wide_z;
 use capink_core::config::{
     AppConfig, CameraFilter, CameraRingLight, CameraShape, CursorHighlightShape, KeyCastPosition,
@@ -3468,14 +3469,17 @@ unsafe extern "system" fn capture_box_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // SAFETY: Dispatching `"CapInkHotkeyCapture"` child messages inside panic-guarded boundary.
-        unsafe { capture_box_wnd_proc_inner(hwnd, msg, wparam, lparam) }
-    }))
-    .unwrap_or_else(|_| {
-        // SAFETY: Fallback Win32 processing if a child control panic occurred.
-        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-    })
+    catch_panic(
+        "capture_box",
+        || {
+            // SAFETY: Dispatching `"CapInkHotkeyCapture"` child messages inside panic-guarded boundary.
+            unsafe { capture_box_wnd_proc_inner(hwnd, msg, wparam, lparam) }
+        },
+        || {
+            // SAFETY: Fallback Win32 processing if a child control panic occurred.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        },
+    )
 }
 
 unsafe fn capture_box_wnd_proc_inner(
@@ -3776,14 +3780,17 @@ unsafe extern "system" fn settings_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // SAFETY: Dispatching Settings window messages inside panic-guarded FFI boundary.
-        unsafe { settings_wnd_proc_inner(hwnd, msg, wparam, lparam) }
-    }))
-    .unwrap_or_else(|_| {
-        // SAFETY: Fallback Win32 processing if a Settings WndProc panic occurred.
-        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-    })
+    catch_panic(
+        "settings",
+        || {
+            // SAFETY: Dispatching Settings window messages inside panic-guarded FFI boundary.
+            unsafe { settings_wnd_proc_inner(hwnd, msg, wparam, lparam) }
+        },
+        || {
+            // SAFETY: Fallback Win32 processing if a Settings WndProc panic occurred.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        },
+    )
 }
 
 unsafe fn settings_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {

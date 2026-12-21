@@ -1,5 +1,6 @@
 use super::monitors::work_rect_for_monitor;
 use crate::PlatformError;
+use crate::panic_log::catch_panic;
 use crate::wide::to_wide_z;
 use capink_core::config::{
     CameraBubbleConfig, CameraCorner, CameraFilter, CameraRingLight, CameraShape,
@@ -2751,95 +2752,99 @@ unsafe extern "system" fn camera_wnd_proc(
         Rc::from_raw(ptr)
     };
 
-    let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        match msg {
-            WM_APP_CAMERA_FRAME => {
-                let force = wparam.0 != 0;
-                if let Ok(mut st) = st_rc.try_borrow_mut() {
-                    st.present_to_hwnd(hwnd, force, false);
-                }
-                Some(LRESULT(0))
-            }
-            WM_NCHITTEST => Some(LRESULT(HTCAPTION as isize)),
-            WM_MOVE => {
-                let mut rect = RECT::default();
-                // SAFETY: Keeping live dragged window position synchronized so frame paints never rubber-band.
-                if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok()
-                    && let Ok(mut st) = st_rc.try_borrow_mut()
-                {
-                    st.win_x = rect.left;
-                    st.win_y = rect.top;
-                }
-                Some(LRESULT(0))
-            }
-            WM_EXITSIZEMOVE => {
-                let mut rect = RECT::default();
-                // SAFETY: Querying window bounds & actual target monitor after drag-move completion.
-                if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok()
-                    && let Ok(mut st) = st_rc.try_borrow_mut()
-                {
-                    let mon = monitor_for_hwnd(hwnd, st.monitor);
-                    st.monitor = mon;
-                    let wr = work_rect_for_monitor(&mon);
-                    let w_px = rect.right.saturating_sub(rect.left).max(st.win_w as i32);
-                    let h_px = rect.bottom.saturating_sub(rect.top).max(st.win_h as i32);
-                    let (x_norm, y_norm) =
-                        clamp_custom_corner_to_work_rect(rect.left, rect.top, w_px, h_px, wr);
-                    st.config.corner = CameraCorner::Custom { x_norm, y_norm };
-                    st.win_x = rect.left;
-                    st.win_y = rect.top;
-                    st.notify_owner(false);
-                }
-                Some(LRESULT(0))
-            }
-            WM_DPICHANGED => {
-                if lparam.0 != 0
-                    && let Ok(mut st) = st_rc.try_borrow_mut()
-                {
-                    let dpi = ((wparam.0 >> 16) as u32).max(96);
-                    st.monitor.dpi_scale = (dpi as f32 / 96.0).clamp(0.5, 8.0);
-                    st.apply_rect_and_redraw(hwnd);
-                    st.notify_owner(false);
-                }
-                Some(LRESULT(0))
-            }
-            WM_MOUSEWHEEL => {
-                let delta = ((wparam.0 >> 16) as i16) as f32 / 120.0;
-                let ctrl_held = (wparam.0 & 0x0008) != 0;
-                if delta.abs() > 0.01
-                    && let Ok(mut st) = st_rc.try_borrow_mut()
-                {
-                    if ctrl_held {
-                        st.config.zoom = (st.config.zoom + delta * 0.15).clamp(1.0, 3.0);
-                        st.present_to_hwnd(hwnd, true, false);
-                    } else {
-                        st.config.size_dip =
-                            clamp_camera_bubble_size_dip(st.config.size_dip + delta * 18.0);
-                        st.apply_rect_and_redraw(hwnd);
+    let handled = catch_panic(
+        "camera",
+        || {
+            match msg {
+                WM_APP_CAMERA_FRAME => {
+                    let force = wparam.0 != 0;
+                    if let Ok(mut st) = st_rc.try_borrow_mut() {
+                        st.present_to_hwnd(hwnd, force, false);
                     }
-                    st.notify_owner(false);
+                    Some(LRESULT(0))
                 }
-                Some(LRESULT(0))
-            }
-            WM_LBUTTONDBLCLK | WM_NCLBUTTONDBLCLK => {
-                if let Ok(mut st) = st_rc.try_borrow_mut() {
-                    st.config.shape = st.config.shape.next();
-                    st.apply_rect_and_redraw(hwnd);
-                    st.notify_owner(false);
+                WM_NCHITTEST => Some(LRESULT(HTCAPTION as isize)),
+                WM_MOVE => {
+                    let mut rect = RECT::default();
+                    // SAFETY: Keeping live dragged window position synchronized so frame paints never rubber-band.
+                    if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok()
+                        && let Ok(mut st) = st_rc.try_borrow_mut()
+                    {
+                        st.win_x = rect.left;
+                        st.win_y = rect.top;
+                    }
+                    Some(LRESULT(0))
                 }
-                Some(LRESULT(0))
+                WM_EXITSIZEMOVE => {
+                    let mut rect = RECT::default();
+                    // SAFETY: Querying window bounds & actual target monitor after drag-move completion.
+                    if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok()
+                        && let Ok(mut st) = st_rc.try_borrow_mut()
+                    {
+                        let mon = monitor_for_hwnd(hwnd, st.monitor);
+                        st.monitor = mon;
+                        let wr = work_rect_for_monitor(&mon);
+                        let w_px = rect.right.saturating_sub(rect.left).max(st.win_w as i32);
+                        let h_px = rect.bottom.saturating_sub(rect.top).max(st.win_h as i32);
+                        let (x_norm, y_norm) =
+                            clamp_custom_corner_to_work_rect(rect.left, rect.top, w_px, h_px, wr);
+                        st.config.corner = CameraCorner::Custom { x_norm, y_norm };
+                        st.win_x = rect.left;
+                        st.win_y = rect.top;
+                        st.notify_owner(false);
+                    }
+                    Some(LRESULT(0))
+                }
+                WM_DPICHANGED => {
+                    if lparam.0 != 0
+                        && let Ok(mut st) = st_rc.try_borrow_mut()
+                    {
+                        let dpi = ((wparam.0 >> 16) as u32).max(96);
+                        st.monitor.dpi_scale = (dpi as f32 / 96.0).clamp(0.5, 8.0);
+                        st.apply_rect_and_redraw(hwnd);
+                        st.notify_owner(false);
+                    }
+                    Some(LRESULT(0))
+                }
+                WM_MOUSEWHEEL => {
+                    let delta = ((wparam.0 >> 16) as i16) as f32 / 120.0;
+                    let ctrl_held = (wparam.0 & 0x0008) != 0;
+                    if delta.abs() > 0.01
+                        && let Ok(mut st) = st_rc.try_borrow_mut()
+                    {
+                        if ctrl_held {
+                            st.config.zoom = (st.config.zoom + delta * 0.15).clamp(1.0, 3.0);
+                            st.present_to_hwnd(hwnd, true, false);
+                        } else {
+                            st.config.size_dip =
+                                clamp_camera_bubble_size_dip(st.config.size_dip + delta * 18.0);
+                            st.apply_rect_and_redraw(hwnd);
+                        }
+                        st.notify_owner(false);
+                    }
+                    Some(LRESULT(0))
+                }
+                WM_LBUTTONDBLCLK | WM_NCLBUTTONDBLCLK => {
+                    if let Ok(mut st) = st_rc.try_borrow_mut() {
+                        st.config.shape = st.config.shape.next();
+                        st.apply_rect_and_redraw(hwnd);
+                        st.notify_owner(false);
+                    }
+                    Some(LRESULT(0))
+                }
+                WM_RBUTTONUP | WM_NCRBUTTONUP => {
+                    // SAFETY: Running Win32 context menu on live HWND UI thread.
+                    unsafe { show_camera_context_menu(hwnd, &st_rc) };
+                    Some(LRESULT(0))
+                }
+                _ => None,
             }
-            WM_RBUTTONUP | WM_NCRBUTTONUP => {
-                // SAFETY: Running Win32 context menu on live HWND UI thread.
-                unsafe { show_camera_context_menu(hwnd, &st_rc) };
-                Some(LRESULT(0))
-            }
-            _ => None,
-        }
-    }));
+        },
+        || None,
+    );
 
     match handled {
-        Ok(Some(res)) => res,
+        Some(res) => res,
         // SAFETY: Forwarding unhandled messages or safe fallback if panic caught.
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }

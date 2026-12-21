@@ -4,6 +4,7 @@ pub mod account_badge;
 pub(crate) mod export_io;
 pub mod linux;
 pub mod macos;
+pub mod panic_log;
 pub mod traits;
 pub(crate) mod wide;
 #[cfg(target_os = "windows")]
