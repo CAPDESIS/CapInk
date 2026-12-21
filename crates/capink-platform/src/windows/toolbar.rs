@@ -1354,29 +1354,60 @@ fn save_toolbar_config_snapshot(path: Option<&PathBuf>, tb_cfg: &ToolbarConfig) 
     let Some(path) = path else {
         return;
     };
-    if let Err(e) = AppConfig::update_locked(path, |cfg| cfg.toolbar = tb_cfg.clone()) {
-        super::overlay::report_config_save_failure(&e.to_string());
+    // Queue the write: disk I/O (OS lock + sync_all + rename retries) must
+    // not block the UI thread or run under engine/state locks (#190).
+    let tb_cfg = tb_cfg.clone();
+    AppConfig::enqueue_update_locked(path, move |cfg| cfg.toolbar = tb_cfg);
+}
+
+/// Owned copy of the engine tool-width values persisted by
+/// [`save_toolbar_engine_widths`]. Built under the engine lock (cheap field
+/// reads) so the disk write can run on the writer thread after every lock
+/// has been dropped (#190).
+struct EngineWidthsSnapshot {
+    base_pen_width_dip: f32,
+    highlighter_width_dip: f32,
+    laser_width_dip: f32,
+    shape_width_dip: f32,
+    eraser_radius_norm: f32,
+    text_font_size_dip: f32,
+    step_badge_radius_dip: f32,
+    per_tool_widths: std::collections::BTreeMap<ToolKind, f32>,
+    spotlight_radius_norm: f32,
+    loupe_scale: f32,
+}
+
+fn engine_widths_snapshot(eng: &CapInkEngine) -> EngineWidthsSnapshot {
+    EngineWidthsSnapshot {
+        base_pen_width_dip: eng.config.base_pen_width_dip,
+        highlighter_width_dip: eng.config.highlighter_width_dip,
+        laser_width_dip: eng.laser_width_dip(),
+        shape_width_dip: eng.shape_width_dip(),
+        eraser_radius_norm: eng.eraser_radius_norm(),
+        text_font_size_dip: eng.text_font_size_dip(),
+        step_badge_radius_dip: eng.step_badge_radius_dip(),
+        per_tool_widths: eng.per_tool_widths().clone(),
+        spotlight_radius_norm: eng.spotlight_radius_norm(),
+        loupe_scale: eng.loupe_scale,
     }
 }
 
-fn save_toolbar_engine_widths(path: Option<&PathBuf>, eng: &CapInkEngine) {
+fn save_toolbar_engine_widths(path: Option<&PathBuf>, snap: EngineWidthsSnapshot) {
     let Some(path) = path else {
         return;
     };
-    if let Err(e) = AppConfig::update_locked(path, |cfg| {
-        cfg.tools.base_pen_width_dip = eng.config.base_pen_width_dip;
-        cfg.tools.highlighter_width_dip = eng.config.highlighter_width_dip;
-        cfg.tools.laser_width_dip = eng.laser_width_dip();
-        cfg.tools.shape_width_dip = eng.shape_width_dip();
-        cfg.tools.eraser_radius_norm = eng.eraser_radius_norm();
-        cfg.tools.text_font_size_dip = eng.text_font_size_dip();
-        cfg.tools.step_badge_radius_dip = eng.step_badge_radius_dip();
-        cfg.tools.per_tool_widths = eng.per_tool_widths().clone();
-        cfg.canvas.spotlight.radius_norm = eng.spotlight_radius_norm();
-        cfg.canvas.loupe_scale = eng.loupe_scale;
-    }) {
-        super::overlay::report_config_save_failure(&e.to_string());
-    }
+    AppConfig::enqueue_update_locked(path, move |cfg| {
+        cfg.tools.base_pen_width_dip = snap.base_pen_width_dip;
+        cfg.tools.highlighter_width_dip = snap.highlighter_width_dip;
+        cfg.tools.laser_width_dip = snap.laser_width_dip;
+        cfg.tools.shape_width_dip = snap.shape_width_dip;
+        cfg.tools.eraser_radius_norm = snap.eraser_radius_norm;
+        cfg.tools.text_font_size_dip = snap.text_font_size_dip;
+        cfg.tools.step_badge_radius_dip = snap.step_badge_radius_dip;
+        cfg.tools.per_tool_widths = snap.per_tool_widths;
+        cfg.canvas.spotlight.radius_norm = snap.spotlight_radius_norm;
+        cfg.canvas.loupe_scale = snap.loupe_scale;
+    });
 }
 
 fn apply_toolbar_layout_change(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
@@ -1556,20 +1587,29 @@ fn execute_slot_action(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>, idx: usize) {
     // SAFETY: Querying instantaneous Shift state for Quit vs Hide toolbar action.
     let shift_held = unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 };
 
-    let (overlay_hwnd, effect, stealth_update, is_loupe_item) = {
+    let (overlay_hwnd, effect, stealth_update, is_loupe_item, widths_save) = {
         let Ok(mut st) = rc.try_borrow_mut() else {
             return;
         };
-        let (effect, active_tool_after, excluded_after) = {
+        let (effect, active_tool_after, excluded_after, widths_snap) = {
             let mut eng = st.engine.lock();
             let eff = apply_toolbar_item(&mut eng, &st.palette, item, shift_held);
-            if matches!(
+            // Snapshot under the locks; the disk write is queued after
+            // both locks are dropped (#190).
+            let widths_snap = if matches!(
                 item,
                 ToolbarItem::DecreaseWidth | ToolbarItem::IncreaseWidth | ToolbarItem::WidthCycle
             ) {
-                save_toolbar_engine_widths(st.config_path.as_ref(), &eng);
-            }
-            (eff, eng.active_tool, eng.toolbar_excluded_from_capture)
+                Some(engine_widths_snapshot(&eng))
+            } else {
+                None
+            };
+            (
+                eff,
+                eng.active_tool,
+                eng.toolbar_excluded_from_capture,
+                widths_snap,
+            )
         };
         let stealth_update = if matches!(item, ToolbarItem::StealthCapture) {
             st.config.excluded_from_capture = excluded_after;
@@ -1594,13 +1634,19 @@ fn execute_slot_action(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>, idx: usize) {
             st_ref.responsive,
             st_ref.config.orientation,
         );
+        let widths_save = widths_snap.map(|snap| (st_ref.config_path.clone(), snap));
         (
             st_ref.overlay_hwnd,
             effect,
             stealth_update,
             matches!(item, ToolbarItem::Loupe),
+            widths_save,
         )
     };
+
+    if let Some((cfg_path, snap)) = widths_save {
+        save_toolbar_engine_widths(cfg_path.as_ref(), snap);
+    }
 
     if let Some((vis, tip_hwnd, cfg_path, cfg_snap)) = stealth_update {
         apply_capture_visibility(hwnd, vis);
@@ -1948,16 +1994,15 @@ fn save_toolbar_app_updates(
     let Some(path) = path else {
         return;
     };
-    if let Err(e) = AppConfig::update_locked(path, |cfg| {
-        cfg.toolbar = tb_cfg.clone();
+    let tb_cfg = tb_cfg.clone();
+    AppConfig::enqueue_update_locked(path, move |cfg| {
+        cfg.toolbar = tb_cfg;
         cfg.system.language = lang.canonical_tag().to_owned();
         cfg.accessibility.high_contrast = high_contrast;
         if let Some(motion) = motion_pref {
             cfg.accessibility.reduced_motion = motion;
         }
-    }) {
-        super::overlay::report_config_save_failure(&e.to_string());
-    }
+    });
 }
 
 fn apply_toolbar_context_menu_selection(
@@ -2893,9 +2938,12 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                 unsafe {
                     let _ = KillTimer(Some(hwnd), TIMER_TOOLBAR_SAVE_CFG);
                 }
-                if let Ok(st) = rc.try_borrow() {
+                let widths_save = rc.try_borrow().ok().map(|st| {
                     let eng = st.engine.lock();
-                    save_toolbar_engine_widths(st.config_path.as_ref(), &eng);
+                    (st.config_path.clone(), engine_widths_snapshot(&eng))
+                });
+                if let Some((cfg_path, snap)) = widths_save {
+                    save_toolbar_engine_widths(cfg_path.as_ref(), snap);
                 }
             } else if wparam.0 == TIMER_TOOLBAR_ANIM {
                 let (changed, still_anim) = {
@@ -2926,11 +2974,12 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
             unsafe {
                 let _ = KillTimer(Some(hwnd), TIMER_TOOLBAR_SAVE_CFG);
             }
-            if let Ok(st) = rc.try_borrow()
-                && st.config_path.is_some()
-            {
+            let widths_save = rc.try_borrow().ok().map(|st| {
                 let eng = st.engine.lock();
-                save_toolbar_engine_widths(st.config_path.as_ref(), &eng);
+                (st.config_path.clone(), engine_widths_snapshot(&eng))
+            });
+            if let Some((cfg_path, snap)) = widths_save {
+                save_toolbar_engine_widths(cfg_path.as_ref(), snap);
             }
             let (tip_hwnd, was_timer) = if let Ok(mut st) = rc.try_borrow_mut() {
                 let tip = st.tooltip_hwnd.take();

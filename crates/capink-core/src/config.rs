@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use thiserror::Error;
 
 #[inline]
@@ -1510,6 +1510,60 @@ impl Default for AppConfig {
     }
 }
 
+const CONFIG_WRITER_THREAD_NAME: &str = "capink-config-writer";
+
+enum ConfigWriteJob {
+    Update {
+        path: PathBuf,
+        mutate: Box<dyn FnOnce(&mut AppConfig) + Send>,
+    },
+    Flush(mpsc::Sender<()>),
+}
+
+static CONFIG_WRITER_TX: OnceLock<mpsc::Sender<ConfigWriteJob>> = OnceLock::new();
+
+type ConfigSaveErrorHook = Arc<dyn Fn(&str) + Send + Sync>;
+
+static CONFIG_SAVE_ERROR_HOOK: OnceLock<Mutex<Option<ConfigSaveErrorHook>>> = OnceLock::new();
+
+fn config_writer_sender() -> mpsc::Sender<ConfigWriteJob> {
+    CONFIG_WRITER_TX
+        .get_or_init(|| {
+            let (tx, rx) = mpsc::channel();
+            std::thread::Builder::new()
+                .name(CONFIG_WRITER_THREAD_NAME.to_owned())
+                .spawn(move || config_writer_loop(rx))
+                .expect("spawn capink config writer thread");
+            tx
+        })
+        .clone()
+}
+
+fn config_writer_loop(rx: mpsc::Receiver<ConfigWriteJob>) {
+    while let Ok(job) = rx.recv() {
+        match job {
+            ConfigWriteJob::Update { path, mutate } => {
+                if let Err(e) = AppConfig::update_locked(&path, mutate) {
+                    report_config_write_error(&e.to_string());
+                }
+            }
+            ConfigWriteJob::Flush(ack) => {
+                let _ = ack.send(());
+            }
+        }
+    }
+}
+
+fn report_config_write_error(detail: &str) {
+    let hook = CONFIG_SAVE_ERROR_HOOK
+        .get()
+        .and_then(|slot| slot.lock().ok().and_then(|guard| guard.clone()));
+    match hook {
+        Some(hook) => hook(detail),
+        None => eprintln!("capink: config save failed: {detail}"),
+    }
+}
+
 impl AppConfig {
     pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 
@@ -1674,6 +1728,65 @@ impl AppConfig {
     pub fn save_locked(&self, path: impl AsRef<Path>) -> Result<(), ConfigError> {
         let snapshot = self.clone();
         Self::update_locked(path, move |cfg| *cfg = snapshot)
+    }
+
+    /// Queues a read-modify-write update on the background config writer
+    /// thread and returns immediately. Jobs run FIFO through the exact same
+    /// [`Self::update_locked`] path (in-process mutex + OS file lock +
+    /// atomic rename), so ordering and durability semantics match the
+    /// synchronous call — only the waiting moves off the caller's thread.
+    /// UI message pumps must use this instead of blocking on disk I/O
+    /// (#190); failures are reported through the hook installed by
+    /// [`Self::set_config_save_error_hook`]. If the writer thread is gone
+    /// the update falls back to running synchronously so it is never
+    /// silently dropped.
+    pub fn enqueue_update_locked(
+        path: impl AsRef<Path>,
+        mutate: impl FnOnce(&mut AppConfig) + Send + 'static,
+    ) {
+        let path = path.as_ref().to_path_buf();
+        let job = ConfigWriteJob::Update {
+            path: path.clone(),
+            mutate: Box::new(mutate),
+        };
+        if let Err(mpsc::SendError(job)) = config_writer_sender().send(job) {
+            match job {
+                ConfigWriteJob::Update { path, mutate } => {
+                    if let Err(e) = Self::update_locked(&path, mutate) {
+                        report_config_write_error(&e.to_string());
+                    }
+                }
+                ConfigWriteJob::Flush(_) => unreachable!("flush job is never enqueued here"),
+            }
+        }
+    }
+
+    /// Blocks until every update queued so far has been applied by the
+    /// writer thread. Call at shutdown/teardown so queued saves are not
+    /// lost when the process exits. No-op when nothing was ever queued
+    /// or when called from the writer thread itself.
+    pub fn flush_pending_config_updates() {
+        if std::thread::current().name() == Some(CONFIG_WRITER_THREAD_NAME) {
+            return;
+        }
+        let Some(tx) = CONFIG_WRITER_TX.get() else {
+            return;
+        };
+        let (ack_tx, ack_rx) = mpsc::channel();
+        if tx.send(ConfigWriteJob::Flush(ack_tx)).is_err() {
+            return;
+        }
+        let _ = ack_rx.recv();
+    }
+
+    /// Installs the callback invoked (on the writer thread) when a queued
+    /// update fails. The platform layer uses it to surface the failure in
+    /// the UI exactly like the synchronous path did.
+    pub fn set_config_save_error_hook(hook: impl Fn(&str) + Send + Sync + 'static) {
+        let slot = CONFIG_SAVE_ERROR_HOOK.get_or_init(|| Mutex::new(None));
+        if let Ok(mut guard) = slot.lock() {
+            *guard = Some(Arc::new(hook));
+        }
     }
 
     /// Atomically saves a sanitized copy of this config using a unique temp file -> `sync_all()` -> `rename`.
@@ -1869,6 +1982,24 @@ mod tests {
             .unwrap_or_else(std::env::temp_dir);
         base.join(format!("capink_cfg_test_{nonce}_{name}"))
             .join("config.json")
+    }
+
+    #[test]
+    fn enqueue_update_applies_in_fifo_order_on_flush() {
+        let path = temp_config_path("enqueue_fifo");
+        AppConfig::enqueue_update_locked(&path, |cfg| {
+            cfg.tools.base_pen_width_dip = 3.25;
+        });
+        AppConfig::enqueue_update_locked(&path, |cfg| {
+            cfg.tools.highlighter_width_dip = 7.5;
+        });
+        AppConfig::enqueue_update_locked(&path, |cfg| {
+            cfg.tools.base_pen_width_dip = 4.0;
+        });
+        AppConfig::flush_pending_config_updates();
+        let cfg = AppConfig::load_or_default(&path);
+        assert_eq!(cfg.tools.base_pen_width_dip, 4.0);
+        assert_eq!(cfg.tools.highlighter_width_dip, 7.5);
     }
 
     #[test]

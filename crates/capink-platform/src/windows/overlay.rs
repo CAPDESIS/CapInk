@@ -2244,7 +2244,7 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
         keycast_cfg,
         camera_cfg,
     ) = snapshot;
-    if let Err(e) = AppConfig::update_locked(&path, |cfg| {
+    AppConfig::enqueue_update_locked(&path, move |cfg| {
         cfg.display.monitor_target = monitor_target;
         cfg.toolbar.theme = theme;
         cfg.toolbar.auto_hide_while_drawing = auto_hide_while_drawing;
@@ -2284,9 +2284,7 @@ fn persist_overlay_settings(rc: &Rc<RefCell<OverlayState>>) {
         cfg.accessibility.high_contrast = high_contrast;
         cfg.performance.profile = perf_profile;
         cfg.performance.target_fps = target_fps;
-    }) {
-        report_config_save_failure(&e.to_string());
-    }
+    });
 }
 
 fn schedule_persist_overlay_settings(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
@@ -3077,6 +3075,9 @@ pub fn run_overlay_event_loop_with_config_path(
     config_path: Option<PathBuf>,
 ) -> Result<(), PlatformError> {
     let _ = enable_per_monitor_dpi_v2();
+    // Queued config writes (#190) report failures through the same UI path
+    // the old synchronous saves used.
+    AppConfig::set_config_save_error_hook(report_config_save_failure);
     warm_video_devices_async();
     let mut clean_cfg = config.clone();
     clean_cfg.sanitize();
@@ -6499,6 +6500,9 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             if flush_cfg {
                 persist_overlay_settings(&rc);
             }
+            // Drain queued async config writes before quitting so the last
+            // saves are not lost with the process (#190).
+            AppConfig::flush_pending_config_updates();
             if was_timer {
                 // SAFETY: Killing active animation timer prior to window destruction.
                 unsafe {
