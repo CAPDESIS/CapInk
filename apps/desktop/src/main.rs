@@ -2038,6 +2038,24 @@ impl ControlLimiters {
     }
 }
 
+/// Remote commands with externally visible side effects (exports, clipboard,
+/// snapshot writes, camera/toolbar toggles). TCP and OSC must apply the same
+/// `FixedWindowLimiter` cooldown to every command in this list, and OSC must
+/// also refuse them when auth is required but absent. Keeping one predicate
+/// prevents the lists from drifting apart again (#127).
+fn remote_command_has_side_effects(cmd: &RemoteCommand) -> bool {
+    matches!(
+        cmd,
+        RemoteCommand::ExportPdf
+            | RemoteCommand::ScreenshotClipboard
+            | RemoteCommand::SaveSnapshotPng
+            | RemoteCommand::ToggleToolbarCapture
+            | RemoteCommand::ToggleFreezeZoom
+            | RemoteCommand::ToggleLoupe
+            | RemoteCommand::ToggleCameraBubble
+    )
+}
+
 fn write_control_response(stream: &mut TcpStream, resp: &ControlResponse) {
     if let Ok(json) = serde_json::to_string(resp) {
         let _ = writeln!(stream, "{json}");
@@ -2261,15 +2279,7 @@ fn handle_tcp_connection_with_limiters(
         return;
     }
 
-    if matches!(
-        req.command,
-        RemoteCommand::ExportPdf
-            | RemoteCommand::ScreenshotClipboard
-            | RemoteCommand::SaveSnapshotPng
-            | RemoteCommand::ToggleFreezeZoom
-            | RemoteCommand::ToggleLoupe
-            | RemoteCommand::ToggleCameraBubble
-    ) {
+    if remote_command_has_side_effects(&req.command) {
         let mut lim = limiters.lock();
         if !lim.side_effect_cooldown.allow(now) {
             finish_control_response(
@@ -2321,30 +2331,11 @@ fn handle_osc_datagram_with_cooldown(
     let Some(cmd) = msg.to_remote_command() else {
         return false;
     };
-    if net_cfg.require_auth
-        && matches!(
-            cmd,
-            RemoteCommand::ExportPdf
-                | RemoteCommand::ScreenshotClipboard
-                | RemoteCommand::SaveSnapshotPng
-                | RemoteCommand::ToggleToolbarCapture
-                | RemoteCommand::ToggleFreezeZoom
-                | RemoteCommand::ToggleLoupe
-                | RemoteCommand::ToggleCameraBubble
-        )
-    {
+    if net_cfg.require_auth && remote_command_has_side_effects(&cmd) {
         return false;
     }
     if let Some(lim) = side_effect_limiter
-        && matches!(
-            cmd,
-            RemoteCommand::ExportPdf
-                | RemoteCommand::ScreenshotClipboard
-                | RemoteCommand::SaveSnapshotPng
-                | RemoteCommand::ToggleFreezeZoom
-                | RemoteCommand::ToggleLoupe
-                | RemoteCommand::ToggleCameraBubble
-        )
+        && remote_command_has_side_effects(&cmd)
         && !lim.allow(Instant::now())
     {
         return false;
@@ -4151,6 +4142,31 @@ mod tests {
         assert!(handle_osc_datagram(&stealth_pkt, &eng, &no_auth_cfg));
         assert_eq!(eng.lock().toolbar_excluded_from_capture, !initial_stealth);
 
+        // OSC side-effect cooldown also covers ToggleToolbarCapture (#127):
+        // with a 2-per-window limiter the third stealth toggle is refused
+        // and leaves the capture-exclusion state untouched.
+        let mut osc_limiter = FixedWindowLimiter::new(2, Duration::from_secs(60));
+        let cooled_stealth = eng.lock().toolbar_excluded_from_capture;
+        assert!(handle_osc_datagram_with_cooldown(
+            &stealth_pkt,
+            &eng,
+            &no_auth_cfg,
+            Some(&mut osc_limiter)
+        ));
+        assert!(handle_osc_datagram_with_cooldown(
+            &stealth_pkt,
+            &eng,
+            &no_auth_cfg,
+            Some(&mut osc_limiter)
+        ));
+        assert!(!handle_osc_datagram_with_cooldown(
+            &stealth_pkt,
+            &eng,
+            &no_auth_cfg,
+            Some(&mut osc_limiter)
+        ));
+        assert_eq!(eng.lock().toolbar_excluded_from_capture, cooled_stealth);
+
         // Oversized (> MAX_OSC_PACKET_BYTES) UDP packet does not break subsequent valid packets
         let srv = UdpSocket::bind("127.0.0.1:0").unwrap();
         srv.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
@@ -4708,6 +4724,55 @@ mod tests {
         );
         assert!(!cooled.ok);
         assert!(cooled.message.contains("rate limited"));
+
+        // 4. ToggleToolbarCapture is a side-effect command too (#127): same
+        // 2-allowed / 3rd-cooled behaviour over TCP with fresh limiters.
+        let capture_limiters = Arc::new(Mutex::new(ControlLimiters::with_windows(
+            long_win, long_win, long_win,
+        )));
+        for _ in 0..2 {
+            let r = send_with_limiters(
+                &eng,
+                &auth_cfg,
+                &capture_limiters,
+                br#"{"id":32,"command":"ToggleToolbarCapture","auth_token":"good-secret"}
+"#,
+            );
+            assert!(r.ok, "ToggleToolbarCapture within cooldown quota: {r:?}");
+        }
+        let cooled_capture = send_with_limiters(
+            &eng,
+            &auth_cfg,
+            &capture_limiters,
+            br#"{"id":33,"command":"ToggleToolbarCapture","auth_token":"good-secret"}
+"#,
+        );
+        assert!(!cooled_capture.ok);
+        assert!(cooled_capture.message.contains("rate limited"));
+    }
+
+    #[test]
+    fn remote_side_effect_predicate_covers_all_cooldown_commands() {
+        for cmd in [
+            RemoteCommand::ExportPdf,
+            RemoteCommand::ScreenshotClipboard,
+            RemoteCommand::SaveSnapshotPng,
+            RemoteCommand::ToggleToolbarCapture,
+            RemoteCommand::ToggleFreezeZoom,
+            RemoteCommand::ToggleLoupe,
+            RemoteCommand::ToggleCameraBubble,
+        ] {
+            assert!(
+                remote_command_has_side_effects(&cmd),
+                "{cmd:?} must require the side-effect cooldown"
+            );
+        }
+        for cmd in [RemoteCommand::Ping, RemoteCommand::ToggleWhiteboard] {
+            assert!(
+                !remote_command_has_side_effects(&cmd),
+                "{cmd:?} must not require the side-effect cooldown"
+            );
+        }
     }
 
     #[test]
