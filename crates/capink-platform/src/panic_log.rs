@@ -134,8 +134,10 @@ extern "C" fn log_panic(context: &str, payload: &(dyn Any + Send)) {
 /// Installs the process-wide panic hook: one sanitized, bounded stderr line with location + payload.
 pub fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
-        let context = info.location().map_or("", |loc| loc.file());
-        log_panic(context, info.payload());
+        let context = info.location().map_or(String::new(), |loc| {
+            format!("{}:{}:{}", loc.file(), loc.line(), loc.column())
+        });
+        log_panic(&context, info.payload());
     }));
 }
 
@@ -258,7 +260,21 @@ mod tests {
         std::panic::set_hook(previous);
         assert!(result.is_err());
         assert_eq!(captured.lines().count(), 1, "captured={captured:?}");
-        assert!(captured.contains("panic_log.rs:"), "captured={captured:?}");
+        let after_file = captured
+            .split_once("panic_log.rs:")
+            .map(|(_, rest)| rest)
+            .unwrap_or_default();
+        let (line, rest) = after_file.split_once(':').unwrap_or_default();
+        let (column, tail) = rest.split_once(':').unwrap_or_default();
+        assert!(
+            !line.is_empty() && line.bytes().all(|b| b.is_ascii_digit()),
+            "location must carry a numeric line, captured={captured:?}"
+        );
+        assert!(
+            !column.is_empty() && column.bytes().all(|b| b.is_ascii_digit()),
+            "location must carry a numeric column, captured={captured:?}"
+        );
+        assert_eq!(tail, " hook boom\n", "captured={captured:?}");
         assert!(captured.ends_with(": hook boom\n"), "captured={captured:?}");
     }
 }
