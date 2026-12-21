@@ -6,15 +6,19 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
-    "preview": "astro preview"
+    "postbuild": "node check-contrast.mjs",
+    "preview": "astro preview",
+    "test": "vitest run"
   },
   "dependencies": {
-    "@astrojs/sitemap": "^3.7.5",
-    "astro": "7.5.0",
+    "@astrojs/sitemap": "^3.7.8",
+    "astro": "7.5.2",
     "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.3.5"
+    "@tailwindcss/vite": "^4.3.5",
+    "happy-dom": "^21.0.4",
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "css-what": "^8.1.0"

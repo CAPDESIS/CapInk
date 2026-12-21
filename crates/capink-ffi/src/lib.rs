@@ -14,11 +14,72 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 const MAX_LICENSE_TOKEN_BYTES: usize = 16_384;
 const MAX_LOAD_JSON_BYTES: usize = 16 * 1024 * 1024;
+const MAX_PANIC_LOG_CONTEXT_BYTES: usize = 128;
+const MAX_PANIC_LOG_PAYLOAD_BYTES: usize = 512;
+const PANIC_LOG_TRUNCATED_SUFFIX: &str = "...<truncated>";
 const VERSION_CSTR: &CStr =
     match CStr::from_bytes_with_nul(concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes()) {
         Ok(s) => s,
         Err(_) => panic!("CARGO_PKG_VERSION contains interior NUL byte"),
     };
+
+/// Catches a panic escaping a C-ABI entry point, emits one bounded diagnostic line to stderr
+/// carrying `context` and the panic payload, and returns `None` so the caller can return its
+/// documented fallback (`null`, `-1`, `false`, ...). Non-panicking calls return `Some(value)`.
+fn ffi_catch<T>(context: &str, f: impl FnOnce() -> T) -> Option<T> {
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(value) => Some(value),
+        Err(payload) => {
+            eprintln!("{}", format_caught_panic(context, payload.as_ref()));
+            None
+        }
+    }
+}
+
+fn escape_bounded(raw: &str, max_bytes: usize) -> String {
+    let mut escaped = String::with_capacity(raw.len().min(max_bytes));
+    let mut truncated = false;
+    for ch in raw.chars() {
+        let before = escaped.len();
+        match ch {
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            ch if ch.is_control() => {
+                escaped.push_str(&format!("\\u{{{:x}}}", u32::from(ch)));
+            }
+            ch => escaped.push(ch),
+        }
+        if escaped.len() > max_bytes {
+            escaped.truncate(before);
+            truncated = true;
+            break;
+        }
+    }
+    if truncated {
+        escaped.push_str(PANIC_LOG_TRUNCATED_SUFFIX);
+    }
+    escaped
+}
+
+fn format_caught_panic(context: &str, payload: &(dyn std::any::Any + Send)) -> String {
+    let raw = if let Some(message) = payload.downcast_ref::<&'static str>() {
+        *message
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.as_str()
+    } else {
+        "<non-string panic payload>"
+    };
+    let payload = if raw.is_empty() {
+        "<empty panic payload>".to_owned()
+    } else {
+        escape_bounded(raw, MAX_PANIC_LOG_PAYLOAD_BYTES)
+    };
+    format!(
+        "[capink-ffi] panic caught in {}: {payload}",
+        escape_bounded(context, MAX_PANIC_LOG_CONTEXT_BYTES)
+    )
+}
 
 fn is_valid_monitor_params(width_dip: u32, height_dip: u32, dpi_scale: f32) -> bool {
     (1..=16_384).contains(&width_dip)
@@ -81,6 +142,15 @@ static LIVE_HANDLES: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 /// here and ignores the caller-supplied one, so a wrong `len` can no longer corrupt the heap.
 static LIVE_BYTES: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
 
+#[cfg(test)]
+static FORCE_ENGINE_NEW_PANIC: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Addresses of JSON C strings handed out by `capink_engine_export_json` and not yet freed.
+/// `capink_string_free` only reclaims registered addresses, so a second free (or a foreign
+/// pointer) is ignored instead of reconstructing a freed `CString`, double-free UB (#216).
+static LIVE_STRINGS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
 /// Opaque thread-safe handle to a `CapInkEngine` instance.
 pub struct CapInkHandle {
     engine: Mutex<CapInkEngine>,
@@ -88,7 +158,7 @@ pub struct CapInkHandle {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn capink_version() -> *const c_char {
-    catch_unwind(AssertUnwindSafe(|| VERSION_CSTR.as_ptr())).unwrap_or(std::ptr::null())
+    ffi_catch("capink_version", || VERSION_CSTR.as_ptr()).unwrap_or(std::ptr::null())
 }
 
 /// Creates a new `CapInkHandle` for the given logical DIP dimensions and DPI scale.
@@ -103,7 +173,11 @@ pub unsafe extern "C" fn capink_engine_new(
     height_dip: u32,
     dpi_scale: f32,
 ) -> *mut CapInkHandle {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_new", || {
+        #[cfg(test)]
+        if FORCE_ENGINE_NEW_PANIC.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            panic!("synthetic panic for FFI logging test");
+        }
         if !is_valid_monitor_params(width_dip, height_dip, dpi_scale) {
             return std::ptr::null_mut();
         }
@@ -116,7 +190,7 @@ pub unsafe extern "C" fn capink_engine_new(
         let raw = Box::into_raw(boxed);
         LIVE_HANDLES.lock().push(raw as usize);
         raw
-    }))
+    })
     .unwrap_or(std::ptr::null_mut())
 }
 
@@ -128,7 +202,7 @@ pub unsafe extern "C" fn capink_engine_new(
 /// `handle` must be null or a pointer created by `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_free(handle: *mut CapInkHandle) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
+    let _ = ffi_catch("capink_engine_free", || {
         if handle.is_null() {
             return;
         }
@@ -147,7 +221,7 @@ pub unsafe extern "C" fn capink_engine_free(handle: *mut CapInkHandle) {
             // still registered, so it has not been freed before.
             drop(unsafe { Box::from_raw(handle) });
         }
-    }));
+    });
 }
 
 /// Feeds a normalized `[0.0..1.0]` pointer event.
@@ -172,7 +246,7 @@ pub unsafe extern "C" fn capink_engine_pointer_event(
     tilt_y: f32,
     timestamp_us: u64,
 ) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_pointer_event", || {
         if handle.is_null() {
             return -1;
         }
@@ -209,7 +283,7 @@ pub unsafe extern "C" fn capink_engine_pointer_event(
             PointerResolution::Applied => 1,
             PointerResolution::IgnoredPalm | PointerResolution::IgnoredClickThrough => 0,
         }
-    }))
+    })
     .unwrap_or(-1)
 }
 
@@ -217,25 +291,25 @@ pub unsafe extern "C" fn capink_engine_pointer_event(
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_clear(handle: *mut CapInkHandle) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
+    let _ = ffi_catch("capink_engine_clear", || {
         if !handle.is_null() {
             // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
             unsafe { &(*handle).engine }.lock().clear();
         }
-    }));
+    });
 }
 
 /// # Safety
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_undo(handle: *mut CapInkHandle) -> bool {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_undo", || {
         if handle.is_null() {
             return false;
         }
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
         unsafe { &(*handle).engine }.lock().undo()
-    }))
+    })
     .unwrap_or(false)
 }
 
@@ -243,13 +317,13 @@ pub unsafe extern "C" fn capink_engine_undo(handle: *mut CapInkHandle) -> bool {
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_redo(handle: *mut CapInkHandle) -> bool {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_redo", || {
         if handle.is_null() {
             return false;
         }
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
         unsafe { &(*handle).engine }.lock().redo()
-    }))
+    })
     .unwrap_or(false)
 }
 
@@ -261,7 +335,7 @@ pub unsafe extern "C" fn capink_engine_redo(handle: *mut CapInkHandle) -> bool {
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_set_tool(handle: *mut CapInkHandle, tool_id: i32) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_set_tool", || {
         if handle.is_null() {
             return -1;
         }
@@ -272,7 +346,7 @@ pub unsafe extern "C" fn capink_engine_set_tool(handle: *mut CapInkHandle, tool_
         let mut eng = unsafe { &(*handle).engine }.lock();
         eng.set_active_tool(tool);
         0
-    }))
+    })
     .unwrap_or(-1)
 }
 
@@ -288,14 +362,14 @@ pub unsafe extern "C" fn capink_engine_set_color(
     b: u8,
     a: u8,
 ) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_set_color", || {
         if handle.is_null() {
             return -1;
         }
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
         unsafe { &(*handle).engine }.lock().active_color = ColorRgba::new(r, g, b, a);
         0
-    }))
+    })
     .unwrap_or(-1)
 }
 
@@ -310,7 +384,7 @@ pub unsafe extern "C" fn capink_engine_set_pen_width(
     base_dip: f32,
     highlighter_dip: f32,
 ) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_set_pen_width", || {
         if handle.is_null() {
             return -1;
         }
@@ -328,7 +402,7 @@ pub unsafe extern "C" fn capink_engine_set_pen_width(
         engine.set_tool_width_dip(ToolKind::Pen, base_dip);
         engine.set_tool_width_dip(ToolKind::Highlighter, highlighter_dip);
         0
-    }))
+    })
     .unwrap_or(-1)
 }
 
@@ -342,7 +416,7 @@ pub unsafe extern "C" fn capink_engine_adjust_width(
     handle: *mut CapInkHandle,
     delta_steps: f32,
 ) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_adjust_width", || {
         if handle.is_null() {
             return -1;
         }
@@ -353,7 +427,7 @@ pub unsafe extern "C" fn capink_engine_adjust_width(
         let mut engine = unsafe { &(*handle).engine }.lock();
         capink_core::adjust_active_tool_width(&mut engine, delta_steps);
         0
-    }))
+    })
     .unwrap_or(-1)
 }
 
@@ -368,7 +442,7 @@ pub unsafe extern "C" fn capink_engine_set_tool_width(
     tool_id: u32,
     width_dip: f32,
 ) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_set_tool_width", || {
         if handle.is_null() {
             return -1;
         }
@@ -385,7 +459,7 @@ pub unsafe extern "C" fn capink_engine_set_tool_width(
         } else {
             -2
         }
-    }))
+    })
     .unwrap_or(-1)
 }
 
@@ -401,7 +475,7 @@ pub unsafe extern "C" fn capink_engine_set_stroke_style(
     style: i32,
     shape_filled: u8,
 ) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_set_stroke_style", || {
         if handle.is_null() {
             return -1;
         }
@@ -416,7 +490,7 @@ pub unsafe extern "C" fn capink_engine_set_stroke_style(
         engine.stroke_style = kind;
         engine.shape_filled = shape_filled != 0;
         0
-    }))
+    })
     .unwrap_or(-1)
 }
 
@@ -427,7 +501,7 @@ pub unsafe extern "C" fn capink_engine_set_stroke_style(
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_toggle_shape_filled(handle: *mut CapInkHandle) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_toggle_shape_filled", || {
         if handle.is_null() {
             return -1;
         }
@@ -435,7 +509,7 @@ pub unsafe extern "C" fn capink_engine_toggle_shape_filled(handle: *mut CapInkHa
         let mut engine = unsafe { &(*handle).engine }.lock();
         engine.shape_filled = !engine.shape_filled;
         i32::from(engine.shape_filled)
-    }))
+    })
     .unwrap_or(-1)
 }
 
@@ -446,7 +520,7 @@ pub unsafe extern "C" fn capink_engine_toggle_shape_filled(handle: *mut CapInkHa
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_cycle_stroke_style(handle: *mut CapInkHandle) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_cycle_stroke_style", || {
         if handle.is_null() {
             return -1;
         }
@@ -459,7 +533,7 @@ pub unsafe extern "C" fn capink_engine_cycle_stroke_style(handle: *mut CapInkHan
         };
         engine.stroke_style = next;
         code
-    }))
+    })
     .unwrap_or(-1)
 }
 
@@ -470,7 +544,7 @@ pub unsafe extern "C" fn capink_engine_cycle_stroke_style(handle: *mut CapInkHan
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_toggle_timer(handle: *mut CapInkHandle) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_toggle_timer", || {
         if handle.is_null() {
             return -1;
         }
@@ -478,7 +552,7 @@ pub unsafe extern "C" fn capink_engine_toggle_timer(handle: *mut CapInkHandle) -
         let mut engine = unsafe { &(*handle).engine }.lock();
         engine.toggle_timer_now();
         i32::from(engine.timer.visible)
-    }))
+    })
     .unwrap_or(-1)
 }
 
@@ -492,7 +566,7 @@ pub unsafe extern "C" fn capink_engine_adjust_timer_secs(
     handle: *mut CapInkHandle,
     delta_secs: i32,
 ) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_adjust_timer_secs", || {
         if handle.is_null() {
             return -1;
         }
@@ -500,7 +574,7 @@ pub unsafe extern "C" fn capink_engine_adjust_timer_secs(
         let mut engine = unsafe { &(*handle).engine }.lock();
         engine.timer_adjust_secs(delta_secs);
         engine.timer.duration_secs as i32
-    }))
+    })
     .unwrap_or(-1)
 }
 
@@ -511,7 +585,7 @@ pub unsafe extern "C" fn capink_engine_adjust_timer_secs(
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_reset_timer(handle: *mut CapInkHandle) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_reset_timer", || {
         if handle.is_null() {
             return -1;
         }
@@ -519,7 +593,7 @@ pub unsafe extern "C" fn capink_engine_reset_timer(handle: *mut CapInkHandle) ->
         let mut engine = unsafe { &(*handle).engine }.lock();
         engine.timer_reset();
         engine.timer.duration_secs as i32
-    }))
+    })
     .unwrap_or(-1)
 }
 
@@ -530,7 +604,7 @@ pub unsafe extern "C" fn capink_engine_reset_timer(handle: *mut CapInkHandle) ->
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_toggle_loupe(handle: *mut CapInkHandle) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_toggle_loupe", || {
         if handle.is_null() {
             return -1;
         }
@@ -538,7 +612,7 @@ pub unsafe extern "C" fn capink_engine_toggle_loupe(handle: *mut CapInkHandle) -
         let mut engine = unsafe { &(*handle).engine }.lock();
         engine.toggle_loupe();
         i32::from(engine.loupe_enabled())
-    }))
+    })
     .unwrap_or(-1)
 }
 
@@ -549,7 +623,7 @@ pub unsafe extern "C" fn capink_engine_toggle_loupe(handle: *mut CapInkHandle) -
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_toggle_rainbow_ink(handle: *mut CapInkHandle) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_toggle_rainbow_ink", || {
         if handle.is_null() {
             return -1;
         }
@@ -557,7 +631,7 @@ pub unsafe extern "C" fn capink_engine_toggle_rainbow_ink(handle: *mut CapInkHan
         let mut engine = unsafe { &(*handle).engine }.lock();
         engine.toggle_rainbow_ink();
         i32::from(engine.rainbow_ink)
-    }))
+    })
     .unwrap_or(-1)
 }
 
@@ -569,7 +643,7 @@ pub unsafe extern "C" fn capink_engine_toggle_rainbow_ink(handle: *mut CapInkHan
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_set_board_mode(handle: *mut CapInkHandle, mode: i32) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_set_board_mode", || {
         if handle.is_null() {
             return -1;
         }
@@ -586,7 +660,7 @@ pub unsafe extern "C" fn capink_engine_set_board_mode(handle: *mut CapInkHandle,
             .lock()
             .set_board_mode(board_mode);
         0
-    }))
+    })
     .unwrap_or(-1)
 }
 
@@ -597,7 +671,7 @@ pub unsafe extern "C" fn capink_engine_set_board_mode(handle: *mut CapInkHandle,
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_set_grid_style(handle: *mut CapInkHandle, grid: i32) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_set_grid_style", || {
         if handle.is_null() {
             return -1;
         }
@@ -613,7 +687,7 @@ pub unsafe extern "C" fn capink_engine_set_grid_style(handle: *mut CapInkHandle,
             .lock()
             .set_grid_style(grid_style);
         0
-    }))
+    })
     .unwrap_or(-1)
 }
 
@@ -623,7 +697,7 @@ pub unsafe extern "C" fn capink_engine_set_grid_style(handle: *mut CapInkHandle,
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_add_page(handle: *mut CapInkHandle) -> usize {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_add_page", || {
         if handle.is_null() {
             return usize::MAX;
         }
@@ -632,7 +706,7 @@ pub unsafe extern "C" fn capink_engine_add_page(handle: *mut CapInkHandle) -> us
             .lock()
             .try_add_page()
             .unwrap_or(usize::MAX)
-    }))
+    })
     .unwrap_or(usize::MAX)
 }
 
@@ -645,13 +719,13 @@ pub unsafe extern "C" fn capink_engine_switch_page(
     handle: *mut CapInkHandle,
     index: usize,
 ) -> bool {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_switch_page", || {
         if handle.is_null() {
             return false;
         }
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
         unsafe { &(*handle).engine }.lock().switch_page(index)
-    }))
+    })
     .unwrap_or(false)
 }
 
@@ -661,13 +735,13 @@ pub unsafe extern "C" fn capink_engine_switch_page(
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_next_page(handle: *mut CapInkHandle) -> bool {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_next_page", || {
         if handle.is_null() {
             return false;
         }
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
         unsafe { &(*handle).engine }.lock().next_page()
-    }))
+    })
     .unwrap_or(false)
 }
 
@@ -677,13 +751,13 @@ pub unsafe extern "C" fn capink_engine_next_page(handle: *mut CapInkHandle) -> b
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_prev_page(handle: *mut CapInkHandle) -> bool {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_prev_page", || {
         if handle.is_null() {
             return false;
         }
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
         unsafe { &(*handle).engine }.lock().prev_page()
-    }))
+    })
     .unwrap_or(false)
 }
 
@@ -693,13 +767,13 @@ pub unsafe extern "C" fn capink_engine_prev_page(handle: *mut CapInkHandle) -> b
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_page_count(handle: *const CapInkHandle) -> usize {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_page_count", || {
         if handle.is_null() {
             return 0;
         }
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
         unsafe { &(*handle).engine }.lock().page_count()
-    }))
+    })
     .unwrap_or(0)
 }
 
@@ -709,13 +783,13 @@ pub unsafe extern "C" fn capink_engine_page_count(handle: *const CapInkHandle) -
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_active_page_index(handle: *const CapInkHandle) -> usize {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_active_page_index", || {
         if handle.is_null() {
             return usize::MAX;
         }
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
         unsafe { &(*handle).engine }.lock().active_page_index()
-    }))
+    })
     .unwrap_or(usize::MAX)
 }
 
@@ -725,7 +799,7 @@ pub unsafe extern "C" fn capink_engine_active_page_index(handle: *const CapInkHa
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_export_json(handle: *const CapInkHandle) -> *mut c_char {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_export_json", || {
         if handle.is_null() {
             return std::ptr::null_mut();
         }
@@ -733,10 +807,15 @@ pub unsafe extern "C" fn capink_engine_export_json(handle: *const CapInkHandle) 
         let Ok(json) = unsafe { &(*handle).engine }.lock().save_json() else {
             return std::ptr::null_mut();
         };
-        CString::new(json)
-            .map(CString::into_raw)
-            .unwrap_or(std::ptr::null_mut())
-    }))
+        match CString::new(json) {
+            Ok(cstring) => {
+                let raw = cstring.into_raw();
+                LIVE_STRINGS.lock().push(raw as usize);
+                raw
+            }
+            Err(_) => std::ptr::null_mut(),
+        }
+    })
     .unwrap_or(std::ptr::null_mut())
 }
 
@@ -751,7 +830,7 @@ pub unsafe extern "C" fn capink_engine_load_json(
     handle: *mut CapInkHandle,
     json_utf8: *const c_char,
 ) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_load_json", || {
         if handle.is_null() || json_utf8.is_null() {
             return -1;
         }
@@ -764,7 +843,7 @@ pub unsafe extern "C" fn capink_engine_load_json(
             Ok(()) => 0,
             Err(_) => -2,
         }
-    }))
+    })
     .unwrap_or(-1)
 }
 
@@ -782,10 +861,10 @@ pub unsafe extern "C" fn capink_engine_export_pdf(
     if out_len.is_null() {
         return std::ptr::null_mut();
     }
-    // Zero `*out_len` before entering `catch_unwind` so a panic never leaves stale/uninitialized length.
+    // Zero `*out_len` before entering `ffi_catch` so a panic never leaves stale/uninitialized length.
     // SAFETY: `out_len` is verified non-null and caller guarantees it is writable.
     unsafe { *out_len = 0 };
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_export_pdf", || {
         if handle.is_null() {
             return std::ptr::null_mut();
         }
@@ -808,7 +887,7 @@ pub unsafe extern "C" fn capink_engine_export_pdf(
         // SAFETY: `out_len` is verified non-null and caller guarantees it is writable.
         unsafe { *out_len = len };
         raw_slice.cast::<u8>()
-    }))
+    })
     .unwrap_or(std::ptr::null_mut())
 }
 
@@ -820,7 +899,7 @@ pub unsafe extern "C" fn capink_engine_export_pdf(
 /// `ptr` must be null or a pointer returned by `capink_engine_export_pdf`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_bytes_free(ptr: *mut u8, _len: usize) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
+    let _ = ffi_catch("capink_bytes_free", || {
         if ptr.is_null() {
             return;
         }
@@ -836,19 +915,36 @@ pub unsafe extern "C" fn capink_bytes_free(ptr: *mut u8, _len: usize) {
             // `capink_engine_export_pdf` and the entry was still registered (not yet freed).
             drop(unsafe { Box::from_raw(raw_slice) });
         }
-    }));
+    });
 }
 
+/// Frees a C string previously returned by `capink_engine_export_json`. Only registered
+/// addresses are reclaimed; a pointer that is unknown or already freed is ignored.
+///
 /// # Safety
 /// `ptr` must be null or created by `capink_engine_export_json`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_string_free(ptr: *mut c_char) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        if !ptr.is_null() {
-            // SAFETY: Pointer came from `CString::into_raw`.
+    let _ = ffi_catch("capink_string_free", || {
+        if ptr.is_null() {
+            return;
+        }
+        let was_live = {
+            let mut live = LIVE_STRINGS.lock();
+            match live.iter().position(|addr| *addr == ptr as usize) {
+                Some(i) => {
+                    live.swap_remove(i);
+                    true
+                }
+                None => false,
+            }
+        };
+        if was_live {
+            // SAFETY: Pointer came from `CString::into_raw` in
+            // `capink_engine_export_json` and was still registered, so it has not been freed before.
             drop(unsafe { CString::from_raw(ptr) });
         }
-    }));
+    });
 }
 
 /// Enables (`!= 0`) or disables (`0`) click-through passthrough mode.
@@ -861,7 +957,7 @@ pub unsafe extern "C" fn capink_engine_set_click_through(
     handle: *mut CapInkHandle,
     enabled: u8,
 ) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_set_click_through", || {
         if handle.is_null() {
             return -1;
         }
@@ -870,7 +966,7 @@ pub unsafe extern "C" fn capink_engine_set_click_through(
             .lock()
             .set_click_through(enabled != 0);
         0
-    }))
+    })
     .unwrap_or(-1)
 }
 
@@ -884,14 +980,14 @@ pub unsafe extern "C" fn capink_engine_set_fading_ink(
     handle: *mut CapInkHandle,
     enabled: u8,
 ) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_set_fading_ink", || {
         if handle.is_null() {
             return -1;
         }
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
         unsafe { &(*handle).engine }.lock().fading_ink_enabled = enabled != 0;
         0
-    }))
+    })
     .unwrap_or(-1)
 }
 
@@ -901,13 +997,13 @@ pub unsafe extern "C" fn capink_engine_set_fading_ink(
 /// `handle` must be null or a valid pointer from `capink_engine_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn capink_engine_tick(handle: *mut CapInkHandle, now_us: u64) -> bool {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_tick", || {
         if handle.is_null() {
             return false;
         }
         // SAFETY: Caller guarantees `handle` is live; `Mutex` synchronizes concurrent thread access.
         unsafe { &(*handle).engine }.lock().tick(now_us)
-    }))
+    })
     .unwrap_or(false)
 }
 
@@ -922,7 +1018,7 @@ pub unsafe extern "C" fn capink_engine_set_pen_proximity(
     in_proximity: u8,
     timestamp_us: u64,
 ) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_set_pen_proximity", || {
         if handle.is_null() {
             return -1;
         }
@@ -931,7 +1027,7 @@ pub unsafe extern "C" fn capink_engine_set_pen_proximity(
             .lock()
             .set_pen_proximity(in_proximity != 0, timestamp_us);
         0
-    }))
+    })
     .unwrap_or(-1)
 }
 
@@ -947,7 +1043,7 @@ pub unsafe extern "C" fn capink_engine_resize(
     height_dip: u32,
     dpi_scale: f32,
 ) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_resize", || {
         if handle.is_null() {
             return -1;
         }
@@ -963,7 +1059,7 @@ pub unsafe extern "C" fn capink_engine_resize(
         };
         engine.set_monitor(mon);
         0
-    }))
+    })
     .unwrap_or(-1)
 }
 
@@ -979,7 +1075,7 @@ pub unsafe extern "C" fn capink_engine_set_zoom(
     cx: f32,
     cy: f32,
 ) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_engine_set_zoom", || {
         if handle.is_null() {
             return -1;
         }
@@ -991,7 +1087,7 @@ pub unsafe extern "C" fn capink_engine_set_zoom(
             .lock()
             .set_zoom(scale, (cx, cy));
         0
-    }))
+    })
     .unwrap_or(-1)
 }
 
@@ -1007,7 +1103,7 @@ pub unsafe extern "C" fn capink_verify_license(
     pubkey_32: *const u8,
     now_unix: u64,
 ) -> bool {
-    catch_unwind(AssertUnwindSafe(|| {
+    ffi_catch("capink_verify_license", || {
         if token_utf8.is_null() || pubkey_32.is_null() {
             return false;
         }
@@ -1023,7 +1119,7 @@ pub unsafe extern "C" fn capink_verify_license(
             return false;
         };
         verify_token(token, &arr, now_unix).is_ok()
-    }))
+    })
     .unwrap_or(false)
 }
 
@@ -1149,6 +1245,25 @@ mod tests {
             assert!(!LIVE_BYTES.lock().iter().any(|(a, _)| *a == p as usize));
             capink_bytes_free(p, len);
             capink_bytes_free(0x10 as *mut u8, 5);
+            capink_engine_free(h);
+        }
+    }
+
+    #[test]
+    fn string_free_ignores_double_free_and_foreign_pointer() {
+        // SAFETY: handle and string come from the library; the fake address is never dereferenced.
+        unsafe {
+            let h = capink_engine_new(800, 600, 1.0);
+            assert!(!h.is_null());
+            let s = capink_engine_export_json(h);
+            assert!(!s.is_null());
+            assert!(LIVE_STRINGS.lock().contains(&(s as usize)));
+            capink_string_free(s);
+            assert!(!LIVE_STRINGS.lock().contains(&(s as usize)));
+            // Second free of the same pointer must be ignored, not UB.
+            capink_string_free(s);
+            capink_string_free(0x10 as *mut c_char);
+            capink_string_free(std::ptr::null_mut());
             capink_engine_free(h);
         }
     }
@@ -2046,5 +2161,124 @@ mod tests {
         unsafe {
             capink_engine_free(h_usize as *mut CapInkHandle);
         }
+    }
+
+    #[test]
+    fn caught_panic_formatter_sanitizes_and_bounds_payloads() {
+        let static_value: &'static str = "static boom";
+        let static_payload: &(dyn std::any::Any + Send) = &static_value;
+        assert_eq!(
+            format_caught_panic("capink_engine_new", static_payload),
+            "[capink-ffi] panic caught in capink_engine_new: static boom"
+        );
+
+        let owned_payload: &(dyn std::any::Any + Send) = &String::from("owned boom");
+        assert_eq!(
+            format_caught_panic("capink_version", owned_payload),
+            "[capink-ffi] panic caught in capink_version: owned boom"
+        );
+
+        let other_payload: &(dyn std::any::Any + Send) = &42u32;
+        assert_eq!(
+            format_caught_panic("capink_engine_tick", other_payload),
+            "[capink-ffi] panic caught in capink_engine_tick: <non-string panic payload>"
+        );
+
+        let controls: &(dyn std::any::Any + Send) = &"line1\nline2\r\t\u{7}";
+        let formatted = format_caught_panic("ctx\nforged", controls);
+        assert_eq!(
+            formatted,
+            "[capink-ffi] panic caught in ctx\\nforged: line1\\nline2\\r\\t\\u{7}"
+        );
+        assert!(!formatted.contains('\n'));
+        assert!(!formatted.contains('\r'));
+
+        let huge = "x".repeat(MAX_PANIC_LOG_PAYLOAD_BYTES * 2);
+        let huge_payload: &(dyn std::any::Any + Send) = &huge;
+        let bounded = format_caught_panic("capink_engine_new", huge_payload);
+        assert!(bounded.ends_with(PANIC_LOG_TRUNCATED_SUFFIX));
+        assert!(
+            bounded.len()
+                <= "[capink-ffi] panic caught in capink_engine_new: ".len()
+                    + MAX_PANIC_LOG_PAYLOAD_BYTES
+                    + PANIC_LOG_TRUNCATED_SUFFIX.len()
+        );
+
+        let long_context = "c".repeat(MAX_PANIC_LOG_CONTEXT_BYTES * 2);
+        let bounded_context = format_caught_panic(&long_context, static_payload);
+        assert!(bounded_context.contains(PANIC_LOG_TRUNCATED_SUFFIX));
+        assert!(bounded_context.len() < long_context.len());
+
+        let empty_payload: &(dyn std::any::Any + Send) = &"";
+        assert_eq!(
+            format_caught_panic("capink_engine_load_json", empty_payload),
+            "[capink-ffi] panic caught in capink_engine_load_json: <empty panic payload>"
+        );
+    }
+
+    const PANIC_LOG_CHILD_ENV: &str = "CAPINK_FFI_PANIC_LOG_CHILD";
+
+    #[test]
+    fn panic_log_reports_context_and_payload_to_stderr() {
+        if std::env::var_os(PANIC_LOG_CHILD_ENV).is_some() {
+            std::panic::set_hook(Box::new(|_| {}));
+
+            FORCE_ENGINE_NEW_PANIC.store(true, std::sync::atomic::Ordering::SeqCst);
+            // SAFETY: Valid dimensions and DPI scale; the test hook forces the closure to unwind
+            // before any allocation, so no handle is returned or leaked.
+            let handle = unsafe { capink_engine_new(1920, 1080, 1.0) };
+            assert!(handle.is_null());
+
+            assert_eq!(
+                ffi_catch("capink_verify_license", || -> () {
+                    std::panic::panic_any(String::from("owned panic payload"))
+                }),
+                None
+            );
+            assert_eq!(
+                ffi_catch("capink_version", || -> () {
+                    std::panic::panic_any("static panic payload")
+                }),
+                None
+            );
+            assert_eq!(
+                ffi_catch("capink_engine_export_pdf", || -> () {
+                    std::panic::panic_any(7u32)
+                }),
+                None
+            );
+            assert_eq!(ffi_catch("capink_engine_tick", || 9i32), Some(9i32));
+            return;
+        }
+
+        let exe = std::env::current_exe().expect("test executable path");
+        let output = std::process::Command::new(exe)
+            .arg("--exact")
+            .arg("tests::panic_log_reports_context_and_payload_to_stderr")
+            .arg("--nocapture")
+            .env(PANIC_LOG_CHILD_ENV, "1")
+            .output()
+            .expect("run child test");
+        assert!(
+            output.status.success(),
+            "child failed: status={:?}, stderr={}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let lines: Vec<&str> = stderr
+            .lines()
+            .filter(|line| line.starts_with("[capink-ffi]"))
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                "[capink-ffi] panic caught in capink_engine_new: synthetic panic for FFI logging test",
+                "[capink-ffi] panic caught in capink_verify_license: owned panic payload",
+                "[capink-ffi] panic caught in capink_version: static panic payload",
+                "[capink-ffi] panic caught in capink_engine_export_pdf: <non-string panic payload>",
+            ],
+            "stderr was: {stderr}"
+        );
     }
 }

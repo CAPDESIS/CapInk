@@ -237,6 +237,8 @@ pub enum UiKey {
     BoardColorPaper,
     KeyCastScopeNote,
     HudExportFailed,
+    HudDiagnosticsExported,
+    HudClipboardCopied,
     HudSettingsSaveFailed,
     HudAutostartFailed,
     AccountBadgeOssManual,
@@ -268,6 +270,7 @@ pub enum UiKey {
     SettingsApplySaveBtn,
     SettingsCloseBtn,
     SettingsSavedOk,
+    SettingsErrApplyNotifyFailed,
     SettingsErrDuplicate,
     SettingsErrAltGr,
     SettingsErrInvalidKey,
@@ -433,6 +436,7 @@ pub enum UiKey {
     HudFadingInkOn,
     HudFadingInkOff,
     HudReadyStartup,
+    HudHotkeyConflict,
     MenuGroupDrawingCanvas,
     MenuGroupPresenterStudio,
     MenuGroupExportSave,
@@ -614,6 +618,8 @@ impl UiKey {
         Self::BoardColorPaper,
         Self::KeyCastScopeNote,
         Self::HudExportFailed,
+        Self::HudDiagnosticsExported,
+        Self::HudClipboardCopied,
         Self::HudSettingsSaveFailed,
         Self::HudAutostartFailed,
         Self::AccountBadgeOssManual,
@@ -645,6 +651,7 @@ impl UiKey {
         Self::SettingsApplySaveBtn,
         Self::SettingsCloseBtn,
         Self::SettingsSavedOk,
+        Self::SettingsErrApplyNotifyFailed,
         Self::SettingsErrDuplicate,
         Self::SettingsErrAltGr,
         Self::SettingsErrInvalidKey,
@@ -809,6 +816,7 @@ impl UiKey {
         Self::HudFadingInkOn,
         Self::HudFadingInkOff,
         Self::HudReadyStartup,
+        Self::HudHotkeyConflict,
         Self::MenuGroupDrawingCanvas,
         Self::MenuGroupPresenterStudio,
         Self::MenuGroupExportSave,
@@ -951,6 +959,10 @@ pub const fn tr(locale: Locale, key: UiKey) -> &'static str {
         }
         (Locale::En, UiKey::HudExportFailed) => "Export failed",
         (Locale::Es, UiKey::HudExportFailed) => "Falló la exportación",
+        (Locale::En, UiKey::HudDiagnosticsExported) => "Diagnostics exported",
+        (Locale::Es, UiKey::HudDiagnosticsExported) => "Diagnósticos exportados",
+        (Locale::En, UiKey::HudClipboardCopied) => "Screenshot copied to clipboard",
+        (Locale::Es, UiKey::HudClipboardCopied) => "Captura copiada al portapapeles",
         (Locale::En, UiKey::HudSettingsSaveFailed) => "Settings not saved",
         (Locale::Es, UiKey::HudSettingsSaveFailed) => "No se guardaron los ajustes",
         (Locale::En, UiKey::HudAutostartFailed) => "Autostart not updated",
@@ -1254,6 +1266,12 @@ pub const fn tr(locale: Locale, key: UiKey) -> &'static str {
         (Locale::Es, UiKey::SettingsCloseBtn) => "Cerrar",
         (Locale::En, UiKey::SettingsSavedOk) => "Settings and shortcuts saved.",
         (Locale::Es, UiKey::SettingsSavedOk) => "Configuración y atajos guardados.",
+        (Locale::En, UiKey::SettingsErrApplyNotifyFailed) => {
+            "Saved, but applying failed. Press Apply & Save again."
+        }
+        (Locale::Es, UiKey::SettingsErrApplyNotifyFailed) => {
+            "Guardado, pero falló la aplicación. Pulsa Aplicar y Guardar de nuevo."
+        }
         (Locale::En, UiKey::SettingsErrDuplicate) => "Shortcut already used by another action:",
         (Locale::Es, UiKey::SettingsErrDuplicate) => "Ese atajo ya está asignado a otra acción:",
         (Locale::En, UiKey::SettingsErrAltGr) => {
@@ -1565,6 +1583,10 @@ pub const fn tr(locale: Locale, key: UiKey) -> &'static str {
         (Locale::Es, UiKey::SettingsCameraFilterLabel) => "Filtro:",
         (Locale::En, UiKey::HudReadyStartup) => "CapInk ready · Ctrl+Shift+D toggle",
         (Locale::Es, UiKey::HudReadyStartup) => "CapInk listo · Ctrl+Shift+D alternar",
+        (Locale::En, UiKey::HudHotkeyConflict) => {
+            "Hotkey already in use by another app. Check Settings"
+        }
+        (Locale::Es, UiKey::HudHotkeyConflict) => "Atajo ya en uso por otra app. Revisa Ajustes",
         (Locale::En, UiKey::MenuGroupDrawingCanvas) => "Drawing & Canvas",
         (Locale::Es, UiKey::MenuGroupDrawingCanvas) => "Dibujo y Lienzo",
         (Locale::En, UiKey::MenuGroupPresenterStudio) => "Presenter Studio",
@@ -1707,6 +1729,11 @@ pub const CAMERA_BUBBLE_SIZE_MAX_DIP: f32 = 440.0;
 
 /// Default camera bubble size (DIP) used when a non-finite size is provided.
 pub const CAMERA_BUBBLE_SIZE_DEFAULT_DIP: f32 = 220.0;
+
+/// Returns the localized window title for the floating camera bubble.
+pub const fn camera_window_title(locale: Locale) -> &'static str {
+    tr(locale, UiKey::MenuCameraBubble)
+}
 
 /// Menu label keys for the camera bubble presets (S/M/L/XL), in ascending order.
 pub const CAMERA_BUBBLE_SIZE_MENU_KEYS: [UiKey; 4] = [
@@ -1946,6 +1973,24 @@ mod tests {
             assert_eq!(camera_bubble_size_dip(idx), Some(size));
         }
         assert_eq!(camera_bubble_size_dip(4), None);
+    }
+
+    #[test]
+    fn camera_window_title_follows_active_locale() {
+        assert_eq!(
+            camera_window_title(Locale::En),
+            "Floating Camera (FaceScreen)"
+        );
+        assert_eq!(
+            camera_window_title(Locale::Es),
+            "Cámara Flotante (FaceScreen)"
+        );
+        for locale in [Locale::En, Locale::Es] {
+            assert_eq!(
+                camera_window_title(locale),
+                tr(locale, UiKey::MenuCameraBubble)
+            );
+        }
     }
 
     #[test]

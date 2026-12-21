@@ -54,7 +54,7 @@ reviews:
         Preserve `#![forbid(unsafe_code)]`, constant-time `subtle`/`zeroize` Ed25519 verification, canonical scalar checks, and small-order torsion point rejection.
     - path: "crates/capink-protocol/**"
       instructions: >-
-        Preserve `#![forbid(unsafe_code)]`, bounded OSC/TCP frame limits, `require_auth: true` defaults, and strict XML-AST allowlist SVG sanitization (reject `<script>`, `on*`, `<foreignObject>`, external URIs).
+        Preserve `#![forbid(unsafe_code)]`, bounded OSC/TCP frame limits, `require_auth: true` defaults.
     - path: "crates/capink-diag/**"
       instructions: >-
         Preserve `#![forbid(unsafe_code)]` and verify `scrub_sensitive` redacts home paths, email addresses, `CAPINK1.*` license tokens, and `auth_token` before writing `diag.zip`.

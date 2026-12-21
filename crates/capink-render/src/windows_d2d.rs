@@ -3,8 +3,9 @@
 //! Never mixes `DwmEnableBlurBehindWindow` or `SetLayeredWindowAttributes` with flip-model DirectComposition.
 
 use crate::scene::{
-    ARROW_HEAD_RATIO, RenderError, SurfaceRenderer, active_text_pill_colors, arrowhead_legs,
-    contrast_text_color, keycast_palette, spotlight_alpha,
+    ARROW_HEAD_RATIO, DrawGuard, DrawSession, RenderError, SurfaceRenderer,
+    active_text_pill_colors, arrowhead_legs, contrast_text_color, keycast_palette,
+    keycast_pill_width, spotlight_alpha,
 };
 use capink_core::config::{CursorHighlightShape, RendererBackend};
 use capink_core::filter::pressure_radius_dip_with;
@@ -71,6 +72,15 @@ use windows_numerics::{Matrix3x2, Vector2};
 impl From<windows::core::Error> for RenderError {
     fn from(err: windows::core::Error) -> Self {
         Self::Backend(err.to_string())
+    }
+}
+
+impl DrawSession for ID2D1DeviceContext {
+    type Error = windows::core::Error;
+
+    fn end_draw(&self) -> WinResult<()> {
+        // SAFETY: DrawGuard invokes this exactly once to pair an active BeginDraw on this context.
+        unsafe { self.EndDraw(None, None) }
     }
 }
 
@@ -1256,6 +1266,8 @@ impl WindowsD2dSurface {
         res
     }
 
+    // Keep the guarded draw path out of the render-loop closure to bound unwind metadata/code size.
+    #[inline(never)]
     fn draw_frame_once(&mut self, engine: &CapInkEngine) -> WinResult<()> {
         let surf_w = self.width as f32 * 96.0 / self.dpi;
         let surf_h = self.height as f32 * 96.0 / self.dpi;
@@ -1343,10 +1355,11 @@ impl WindowsD2dSurface {
             let clear_col = clear_color_for_mode(engine.doc.mode, engine.doc.custom_board_color);
 
             // SAFETY: Valid SetTarget + BeginDraw targeting offscreen `committed_cache`.
-            unsafe {
+            let draw_guard = unsafe {
                 res.d2d_ctx.SetTarget(cache_bmp);
                 res.d2d_ctx.BeginDraw();
-            }
+                DrawGuard::new(&res.d2d_ctx)
+            };
             let draw_res = if let Some(prev) = incremental_base {
                 (|| -> WinResult<()> {
                     // SAFETY: Incremental O(1) append of single newly committed item onto existing `committed_cache`.
@@ -1480,8 +1493,8 @@ impl WindowsD2dSurface {
                     Ok(())
                 })()
             };
-            // SAFETY: Always pair BeginDraw with EndDraw even if draw helpers returned Err.
-            let end_res = unsafe { res.d2d_ctx.EndDraw(None, None) };
+            // EndDraw always runs (guard Drop covers panic unwind) even if draw helpers returned Err.
+            let end_res = draw_guard.end();
             draw_res?;
             end_res?;
 
@@ -1505,10 +1518,11 @@ impl WindowsD2dSurface {
         };
 
         // SAFETY: Valid SetTarget(&backbuffer) + paired BeginDraw/EndDraw.
-        unsafe {
+        let draw_guard = unsafe {
             res.d2d_ctx.SetTarget(backbuffer);
             res.d2d_ctx.BeginDraw();
-        }
+            DrawGuard::new(&res.d2d_ctx)
+        };
         let draw_res = (|| -> WinResult<()> {
             // SAFETY: Valid D2D1 draw calls inside paired BeginDraw/EndDraw.
             unsafe {
@@ -1636,8 +1650,8 @@ impl WindowsD2dSurface {
             }
             Ok(())
         })();
-        // SAFETY: Always pair BeginDraw with EndDraw even if draw helpers returned Err.
-        let end_res = unsafe { res.d2d_ctx.EndDraw(None, None) };
+        // EndDraw always runs (guard Drop covers panic unwind) even if draw helpers returned Err.
+        let end_res = draw_guard.end();
         draw_res?;
         end_res?;
 
@@ -2891,8 +2905,7 @@ unsafe fn draw_d2d_keycast_hud(
             None
         };
 
-        let pill_w = (content_w + 22.0 * sc + left_accent_extra)
-            .clamp(68.0 * sc, (mon_w - margin_x * 2.0).max(80.0));
+        let pill_w = keycast_pill_width(content_w, sc, left_accent_extra, mon_w, margin_x);
         let rev_slot = (count - 1 - idx) as f32;
         let top = match engine.keycast_config.position {
             KeyCastPosition::TopCenter | KeyCastPosition::TopLeft | KeyCastPosition::TopRight => {
@@ -5460,5 +5473,22 @@ mod tests {
             base_counts(&eng),
             &eng
         ));
+    }
+
+    #[test]
+    fn keycast_pill_width_handles_mon_w_120_at_scale_pct_160_without_inverted_clamp() {
+        let cfg = capink_core::KeyCastConfig {
+            scale_pct: 160,
+            ..Default::default()
+        };
+        let sc = cfg.scale_factor();
+        let max_w = (120.0 - 24.0 * 2.0_f32).max(80.0);
+        assert!(
+            68.0 * sc > max_w,
+            "case must invert the old clamp bounds before the fix"
+        );
+        let pill_w = keycast_pill_width(35.0, sc, 0.0, 120.0, 24.0);
+        assert!(pill_w.is_finite());
+        assert_eq!(pill_w, max_w);
     }
 }

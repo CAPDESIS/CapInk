@@ -2,8 +2,8 @@ use super::camera::{
     CameraWindow, WM_APP_CAMERA_EVENT, enumerate_video_devices_cached, warm_video_devices_async,
 };
 use super::capture::{
-    BgraScreenSnapshot, ScreenSnapshot, capture_screen_region_bgra, copy_rgba_to_clipboard,
-    read_clipboard_unicode_text, save_snapshot_png,
+    BgraScreenSnapshot, ScreenSnapshot, capture_screen_region_bgra, read_clipboard_unicode_text,
+    save_snapshot_png,
 };
 use super::monitors::{
     active_monitor_index_for_cursor, enable_per_monitor_dpi_v2, enumerate_monitors,
@@ -18,13 +18,15 @@ use super::settings::{
     current_settings_hwnd,
 };
 pub use super::toolbar::{
-    EXEC_ACTION_CAPTURE_LOUPE, EXEC_ACTION_EXPORT_PDF, EXEC_ACTION_OPEN_SETTINGS, EXEC_ACTION_QUIT,
-    EXEC_ACTION_SAVE_PNG, EXEC_ACTION_SCREENSHOT, EXEC_ACTION_TOGGLE_CAMERA,
-    EXEC_ACTION_TOGGLE_FREEZE_ZOOM, EXEC_ACTION_TOGGLE_LOUPE, EXEC_ACTION_TOGGLE_OVERLAY,
+    EXEC_ACTION_CAPTURE_LOUPE, EXEC_ACTION_CLEAR_BOARD, EXEC_ACTION_EXPORT_PDF,
+    EXEC_ACTION_OPEN_SETTINGS, EXEC_ACTION_QUIT, EXEC_ACTION_SAVE_PNG, EXEC_ACTION_SCREENSHOT,
+    EXEC_ACTION_TOGGLE_CAMERA, EXEC_ACTION_TOGGLE_FREEZE_ZOOM, EXEC_ACTION_TOGGLE_LOUPE,
+    EXEC_ACTION_TOGGLE_OVERLAY,
 };
 use super::toolbar::{ToolbarWindow, resolve_locale_from_setting, resolve_reduced_motion};
 use super::toolbar::{WM_APP_EXEC_ACTION, WM_APP_SYNC_AND_RENDER, toolbar_dimensions_for};
 use super::tray::{TrayAction, TrayIcon, TrayMenuState, WM_APP_TRAY, create_embedded_app_icon};
+use crate::panic_log::catch_panic;
 use crate::wide::to_wide_z;
 use crate::{CaptureVisibility, PlatformError, probe_hardware_spec};
 use capink_core::i18n::action_label;
@@ -50,7 +52,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmFlush, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT, ScreenToClient,
@@ -108,6 +110,12 @@ const CONFIG_PERSIST_DEBOUNCE_MS: u32 = 600;
 
 /// Global active overlay HWND so background OSC/TCP threads can wake up the Win32 UI immediately.
 static OVERLAY_HWND: AtomicIsize = AtomicIsize::new(0);
+
+/// Test-only readiness signal: set right before the overlay message loop starts pumping, so a
+/// test can tell "the loop has not started yet" (slow startup) from "the loop is running but a
+/// request could not be delivered".
+#[cfg(test)]
+static OVERLAY_LOOP_STARTED: AtomicBool = AtomicBool::new(false);
 
 /// Wakes up the active Win32 overlay UI thread from background OSC/TCP/control threads.
 pub fn notify_overlay_wakeup() {
@@ -185,6 +193,7 @@ struct OverlayState {
     visible_hotkeys_registered: bool,
     canvas_hotkeys_registered: bool,
     escape_hotkey_registered: bool,
+    hotkey_conflicts: Vec<HotkeyConflict>,
     timer_active: bool,
     timer_interval_ms: u32,
     last_present_qpc_us: u64,
@@ -487,6 +496,26 @@ fn render_surface_and_record(
         telemetry.record_frame_us(frame_us);
         telemetry.quality_tier = eng.quality_tier();
     }
+}
+
+fn apply_overlay_resize(
+    surf: &mut WindowsD2dSurface,
+    surface_dims: &mut (u32, u32),
+    width: u32,
+    height: u32,
+    dpi_scale: f32,
+) {
+    let _ = crate::resize_guard::apply_surface_resize(
+        surface_dims,
+        (width, height),
+        surf.resize(width, height, dpi_scale),
+        |requested, kept, err| {
+            eprintln!(
+                "capink: overlay surface resize to {}x{} failed; keeping {}x{} for retry: {err}",
+                requested.0, requested.1, kept.0, kept.1
+            );
+        },
+    );
 }
 
 fn sync_animation_timer(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, has_animations: bool) {
@@ -968,12 +997,67 @@ pub(crate) fn is_shell_global_hotkey(action: Action) -> bool {
     matches!(action.hotkey_scope(), HotkeyScope::AlwaysGlobal)
 }
 
+/// One failed `RegisterHotKey` call (#203). `action` is `None` only for
+/// the temporary Escape quick-exit hotkey, which belongs to no profile
+/// binding. `win32_error` is the raw `GetLastError` code (e.g. 1409 =
+/// ERROR_HOTKEY_ALREADY_REGISTERED).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HotkeyConflict {
+    pub action: Option<Action>,
+    pub scope: HotkeyScope,
+    pub mods: u32,
+    pub vk: u32,
+    pub win32_error: u32,
+}
+
+impl HotkeyConflict {
+    /// Always-global bindings and the Escape quick-exit are critical: if
+    /// they lose registration the app cannot be summoned or dismissed
+    /// from the keyboard, so the user gets a HUD notice.
+    pub(crate) fn is_critical(&self) -> bool {
+        self.action.is_none() || self.scope == HotkeyScope::AlwaysGlobal
+    }
+}
+
+/// Structured outcome of one registration pass. Failures are never
+/// swallowed: each conflict is logged and kept in `OverlayState` so the
+/// degraded scopes stay visible instead of silently pretending success.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct HotkeyRegistrationReport {
+    pub registered: usize,
+    pub conflicts: Vec<HotkeyConflict>,
+}
+
+impl HotkeyRegistrationReport {
+    pub(crate) fn has_critical(&self) -> bool {
+        self.conflicts.iter().any(HotkeyConflict::is_critical)
+    }
+}
+
+fn record_hotkey_conflict(list: &mut Vec<HotkeyConflict>, conflict: HotkeyConflict) {
+    eprintln!(
+        "capink: RegisterHotKey conflict action={:?} scope={:?} mods={} vk={} win32_error={}",
+        conflict.action, conflict.scope, conflict.mods, conflict.vk, conflict.win32_error
+    );
+    list.retain(|existing| existing.action != conflict.action || existing.scope != conflict.scope);
+    list.push(conflict);
+}
+
+/// Real Win32 registrar: captures the `GetLastError` code on failure so
+/// conflicts carry a diagnostic instead of a bare `Err`.
+fn register_hotkey_win32(hwnd: HWND, id: i32, mods: HOT_KEY_MODIFIERS, vk: u32) -> Result<(), u32> {
+    // SAFETY: Registering global hotkey associated with `hwnd`.
+    unsafe { RegisterHotKey(Some(hwnd), id, mods, vk) }.map_err(|_| unsafe { GetLastError() }.0)
+}
+
 fn register_hotkeys_for_scope(
     hwnd: HWND,
     profile: &HotkeyProfile,
     scope: HotkeyScope,
     start_id: i32,
     out: &mut BTreeMap<i32, Action>,
+    register: &dyn Fn(HWND, i32, HOT_KEY_MODIFIERS, u32) -> Result<(), u32>,
+    report: &mut HotkeyRegistrationReport,
 ) {
     let mut id = start_id;
     for (&action, &binding) in &profile.bindings {
@@ -982,10 +1066,22 @@ fn register_hotkeys_for_scope(
         }
         let mods = binding_to_win32_mods_for_action(action, binding);
         let vk = keycode_to_vk(binding.key);
-        // SAFETY: Registering global hotkey associated with `hwnd`.
-        if unsafe { RegisterHotKey(Some(hwnd), id, mods, vk) }.is_ok() {
-            out.insert(id, action);
-            id += 1;
+        match register(hwnd, id, mods, vk) {
+            Ok(()) => {
+                out.insert(id, action);
+                report.registered += 1;
+                id += 1;
+            }
+            Err(win32_error) => record_hotkey_conflict(
+                &mut report.conflicts,
+                HotkeyConflict {
+                    action: Some(action),
+                    scope,
+                    mods: mods.0,
+                    vk,
+                    win32_error,
+                },
+            ),
         }
     }
 }
@@ -1005,22 +1101,51 @@ fn unregister_hotkeys_for_scope(hwnd: HWND, scope: HotkeyScope, map: &mut BTreeM
 }
 
 fn sync_escape_hotkey(hwnd: HWND, st: &mut OverlayState, want: bool) {
+    sync_escape_hotkey_with(hwnd, st, want, &register_hotkey_win32);
+}
+
+fn sync_escape_hotkey_with(
+    hwnd: HWND,
+    st: &mut OverlayState,
+    want: bool,
+    register: &dyn Fn(HWND, i32, HOT_KEY_MODIFIERS, u32) -> Result<(), u32>,
+) {
     if want == st.escape_hotkey_registered {
         return;
     }
     if want {
-        // SAFETY: Registers VK_ESCAPE only while interactive drawing is active and text editing is inactive.
-        if unsafe {
-            RegisterHotKey(
-                Some(hwnd),
-                ESCAPE_EXIT_DRAW_HOTKEY_ID,
-                MOD_NOREPEAT,
-                u32::from(VK_ESCAPE.0),
-            )
-        }
-        .is_ok()
-        {
-            st.escape_hotkey_registered = true;
+        // Registers VK_ESCAPE only while interactive drawing is active and text editing is inactive.
+        match register(
+            hwnd,
+            ESCAPE_EXIT_DRAW_HOTKEY_ID,
+            MOD_NOREPEAT,
+            u32::from(VK_ESCAPE.0),
+        ) {
+            Ok(()) => {
+                st.escape_hotkey_registered = true;
+                st.hotkey_conflicts.retain(|c| c.action.is_some());
+            }
+            Err(win32_error) => {
+                // Never swallow this (#203): Escape is the quick exit, so a lost
+                // registration must surface in state, in the log and as a HUD. Every sync
+                // retries while the key stays lost, so only the first failure speaks.
+                if !st.hotkey_conflicts.iter().any(|c| c.action.is_none()) {
+                    record_hotkey_conflict(
+                        &mut st.hotkey_conflicts,
+                        HotkeyConflict {
+                            action: None,
+                            scope: HotkeyScope::WhenCanvasInteractive,
+                            mods: MOD_NOREPEAT.0,
+                            vk: u32::from(VK_ESCAPE.0),
+                            win32_error,
+                        },
+                    );
+                    st.engine.lock().push_action_hud_always(
+                        tr(st.locale, UiKey::HudHotkeyConflict),
+                        qpc_now_us(),
+                    );
+                }
+            }
         }
     } else {
         // SAFETY: Unregisters temporary Escape quick-exit hotkey whenever returning to mouse or text focus mode.
@@ -1057,14 +1182,20 @@ fn sync_scoped_hotkeys(
             HotkeyScope::WhenOverlayVisible,
             &mut st.hotkey_actions,
         );
+        st.hotkey_conflicts
+            .retain(|c| c.scope != HotkeyScope::WhenOverlayVisible);
         if overlay_visible {
+            let mut report = HotkeyRegistrationReport::default();
             register_hotkeys_for_scope(
                 hwnd,
                 profile,
                 HotkeyScope::WhenOverlayVisible,
                 VISIBLE_HOTKEY_ID_BASE,
                 &mut st.hotkey_actions,
+                &register_hotkey_win32,
+                &mut report,
             );
+            st.hotkey_conflicts.extend(report.conflicts);
         }
         st.visible_hotkeys_registered = overlay_visible;
     }
@@ -1075,20 +1206,27 @@ fn sync_scoped_hotkeys(
             HotkeyScope::WhenCanvasInteractive,
             &mut st.hotkey_actions,
         );
+        st.hotkey_conflicts
+            .retain(|c| !(c.scope == HotkeyScope::WhenCanvasInteractive && c.action.is_some()));
         if canvas_active {
+            let mut report = HotkeyRegistrationReport::default();
             register_hotkeys_for_scope(
                 hwnd,
                 profile,
                 HotkeyScope::WhenCanvasInteractive,
                 CANVAS_HOTKEY_ID_BASE,
                 &mut st.hotkey_actions,
+                &register_hotkey_win32,
+                &mut report,
             );
+            st.hotkey_conflicts.extend(report.conflicts);
         }
         st.canvas_hotkeys_registered = canvas_active;
     }
 }
 
 fn unregister_all_hotkeys_state(st: &mut OverlayState, hwnd: HWND) {
+    st.hotkey_conflicts.clear();
     unregister_all_hotkeys(hwnd, &mut st.hotkey_actions);
     st.escape_hotkey_registered = false;
     st.visible_hotkeys_registered = false;
@@ -1230,6 +1368,13 @@ impl Drop for ResetBoolOnDrop {
 /// Set by export worker threads when a write failed; the UI thread shows a HUD on next wakeup.
 static EXPORT_FAILURE_PENDING: AtomicBool = AtomicBool::new(false);
 
+/// Set by the diagnostics export worker after a successful write; the UI
+/// thread shows a HUD confirming the export on next wakeup (#124). The full
+/// written path is recorded in the `report_export_success` log line: core
+/// HUD labels are `&'static str` (see `push_action_hud`), so the path
+/// itself cannot be embedded in the HUD label.
+static EXPORT_SUCCESS_PENDING: AtomicBool = AtomicBool::new(false);
+
 /// Set when a settings write failed on any thread; the UI thread shows a HUD on next wakeup.
 static CONFIG_SAVE_FAILURE_PENDING: AtomicBool = AtomicBool::new(false);
 
@@ -1245,6 +1390,34 @@ fn report_export_failure(detail: &str) {
     eprintln!("capink: export failed: {detail}");
     EXPORT_FAILURE_PENDING.store(true, Ordering::Release);
     notify_overlay_wakeup();
+}
+
+/// Records a successful diagnostics export (stderr) and asks the UI thread
+/// to confirm the written path with a HUD (#124).
+fn report_export_success(path: &Path) {
+    eprintln!("capink: diagnostics exported: {}", path.display());
+    EXPORT_SUCCESS_PENDING.store(true, Ordering::Release);
+    notify_overlay_wakeup();
+}
+
+/// Reports the outcome of copying a screenshot to the clipboard (#122):
+/// failure goes through the export-failure HUD path (stderr + pending HUD),
+/// success confirms with a dedicated HUD. Runs on the UI thread, so the
+/// success HUD can be pushed directly whenever the state is reachable.
+/// Both notices use the always-visible path: a copy outcome must reach the
+/// user even with Presenter HUD disabled.
+fn report_clipboard_result(rc: &RefCell<OverlayState>, result: &Result<(), PlatformError>) {
+    match result {
+        Ok(()) => {
+            if let Ok(st) = rc.try_borrow() {
+                let locale = st.locale;
+                st.engine
+                    .lock()
+                    .push_action_hud_always(tr(locale, UiKey::HudClipboardCopied), qpc_now_us());
+            }
+        }
+        Err(e) => report_export_failure(&format!("clipboard: {e}")),
+    }
 }
 
 fn dispatch_export_task(flag: &Arc<AtomicBool>, task: impl FnOnce() + Send + 'static) {
@@ -1723,8 +1896,9 @@ fn export_diagnostics_from_tray(rc: &Rc<RefCell<OverlayState>>) {
             report_export_failure("diagnostics zip: no free file name");
             return;
         };
-        if let Err(e) = export_diag_zip(&out_path, &sys, &perf, &settings_json, &logs_raw) {
-            report_export_failure(&format!("diagnostics zip: {e}"));
+        match export_diag_zip(&out_path, &sys, &perf, &settings_json, &logs_raw) {
+            Ok(()) => report_export_success(&out_path),
+            Err(e) => report_export_failure(&format!("diagnostics zip: {e}")),
         }
     });
 }
@@ -1883,6 +2057,14 @@ fn apply_resolved_monitor(
             return;
         };
         st.active_monitor_idx = idx;
+        // Monitor retarget mid-gesture: drop pointer state before the
+        // geometry jump; capture is released below, outside the borrow,
+        // and the engine cancels its own interaction in set_monitor (#201).
+        st.mouse_down = false;
+        st.panning = false;
+        st.active_pen_contact = None;
+        st.pacing_flush_pending = false;
+        st.coalesced_moves = 0;
         st.monitor = updated;
         let phys_w = updated.physical_width();
         let phys_h = updated.physical_height();
@@ -1907,8 +2089,7 @@ fn apply_resolved_monitor(
             eng.set_target_frame_budget_us(budget_us);
             eng.mark_all_dirty();
             if let Some(surf) = surface.as_mut() {
-                let _ = surf.resize(phys_w, phys_h, updated.dpi_scale);
-                *surface_dims = (phys_w, phys_h);
+                apply_overlay_resize(surf, surface_dims, phys_w, phys_h, updated.dpi_scale);
                 render_surface_and_record(surf, &mut eng, telemetry);
             }
         }
@@ -1919,6 +2100,12 @@ fn apply_resolved_monitor(
     let phys_h = updated.physical_height();
     if let Ok(mut st) = rc.try_borrow_mut() {
         st.suppress_dpi_reentry = true;
+    }
+    // SAFETY: Releasing any pointer capture held across the monitor jump
+    // so the gesture cannot continue against stale geometry (#201).
+    // Windows does not guarantee WM_CAPTURECHANGED for topology changes.
+    unsafe {
+        let _ = ReleaseCapture();
     }
     // SAFETY: Updating overlay window origin & physical dimensions with zero `RefCell` borrows held.
     unsafe {
@@ -2424,13 +2611,22 @@ fn rearm_hotkeys_after_settings_close(
             (eng.overlay_visible, eng.click_through)
         };
         if let Some(profile) = st.hotkey_profile.clone() {
+            let mut rearm_report = HotkeyRegistrationReport::default();
             register_hotkeys_for_scope(
                 hwnd,
                 &profile,
                 HotkeyScope::AlwaysGlobal,
                 ALWAYS_HOTKEY_ID_BASE,
                 &mut st.hotkey_actions,
+                &register_hotkey_win32,
+                &mut rearm_report,
             );
+            let critical = rearm_report.has_critical();
+            st.hotkey_conflicts.extend(rearm_report.conflicts);
+            if critical {
+                let mut eng = st.engine.lock();
+                eng.push_action_hud_always(tr(st.locale, UiKey::HudHotkeyConflict), qpc_now_us());
+            }
         }
         let canvas_active = ov && !ct;
         let escape_ok = canvas_active && !st.text_focus_active;
@@ -2643,8 +2839,13 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
                         }
                     }
                 } else {
-                    let _ =
-                        copy_rgba_to_clipboard(bgra_snap.width, bgra_snap.height, &bgra_snap.bgra);
+                    let result = super::capture::copy_rgba_to_clipboard_with_owner(
+                        bgra_snap.width,
+                        bgra_snap.height,
+                        &bgra_snap.bgra,
+                        hwnd,
+                    );
+                    report_clipboard_result(rc, &result);
                 }
             }
         }
@@ -2994,6 +3195,7 @@ pub fn run_overlay_event_loop_with_config_path(
             visible_hotkeys_registered: false,
             canvas_hotkeys_registered: false,
             escape_hotkey_registered: false,
+            hotkey_conflicts: Vec::new(),
             timer_active: false,
             timer_interval_ms: 0,
             last_present_qpc_us: 0,
@@ -3096,13 +3298,17 @@ pub fn run_overlay_event_loop_with_config_path(
             st.tray = tray_opt;
             st.wintab = wintab_opt;
 
+            let mut startup_conflict = false;
             if let Some(profile) = st.hotkey_profile.clone() {
+                let mut startup_report = HotkeyRegistrationReport::default();
                 register_hotkeys_for_scope(
                     hwnd,
                     &profile,
                     HotkeyScope::AlwaysGlobal,
                     ALWAYS_HOTKEY_ID_BASE,
                     &mut st.hotkey_actions,
+                    &register_hotkey_win32,
+                    &mut startup_report,
                 );
                 if init_visible {
                     register_hotkeys_for_scope(
@@ -3111,6 +3317,8 @@ pub fn run_overlay_event_loop_with_config_path(
                         HotkeyScope::WhenOverlayVisible,
                         VISIBLE_HOTKEY_ID_BASE,
                         &mut st.hotkey_actions,
+                        &register_hotkey_win32,
+                        &mut startup_report,
                     );
                     st.visible_hotkeys_registered = true;
                 }
@@ -3121,14 +3329,28 @@ pub fn run_overlay_event_loop_with_config_path(
                         HotkeyScope::WhenCanvasInteractive,
                         CANVAS_HOTKEY_ID_BASE,
                         &mut st.hotkey_actions,
+                        &register_hotkey_win32,
+                        &mut startup_report,
                     );
                     st.canvas_hotkeys_registered = true;
                 }
+                st.hotkey_conflicts
+                    .extend(startup_report.conflicts.iter().cloned());
+                startup_conflict = startup_report.has_critical();
             }
             if init_canvas_hotkeys {
                 sync_escape_hotkey(hwnd, &mut st, true);
             }
-            if init_visible && clean_cfg.canvas.presenter_hud {
+            if startup_conflict {
+                // A lost always-global binding means another app owns the shortcut. The
+                // notice goes last (after the Escape sync) and the "ready" HUD is skipped,
+                // so nothing overwrites it before the user can read it (#203).
+                let mut eng = st.engine.lock();
+                eng.push_action_hud_always(
+                    tr(resolved_locale, UiKey::HudHotkeyConflict),
+                    qpc_now_us(),
+                );
+            } else if init_visible && clean_cfg.canvas.presenter_hud {
                 let mut eng = st.engine.lock();
                 eng.push_action_hud(tr(resolved_locale, UiKey::HudReadyStartup), qpc_now_us());
             }
@@ -3147,6 +3369,8 @@ pub fn run_overlay_event_loop_with_config_path(
         );
 
         let mut msg = MSG::default();
+        #[cfg(test)]
+        OVERLAY_LOOP_STARTED.store(true, Ordering::Release);
         loop {
             let ret = GetMessageW(&mut msg, None, 0, 0);
             if ret.0 > 0 {
@@ -4297,13 +4521,14 @@ unsafe extern "system" fn overlay_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        overlay_wnd_proc_inner(hwnd, msg, wparam, lparam)
-    }))
-    .unwrap_or_else(|_| {
-        // SAFETY: Fallback to default Win32 window procedure if an unexpected panic occurred inside WndProc.
-        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-    })
+    catch_panic(
+        "overlay",
+        || overlay_wnd_proc_inner(hwnd, msg, wparam, lparam),
+        || {
+            // SAFETY: Fallback to default Win32 window procedure if an unexpected panic occurred inside WndProc.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        },
+    )
 }
 
 fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -4391,6 +4616,15 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
         // SAFETY: Forwarding messages before WM_CREATE / after WM_NCDESTROY to default Win32 proc.
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     };
+
+    // `RegisterWindowMessageW` IDs live in 0xC000..=0xFFFF; handle Explorer's TaskbarCreated broadcast.
+    if (0xC000..=0xFFFF).contains(&msg)
+        && let Ok(mut st) = rc.try_borrow_mut()
+        && let Some(tray) = st.tray.as_mut()
+        && tray.handle_taskbar_created(msg)
+    {
+        return LRESULT(0);
+    }
 
     match msg {
         WM_TABLET_QUERYSYSTEMGESTURESTATUS => {
@@ -4522,19 +4756,19 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             LRESULT(0)
         }
         WM_APP_SYNC_AND_RENDER => {
-            if EXPORT_FAILURE_PENDING.swap(false, Ordering::AcqRel)
-                && let Ok(st) = rc.try_borrow()
-            {
-                st.engine
-                    .lock()
-                    .push_action_hud(tr(st.locale, UiKey::HudExportFailed), qpc_now_us());
-            }
-            if CONFIG_SAVE_FAILURE_PENDING.swap(false, Ordering::AcqRel)
-                && let Ok(st) = rc.try_borrow()
-            {
-                st.engine
-                    .lock()
-                    .push_action_hud(tr(st.locale, UiKey::HudSettingsSaveFailed), qpc_now_us());
+            // One drain loop for every pending HUD flag keeps the code small (Windows size gate).
+            for (flag, key) in [
+                (&EXPORT_FAILURE_PENDING, UiKey::HudExportFailed),
+                (&EXPORT_SUCCESS_PENDING, UiKey::HudDiagnosticsExported),
+                (&CONFIG_SAVE_FAILURE_PENDING, UiKey::HudSettingsSaveFailed),
+            ] {
+                if flag.swap(false, Ordering::AcqRel)
+                    && let Ok(st) = rc.try_borrow()
+                {
+                    st.engine
+                        .lock()
+                        .push_action_hud_always(tr(st.locale, key), qpc_now_us());
+                }
             }
             sync_overlay_and_toolbar(hwnd, &rc);
             if wparam.0 != 0 && is_overlay_alive(hwnd) {
@@ -4570,6 +4804,9 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 }
                 EXEC_ACTION_TOGGLE_CAMERA => {
                     dispatch_action(hwnd, &rc, Action::ToggleCameraBubble);
+                }
+                EXEC_ACTION_CLEAR_BOARD => {
+                    dispatch_action(hwnd, &rc, Action::ClearBoard);
                 }
                 EXEC_ACTION_OPEN_SETTINGS => {
                     open_settings_window(hwnd, &rc);
@@ -5961,8 +6198,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 let mut eng = engine.lock();
                 eng.mark_all_dirty();
                 if let Some(surf) = surface.as_mut() {
-                    let _ = surf.resize(w, h, dpi_scale);
-                    *surface_dims = (w, h);
+                    apply_overlay_resize(surf, surface_dims, w, h, dpi_scale);
                     render_surface_and_record(surf, &mut eng, telemetry);
                 }
             }
@@ -5975,37 +6211,56 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             let new_dpi = ((wparam.0 & 0xFFFF) as u32).max(96) as f32 / 96.0;
             // SAFETY: `lparam` is non-null and points to Windows-suggested RECT for the new DPI.
             let suggested = unsafe { *(lparam.0 as *const RECT) };
-            let phys_w = suggested.right.saturating_sub(suggested.left).max(1) as u32;
-            let phys_h = suggested.bottom.saturating_sub(suggested.top).max(1) as u32;
-            let dip_x = ((suggested.left as f32) / new_dpi).round() as i32;
-            let dip_y = ((suggested.top as f32) / new_dpi).round() as i32;
+
+            let (mon_id, prev_hz, prev_monitor) = rc
+                .try_borrow()
+                .map_or((capink_core::MonitorId(1), 60u16, None), |st| {
+                    (st.monitor.id, st.monitor.refresh_rate_hz, Some(st.monitor))
+                });
+            let enumerated = enumerate_monitors();
+            let probed_hz = enumerated
+                .iter()
+                .find(|m| m.id == mon_id)
+                .map_or(prev_hz, |m| m.refresh_rate_hz);
+            // Under Per-Monitor-V2 the suggested RECT is scaled by
+            // new_dpi/old_dpi; it is not the monitor's physical geometry
+            // (#195). Resolve real geometry from enumeration (falling back
+            // to the previously resolved monitor, and only then to the
+            // suggested RECT) and take only the new scale from this message.
+            let real = enumerated
+                .iter()
+                .find(|m| m.id == mon_id)
+                .copied()
+                .or(prev_monitor);
+            let (phys_x, phys_y, phys_w, phys_h) = match real {
+                Some(m) => (m.phys_x, m.phys_y, m.physical_width(), m.physical_height()),
+                None => (
+                    suggested.left,
+                    suggested.top,
+                    suggested.right.saturating_sub(suggested.left).max(1) as u32,
+                    suggested.bottom.saturating_sub(suggested.top).max(1) as u32,
+                ),
+            };
+            let dip_x = ((phys_x as f32) / new_dpi).round() as i32;
+            let dip_y = ((phys_y as f32) / new_dpi).round() as i32;
             let dip_w = ((phys_w as f32) / new_dpi).round().max(1.0) as u32;
             let dip_h = ((phys_h as f32) / new_dpi).round().max(1.0) as u32;
 
-            let (mon_id, prev_hz) = rc
-                .try_borrow()
-                .map_or((capink_core::MonitorId(1), 60u16), |st| {
-                    (st.monitor.id, st.monitor.refresh_rate_hz)
-                });
-            let probed_hz = enumerate_monitors()
-                .into_iter()
-                .find(|m| m.id == mon_id)
-                .map_or(prev_hz, |m| m.refresh_rate_hz);
-
+            let mut resolved_pos: Option<(i32, i32, u32, u32)> = None;
             if let Ok(mut updated) = MonitorRect::with_physical_bounds(
-                mon_id,
-                dip_x,
-                dip_y,
-                dip_w,
-                dip_h,
-                suggested.left,
-                suggested.top,
-                phys_w,
-                phys_h,
-                new_dpi,
+                mon_id, dip_x, dip_y, dip_w, dip_h, phys_x, phys_y, phys_w, phys_h, new_dpi,
             ) {
                 updated = updated.with_refresh_rate_hz(probed_hz).unwrap_or(updated);
+                resolved_pos = Some((
+                    updated.phys_x,
+                    updated.phys_y,
+                    updated.physical_width(),
+                    updated.physical_height(),
+                ));
                 let (tb_opt, wt_opt) = if let Ok(mut st) = rc.try_borrow_mut() {
+                    if !enumerated.is_empty() {
+                        st.monitors = enumerated;
+                    }
                     st.monitor = updated;
                     let eff_profile = match st.perf_profile {
                         PerformanceProfile::Auto => st.recommended_profile,
@@ -6033,8 +6288,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         eng.set_target_frame_budget_us(budget_us);
                         eng.mark_all_dirty();
                         if let Some(surf) = surface.as_mut() {
-                            let _ = surf.resize(phys_w, phys_h, new_dpi);
-                            *surface_dims = (phys_w, phys_h);
+                            apply_overlay_resize(surf, surface_dims, phys_w, phys_h, new_dpi);
                             render_surface_and_record(surf, &mut eng, telemetry);
                         }
                     }
@@ -6064,17 +6318,27 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 }
             }
             if is_overlay_alive(hwnd) {
+                let (pos_x, pos_y, pos_w, pos_h) =
+                    resolved_pos.unwrap_or((suggested.left, suggested.top, phys_w, phys_h));
+                if let Ok(mut st) = rc.try_borrow_mut() {
+                    st.suppress_dpi_reentry = true;
+                }
                 // SAFETY: Repositions overlay window without activation or holding any borrow.
                 unsafe {
                     let _ = SetWindowPos(
                         hwnd,
                         None,
-                        suggested.left,
-                        suggested.top,
-                        phys_w as i32,
-                        phys_h as i32,
+                        pos_x,
+                        pos_y,
+                        pos_w as i32,
+                        pos_h as i32,
                         SWP_NOZORDER | SWP_NOACTIVATE,
                     );
+                }
+                if is_overlay_alive(hwnd)
+                    && let Ok(mut st) = rc.try_borrow_mut()
+                {
+                    st.suppress_dpi_reentry = false;
                 }
             }
             LRESULT(0)
@@ -6091,6 +6355,15 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                 let (resolved_idx, updated) =
                     resolve_target_monitor(&st.monitors, st.monitor_target);
                 st.active_monitor_idx = resolved_idx;
+                // Topology change mid-gesture: drop pointer state before
+                // the geometry jump; capture is released below, outside
+                // the borrow, and the engine cancels its interaction in
+                // set_monitor (#201).
+                st.mouse_down = false;
+                st.panning = false;
+                st.active_pen_contact = None;
+                st.pacing_flush_pending = false;
+                st.coalesced_moves = 0;
                 st.monitor = updated;
                 let phys_w = updated.physical_width();
                 let phys_h = updated.physical_height();
@@ -6118,8 +6391,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     eng.set_target_frame_budget_us(budget_us);
                     eng.mark_all_dirty();
                     if let Some(surf) = surface.as_mut() {
-                        let _ = surf.resize(phys_w, phys_h, updated.dpi_scale);
-                        *surface_dims = (phys_w, phys_h);
+                        apply_overlay_resize(surf, surface_dims, phys_w, phys_h, updated.dpi_scale);
                         render_surface_and_record(surf, &mut eng, telemetry);
                     }
                 }
@@ -6148,6 +6420,15 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
             }
             let phys_w = updated.physical_width();
             let phys_h = updated.physical_height();
+            if let Ok(mut st) = rc.try_borrow_mut() {
+                st.suppress_dpi_reentry = true;
+            }
+            // SAFETY: Releasing any pointer capture held across the topology
+            // change so the gesture cannot continue against stale geometry
+            // (#201). Windows does not guarantee WM_CAPTURECHANGED here.
+            unsafe {
+                let _ = ReleaseCapture();
+            }
             // SAFETY: Updating overlay bounds to match new display geometry with zero borrows held.
             unsafe {
                 let _ = SetWindowPos(
@@ -6159,6 +6440,11 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                     phys_h as i32,
                     SWP_NOACTIVATE,
                 );
+            }
+            if is_overlay_alive(hwnd)
+                && let Ok(mut st) = rc.try_borrow_mut()
+            {
+                st.suppress_dpi_reentry = false;
             }
             LRESULT(0)
         }
@@ -6413,6 +6699,7 @@ mod tests {
             visible_hotkeys_registered: false,
             canvas_hotkeys_registered: false,
             escape_hotkey_registered: false,
+            hotkey_conflicts: Vec::new(),
             timer_active: false,
             timer_interval_ms: 0,
             last_present_qpc_us: 0,
@@ -7021,6 +7308,82 @@ mod tests {
     }
 
     #[test]
+    fn export_diagnostics_success_confirms_path_and_failure_signals_only_failure() {
+        let _lock = OVERLAY_TEST_LOCK.lock();
+        // Start from a clean feedback slate (statics are process-global).
+        EXPORT_FAILURE_PENDING.store(false, Ordering::Release);
+        let _ = EXPORT_SUCCESS_PENDING.swap(false, Ordering::AcqRel);
+
+        // Success: zip written under the override dir and the success HUD
+        // flag pends for the UI thread (#124).
+        let temp_dir = make_test_temp_dir("diag_success");
+        let (hwnd, rc, _engine, _guard) = create_hidden_test_overlay(Some(temp_dir.clone()));
+        dispatch_tray_action(hwnd, &rc, TrayAction::ExportDiagnostics);
+        let zips: Vec<PathBuf> = std::fs::read_dir(&temp_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("zip"))
+            .collect();
+        assert_eq!(zips.len(), 1);
+        assert!(!EXPORT_FAILURE_PENDING.load(Ordering::Acquire));
+        assert!(
+            EXPORT_SUCCESS_PENDING.swap(false, Ordering::AcqRel),
+            "success HUD pending"
+        );
+        assert!(!EXPORT_SUCCESS_PENDING.swap(false, Ordering::AcqRel));
+        dispatch_tray_action(hwnd, &rc, TrayAction::Quit);
+
+        // Failure: override points at a regular file, so joining the zip
+        // name under it cannot be written; only the failure HUD pends.
+        let blocker_dir = make_test_temp_dir("diag_failure");
+        let blocker = blocker_dir.join("not-a-directory");
+        std::fs::write(&blocker, b"x").unwrap();
+        let (hwnd, rc, _engine, _guard) = create_hidden_test_overlay(Some(blocker.clone()));
+        dispatch_tray_action(hwnd, &rc, TrayAction::ExportDiagnostics);
+        assert!(EXPORT_FAILURE_PENDING.swap(false, Ordering::AcqRel));
+        assert!(!EXPORT_SUCCESS_PENDING.swap(false, Ordering::AcqRel));
+        dispatch_tray_action(hwnd, &rc, TrayAction::Quit);
+    }
+
+    #[test]
+    fn clipboard_result_reports_failure_hud_and_success_hud() {
+        let _lock = OVERLAY_TEST_LOCK.lock();
+        EXPORT_FAILURE_PENDING.store(false, Ordering::Release);
+        let (hwnd, rc, engine, _guard) =
+            create_hidden_test_overlay(Some(make_test_temp_dir("clipboard_feedback")));
+
+        // Failure (e.g. clipboard occupied): the export-failure HUD pends.
+        report_clipboard_result(&rc, &Err(PlatformError::Os("clipboard busy".to_string())));
+        assert!(EXPORT_FAILURE_PENDING.swap(false, Ordering::AcqRel));
+
+        // Success: the dedicated copied HUD becomes the active action HUD.
+        report_clipboard_result(&rc, &Ok(()));
+        let eng = engine.lock();
+        assert_eq!(
+            eng.active_action_hud(qpc_now_us()),
+            Some(tr(Locale::En, UiKey::HudClipboardCopied))
+        );
+        drop(eng);
+
+        // The notice stays visible with Presenter HUD disabled: a copy
+        // outcome is not a presenter decoration.
+        {
+            let mut eng = engine.lock();
+            eng.presenter_hud_enabled = false;
+            eng.action_hud.label = None;
+        }
+        report_clipboard_result(&rc, &Ok(()));
+        let eng = engine.lock();
+        assert_eq!(
+            eng.active_action_hud(qpc_now_us()),
+            Some(tr(Locale::En, UiKey::HudClipboardCopied))
+        );
+        drop(eng);
+        dispatch_tray_action(hwnd, &rc, TrayAction::Quit);
+    }
+
+    #[test]
     fn hidden_overlay_mouse_stroke_capture_changed_and_wheel_zoom() {
         let _lock = OVERLAY_TEST_LOCK.lock();
         let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(None);
@@ -7446,7 +7809,13 @@ mod tests {
                 Some(LPARAM((&suggested as *const RECT) as isize)),
             );
             assert!((rc.borrow().monitor.dpi_scale - 1.5).abs() < 1e-4);
-            assert_eq!(rc.borrow().surface_dims, (360, 240));
+            // #195: the suggested RECT is DPI-scaled, not physical geometry;
+            // surface dims must follow the enumerated monitor, not 360x240.
+            let enumerated_dims = enumerate_monitors()
+                .into_iter()
+                .find(|m| m.id == rc.borrow().monitor.id)
+                .map(|m| (m.physical_width(), m.physical_height()));
+            assert_eq!(Some(rc.borrow().surface_dims), enumerated_dims);
 
             // WM_DISPLAYCHANGE re-enumerates monitors safely
             SendMessageW(
@@ -7585,13 +7954,32 @@ mod tests {
             ..Default::default()
         };
 
-        let start = Instant::now();
+        OVERLAY_LOOP_STARTED.store(false, Ordering::Release);
         let worker_engine = Arc::clone(&engine);
         let worker = std::thread::spawn(move || {
             run_overlay_event_loop_with_config_path(worker_engine, &cfg, Some(cfg_path))
         });
 
-        let deadline = Instant::now() + Duration::from_secs(15);
+        // Phase 1: wait for the loop to start. Startup (window, D2D, hotkeys, tray) can be slow on
+        // a loaded CI host, so this phase has a generous bound of its own and fails with its own
+        // message, distinct from a quit that cannot be dispatched.
+        let startup_deadline = Instant::now() + Duration::from_secs(90);
+        while !OVERLAY_LOOP_STARTED.load(Ordering::Acquire) {
+            assert!(
+                !worker.is_finished(),
+                "event loop returned before it started pumping messages: {:?}",
+                worker.join()
+            );
+            assert!(
+                Instant::now() < startup_deadline,
+                "overlay event loop did not start within 90s (startup, not quit dispatch)"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        // Phase 2: the loop is running, so quitting must work promptly.
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(15);
         let mut quit_dispatched = false;
         while !worker.is_finished() && Instant::now() < deadline {
             if OVERLAY_HWND.load(Ordering::Acquire) != 0 {
@@ -7605,7 +7993,7 @@ mod tests {
 
         assert!(
             quit_dispatched,
-            "overlay HWND did not become ready within 15s timeout"
+            "the event loop was running but the quit request could not be dispatched"
         );
         let join_res = worker.join().expect("overlay worker thread panicked");
         let elapsed = start.elapsed();
@@ -7614,7 +8002,7 @@ mod tests {
         assert!(join_res.is_ok(), "event loop failed: {join_res:?}");
         assert!(
             elapsed < Duration::from_secs(15),
-            "event loop took {elapsed:?}"
+            "event loop took {elapsed:?} to quit after it started"
         );
         assert_eq!(OVERLAY_HWND.load(Ordering::Acquire), 0);
     }
@@ -8175,5 +8563,195 @@ mod tests {
         assert!(!engine.lock().camera_config.mirror);
         dispatch_tray_action(hwnd, &rc, TrayAction::CycleCameraCorner);
         assert_eq!(engine.lock().camera_config.corner, CameraCorner::BottomLeft);
+    }
+    #[test]
+    fn register_hotkeys_for_scope_reports_conflicts_instead_of_swallowing() {
+        // Another app already owns one binding: the failure must land in
+        // the report (with the Win32 code), never in the actions map,
+        // while the remaining bindings of the scope still register (#203).
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+        let profile = HotkeyProfile::default_for(KeyboardLayout::UsAnsi);
+        let scope_total = profile
+            .bindings
+            .iter()
+            .filter(|(action, _)| action.hotkey_scope() == HotkeyScope::AlwaysGlobal)
+            .count();
+        assert!(
+            scope_total >= 2,
+            "fixture needs at least two always-global bindings"
+        );
+        let calls = AtomicUsize::new(0);
+        let fail_first = |_hwnd: HWND, _id: i32, _mods: HOT_KEY_MODIFIERS, _vk: u32| {
+            if calls.fetch_add(1, AtomicOrdering::SeqCst) == 0 {
+                Err(1409) // ERROR_HOTKEY_ALREADY_REGISTERED
+            } else {
+                Ok(())
+            }
+        };
+        let mut out: BTreeMap<i32, Action> = BTreeMap::new();
+        let mut report = HotkeyRegistrationReport::default();
+        register_hotkeys_for_scope(
+            HWND(std::ptr::null_mut()),
+            &profile,
+            HotkeyScope::AlwaysGlobal,
+            100,
+            &mut out,
+            &fail_first,
+            &mut report,
+        );
+        assert_eq!(report.registered, scope_total - 1);
+        assert_eq!(out.len(), scope_total - 1);
+        assert_eq!(report.conflicts.len(), 1);
+        let conflict = &report.conflicts[0];
+        assert_eq!(conflict.win32_error, 1409);
+        assert_eq!(conflict.scope, HotkeyScope::AlwaysGlobal);
+        assert!(
+            conflict
+                .action
+                .is_some_and(|a| !out.values().any(|v| *v == a))
+        );
+        assert!(report.has_critical());
+    }
+
+    #[test]
+    fn register_hotkeys_for_scope_clean_run_has_empty_report() {
+        let profile = HotkeyProfile::default_for(KeyboardLayout::UsAnsi);
+        let mut out: BTreeMap<i32, Action> = BTreeMap::new();
+        let mut report = HotkeyRegistrationReport::default();
+        register_hotkeys_for_scope(
+            HWND(std::ptr::null_mut()),
+            &profile,
+            HotkeyScope::WhenCanvasInteractive,
+            200,
+            &mut out,
+            &|_hwnd, _id, _mods, _vk| Ok(()),
+            &mut report,
+        );
+        assert!(report.conflicts.is_empty());
+        assert!(!report.has_critical());
+        assert_eq!(report.registered, out.len());
+    }
+
+    #[test]
+    fn display_change_with_new_geometry_clears_pointer_state_and_frozen_frame() {
+        let _lock = OVERLAY_TEST_LOCK.lock();
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(None);
+        // A stale geometry the real monitor can never match, so the message is a real change.
+        let stale = MonitorRect::new(MonitorId(9999), 123, 45, 640, 480, 1.0).unwrap();
+        {
+            let mut st = rc.borrow_mut();
+            st.monitor = stale;
+            st.mouse_down = true;
+            st.panning = true;
+            st.active_pen_contact = Some((
+                PointerSource::Pen,
+                PenButton::Primary,
+                PointSample::new(0.4, 0.4, 0.5, 1_000),
+            ));
+        }
+        {
+            let mut eng = engine.lock();
+            eng.set_monitor(stale);
+            eng.set_frozen_frame(Some(FrozenFrame {
+                width: 2,
+                height: 2,
+                rgba: vec![255; 16],
+            }));
+        }
+        // SAFETY: Synchronous Win32 message to the live hidden overlay HWND.
+        unsafe {
+            SendMessageW(hwnd, WM_DISPLAYCHANGE, Some(WPARAM(32)), Some(LPARAM(0)));
+        }
+        let st = rc.borrow();
+        assert!(!st.mouse_down, "mouse gesture must be dropped");
+        assert!(!st.panning, "panning must be dropped");
+        assert!(
+            st.active_pen_contact.is_none(),
+            "pen contact must be dropped"
+        );
+        assert!(
+            !st.suppress_dpi_reentry,
+            "the DPI reentry guard must be released after the message"
+        );
+        assert_ne!(
+            st.monitor.id, stale.id,
+            "monitor follows the enumerated geometry"
+        );
+        assert!(
+            engine.lock().frozen_frame_generation().is_none(),
+            "frozen frame from the old geometry must be gone"
+        );
+        drop(st);
+        dispatch_tray_action(hwnd, &rc, TrayAction::Quit);
+    }
+
+    #[test]
+    fn escape_hotkey_conflict_warns_once_and_does_not_repeat_on_resync() {
+        let _lock = OVERLAY_TEST_LOCK.lock();
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(None);
+        let attempts = std::cell::Cell::new(0u32);
+        let busy = |_hwnd: HWND, _id: i32, _mods: HOT_KEY_MODIFIERS, _vk: u32| {
+            attempts.set(attempts.get() + 1);
+            Err(1409u32)
+        };
+        {
+            let mut st = rc.borrow_mut();
+            st.hotkey_conflicts.clear();
+            st.escape_hotkey_registered = false;
+            sync_escape_hotkey_with(hwnd, &mut st, true, &busy);
+            assert_eq!(st.hotkey_conflicts.len(), 1);
+            assert!(st.hotkey_conflicts[0].action.is_none());
+            assert_eq!(st.hotkey_conflicts[0].win32_error, 1409);
+            assert!(!st.escape_hotkey_registered);
+        }
+        // The first loss shows the always-visible conflict HUD.
+        assert_eq!(
+            engine.lock().active_action_hud(qpc_now_us()),
+            Some(tr(Locale::En, UiKey::HudHotkeyConflict))
+        );
+
+        // A second sync retries the registration but stays silent: one conflict, no new HUD.
+        engine.lock().action_hud.label = None;
+        {
+            let mut st = rc.borrow_mut();
+            sync_escape_hotkey_with(hwnd, &mut st, true, &busy);
+            assert_eq!(st.hotkey_conflicts.len(), 1, "no duplicate conflict entry");
+        }
+        assert_eq!(
+            attempts.get(),
+            2,
+            "every sync still retries the registration"
+        );
+        assert_eq!(engine.lock().active_action_hud(qpc_now_us()), None);
+        dispatch_tray_action(hwnd, &rc, TrayAction::Quit);
+    }
+
+    #[test]
+    fn hotkey_conflict_recording_dedupes_and_classifies_criticality() {
+        let escape = HotkeyConflict {
+            action: None,
+            scope: HotkeyScope::WhenCanvasInteractive,
+            mods: 0,
+            vk: 1,
+            win32_error: 1409,
+        };
+        let canvas_action = HotkeyConflict {
+            action: Some(Action::SelectTool(capink_core::ToolKind::Pen)),
+            scope: HotkeyScope::WhenCanvasInteractive,
+            mods: 0,
+            vk: 2,
+            win32_error: 1409,
+        };
+        // Escape quick-exit loss is critical; a canvas-scope tool binding
+        // loss is degraded but not critical (#203).
+        assert!(escape.is_critical());
+        assert!(!canvas_action.is_critical());
+
+        let mut list = Vec::new();
+        record_hotkey_conflict(&mut list, escape.clone());
+        record_hotkey_conflict(&mut list, escape.clone());
+        assert_eq!(list.len(), 1, "same action+scope must not accumulate");
+        record_hotkey_conflict(&mut list, canvas_action);
+        assert_eq!(list.len(), 2);
     }
 }
