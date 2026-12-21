@@ -625,18 +625,26 @@ unsafe fn tooltip_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
         }
     }
 
+    // Messages that never touch `TooltipState` are answered without ever
+    // materializing a reference to it: both `BeginPaint` (in the WM_PAINT
+    // arm below) and the default window procedure can dispatch messages
+    // synchronously back into this procedure on the same thread, so a
+    // `&mut TooltipState` held across either call would overlap with the
+    // `&mut` created by the reentrant invocation (#184).
+    match msg {
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        _ => {}
+    }
+
     // SAFETY: Reading live `TooltipState` pointer stored in `GWLP_USERDATA`.
     let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut TooltipState };
     if ptr.is_null() {
         // SAFETY: Forwarding messages before WM_CREATE / after WM_NCDESTROY to default Win32 proc.
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
-    // SAFETY: `ptr` is uniquely owned by `hwnd` on the UI thread until `WM_NCDESTROY`.
-    let st = unsafe { &mut *ptr };
 
     match msg {
-        WM_ERASEBKGND => LRESULT(1),
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_PAINT => {
             // SAFETY: Double-buffered GDI paint for crisp tooltip pill.
             unsafe {
@@ -644,6 +652,12 @@ unsafe fn tooltip_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                 let hdc = BeginPaint(hwnd, &mut ps);
                 let mut rc = RECT::default();
                 if GetWindowRect(hwnd, &mut rc).is_ok() {
+                    // SAFETY: `ptr` is uniquely owned by `hwnd` on the UI thread
+                    // until `WM_NCDESTROY`. The reference is created only after
+                    // `BeginPaint` returns, and none of the GDI calls below
+                    // dispatch messages back into this procedure, so no second
+                    // overlapping `&mut` can exist while it is alive.
+                    let st = &mut *ptr;
                     let w = (rc.right - rc.left).max(1);
                     let h = (rc.bottom - rc.top).max(1);
                     let mem_dc = CreateCompatibleDC(Some(hdc));
