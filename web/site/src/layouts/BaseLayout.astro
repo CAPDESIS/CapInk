@@ -1,4 +1,5 @@
 ---
+import { faviconURL } from "../data/favicon";
 import "../styles/global.css";
 import { SITE, SOFTWARE_SCHEMA } from "../data/site";
 import { translations } from "../data/i18n";
@@ -62,7 +63,7 @@ const {
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={`${SITE.url}og-preview.png`} />
     <link rel="icon" sizes="any" href="/favicon.ico" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href={faviconURL} />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <script type="application/ld+json" set:html={SOFTWARE_SCHEMA} />
   </head>

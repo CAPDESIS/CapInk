@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { execFile } from "node:child_process";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { promisify } from "node:util";
+
 // #158: the deploy live-verification step must prove the canonical-host
 // and cache contract, not just that the apex serves 200. Without these
 // assertions a www host serving duplicate content, a plain-http apex,
@@ -36,4 +41,37 @@ test("deploy-site live check covers www redirect, http->https and cache headers"
   assert.ok(value, "HTML block must set Cache-Control");
   assert.match(`cache-control: ${value[1]}`, htmlPolicy);
   assert.doesNotMatch("cache-control: public, max-age=31536000, immutable", htmlPolicy);
+});
+
+const run = promisify(execFile);
+async function probe(t, responses, ...flags) {
+  let requests = 0;
+  const server = createServer((_, res) => {
+    const code = responses[Math.min(requests++, responses.length - 1)];
+    res.writeHead(code);
+    res.end(code === 200 ? "verified" : "unexpected");
+  });
+  t.after(() => server.close());
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const url = "http://127.0.0.1:" + server.address().port;
+  const { stdout, code = 0 } = await run(
+    "bash", ["scripts/live-site-curl.sh", "--noproxy", "*", "-sS", ...flags, url],
+    { cwd: new URL("../", import.meta.url), timeout: 15000 }
+  ).catch(error => error);
+  return { requests, stdout, code };
+}
+
+test("a transient 429 returns only the verified response", async t => {
+  assert.deepEqual(await probe(t, [429, 200], "-fL"), { requests: 2, stdout: "verified", code: 0 });
+});
+
+test("persistent throttling fails after bounded retries", async t => {
+  assert.deepEqual(await probe(t, [429], "-fL"), { requests: 3, stdout: "", code: 22 });
+});
+
+test("an unexpected 404 fails immediately and a deliberate 404 remains observable", async t => {
+  assert.deepEqual(await probe(t, [404], "-fL"), { requests: 1, stdout: "", code: 22 });
+  assert.deepEqual(await probe(t, [404], "-o", "/dev/null", "-w", "%{http_code}"),
+    { requests: 1, stdout: "404", code: 0 });
 });

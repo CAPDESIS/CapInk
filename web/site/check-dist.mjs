@@ -1,10 +1,21 @@
 // Asserts served-HTML contracts for accessibility/SEO regressions. Run after `astro build`.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { runTouchTargetScenarios, withBrowserSession } from "./check-touch-targets.mjs";
 
 const html = fs.readFileSync(new URL("./dist/index.html", import.meta.url), "utf8");
+
+// The favicon and both visible logos must request the same published bytes.
+const favicon = fs.readFileSync(new URL("./dist/favicon.svg", import.meta.url));
+const iconURL = "/favicon.svg?v=" + createHash("sha256").update(favicon).digest("hex").slice(0, 12);
+for (const page of ["index.html", "404.html"]) {
+  const output = fs.readFileSync(new URL("./dist/" + page, import.meta.url), "utf8");
+  assert.equal(output.split('href="' + iconURL + '"').length - 1, 1, page + " favicon URL");
+  assert.equal(output.split('src="' + iconURL + '"').length - 1, 2, page + " header and footer logos");
+  assert.ok(!output.includes('"/favicon.svg"'), page + " references a stale icon URL");
+}
 
 // #199: the served .htaccess must canonicalize www -> apex with a 301
 // (and enforce https without looping behind Cloudflare), or the same
