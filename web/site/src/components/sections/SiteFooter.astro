@@ -1,4 +1,5 @@
 ---
+import { faviconURL } from "../../data/favicon";
 import Container from "../ui/Container.astro";
 import { SITE } from "../../data/site";
 import { translations } from "../../data/i18n";
@@ -19,7 +20,7 @@ const en = translations.en;
           class="inline-flex items-center gap-2.5 rounded-lg font-semibold tracking-tight text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
         >
           <img
-            src="/favicon.svg"
+            src={faviconURL}
             alt={en.logo_alt}
             data-i18n-alt="logo_alt"
             class="h-7 w-7 shrink-0"

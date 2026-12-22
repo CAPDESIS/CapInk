@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "web/site/**"
+      - "scripts/live-site-curl.sh"
       - ".github/workflows/deploy-site.yml"
   workflow_dispatch:
 
@@ -229,34 +230,40 @@ jobs:
           done
 
           NOT_FOUND_BODY="$(mktemp)"
-          NOT_FOUND_STATUS="$(curl -sS -o "$NOT_FOUND_BODY" -w '%{http_code}' --max-time 20 "https://capink.pro/this-page-does-not-exist-$GITHUB_SHA")"
+          NOT_FOUND_STATUS="$(bash scripts/live-site-curl.sh -sS -o "$NOT_FOUND_BODY" -w '%{http_code}' "https://capink.pro/this-page-does-not-exist-$GITHUB_SHA")"
           test "$NOT_FOUND_STATUS" = "404"
           grep -Fq "Page not found | CapInk" "$NOT_FOUND_BODY"
           rm -f "$NOT_FOUND_BODY"
 
-          THEME_JS="$(curl -fsSL --max-time 20 "https://capink.pro/theme-init.js")"
+          THEME_JS="$(bash scripts/live-site-curl.sh -fsSL "https://capink.pro/theme-init.js")"
           echo "Verified /theme-init.js -> ${#THEME_JS} B"
           printf '%s' "$THEME_JS" | grep -Fq "capink-theme"
-          ROBOTS_TXT="$(curl -fsSL --max-time 20 "https://capink.pro/robots.txt")"
+          ROBOTS_TXT="$(bash scripts/live-site-curl.sh -fsSL "https://capink.pro/robots.txt")"
           printf '%s' "$ROBOTS_TXT" | grep -Fq "https://capink.pro/sitemap-index.xml"
-          SITEMAP_INDEX="$(curl -fsSL --max-time 20 "https://capink.pro/sitemap-index.xml")"
+          SITEMAP_INDEX="$(bash scripts/live-site-curl.sh -fsSL "https://capink.pro/sitemap-index.xml")"
           printf '%s' "$SITEMAP_INDEX" | grep -Fq "https://capink.pro/sitemap-0.xml"
-          SITEMAP_ZERO="$(curl -fsSL --max-time 20 "https://capink.pro/sitemap-0.xml")"
+          SITEMAP_ZERO="$(bash scripts/live-site-curl.sh -fsSL "https://capink.pro/sitemap-0.xml")"
           printf '%s' "$SITEMAP_ZERO" | grep -Fq "https://capink.pro/"
-          FAV_SVG="$(curl -fsSL --max-time 20 "https://capink.pro/favicon.svg")"
-          printf '%s' "$FAV_SVG" | grep -Fq "<svg"
-          OG_SVG="$(curl -fsSL --max-time 20 "https://capink.pro/og-preview.svg")"
+          # Verify the exact URL in the published HTML, including its content hash.
+          ICON_SHA="$(sha256sum web/site/dist/favicon.svg)"
+          ICON_PATH="/favicon.svg?v=${ICON_SHA:0:12}"
+          grep -Fq "href=\"$ICON_PATH\"" "$TMP_HTML"
+          grep -Fq "src=\"$ICON_PATH\"" "$TMP_HTML"
+          bash scripts/live-site-curl.sh -fsSL "https://capink.pro${ICON_PATH}" -o "$RUNNER_TEMP/live-favicon.svg"
+          cmp web/site/dist/favicon.svg "$RUNNER_TEMP/live-favicon.svg"
+          grep -Fq "<svg" "$RUNNER_TEMP/live-favicon.svg"
+          OG_SVG="$(bash scripts/live-site-curl.sh -fsSL "https://capink.pro/og-preview.svg")"
           printf '%s' "$OG_SVG" | grep -Fq "<svg"
-          test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro/favicon.ico")" = "200"
-          test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro/apple-touch-icon.png")" = "200"
-          test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro/og-preview.png")" = "200"
-          test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro/CapInk-User-Manual.pdf")" = "200"
-          curl -fsSL --max-time 20 "https://capink.pro/CapInk-User-Manual.pdf" -o "$TMP_PDF"
+          test "$(bash scripts/live-site-curl.sh -sS -o /dev/null -w '%{http_code}' "https://capink.pro/favicon.ico")" = "200"
+          test "$(bash scripts/live-site-curl.sh -sS -o /dev/null -w '%{http_code}' "https://capink.pro/apple-touch-icon.png")" = "200"
+          test "$(bash scripts/live-site-curl.sh -sS -o /dev/null -w '%{http_code}' "https://capink.pro/og-preview.png")" = "200"
+          test "$(bash scripts/live-site-curl.sh -sS -o /dev/null -w '%{http_code}' "https://capink.pro/CapInk-User-Manual.pdf")" = "200"
+          bash scripts/live-site-curl.sh -fsSL "https://capink.pro/CapInk-User-Manual.pdf" -o "$TMP_PDF"
           PDF_HEAD="$(head -c 8 "$TMP_PDF")"
           [[ "$PDF_HEAD" == "%PDF-1.4"* ]]
           PDF_TAIL="$(tail -c 32 "$TMP_PDF")"
           printf '%s' "$PDF_TAIL" | grep -Fq "%%EOF"
-          PDF_HDRS="$(curl -fsSLI --max-time 20 "https://capink.pro/CapInk-User-Manual.pdf")"
+          PDF_HDRS="$(bash scripts/live-site-curl.sh -fsSLI "https://capink.pro/CapInk-User-Manual.pdf")"
           printf '%s' "$PDF_HDRS" | grep -iq '^x-content-type-options:[[:space:]]*nosniff'
 
           for attempt in 1 2 3 4 5; do
@@ -276,14 +283,14 @@ jobs:
           CSS_MATCH="$(grep -oE '/_astro/[^"'"'"' >]+\.css' "$TMP_HTML")"
           CSS_PATH="${CSS_MATCH%%$'\n'*}"
           test -n "$CSS_PATH"
-          STATUS="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro${CSS_PATH}")"
+          STATUS="$(bash scripts/live-site-curl.sh -sS -o /dev/null -w '%{http_code}' "https://capink.pro${CSS_PATH}")"
           echo "Verified ${CSS_PATH} -> HTTP ${STATUS}"
           test "$STATUS" = "200"
 
           JS_MATCH="$(grep -oE '/_astro/[^"'"'"' >]+\.js' "$TMP_HTML")"
           JS_PATH="${JS_MATCH%%$'\n'*}"
           test -n "$JS_PATH"
-          JS_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro${JS_PATH}")"
+          JS_STATUS="$(bash scripts/live-site-curl.sh -sS -o /dev/null -w '%{http_code}' "https://capink.pro${JS_PATH}")"
           echo "Verified ${JS_PATH} -> HTTP ${JS_STATUS}"
           test "$JS_STATUS" = "200"
 
@@ -291,25 +298,25 @@ jobs:
           # must 301 to the https apex (never serve a duplicate 200),
           # plain http must land on https, hashed assets must be
           # immutable for a year, and the HTML shell must revalidate.
-          WWW_RESULT="$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 20 "https://www.capink.pro/")"
+          WWW_RESULT="$(bash scripts/live-site-curl.sh -sS -o /dev/null -w '%{http_code} %{redirect_url}' "https://www.capink.pro/")"
           echo "www.capink.pro -> ${WWW_RESULT}"
           case "$WWW_RESULT" in
             "301 https://capink.pro/"|"301 https://capink.pro") ;;
             *) echo "ERROR: https://www.capink.pro/ must 301 to the https apex, got ${WWW_RESULT}"; exit 1 ;;
           esac
-          HTTP_RESULT="$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 20 "http://capink.pro/")"
+          HTTP_RESULT="$(bash scripts/live-site-curl.sh -sS -o /dev/null -w '%{http_code} %{redirect_url}' "http://capink.pro/")"
           echo "http://capink.pro -> ${HTTP_RESULT}"
           case "$HTTP_RESULT" in
             "301 https://capink.pro/"|"301 https://capink.pro") ;;
             *) echo "ERROR: http://capink.pro/ must 301 to the https apex, got ${HTTP_RESULT}"; exit 1 ;;
           esac
-          CSS_HEADERS="$(curl -fsSLI --max-time 20 "https://capink.pro${CSS_PATH}")"
+          CSS_HEADERS="$(bash scripts/live-site-curl.sh -fsSLI "https://capink.pro${CSS_PATH}")"
           echo "$CSS_HEADERS" | grep -iq '^cache-control:.*immutable'
           echo "$CSS_HEADERS" | grep -iq '^cache-control:.*max-age=31536000'
-          ROOT_HEADERS="$(curl -fsSLI --max-time 20 "https://capink.pro/")"
+          ROOT_HEADERS="$(bash scripts/live-site-curl.sh -fsSLI "https://capink.pro/")"
           echo "$ROOT_HEADERS" | grep -Eiq '^cache-control:.*(no-cache|max-age=0)'
 
-          HEADERS="$(curl -fsSLI --max-time 20 "https://capink.pro/")"
+          HEADERS="$ROOT_HEADERS"
           echo "$HEADERS" | grep -iq '^strict-transport-security:'
           echo "$HEADERS" | grep -iq '^x-content-type-options:[[:space:]]*nosniff'
           echo "$HEADERS" | grep -iq '^x-frame-options:[[:space:]]*deny'
