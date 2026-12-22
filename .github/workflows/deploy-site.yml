@@ -27,12 +27,19 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 22
+          node-version: 24.23.0
+          cache: npm
+          cache-dependency-path: web/site/package-lock.json
       - working-directory: web/site
         run: |
           npm ci
           npm audit --audit-level=moderate
           npm run build
+          node check-dist.mjs
+          # /version.json carries the deployed commit for SHA parity checks (#192).
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "ERROR: GITHUB_SHA must be 40 hex chars" >&2; exit 1; }
+          printf '{"sha":"%s","revision":"%s","built_at":"%s"}\n' "$GITHUB_SHA" "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist/version.json
+          grep -Eq '"sha":"[0-9a-f]{40}"' dist/version.json
       - name: Resolve published release size claim
         id: release
         env:
@@ -77,6 +84,8 @@ jobs:
           grep -Fq '<meta http-equiv="Content-Security-Policy"' web/site/dist/index.html
           test -f web/site/dist/.htaccess
           grep -Fq "frame-ancestors 'none'" web/site/dist/.htaccess
+          test -f web/site/dist/version.json
+          python3 -c 'import json,pathlib; d=json.loads(pathlib.Path("web/site/dist/version.json").read_text("utf-8")); assert d.get("sha")==d.get("revision") and len(d.get("sha",""))==40 and all(c in "0123456789abcdef" for c in d["sha"]) and d.get("built_at"), d; print("version.json OK:", d["sha"][:12])'
           grep -Fq "Strict-Transport-Security" web/site/dist/.htaccess
           grep -Fq "upgrade-insecure-requests" web/site/dist/_headers
           grep -Fq 'application/ld+json' web/site/dist/index.html
@@ -247,6 +256,12 @@ jobs:
             sleep 5
           done
 
+          NOT_FOUND_BODY="$(mktemp)"
+          NOT_FOUND_STATUS="$(curl -sS -o "$NOT_FOUND_BODY" -w '%{http_code}' --max-time 20 "https://capink.pro/this-page-does-not-exist-$GITHUB_SHA")"
+          test "$NOT_FOUND_STATUS" = "404"
+          grep -Fq "Page not found | CapInk" "$NOT_FOUND_BODY"
+          rm -f "$NOT_FOUND_BODY"
+
           THEME_JS="$(curl -fsSL --max-time 20 "https://capink.pro/theme-init.js")"
           echo "Verified /theme-init.js -> ${#THEME_JS} B"
           printf '%s' "$THEME_JS" | grep -Fq "capink-theme"
@@ -272,6 +287,20 @@ jobs:
           PDF_HDRS="$(curl -fsSLI --max-time 20 "https://capink.pro/CapInk-User-Manual.pdf")"
           printf '%s' "$PDF_HDRS" | grep -iq '^x-content-type-options:[[:space:]]*nosniff'
 
+          for attempt in 1 2 3 4 5; do
+            if VERSION_JSON="$(curl -fsSL --max-time 20 "https://capink.pro/version.json" 2>/dev/null)" \
+              && printf '%s' "$VERSION_JSON" | grep -Fq "\"sha\":\"$GITHUB_SHA\"" \
+              && printf '%s' "$VERSION_JSON" | grep -Fq "\"revision\":\"$GITHUB_SHA\""; then
+              echo "Verified /version.json -> sha=${GITHUB_SHA:0:12}…"
+              break
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              echo "ERROR: https://capink.pro/version.json did not serve deployed sha $GITHUB_SHA after 5 attempts" >&2
+              exit 1
+            fi
+            sleep 5
+          done
+
           CSS_MATCH="$(grep -oE '/_astro/[^"'"'"' >]+\.css' "$TMP_HTML")"
           CSS_PATH="${CSS_MATCH%%$'\n'*}"
           test -n "$CSS_PATH"
@@ -285,6 +314,28 @@ jobs:
           JS_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "https://capink.pro${JS_PATH}")"
           echo "Verified ${JS_PATH} -> HTTP ${JS_STATUS}"
           test "$JS_STATUS" = "200"
+
+          # #158/#199: canonical host + scheme + cache contract. www
+          # must 301 to the https apex (never serve a duplicate 200),
+          # plain http must land on https, hashed assets must be
+          # immutable for a year, and the HTML shell must revalidate.
+          WWW_RESULT="$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 20 "https://www.capink.pro/")"
+          echo "www.capink.pro -> ${WWW_RESULT}"
+          case "$WWW_RESULT" in
+            "301 https://capink.pro/"|"301 https://capink.pro") ;;
+            *) echo "ERROR: https://www.capink.pro/ must 301 to the https apex, got ${WWW_RESULT}"; exit 1 ;;
+          esac
+          HTTP_RESULT="$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 20 "http://capink.pro/")"
+          echo "http://capink.pro -> ${HTTP_RESULT}"
+          case "$HTTP_RESULT" in
+            "301 https://capink.pro/"|"301 https://capink.pro") ;;
+            *) echo "ERROR: http://capink.pro/ must 301 to the https apex, got ${HTTP_RESULT}"; exit 1 ;;
+          esac
+          CSS_HEADERS="$(curl -fsSLI --max-time 20 "https://capink.pro${CSS_PATH}")"
+          echo "$CSS_HEADERS" | grep -iq '^cache-control:.*immutable'
+          echo "$CSS_HEADERS" | grep -iq '^cache-control:.*max-age=31536000'
+          ROOT_HEADERS="$(curl -fsSLI --max-time 20 "https://capink.pro/")"
+          echo "$ROOT_HEADERS" | grep -Eiq '^cache-control:.*(no-cache|max-age=0)'
 
           HEADERS="$(curl -fsSLI --max-time 20 "https://capink.pro/")"
           echo "$HEADERS" | grep -iq '^strict-transport-security:'

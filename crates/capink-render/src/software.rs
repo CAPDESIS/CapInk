@@ -1,7 +1,7 @@
 pub use crate::scene::RenderError;
 use crate::scene::{
     ARROW_HEAD_RATIO, SurfaceRenderer, active_text_pill_colors, arrowhead_legs,
-    contrast_text_color, keycast_palette, spotlight_alpha,
+    contrast_text_color, keycast_palette, keycast_pill_width, spotlight_alpha,
 };
 use capink_core::config::CursorHighlightShape;
 use capink_core::filter::pressure_radius_dip_with;
@@ -2689,8 +2689,7 @@ impl<S: PixelSurface> SurfacePainter<S> {
             } else {
                 None
             };
-            let pill_w = (content_w + 22.0 * d + accent_extra)
-                .clamp(68.0 * d, (sw - margin_x * 2.0).max(80.0));
+            let pill_w = keycast_pill_width(content_w, d, accent_extra, sw, margin_x);
             let rev_slot = (count - 1 - idx) as f32;
             let top = match engine.keycast_config.position {
                 KeyCastPosition::TopCenter
@@ -5925,6 +5924,41 @@ mod tests {
         assert!(!eng.toggle_cursor_highlight());
         assert!(r.render_incremental(&mut eng).repainted_tiles > 0);
         assert_eq!(r.render_incremental(&mut eng).repainted_tiles, 0);
+    }
+
+    #[test]
+    fn keycast_hud_survives_inverted_pill_clamp_on_narrow_and_high_dpi_surfaces() {
+        for (w, h, dpi, scale_pct) in [
+            (128u32, 128u32, 1.0f32, 120u16),
+            (128, 128, 1.25, 100),
+            (1200, 800, 8.0, 160),
+        ] {
+            let mon = MonitorRect::with_physical_bounds(MonitorId(1), 0, 0, w, h, 0, 0, w, h, dpi)
+                .unwrap();
+            let mut eng = CapInkEngine::new(mon, EngineConfig::default());
+            eng.set_board_mode(BoardMode::Blackboard);
+            eng.keycast_config.scale_pct = scale_pct;
+            eng.push_keycap("Ctrl+Alt+D", "Draw Mode", 19_620_000);
+            eng.mark_all_dirty();
+            let mut r = SoftwareTiledRenderer::new(w, h);
+            let stats = r.render_incremental(&mut eng);
+            assert!(
+                stats.repainted_tiles > 0,
+                "expected dirty tiles for {w}x{h} dpi={dpi} scale={scale_pct}"
+            );
+            let bg = [18u8, 22, 29, 255];
+            let painted = r
+                .rgba_buf
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px| **px != bg)
+                .count();
+            assert!(
+                painted > 0,
+                "KeyCast HUD must paint pixels for {w}x{h} dpi={dpi} scale={scale_pct}"
+            );
+        }
     }
 
     #[test]

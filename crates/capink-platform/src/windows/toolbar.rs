@@ -1,3 +1,4 @@
+use crate::panic_log::catch_panic;
 use crate::wide::to_wide_z;
 use crate::{CaptureVisibility, PlatformError};
 use capink_core::config::{MotionPreference, ToolbarTheme};
@@ -105,6 +106,7 @@ pub const EXEC_ACTION_CAPTURE_LOUPE: usize = 7;
 pub const EXEC_ACTION_TOGGLE_LOUPE: usize = 8;
 pub const EXEC_ACTION_OPEN_SETTINGS: usize = 9;
 pub const EXEC_ACTION_TOGGLE_CAMERA: usize = 10;
+pub const EXEC_ACTION_CLEAR_BOARD: usize = 11;
 
 const TIMER_TOOLBAR_ANIM: usize = 1;
 const ANIM_TIMER_MS: u32 = 16;
@@ -581,14 +583,17 @@ unsafe extern "system" fn tooltip_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // SAFETY: Dispatching tooltip window message inside a panic-safe FFI boundary.
-        unsafe { tooltip_wnd_proc_inner(hwnd, msg, wparam, lparam) }
-    }))
-    .unwrap_or_else(|_| {
-        // SAFETY: Falling back to default Win32 proc if tooltip WndProc panics.
-        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-    })
+    catch_panic(
+        "tooltip",
+        || {
+            // SAFETY: Dispatching tooltip window message inside a panic-safe FFI boundary.
+            unsafe { tooltip_wnd_proc_inner(hwnd, msg, wparam, lparam) }
+        },
+        || {
+            // SAFETY: Falling back to default Win32 proc if tooltip WndProc panics.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        },
+    )
 }
 
 unsafe fn tooltip_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -620,18 +625,26 @@ unsafe fn tooltip_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
         }
     }
 
+    // Messages that never touch `TooltipState` are answered without ever
+    // materializing a reference to it: both `BeginPaint` (in the WM_PAINT
+    // arm below) and the default window procedure can dispatch messages
+    // synchronously back into this procedure on the same thread, so a
+    // `&mut TooltipState` held across either call would overlap with the
+    // `&mut` created by the reentrant invocation (#184).
+    match msg {
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        _ => {}
+    }
+
     // SAFETY: Reading live `TooltipState` pointer stored in `GWLP_USERDATA`.
     let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut TooltipState };
     if ptr.is_null() {
         // SAFETY: Forwarding messages before WM_CREATE / after WM_NCDESTROY to default Win32 proc.
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
-    // SAFETY: `ptr` is uniquely owned by `hwnd` on the UI thread until `WM_NCDESTROY`.
-    let st = unsafe { &mut *ptr };
 
     match msg {
-        WM_ERASEBKGND => LRESULT(1),
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_PAINT => {
             // SAFETY: Double-buffered GDI paint for crisp tooltip pill.
             unsafe {
@@ -639,6 +652,12 @@ unsafe fn tooltip_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                 let hdc = BeginPaint(hwnd, &mut ps);
                 let mut rc = RECT::default();
                 if GetWindowRect(hwnd, &mut rc).is_ok() {
+                    // SAFETY: `ptr` is uniquely owned by `hwnd` on the UI thread
+                    // until `WM_NCDESTROY`. The reference is created only after
+                    // `BeginPaint` returns, and none of the GDI calls below
+                    // dispatch messages back into this procedure, so no second
+                    // overlapping `&mut` can exist while it is alive.
+                    let st = &mut *ptr;
                     let w = (rc.right - rc.left).max(1);
                     let h = (rc.bottom - rc.top).max(1);
                     let mem_dc = CreateCompatibleDC(Some(hdc));
@@ -1335,29 +1354,60 @@ fn save_toolbar_config_snapshot(path: Option<&PathBuf>, tb_cfg: &ToolbarConfig) 
     let Some(path) = path else {
         return;
     };
-    if let Err(e) = AppConfig::update_locked(path, |cfg| cfg.toolbar = tb_cfg.clone()) {
-        super::overlay::report_config_save_failure(&e.to_string());
+    // Queue the write: disk I/O (OS lock + sync_all + rename retries) must
+    // not block the UI thread or run under engine/state locks (#190).
+    let tb_cfg = tb_cfg.clone();
+    AppConfig::enqueue_update_locked(path, move |cfg| cfg.toolbar = tb_cfg.clone());
+}
+
+/// Owned copy of the engine tool-width values persisted by
+/// [`save_toolbar_engine_widths`]. Built under the engine lock (cheap field
+/// reads) so the disk write can run on the writer thread after every lock
+/// has been dropped (#190).
+struct EngineWidthsSnapshot {
+    base_pen_width_dip: f32,
+    highlighter_width_dip: f32,
+    laser_width_dip: f32,
+    shape_width_dip: f32,
+    eraser_radius_norm: f32,
+    text_font_size_dip: f32,
+    step_badge_radius_dip: f32,
+    per_tool_widths: std::collections::BTreeMap<ToolKind, f32>,
+    spotlight_radius_norm: f32,
+    loupe_scale: f32,
+}
+
+fn engine_widths_snapshot(eng: &CapInkEngine) -> EngineWidthsSnapshot {
+    EngineWidthsSnapshot {
+        base_pen_width_dip: eng.config.base_pen_width_dip,
+        highlighter_width_dip: eng.config.highlighter_width_dip,
+        laser_width_dip: eng.laser_width_dip(),
+        shape_width_dip: eng.shape_width_dip(),
+        eraser_radius_norm: eng.eraser_radius_norm(),
+        text_font_size_dip: eng.text_font_size_dip(),
+        step_badge_radius_dip: eng.step_badge_radius_dip(),
+        per_tool_widths: eng.per_tool_widths().clone(),
+        spotlight_radius_norm: eng.spotlight_radius_norm(),
+        loupe_scale: eng.loupe_scale,
     }
 }
 
-fn save_toolbar_engine_widths(path: Option<&PathBuf>, eng: &CapInkEngine) {
+fn save_toolbar_engine_widths(path: Option<&PathBuf>, snap: EngineWidthsSnapshot) {
     let Some(path) = path else {
         return;
     };
-    if let Err(e) = AppConfig::update_locked(path, |cfg| {
-        cfg.tools.base_pen_width_dip = eng.config.base_pen_width_dip;
-        cfg.tools.highlighter_width_dip = eng.config.highlighter_width_dip;
-        cfg.tools.laser_width_dip = eng.laser_width_dip();
-        cfg.tools.shape_width_dip = eng.shape_width_dip();
-        cfg.tools.eraser_radius_norm = eng.eraser_radius_norm();
-        cfg.tools.text_font_size_dip = eng.text_font_size_dip();
-        cfg.tools.step_badge_radius_dip = eng.step_badge_radius_dip();
-        cfg.tools.per_tool_widths = eng.per_tool_widths().clone();
-        cfg.canvas.spotlight.radius_norm = eng.spotlight_radius_norm();
-        cfg.canvas.loupe_scale = eng.loupe_scale;
-    }) {
-        super::overlay::report_config_save_failure(&e.to_string());
-    }
+    AppConfig::enqueue_update_locked(path, move |cfg| {
+        cfg.tools.base_pen_width_dip = snap.base_pen_width_dip;
+        cfg.tools.highlighter_width_dip = snap.highlighter_width_dip;
+        cfg.tools.laser_width_dip = snap.laser_width_dip;
+        cfg.tools.shape_width_dip = snap.shape_width_dip;
+        cfg.tools.eraser_radius_norm = snap.eraser_radius_norm;
+        cfg.tools.text_font_size_dip = snap.text_font_size_dip;
+        cfg.tools.step_badge_radius_dip = snap.step_badge_radius_dip;
+        cfg.tools.per_tool_widths = snap.per_tool_widths.clone();
+        cfg.canvas.spotlight.radius_norm = snap.spotlight_radius_norm;
+        cfg.canvas.loupe_scale = snap.loupe_scale;
+    });
 }
 
 fn apply_toolbar_layout_change(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>) {
@@ -1537,20 +1587,29 @@ fn execute_slot_action(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>, idx: usize) {
     // SAFETY: Querying instantaneous Shift state for Quit vs Hide toolbar action.
     let shift_held = unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 };
 
-    let (overlay_hwnd, effect, stealth_update, is_loupe_item) = {
+    let (overlay_hwnd, effect, stealth_update, is_loupe_item, widths_save) = {
         let Ok(mut st) = rc.try_borrow_mut() else {
             return;
         };
-        let (effect, active_tool_after, excluded_after) = {
+        let (effect, active_tool_after, excluded_after, widths_snap) = {
             let mut eng = st.engine.lock();
             let eff = apply_toolbar_item(&mut eng, &st.palette, item, shift_held);
-            if matches!(
+            // Snapshot under the locks; the disk write is queued after
+            // both locks are dropped (#190).
+            let widths_snap = if matches!(
                 item,
                 ToolbarItem::DecreaseWidth | ToolbarItem::IncreaseWidth | ToolbarItem::WidthCycle
             ) {
-                save_toolbar_engine_widths(st.config_path.as_ref(), &eng);
-            }
-            (eff, eng.active_tool, eng.toolbar_excluded_from_capture)
+                Some(engine_widths_snapshot(&eng))
+            } else {
+                None
+            };
+            (
+                eff,
+                eng.active_tool,
+                eng.toolbar_excluded_from_capture,
+                widths_snap,
+            )
         };
         let stealth_update = if matches!(item, ToolbarItem::StealthCapture) {
             st.config.excluded_from_capture = excluded_after;
@@ -1575,13 +1634,19 @@ fn execute_slot_action(hwnd: HWND, rc: &Rc<RefCell<ToolbarState>>, idx: usize) {
             st_ref.responsive,
             st_ref.config.orientation,
         );
+        let widths_save = widths_snap.map(|snap| (st_ref.config_path.clone(), snap));
         (
             st_ref.overlay_hwnd,
             effect,
             stealth_update,
             matches!(item, ToolbarItem::Loupe),
+            widths_save,
         )
     };
+
+    if let Some((cfg_path, snap)) = widths_save {
+        save_toolbar_engine_widths(cfg_path.as_ref(), snap);
+    }
 
     if let Some((vis, tip_hwnd, cfg_path, cfg_snap)) = stealth_update {
         apply_capture_visibility(hwnd, vis);
@@ -1929,16 +1994,15 @@ fn save_toolbar_app_updates(
     let Some(path) = path else {
         return;
     };
-    if let Err(e) = AppConfig::update_locked(path, |cfg| {
+    let tb_cfg = tb_cfg.clone();
+    AppConfig::enqueue_update_locked(path, move |cfg| {
         cfg.toolbar = tb_cfg.clone();
         cfg.system.language = lang.canonical_tag().to_owned();
         cfg.accessibility.high_contrast = high_contrast;
         if let Some(motion) = motion_pref {
             cfg.accessibility.reduced_motion = motion;
         }
-    }) {
-        super::overlay::report_config_save_failure(&e.to_string());
-    }
+    });
 }
 
 fn apply_toolbar_context_menu_selection(
@@ -1970,23 +2034,21 @@ fn apply_toolbar_context_menu_selection(
     }
 
     if selected == IDM_TB_SHAPE_FILL {
-        let (ov_hwnd, next_filled) = {
+        // Copy what is needed, release every lock, then queue the write: disk I/O must not
+        // run on the UI thread or under the engine lock (#190).
+        let (ov_hwnd, next_filled, config_path) = {
             let Ok(st) = rc.try_borrow() else {
                 return;
             };
             let mut eng = st.engine.lock();
             eng.shape_filled = !eng.shape_filled;
-            let val = eng.shape_filled;
-            if let Some(ref path) = st.config_path
-                && let Err(e) = AppConfig::update_locked(path, |cfg| {
-                    cfg.tools.shape_filled_default = val;
-                })
-            {
-                super::overlay::report_config_save_failure(&e.to_string());
-            }
-            (st.overlay_hwnd, val)
+            (st.overlay_hwnd, eng.shape_filled, st.config_path.clone())
         };
-        let _ = next_filled;
+        if let Some(path) = config_path {
+            AppConfig::enqueue_update_locked(&path, move |cfg| {
+                cfg.tools.shape_filled_default = next_filled;
+            });
+        }
         // SAFETY: Repainting toolbar pill and syncing overlay after shape fill toggle.
         unsafe {
             let _ = InvalidateRect(Some(hwnd), None, false);
@@ -2235,14 +2297,17 @@ unsafe extern "system" fn toolbar_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // SAFETY: Dispatching toolbar window message inside a panic-safe FFI boundary.
-        unsafe { toolbar_wnd_proc_inner(hwnd, msg, wparam, lparam) }
-    }))
-    .unwrap_or_else(|_| {
-        // SAFETY: Falling back to default Win32 proc if toolbar WndProc panics.
-        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-    })
+    catch_panic(
+        "toolbar",
+        || {
+            // SAFETY: Dispatching toolbar window message inside a panic-safe FFI boundary.
+            unsafe { toolbar_wnd_proc_inner(hwnd, msg, wparam, lparam) }
+        },
+        || {
+            // SAFETY: Falling back to default Win32 proc if toolbar WndProc panics.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        },
+    )
 }
 
 unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -2491,6 +2556,11 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                     let Ok(mut st) = rc.try_borrow_mut() else {
                         return LRESULT(0);
                     };
+                    // Refresh the monitor from the HWND first: after a drag
+                    // to another monitor the stored monitor is stale and
+                    // would clamp the saved Custom position into the old
+                    // monitor's work rect (#196).
+                    st.monitor = super::monitors::monitor_for_hwnd(hwnd, st.monitor);
                     let (wx, wy, ww, wh) = super::monitors::work_rect_for_monitor(&st.monitor);
                     let x_norm = ((rect.left - wx) as f32 / (ww.max(1) as f32)).clamp(0.0, 1.0);
                     let y_norm = ((rect.top - wy) as f32 / (wh.max(1) as f32)).clamp(0.0, 1.0);
@@ -2514,6 +2584,12 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                 };
                 let st_ref: &mut ToolbarState = &mut st;
                 st_ref.dpi = new_dpi;
+                // Mid-drag across monitors this message arrives while the
+                // window is already on the NEW monitor: refresh st.monitor
+                // from the HWND before computing the work rect, or the
+                // clamp below teleports the toolbar back to the old
+                // monitor (#196).
+                st_ref.monitor = super::monitors::monitor_for_hwnd(hwnd, st_ref.monitor);
                 st_ref.work_rect = super::monitors::work_rect_for_monitor(&st_ref.monitor);
                 let (wx, wy, ww, wh) = st_ref.work_rect;
                 let orient = st_ref.config.orientation;
@@ -2860,9 +2936,12 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                 unsafe {
                     let _ = KillTimer(Some(hwnd), TIMER_TOOLBAR_SAVE_CFG);
                 }
-                if let Ok(st) = rc.try_borrow() {
+                let widths_save = rc.try_borrow().ok().map(|st| {
                     let eng = st.engine.lock();
-                    save_toolbar_engine_widths(st.config_path.as_ref(), &eng);
+                    (st.config_path.clone(), engine_widths_snapshot(&eng))
+                });
+                if let Some((cfg_path, snap)) = widths_save {
+                    save_toolbar_engine_widths(cfg_path.as_ref(), snap);
                 }
             } else if wparam.0 == TIMER_TOOLBAR_ANIM {
                 let (changed, still_anim) = {
@@ -2893,11 +2972,12 @@ unsafe fn toolbar_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
             unsafe {
                 let _ = KillTimer(Some(hwnd), TIMER_TOOLBAR_SAVE_CFG);
             }
-            if let Ok(st) = rc.try_borrow()
-                && st.config_path.is_some()
-            {
+            let widths_save = rc.try_borrow().ok().map(|st| {
                 let eng = st.engine.lock();
-                save_toolbar_engine_widths(st.config_path.as_ref(), &eng);
+                (st.config_path.clone(), engine_widths_snapshot(&eng))
+            });
+            if let Some((cfg_path, snap)) = widths_save {
+                save_toolbar_engine_widths(cfg_path.as_ref(), snap);
             }
             let (tip_hwnd, was_timer) = if let Ok(mut st) = rc.try_borrow_mut() {
                 let tip = st.tooltip_hwnd.take();
@@ -4985,6 +5065,72 @@ mod tests {
         );
     }
 
+    // The stored monitor goes stale when the window is dragged to another monitor; both
+    // WM_DPICHANGED and WM_EXITSIZEMOVE must refresh it from the HWND (#196).
+    #[test]
+    fn dpi_changed_and_exit_size_move_refresh_a_stale_monitor_from_the_hwnd() {
+        use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+
+        let _hwnd_lock = super::super::WIN32_HWND_TEST_LOCK.lock();
+        let owner = HiddenOwnerWindow::new();
+        let tmp = TempConfigGuard::new("stale_monitor");
+        let TestToolbarFixture {
+            engine: _engine,
+            tb,
+            guard: _guard,
+            rc,
+        } = create_hidden_full_toolbar(&owner, Some(tmp.0.clone()));
+        let stale = MonitorRect::new(MonitorId(9999), 7000, 7000, 640, 480, 1.0).unwrap();
+        let real = super::super::monitors::monitor_for_hwnd(tb.hwnd, stale);
+        // `monitor_for_hwnd` keeps the caller's id, so staleness shows in the physical geometry.
+        let geometry = |m: &MonitorRect| (m.phys_x, m.phys_y, m.phys_width, m.phys_height);
+        assert_ne!(
+            geometry(&real),
+            geometry(&stale),
+            "the real monitor must differ from the stale one"
+        );
+
+        rc.borrow_mut().monitor = stale;
+        let mut suggested = RECT {
+            left: 120,
+            top: 80,
+            right: 1120,
+            bottom: 180,
+        };
+        // SAFETY: Synchronous messages to the live hidden toolbar HWND; lparam outlives the call.
+        unsafe {
+            let _ = SendMessageW(
+                tb.hwnd,
+                WM_DPICHANGED,
+                Some(WPARAM((144 << 16) | 144)),
+                Some(LPARAM((&mut suggested as *mut RECT) as isize)),
+            );
+        }
+        {
+            let st = rc.borrow();
+            assert_eq!(
+                geometry(&st.monitor),
+                geometry(&real),
+                "DPI change must refresh the monitor"
+            );
+            assert_eq!(
+                st.work_rect,
+                super::super::monitors::work_rect_for_monitor(&st.monitor)
+            );
+        }
+
+        rc.borrow_mut().monitor = stale;
+        // SAFETY: Synchronous message to the live hidden toolbar HWND.
+        unsafe {
+            let _ = SendMessageW(tb.hwnd, WM_EXITSIZEMOVE, Some(WPARAM(0)), Some(LPARAM(0)));
+        }
+        assert_eq!(
+            geometry(&rc.borrow().monitor),
+            geometry(&real),
+            "end of drag must refresh the monitor before saving the position"
+        );
+    }
+
     #[test]
     fn pillar2_wndproc_hittest_cursor_nc_tooltip_hover_and_timer_settle() {
         use windows::Win32::UI::WindowsAndMessaging::{HTCLIENT, IsWindowVisible, SendMessageW};
@@ -5286,6 +5432,7 @@ mod tests {
         if unsafe { GetWindowDisplayAffinity(tb.hwnd, &mut aff) }.is_ok() {
             assert_eq!(aff, WDA_EXCLUDEFROMCAPTURE.0);
         }
+        AppConfig::flush_pending_config_updates();
         let saved_cfg = AppConfig::load_or_default(&tmp.0);
         assert!(saved_cfg.toolbar.excluded_from_capture);
 
@@ -5359,6 +5506,7 @@ mod tests {
                 );
             }
         }
+        AppConfig::flush_pending_config_updates();
         assert!(AppConfig::load_or_default(&tmp.0).toolbar.compact);
 
         // Toggle back to full for capture-cancel & out-of-bounds checks
@@ -5532,6 +5680,7 @@ mod tests {
                 rc.borrow().config.position,
                 ToolbarPosition::Custom { .. }
             ));
+            AppConfig::flush_pending_config_updates();
             let saved = AppConfig::load_or_default(&tmp.0);
             assert!(matches!(
                 saved.toolbar.position,

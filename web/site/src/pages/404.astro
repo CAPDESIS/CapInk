@@ -1,0 +1,43 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import SiteHeader from "../components/sections/SiteHeader.astro";
+import SiteFooter from "../components/sections/SiteFooter.astro";
+import { translations } from "../data/i18n";
+
+const en = translations.en;
+---
+
+<BaseLayout
+  title={en.nf_page_title}
+  description={en.nf_meta_description}
+  robots="noindex, follow"
+  titleKey="nf_page_title"
+  descriptionKey="nf_meta_description"
+>
+  <SiteHeader rooted />
+  <main id="main-content">
+    <section class="hero-glow pt-8 pb-12 sm:pt-12 sm:pb-16">
+      <div class="mx-auto max-w-3xl px-4 sm:px-6">
+        <p class="text-xs font-semibold tracking-[0.18em] uppercase text-[var(--accent-text)]" data-i18n="nf_kicker">
+          {en.nf_kicker}
+        </p>
+        <h1 class="mt-4 text-[clamp(2.2rem,6vw,3.75rem)] leading-[1.05] font-bold tracking-[-0.04em] text-balance text-[var(--text-primary)]" data-i18n="nf_title">
+          {en.nf_title}
+        </h1>
+        <p class="mt-4 max-w-[48ch] text-base leading-relaxed text-pretty text-[var(--text-secondary)] lg:text-lg" data-i18n="nf_lead">
+          {en.nf_lead}
+        </p>
+        <p class="mt-6">
+          <a href="/" class="inline-flex items-center rounded-full bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-white focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:outline-none" data-i18n="nf_home_label">
+            {en.nf_home_label}
+          </a>
+        </p>
+      </div>
+    </section>
+  </main>
+  <SiteFooter rooted />
+  <script>
+    import { initApp } from "../scripts/main";
+    initApp();
+  </script>
+</BaseLayout>

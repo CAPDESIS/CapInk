@@ -96,8 +96,14 @@ export function initPreferences(hooks: {
     state.lang = lang;
     document.documentElement.lang = lang;
     const dict = translations[lang];
-    document.title = dict.page_title;
-    document.getElementById("meta-description")?.setAttribute("content", dict.meta_description);
+    // The 404 page keeps its own title and description when the language changes.
+    const root = document.documentElement;
+    const titleKey = (root.dataset.titleKey ?? "page_title") as keyof typeof dict;
+    const descriptionKey = (root.dataset.descriptionKey ?? "meta_description") as keyof typeof dict;
+    document.title = dict[titleKey] ?? dict.page_title;
+    document
+      .getElementById("meta-description")
+      ?.setAttribute("content", dict[descriptionKey] ?? dict.meta_description);
     document
       .getElementById("meta-og-locale")
       ?.setAttribute("content", lang === "es" ? "es_MX" : "en_US");
@@ -130,6 +136,13 @@ export function initPreferences(hooks: {
       const key = el.getAttribute("data-i18n-alt") as keyof typeof dict | null;
       if (key && dict[key] !== undefined) {
         el.setAttribute("alt", dict[key]);
+      }
+    });
+
+    document.querySelectorAll<HTMLAnchorElement>("[data-i18n-href]").forEach((el) => {
+      const key = el.getAttribute("data-i18n-href") as keyof typeof dict | null;
+      if (key && dict[key] !== undefined) {
+        el.setAttribute("href", dict[key]);
       }
     });
 
@@ -201,8 +214,32 @@ export function initPreferences(hooks: {
   });
 
   document.querySelectorAll(".mobile-nav-link").forEach((link) => {
-    link.addEventListener("click", () => setMobileMenu(false));
+    link.addEventListener("click", () => {
+      // #165: link-click close returns focus to the toggle, matching
+      // the closeMobileMenu() API below. The timeout runs after the
+      // anchor's default jump (which moves focus to the target section)
+      // so the toggle keeps the final focus.
+      setMobileMenu(false);
+      setTimeout(() => mobileToggle?.focus(), 0);
+    });
   });
+
+  // #165: close on outside click (the toggle handles its own clicks via
+  // the contains() guard) and when the viewport grows to desktop (xl:
+  // 1280px), so the menu cannot resurrect open back on mobile widths.
+  document.addEventListener("click", (event) => {
+    if (!state.mobileMenuOpen) return;
+    const target = event.target as Node;
+    if (mobileNav?.contains(target) || mobileToggle?.contains(target)) return;
+    setMobileMenu(false);
+  });
+
+  const desktopQuery = window.matchMedia ? window.matchMedia("(min-width: 1280px)") : null;
+  if (desktopQuery && typeof desktopQuery.addEventListener === "function") {
+    desktopQuery.addEventListener("change", () => {
+      if (desktopQuery.matches && state.mobileMenuOpen) setMobileMenu(false);
+    });
+  }
 
   applyTheme(state.themePref, false);
   applyLanguage(state.lang);

@@ -36,7 +36,7 @@ En la versión v1.0 del plan existía una contradicción crítica: se proponía 
      - **Fallback / Cross-OS / Headless:** `SoftwareTiledRenderer` incremental por dirty tiles `256×256` con pool de hilos persistente cero-alloc (`RenderWorkerPool`), aritmética exacta `div255_round` + `UNPREMUL_RECIP` LUT, **recorte por tile (per-tile clipping)**, cápsulas anti-aliased por presión, blending premultiplicado, fuente bitmap embebida nítida y export PNG.
    - `crates/capink-platform`: adaptadores nativos por OS (Win32 `GetPointerPenInfoHistory` + `Wintab32` + `WM_POINTERLEAVE`, coalescing `PM_NOREMOVE`, `GetSystemPowerStatus` + `WM_POWERBROADCAST`, `DWMWA_CLOAK`, `BitBlt` BGRA directo, `RegisterHotKey`, `Shell_NotifyIconW` con icono 48px escalado por DPI, toolbar DPI-aware `Horizontal`/`Vertical` arrastrable con `Auto-Hide While Drawing` y `WDA_EXCLUDEFROMCAPTURE`, autostart HKCU `Run`, export async single-flight, y adaptadores base macOS/Linux).
    - `crates/capink-license`: verificador **RFC 8032 Ed25519 en tiempo constante en Rust puro** con **rechazo de puntos de orden pequeño (small-order rejection)**, offline-first (`CAPINK1.*`); las integraciones comerciales con Stripe MX, Microsoft Store, Apple App Store y Google Play están **planificadas (`Planned`) para `v0.3+`**.
-   - `crates/capink-protocol`: parser/serializador **OSC 1.0** endurecido (`127.0.0.1:9001`), plano de control **TCP JSON-RPC** endurecido (`127.0.0.1:9002`, `require_auth: true` por defecto), y **sanitizador SVG por allowlist de AST XML**.
+   - `crates/capink-protocol`: parser/serializador **OSC 1.0** endurecido (`127.0.0.1:9001`), plano de control **TCP JSON-RPC** endurecido (`127.0.0.1:9002`, `require_auth: true` por defecto).
    - `crates/capink-diag`: telemetría en anillo (`p50/p95/p99`, `idle_repaints`), logger rotativo diario (7 días / 20 MB) y exportador `diag.zip` con scrubber de privacidad (**redacción de rutas de usuario, correos electrónicos, tokens `CAPINK1.*` y `network.auth_token`**).
    - `apps/desktop`: binario `capink` con **persistencia `AppConfig`**, system tray (`Shell_NotifyIconW`), hotkeys globales (`RegisterHotKey`), listeners OSC/TCP endurecidos, modo overlay + mini-toolbar arrastrable en el monitor activo, y suite determinista `P01–P09` (`--smoke --bench --check-env --diag-zip`).
 
@@ -85,13 +85,12 @@ En la versión v1.0 del plan existía una contradicción crítica: se proponía 
 - **Licencia:** Dual `MIT` OR `Apache-2.0` (`CAPDESIS S.A. de C.V.`). Grabación futura vía **encoders hardware del OS** (`Windows.Graphics.Capture` + Media Foundation, macOS `ScreenCaptureKit` + VideoToolbox, Linux PipeWire + GStreamer/VAAPI) sin dependencias GPL.
 - **Endurecimiento de Seguridad:**
   - **Criptografía Ed25519 (`capink-license`):** Implementación RFC 8032 en Rust puro, tiempo constante (`subtle`/`zeroize`) con rechazo explícito de puntos de orden pequeño (`small-order rejection`) en verificación de tokens `CAPINK1.<payload>.<sig>`.
-  - **Sanitización SVG (`capink-protocol`):** Parser XML-AST con allowlist estricta de elementos y atributos seguros (bloqueo de `<script>`, atributos `on*`, `<foreignObject>` y URIs externas).
-  - **Control Plane TCP/OSC (`capink-protocol` + `apps/desktop`):** Límites de trama, validación de PIN en `PairingChallenge`, `require_auth: true` por defecto (verificación constante SHA-256 de `auth_token` en TCP JSON-RPC y rechazo de comandos OSC con efectos secundarios `ExportPdf`, `ScreenshotClipboard`, `SaveSnapshotPng`, `ToggleToolbarCapture`, `ToggleFreezeZoom`, `ToggleLoupe` y `ToggleCameraBubble` cuando no están autenticados), y bindings locales seguros (`127.0.0.1:9002` TCP / `9001` UDP).
+  - **Control Plane TCP/OSC (`capink-protocol` + `apps/desktop`):** Límites de trama, `require_auth: true` por defecto (verificación constante SHA-256 de `auth_token` en TCP JSON-RPC y rechazo de comandos OSC con efectos secundarios `ExportPdf`, `ScreenshotClipboard`, `SaveSnapshotPng`, `ToggleToolbarCapture`, `ToggleFreezeZoom`, `ToggleLoupe` y `ToggleCameraBubble` cuando no están autenticados), y bindings locales seguros (`127.0.0.1:9002` TCP / `9001` UDP).
   - **Scrubber `diag.zip` (`capink-diag`):** Redacción automática de rutas de usuario, correos electrónicos, tokens `CAPINK1.*` y `network.auth_token`.
   - **Escaneo de secretos, cumplimiento y árbol de dependencias en CI:** `gitleaks` con `.gitleaks.toml` (`[[allowlists]]` con `condition = "AND"`), gates de cero CVEs (`cargo audit` + `npm audit --audit-level=moderate`), verificación `cargo tree --locked -p capink --edges normal --prefix none` contra crates pesados prohibidos (`tracing-subscriber`, `tokio`, `winit`, `egui`), chequeo `capink[.]com` -> `https://capink.pro/`, endurecimiento binario/DLL (`SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`, MSVC `/guard:cf` + `/CETCOMPAT` en Windows, Full RELRO en Linux), `<meta>` CSP estricto en `https://capink.pro/` y matriz de trazabilidad **NIST SP 800-218 (SSDF)**, **MITRE ATT&CK** y **OWASP Top 10 / ASVS** en [`docs/SECURITY_COMPLIANCE.md`](SECURITY_COMPLIANCE.md).
 - **Canales comerciales, distribución y firma digital (`Planned` para `v0.3+`):**
   - Código abierto gratuito en `v0.2.1` con release público en GitHub (`42` artefactos) y fórmula Homebrew (`distribution/homebrew/capink.rb`) con checksums `sha256` verificados desde `SHA256SUMS.txt`. La venta de binarios oficiales firmados de pago único (sin suscripción) vía **Stripe MX** (`CAPDESIS S.A. de C.V.`), **Microsoft Store (MSIX)**, **Apple App Store** y **Google Play** está marcada honestamente como **`Planned` para `v0.3+`**.
-  - Builds reproducibles y verificados en GitHub Actions (`ci.yml`, `release.yml`, `deploy-site.yml`, `mirror.yml`) en **6 objetivos OS × arquitectura**: `windows-latest` (`x86_64`), `windows-11-arm` (`arm64`), `ubuntu-latest` (`x86_64`), `ubuntu-24.04-arm` (`arm64`), `macos-latest` (`arm64` + `x86_64` Rosetta + `macos-universal`), más cobertura `cargo-llvm-cov` (`--fail-under-lines 85` tanto en Linux como en Windows).
+  - Builds reproducibles y verificados en GitHub Actions (`ci.yml`, `release.yml`, `deploy-site.yml`, `mirror.yml`) en **6 objetivos OS × arquitectura**: `windows-latest` (`x86_64`), `windows-11-arm` (`arm64`), `ubuntu-latest` (`x86_64`), `ubuntu-24.04-arm` (`arm64`), `macos-latest` (`arm64` + `x86_64` Rosetta + `macos-universal`), más cobertura `cargo-llvm-cov` (`--fail-under-lines 85` en `ubuntu-latest`, `windows-latest` y `macos-latest`, con pisos por módulo: Windows `windows/overlay.rs` `>= 65%` y `windows/camera.rs` `>= 60%`; macOS `capink-platform/src/macos.rs` `>= 85%`).
 
 ---
 
@@ -108,7 +107,7 @@ En la versión v1.0 del plan existía una contradicción crítica: se proponía 
 | Teclado LATAM `AltGr` | 0 colisiones con `Ctrl+RAlt` en perfil por defecto | Tests `capink-core::hotkeys` |
 | Memoria RSS inicial (P09) y working set GPU | **`<= 24 MiB` Win (`11,196 KiB` medido) / `<= 16 MiB` Unix RSS inicial**; `~20–45 MB` working set GPU | Test P09 (`--smoke`) |
 | Export PDF 1.4 multipágina / PNG / `diag.zip` | WinAnsi + `BoardDeck` multipágina + scrubbing paths/email/tokens | Tests `export_pdf`, `software`, `diag` |
-| Suite de pruebas y cobertura | **`346` tests Windows / `200+` Linux & macOS** · (`>= 85%` Win / `>= 85%` Linux CI gates vía `cargo-llvm-cov`) | `cargo test` + `cargo-llvm-cov` |
+| Suite de pruebas y cobertura | **`346` tests Windows / `200+` Linux & macOS** · (`>= 85%` en Linux, Windows y macOS vía `cargo-llvm-cov`; pisos por módulo: `windows/overlay.rs` `>= 65%`, `windows/camera.rs` `>= 60%`, `capink-platform/src/macos.rs` `>= 85%`) | `cargo test` + `cargo-llvm-cov` |
 | Tamaño binario release | **Techo `< 2.5 MiB` (`2,621,440` B)** (`2,493,440` B = `2.38 MiB` Win x64 medido, `3,172,656` B = `3.03 MiB` universal v0.2.1) | Gate CI en `ci.yml` y `release.yml` |
 
 ---
@@ -141,7 +140,7 @@ CapInk/
 │   ├── capink-render/          # Direct2D+DirectWrite+DirectComposition+FreezeZoom (Win) + SoftwareTiledRenderer
 │   ├── capink-platform/        # Win32 GetPointerPenInfoHistory/Wintab/WM_POINTERLEAVE/Power/Tray/Hotkeys/Toolbar + macOS/Linux
 │   ├── capink-license/         # Verificador RFC 8032 Ed25519 tiempo constante + small-order rejection
-│   ├── capink-protocol/        # OSC 1.0 & TCP JSON-RPC endurecidos, Mobile sync, sanitizador SVG XML-AST
+│   ├── capink-protocol/        # OSC 1.0 & TCP JSON-RPC endurecidos, Mobile sync
 │   ├── capink-diag/            # Telemetría p50/p95/p99, logger rotativo, diag.zip (scrubber path/email/token)
 │   └── capink-ffi/
 │       ├── Cargo.toml

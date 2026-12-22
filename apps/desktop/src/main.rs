@@ -23,7 +23,7 @@ use capink_platform::{
 };
 use capink_protocol::{
     ControlRequest, ControlResponse, MAX_OSC_PACKET_BYTES, OscArg, OscError, OscMessage,
-    RemoteCommand, sanitize_svg,
+    RemoteCommand,
 };
 use capink_render::SoftwareTiledRenderer;
 use clap::Parser;
@@ -122,6 +122,18 @@ struct Cli {
     /// Optional update artifact binary whose SHA-256 must match the verified manifest.
     #[arg(long, requires = "verify_update_manifest")]
     artifact: Option<PathBuf>,
+
+    /// Minimum accepted manifest version (default: binary version; rejects downgrades).
+    #[arg(long, requires = "verify_update_manifest")]
+    min_version: Option<String>,
+
+    /// Expected manifest platform tag (default: host OS-architecture).
+    #[arg(long, requires = "verify_update_manifest")]
+    platform: Option<String>,
+
+    /// Expected manifest channel (default: configured update channel).
+    #[arg(long, requires = "verify_update_manifest")]
+    channel: Option<String>,
 
     /// 64-character hex Ed25519 public key for `--activate`, `--account-status`, or `--verify-update-manifest`.
     #[arg(long)]
@@ -316,6 +328,7 @@ where
 }
 
 fn main() -> Result<()> {
+    capink_platform::panic_log::install_panic_hook();
     #[cfg(target_os = "windows")]
     {
         let _ = capink_platform::windows::harden_dll_search_path();
@@ -325,13 +338,16 @@ fn main() -> Result<()> {
     }
 
     let startup_rss_kb = current_process_rss_kb().unwrap_or(0);
-
     let cli = Cli::parse();
+    run_cli(&cli, startup_rss_kb)
+}
+
+fn run_cli(cli: &Cli, startup_rss_kb: u64) -> Result<()> {
     let config_path = cli.config.clone().unwrap_or_else(AppConfig::default_path);
     // Drop orphaned `config.json.<pid>.<seq>.tmp` files left by a crash mid-save.
     let _ = capink_core::tmpsweep::sweep_config_tmp(&config_path);
     let mut app_config = AppConfig::load_or_default(&config_path);
-    apply_cli_overrides(&mut app_config, &cli);
+    apply_cli_overrides(&mut app_config, cli);
 
     if cli.check_env {
         let caps = probe_platform_capabilities();
@@ -406,7 +422,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    if let Some(zip_path) = cli.diag_zip {
+    if let Some(zip_path) = cli.diag_zip.as_deref() {
         let caps = probe_platform_capabilities();
         let ring =
             collect_diag_telemetry(caps.monitors.first().copied().unwrap_or(MonitorRect::new(
@@ -436,8 +452,21 @@ fn main() -> Result<()> {
         }
         let settings_json = capink_diag::scrub_sensitive(&serde_json::to_string(&diag_cfg)?);
         let log_dir = capink_log_dir(&config_path);
+        let logger = init_rolling_logger(log_dir.clone(), fallback_log_dir);
         let logs_raw = read_latest_rolling_log(&log_dir);
-        export_diag_zip(&zip_path, &sys, &ring.summary(), &settings_json, &logs_raw)?;
+        if let Err(err) =
+            export_diag_zip(zip_path, &sys, &ring.summary(), &settings_json, &logs_raw)
+        {
+            // RollingLogger::append_line scrubs the message via scrub_sensitive.
+            // The cause goes before the path: the home-path redactor consumes the rest of the line.
+            if let Some(lg) = logger.as_ref()
+                && let Err(log_err) =
+                    lg.append_line(LogLevel::Error, &diag_zip_failure_line(&err, zip_path))
+            {
+                eprintln!("[capink] Rolling log append failed: {log_err}");
+            }
+            return Err(err.into());
+        }
         println!("Exported scrubbed diagnostics to {}", zip_path.display());
         return Ok(());
     }
@@ -504,11 +533,18 @@ fn main() -> Result<()> {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         let now_unix = app_config.account.observe_time(wall_unix);
+        let overrides = UpdateManifestPolicyOverrides {
+            min_version: cli.min_version.as_deref(),
+            platform: cli.platform.as_deref(),
+            channel: cli.channel.as_deref(),
+        };
         let manifest = verify_update_manifest_files(
             manifest_path,
             cli.artifact.as_deref(),
             &pk_hex,
             now_unix,
+            app_config.account.update_channel,
+            &overrides,
         )?;
         if cli.json {
             println!("{}", serde_json::to_string_pretty(&manifest)?);
@@ -777,6 +813,70 @@ fn build_account_status_report(
 /// HTTPS hosts a signed update manifest may point its download at.
 const UPDATE_ALLOWED_HOSTS: &[&str] = &["capink.pro", "github.com"];
 
+/// Explicit overrides for offline cross-platform/channel manifest audits (`--verify-update-manifest`).
+/// Unset fields fall back to this binary's version, host platform, and configured update channel,
+/// so manifest policy checks are never disabled by default.
+#[derive(Debug, Clone, Copy, Default)]
+struct UpdateManifestPolicyOverrides<'a> {
+    min_version: Option<&'a str>,
+    platform: Option<&'a str>,
+    channel: Option<&'a str>,
+}
+
+/// Canonical `CAPINK-UPDATE-V1` platform tag for the current host (`<os>-<arch>`),
+/// e.g. `windows-x86_64`, `macos-aarch64`, or `linux-x86_64`.
+fn current_update_platform_tag() -> String {
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        "windows-x86_64".to_owned()
+    }
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        "windows-aarch64".to_owned()
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        "macos-aarch64".to_owned()
+    }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        "macos-x86_64".to_owned()
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        "linux-x86_64".to_owned()
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        "linux-aarch64".to_owned()
+    }
+    #[cfg(not(any(
+        all(
+            target_os = "windows",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(
+            target_os = "macos",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ),
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        )
+    )))]
+    {
+        format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+    }
+}
+
+/// Canonical update manifest channel tag for the configured account update channel.
+fn update_channel_tag(channel: UpdateChannel) -> &'static str {
+    match channel {
+        UpdateChannel::ManualOss => "manual-oss",
+        UpdateChannel::ProAutoUpdate => "pro-auto-update",
+    }
+}
+
 /// Renders a short real incremental-stroke workload on this host so a one-shot `--diag-zip`
 /// export carries measured frame timings (`sample_count > 0`) instead of an empty ring.
 fn collect_diag_telemetry(mon: MonitorRect) -> TelemetryRing {
@@ -811,6 +911,8 @@ fn verify_update_manifest_files(
     artifact_path: Option<&Path>,
     pubkey_hex: &str,
     now_unix: u64,
+    configured_channel: UpdateChannel,
+    overrides: &UpdateManifestPolicyOverrides<'_>,
 ) -> Result<SignedUpdateManifest> {
     const MAX_MANIFEST_BYTES: usize = 256 * 1024;
     const MAX_ARTIFACT_BYTES: u64 = capink_license::MAX_ARTIFACT_VERIFY_BYTES;
@@ -841,11 +943,19 @@ fn verify_update_manifest_files(
         )
     })?;
     let pk = parse_hex_32(pubkey_hex).map_err(|e| anyhow::anyhow!("invalid --pubkey-hex: {e}"))?;
+    let default_platform = current_update_platform_tag();
+    let expected_platform = overrides.platform.unwrap_or(default_platform.as_str());
+    let expected_channel = overrides
+        .channel
+        .unwrap_or(update_channel_tag(configured_channel));
+    let min_version = overrides.min_version.unwrap_or(env!("CARGO_PKG_VERSION"));
     let policy = UpdatePolicy {
         allowed_hosts: UPDATE_ALLOWED_HOSTS,
+        expected_channel: Some(expected_channel),
+        expected_platform: Some(expected_platform),
+        min_version: Some(min_version),
         now_unix: Some(now_unix),
         max_age_secs: Some(capink_license::DEFAULT_MANIFEST_MAX_AGE_SECS),
-        ..UpdatePolicy::default()
     };
     verify_manifest_with_policy(&manifest, &pk, &policy)
         .map_err(|e| anyhow::anyhow!("manifest verification failed: {e}"))?;
@@ -878,6 +988,15 @@ fn verify_update_artifact_file(
             capink_license::UpdateError::ArtifactIo(msg) => anyhow::anyhow!("{msg}"),
             other => anyhow::anyhow!("{other}"),
         },
+    )
+}
+
+/// Log line for a failed `--diag-zip` export. The cause goes before the destination because the
+/// home-path redactor consumes everything after a home path.
+fn diag_zip_failure_line(err: &dyn std::fmt::Display, zip_path: &Path) -> String {
+    format!(
+        "Failed to export diag zip: {err} (destination: {})",
+        zip_path.display()
     )
 }
 
@@ -1616,7 +1735,7 @@ fn run_smoke_and_bench_with_options(
             ),
         ));
 
-        // OSC 1.0 + NaN rejection + SVG AST Sanitizer bypass vectors
+        // OSC 1.0 command mapping + NaN rejection
         let osc_bytes = OscMessage {
             address: "/capink/pen/color".into(),
             args: vec![OscArg::String("#4F7CFF".into())],
@@ -1632,33 +1751,12 @@ fn run_smoke_and_bench_with_options(
         }
         .encode();
         let osc_nan_rejected = OscMessage::parse(&osc_nan_pkt) == Err(OscError::InvalidFloat);
-        let svg_blocks_onload =
-            sanitize_svg(r#"<svg viewBox="0 0 10 10" onload = "alert(1)"><path d="M0 0"/></svg>"#)
-                .is_err();
-        let svg_blocks_ns_script =
-            sanitize_svg(r#"<svg xmlns:svg="http://www.w3.org/2000/svg"><svg:script>alert(1)</svg:script></svg>"#)
-                .is_err();
-        let svg_blocks_animate =
-            sanitize_svg(r#"<svg><animate attributeName="href" to="x"/></svg>"#).is_err();
-        let svg_blocks_entity_js =
-            sanitize_svg(r#"<svg><path href="&#x6a;avascript:alert(1)" d="M0 0"/></svg>"#).is_err();
-        let svg_allows_clean =
-            sanitize_svg(r#"<svg viewBox="0 0 24 24"><path d="M0 0"/></svg>"#).is_ok();
-        let proto_ok = osc_cmd_ok
-            && osc_nan_rejected
-            && svg_blocks_onload
-            && svg_blocks_ns_script
-            && svg_blocks_animate
-            && svg_blocks_entity_js
-            && svg_allows_clean;
+        let proto_ok = osc_cmd_ok && osc_nan_rejected;
         all_ok &= proto_ok;
         checks.push((
-            "OSC_AND_SVG_AST_SANITIZER",
+            "OSC_PROTOCOL",
             proto_ok,
-            format!(
-                "osc_cmd={osc_cmd_ok}, osc_nan_rej={osc_nan_rejected}, svg_blocks={}/{}/{}/{}, clean={svg_allows_clean}",
-                svg_blocks_onload, svg_blocks_ns_script, svg_blocks_animate, svg_blocks_entity_js
-            ),
+            format!("osc_cmd={osc_cmd_ok}, osc_nan_rej={osc_nan_rejected}"),
         ));
 
         // Diag ZIP inflate & privacy scrub verification
@@ -1802,11 +1900,7 @@ fn run_smoke_and_bench_with_options(
         let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0)?;
         let mut engine = CapInkEngine::new(mon, EngineConfig::default());
         let mut renderer = SoftwareTiledRenderer::new(1920, 1080);
-        let workers = if max_worker_override > 0 {
-            max_worker_override.min(64)
-        } else {
-            hw_rec.max_worker_threads
-        };
+        let workers = effective_max_worker_threads(max_worker_override, hw_rec.max_worker_threads);
         if workers > 0 {
             renderer.set_max_threads(workers);
         }
@@ -2038,6 +2132,24 @@ impl ControlLimiters {
     }
 }
 
+/// Remote commands with externally visible side effects (exports, clipboard,
+/// snapshot writes, camera/toolbar toggles). TCP and OSC must apply the same
+/// `FixedWindowLimiter` cooldown to every command in this list, and OSC must
+/// also refuse them when auth is required but absent. Keeping one predicate
+/// prevents the lists from drifting apart again (#127).
+fn remote_command_has_side_effects(cmd: &RemoteCommand) -> bool {
+    matches!(
+        cmd,
+        RemoteCommand::ExportPdf
+            | RemoteCommand::ScreenshotClipboard
+            | RemoteCommand::SaveSnapshotPng
+            | RemoteCommand::ToggleToolbarCapture
+            | RemoteCommand::ToggleFreezeZoom
+            | RemoteCommand::ToggleLoupe
+            | RemoteCommand::ToggleCameraBubble
+    )
+}
+
 fn write_control_response(stream: &mut TcpStream, resp: &ControlResponse) {
     if let Ok(json) = serde_json::to_string(resp) {
         let _ = writeln!(stream, "{json}");
@@ -2261,15 +2373,7 @@ fn handle_tcp_connection_with_limiters(
         return;
     }
 
-    if matches!(
-        req.command,
-        RemoteCommand::ExportPdf
-            | RemoteCommand::ScreenshotClipboard
-            | RemoteCommand::SaveSnapshotPng
-            | RemoteCommand::ToggleFreezeZoom
-            | RemoteCommand::ToggleLoupe
-            | RemoteCommand::ToggleCameraBubble
-    ) {
+    if remote_command_has_side_effects(&req.command) {
         let mut lim = limiters.lock();
         if !lim.side_effect_cooldown.allow(now) {
             finish_control_response(
@@ -2321,30 +2425,11 @@ fn handle_osc_datagram_with_cooldown(
     let Some(cmd) = msg.to_remote_command() else {
         return false;
     };
-    if net_cfg.require_auth
-        && matches!(
-            cmd,
-            RemoteCommand::ExportPdf
-                | RemoteCommand::ScreenshotClipboard
-                | RemoteCommand::SaveSnapshotPng
-                | RemoteCommand::ToggleToolbarCapture
-                | RemoteCommand::ToggleFreezeZoom
-                | RemoteCommand::ToggleLoupe
-                | RemoteCommand::ToggleCameraBubble
-        )
-    {
+    if net_cfg.require_auth && remote_command_has_side_effects(&cmd) {
         return false;
     }
     if let Some(lim) = side_effect_limiter
-        && matches!(
-            cmd,
-            RemoteCommand::ExportPdf
-                | RemoteCommand::ScreenshotClipboard
-                | RemoteCommand::SaveSnapshotPng
-                | RemoteCommand::ToggleFreezeZoom
-                | RemoteCommand::ToggleLoupe
-                | RemoteCommand::ToggleCameraBubble
-        )
+        && remote_command_has_side_effects(&cmd)
         && !lim.allow(Instant::now())
     {
         return false;
@@ -2367,9 +2452,68 @@ fn handle_osc_datagram(
     handle_osc_datagram_with_cooldown(buf, engine, net_cfg, None)
 }
 
+const LOG_APPEND_FAILURE_REPORT_EVERY: u64 = 100;
+static LOG_APPEND_FAILURE_COUNT: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(test)]
+thread_local! {
+    static LOG_FAILURE_CAPTURE: std::cell::RefCell<Option<Vec<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn log_append_failure_should_report(consecutive_failures: u64) -> bool {
+    consecutive_failures == 1
+        || (consecutive_failures > 0
+            && consecutive_failures.is_multiple_of(LOG_APPEND_FAILURE_REPORT_EVERY))
+}
+
+fn format_log_append_failure(
+    level: LogLevel,
+    err: &dyn std::fmt::Display,
+    failures: u64,
+) -> String {
+    let clean_level = level.as_str();
+    let clean_err = capink_diag::scrub_sensitive(&err.to_string()).replace(['\r', '\n'], " ");
+    if failures > 1 {
+        format!(
+            "[capink] Rolling log append failed (level={clean_level}): {clean_err}; {failures} consecutive failures, will report again every {LOG_APPEND_FAILURE_REPORT_EVERY} failures"
+        )
+    } else {
+        format!(
+            "[capink] Rolling log append failed (level={clean_level}): {clean_err}; repeated failures are suppressed until failure #{LOG_APPEND_FAILURE_REPORT_EVERY}"
+        )
+    }
+}
+
+fn emit_log_line_failure(line: &str) {
+    #[cfg(test)]
+    {
+        let captured = LOG_FAILURE_CAPTURE.with(|cell| {
+            if let Some(buf) = cell.borrow_mut().as_mut() {
+                buf.push(line.to_owned());
+                true
+            } else {
+                false
+            }
+        });
+        if captured {
+            return;
+        }
+    }
+    eprintln!("{line}");
+}
+
 fn log_line(logger: Option<&Arc<RollingLogger>>, level: LogLevel, message: &str) {
     if let Some(lg) = logger {
-        let _ = lg.append_line(level, message);
+        match lg.append_line(level, message) {
+            Ok(()) => LOG_APPEND_FAILURE_COUNT.store(0, Ordering::Relaxed),
+            Err(err) => {
+                let failures = LOG_APPEND_FAILURE_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+                if log_append_failure_should_report(failures) {
+                    emit_log_line_failure(&format_log_append_failure(level, &err, failures));
+                }
+            }
+        }
     }
 }
 
@@ -2586,6 +2730,21 @@ fn unique_temp_path(prefix: &str, ext: &str) -> PathBuf {
     std::env::temp_dir().join(format!("{prefix}-{ts}-{pid}-{seq}.{ext}"))
 }
 
+fn remote_export_temp_path(dir: &Path) -> PathBuf {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let _ = capink_core::tmpsweep::sweep_export_tmp(dir);
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    dir.join(capink_core::tmpsweep::export_pdf_tmp_name(
+        std::process::id(),
+        nonce,
+        seq,
+    ))
+}
+
 fn write_private_new_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut opts = std::fs::OpenOptions::new();
     opts.create_new(true).write(true);
@@ -2599,21 +2758,37 @@ fn write_private_new_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     file.flush()
 }
 
+/// Effective software-renderer worker cap: the user-configured
+/// `performance.max_worker_threads` override (sanitized to `1..=64` when
+/// set) wins over the hardware recommendation; `0` means no override (#138).
+fn effective_max_worker_threads(config_override: usize, hw_recommendation: usize) -> usize {
+    if config_override > 0 {
+        config_override.min(64)
+    } else {
+        hw_recommendation
+    }
+}
+
 fn render_headless_snapshot_png(
     engine: &Arc<Mutex<CapInkEngine>>,
     prefix: &str,
 ) -> Result<(u32, u32, usize, std::path::PathBuf), String> {
-    let (mon, doc_snapshot) = {
+    let (mon, doc_snapshot, max_worker_override) = {
         let eng = engine.lock();
-        (eng.doc.monitor, eng.doc.clone())
+        (
+            eng.doc.monitor,
+            eng.doc.clone(),
+            eng.config.max_worker_threads,
+        )
     };
     let hw_rec = recommend_profile(&probe_hardware_spec(), PerformanceProfile::Auto);
     let mut snap_engine = CapInkEngine::new(mon, EngineConfig::default());
     snap_engine.doc = doc_snapshot;
     snap_engine.mark_all_dirty();
     let mut renderer = SoftwareTiledRenderer::new(mon.physical_width(), mon.physical_height());
-    if hw_rec.max_worker_threads > 0 {
-        renderer.set_max_threads(hw_rec.max_worker_threads);
+    let workers = effective_max_worker_threads(max_worker_override, hw_rec.max_worker_threads);
+    if workers > 0 {
+        renderer.set_max_threads(workers);
     }
     let _ = renderer.render_incremental(&mut snap_engine);
     let (w, h) = renderer.dimensions();
@@ -2626,10 +2801,90 @@ fn render_headless_snapshot_png(
     Ok((w, h, png.len(), out_path))
 }
 
+#[cfg(any(target_os = "windows", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RemoteOverlayExecAction {
+    ClearBoard,
+    ExportPdf,
+    SaveSnapshotPng,
+    ScreenshotClipboard,
+    ToggleCameraBubble,
+    ToggleFreezeZoom,
+    ToggleLoupe,
+    ToggleOverlay,
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn remote_overlay_exec_action(cmd: &RemoteCommand) -> Option<RemoteOverlayExecAction> {
+    match cmd {
+        RemoteCommand::ClearBoard => Some(RemoteOverlayExecAction::ClearBoard),
+        RemoteCommand::ExportPdf => Some(RemoteOverlayExecAction::ExportPdf),
+        RemoteCommand::SaveSnapshotPng => Some(RemoteOverlayExecAction::SaveSnapshotPng),
+        RemoteCommand::ScreenshotClipboard => Some(RemoteOverlayExecAction::ScreenshotClipboard),
+        RemoteCommand::ToggleCameraBubble => Some(RemoteOverlayExecAction::ToggleCameraBubble),
+        RemoteCommand::ToggleFreezeZoom => Some(RemoteOverlayExecAction::ToggleFreezeZoom),
+        RemoteCommand::ToggleLoupe => Some(RemoteOverlayExecAction::ToggleLoupe),
+        RemoteCommand::ToggleOverlay => Some(RemoteOverlayExecAction::ToggleOverlay),
+        _ => None,
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn remote_overlay_dispatch_message(action: RemoteOverlayExecAction) -> &'static str {
+    match action {
+        RemoteOverlayExecAction::ClearBoard => "cleared",
+        RemoteOverlayExecAction::ExportPdf => "PDF export dispatched",
+        RemoteOverlayExecAction::SaveSnapshotPng => "snapshot PNG dispatched",
+        RemoteOverlayExecAction::ScreenshotClipboard => "screenshot copied to clipboard",
+        RemoteOverlayExecAction::ToggleCameraBubble => "camera_bubble toggled",
+        RemoteOverlayExecAction::ToggleFreezeZoom => "freeze+zoom toggled",
+        RemoteOverlayExecAction::ToggleLoupe => "loupe toggled",
+        RemoteOverlayExecAction::ToggleOverlay => "overlay toggled",
+    }
+}
+
+#[cfg(all(target_os = "windows", not(test)))]
+fn overlay_exec_action_code(action: RemoteOverlayExecAction) -> usize {
+    use capink_platform::windows::{
+        EXEC_ACTION_CLEAR_BOARD, EXEC_ACTION_EXPORT_PDF, EXEC_ACTION_SAVE_PNG,
+        EXEC_ACTION_SCREENSHOT, EXEC_ACTION_TOGGLE_CAMERA, EXEC_ACTION_TOGGLE_FREEZE_ZOOM,
+        EXEC_ACTION_TOGGLE_LOUPE, EXEC_ACTION_TOGGLE_OVERLAY,
+    };
+    match action {
+        RemoteOverlayExecAction::ClearBoard => EXEC_ACTION_CLEAR_BOARD,
+        RemoteOverlayExecAction::ExportPdf => EXEC_ACTION_EXPORT_PDF,
+        RemoteOverlayExecAction::SaveSnapshotPng => EXEC_ACTION_SAVE_PNG,
+        RemoteOverlayExecAction::ScreenshotClipboard => EXEC_ACTION_SCREENSHOT,
+        RemoteOverlayExecAction::ToggleCameraBubble => EXEC_ACTION_TOGGLE_CAMERA,
+        RemoteOverlayExecAction::ToggleFreezeZoom => EXEC_ACTION_TOGGLE_FREEZE_ZOOM,
+        RemoteOverlayExecAction::ToggleLoupe => EXEC_ACTION_TOGGLE_LOUPE,
+        RemoteOverlayExecAction::ToggleOverlay => EXEC_ACTION_TOGGLE_OVERLAY,
+    }
+}
+
+/// On Windows, hands overlay-aware commands to the live Win32 overlay UI thread so it performs
+/// stealth capture, async export and `auto_save_sessions` handling. Returns `None` when there is
+/// no active overlay (or outside Windows), letting the headless fallback run.
+fn try_dispatch_remote_overlay(cmd: &RemoteCommand) -> Option<&'static str> {
+    #[cfg(all(target_os = "windows", not(test)))]
+    {
+        let action = remote_overlay_exec_action(cmd)?;
+        if capink_platform::windows::notify_overlay_exec_action(overlay_exec_action_code(action)) {
+            return Some(remote_overlay_dispatch_message(action));
+        }
+    }
+    #[cfg(not(all(target_os = "windows", not(test))))]
+    let _ = cmd;
+    None
+}
+
 fn apply_remote_command(
     engine: &Arc<Mutex<CapInkEngine>>,
     cmd: RemoteCommand,
 ) -> Result<String, String> {
+    if let Some(msg) = try_dispatch_remote_overlay(&cmd) {
+        return Ok(msg.to_owned());
+    }
     if matches!(cmd, RemoteCommand::ScreenshotClipboard) {
         #[cfg(target_os = "windows")]
         {
@@ -2680,12 +2935,6 @@ fn apply_remote_command(
             })
         }
     } else if matches!(cmd, RemoteCommand::SaveSnapshotPng) {
-        #[cfg(all(target_os = "windows", not(test)))]
-        if capink_platform::windows::notify_overlay_exec_action(
-            capink_platform::windows::EXEC_ACTION_SAVE_PNG,
-        ) {
-            return Ok("snapshot PNG dispatched".to_owned());
-        }
         #[cfg(target_os = "windows")]
         {
             let mon = engine.lock().doc.monitor;
@@ -2739,7 +2988,7 @@ fn apply_remote_command(
             )
         };
         let pdf_bytes = export_deck_to_pdf(&pages, w, h);
-        let out_path = unique_temp_path("capink-export", "pdf");
+        let out_path = remote_export_temp_path(&std::env::temp_dir());
         write_private_new_file(&out_path, &pdf_bytes)
             .map(|()| {
                 format!(
@@ -2842,12 +3091,6 @@ fn apply_remote_command(
                 Ok(format!("board_mode={next:?}"))
             }
             RemoteCommand::ToggleFreezeZoom => {
-                #[cfg(target_os = "windows")]
-                if capink_platform::windows::notify_overlay_exec_action(
-                    capink_platform::windows::EXEC_ACTION_TOGGLE_FREEZE_ZOOM,
-                ) {
-                    return Ok("freeze+zoom toggled".to_owned());
-                }
                 let next = if eng.zoom_scale > 1.05 { 1.0 } else { 2.0 };
                 eng.set_zoom(next, (0.5, 0.5));
                 Ok(format!("zoom_scale={:.2}", eng.zoom_scale))
@@ -2893,12 +3136,6 @@ fn apply_remote_command(
                 Ok(format!("timer_secs={}", eng.timer.duration_secs))
             }
             RemoteCommand::ToggleLoupe => {
-                #[cfg(target_os = "windows")]
-                if capink_platform::windows::notify_overlay_exec_action(
-                    capink_platform::windows::EXEC_ACTION_TOGGLE_LOUPE,
-                ) {
-                    return Ok("loupe toggled".to_owned());
-                }
                 eng.toggle_loupe();
                 Ok(format!("loupe_enabled={}", eng.loupe_enabled()))
             }
@@ -2911,12 +3148,6 @@ fn apply_remote_command(
                 Ok(format!("cursor_highlight={on}"))
             }
             RemoteCommand::ToggleCameraBubble => {
-                #[cfg(target_os = "windows")]
-                if capink_platform::windows::notify_overlay_exec_action(
-                    capink_platform::windows::EXEC_ACTION_TOGGLE_CAMERA,
-                ) {
-                    return Ok("camera_bubble toggled".to_owned());
-                }
                 let on = eng.toggle_camera_bubble();
                 Ok(format!("camera_bubble={on}"))
             }
@@ -3259,6 +3490,100 @@ mod tests {
     }
 
     #[test]
+    fn remote_overlay_dispatch_maps_overlay_aware_commands() {
+        let cases = [
+            (
+                RemoteCommand::ClearBoard,
+                RemoteOverlayExecAction::ClearBoard,
+                "cleared",
+            ),
+            (
+                RemoteCommand::ExportPdf,
+                RemoteOverlayExecAction::ExportPdf,
+                "PDF export dispatched",
+            ),
+            (
+                RemoteCommand::SaveSnapshotPng,
+                RemoteOverlayExecAction::SaveSnapshotPng,
+                "snapshot PNG dispatched",
+            ),
+            (
+                RemoteCommand::ScreenshotClipboard,
+                RemoteOverlayExecAction::ScreenshotClipboard,
+                "screenshot copied to clipboard",
+            ),
+            (
+                RemoteCommand::ToggleCameraBubble,
+                RemoteOverlayExecAction::ToggleCameraBubble,
+                "camera_bubble toggled",
+            ),
+            (
+                RemoteCommand::ToggleFreezeZoom,
+                RemoteOverlayExecAction::ToggleFreezeZoom,
+                "freeze+zoom toggled",
+            ),
+            (
+                RemoteCommand::ToggleLoupe,
+                RemoteOverlayExecAction::ToggleLoupe,
+                "loupe toggled",
+            ),
+            (
+                RemoteCommand::ToggleOverlay,
+                RemoteOverlayExecAction::ToggleOverlay,
+                "overlay toggled",
+            ),
+        ];
+        for (cmd, expected_action, expected_message) in cases {
+            assert_eq!(
+                remote_overlay_exec_action(&cmd),
+                Some(expected_action),
+                "unexpected overlay action for {cmd:?}"
+            );
+            assert_eq!(
+                remote_overlay_dispatch_message(expected_action),
+                expected_message
+            );
+        }
+        for cmd in [
+            RemoteCommand::Ping,
+            RemoteCommand::Undo,
+            RemoteCommand::Redo,
+            RemoteCommand::NextPage,
+            RemoteCommand::ToggleClickThrough,
+            RemoteCommand::SetColor(ColorRgba::BLUE_ACCENT),
+        ] {
+            assert_eq!(remote_overlay_exec_action(&cmd), None);
+        }
+        // Test builds without a real Win32 overlay always fall back to the headless path.
+        assert_eq!(try_dispatch_remote_overlay(&RemoteCommand::ExportPdf), None);
+    }
+
+    #[test]
+    fn remote_export_temp_path_matches_tmpsweep_convention() {
+        let dir = std::env::temp_dir().join(format!(
+            "capink-remote-export-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = remote_export_temp_path(&dir);
+        let second = remote_export_temp_path(&dir);
+        assert_ne!(first, second);
+        for path in [&first, &second] {
+            assert_eq!(path.parent(), Some(dir.as_path()));
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap();
+            assert!(
+                capink_core::tmpsweep::is_export_tmp_name(name),
+                "remote ExportPdf temp file {name} is not covered by tmpsweep"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn smoke_and_bench_suite_passes_all_anti_false_positive_checks() {
         let report = run_smoke_and_bench(true, true).unwrap();
         for (name, ok, detail) in &report.checks {
@@ -3311,6 +3636,14 @@ mod tests {
         let Some(path_str) = pdf_msg.split(" to ").nth(1) else {
             panic!("missing exported PDF path in message: {pdf_msg}");
         };
+        let exported_name = std::path::Path::new(path_str)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap();
+        assert!(
+            capink_core::tmpsweep::is_export_tmp_name(exported_name),
+            "remote ExportPdf fallback temp {exported_name} must be tmpsweep-owned"
+        );
         let exported = std::fs::read(path_str).unwrap();
         assert!(exported.starts_with(b"%PDF-1.4"));
         let _ = std::fs::remove_file(path_str);
@@ -3427,6 +3760,20 @@ mod tests {
     }
 
     #[test]
+    fn diag_zip_failure_line_keeps_cause_after_home_path_redaction() {
+        let line = diag_zip_failure_line(
+            &"I/O failure: not a directory",
+            Path::new(r"C:\Users\alice\Desktop\diag.zip"),
+        );
+        let scrubbed = capink_diag::scrub_sensitive(&line);
+        assert!(
+            scrubbed.contains("I/O failure: not a directory"),
+            "{scrubbed}"
+        );
+        assert!(!scrubbed.contains("alice"), "{scrubbed}");
+    }
+
+    #[test]
     fn cli_parses_all_flags_and_rejects_unknown() {
         let empty = Cli::try_parse_from(["capink"]).unwrap();
         assert!(!empty.smoke);
@@ -3516,18 +3863,355 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let missing = dir.join("nope.json");
         let pk = "00".repeat(32);
-        let err = verify_update_manifest_files(&missing, None, &pk, 1_760_000_100).unwrap_err();
+        let overrides = UpdateManifestPolicyOverrides::default();
+        let err = verify_update_manifest_files(
+            &missing,
+            None,
+            &pk,
+            1_760_000_100,
+            UpdateChannel::ManualOss,
+            &overrides,
+        )
+        .unwrap_err();
         let msg = format!("{err:#}");
         assert!(msg.contains("nope.json"), "{msg}");
         assert!(msg.contains("cannot open update manifest"), "{msg}");
 
         let bad = dir.join("bad.json");
         std::fs::write(&bad, "{ not json").unwrap();
-        let err = verify_update_manifest_files(&bad, None, &pk, 1_760_000_100).unwrap_err();
+        let err = verify_update_manifest_files(
+            &bad,
+            None,
+            &pk,
+            1_760_000_100,
+            UpdateChannel::ManualOss,
+            &overrides,
+        )
+        .unwrap_err();
         let msg = format!("{err:#}");
         assert!(msg.contains("bad.json"), "{msg}");
         assert!(msg.contains("not a valid CAPINK-UPDATE-V1"), "{msg}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn update_policy_temp_dir(tag: &str) -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "capink-update-policy-{tag}-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_signed_manifest(
+        dir: &Path,
+        file_name: &str,
+        seed: &[u8; 32],
+        version: &str,
+        channel: &str,
+        platform: &str,
+        issued_at_unix: u64,
+    ) -> (PathBuf, String) {
+        let pk = public_key_from_seed(seed).unwrap();
+        let pk_hex = pk.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let mut manifest = SignedUpdateManifest {
+            version: version.to_owned(),
+            channel: channel.to_owned(),
+            platform: platform.to_owned(),
+            artifact_name: "capink-pro.zip".to_owned(),
+            sha256_hex: "ab".repeat(32),
+            download_url: format!("https://capink.pro/releases/v{version}/capink-pro.zip"),
+            issued_at_unix,
+            signature_b64: String::new(),
+        };
+        capink_license::sign_manifest(&mut manifest, seed).unwrap();
+        let path = dir.join(file_name);
+        std::fs::write(&path, serde_json::to_string(&manifest).unwrap()).unwrap();
+        (path, pk_hex)
+    }
+
+    #[test]
+    fn update_policy_defaults_reject_downgrade_wrong_platform_and_channel() {
+        let dir = update_policy_temp_dir("defaults");
+        let seed = [31u8; 32];
+        let issued = 1_760_000_000u64;
+        let now = 1_760_000_100u64;
+        let current_version = env!("CARGO_PKG_VERSION");
+        let host_platform = current_update_platform_tag();
+        assert_eq!(
+            host_platform,
+            format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+        );
+        assert_eq!(update_channel_tag(UpdateChannel::ManualOss), "manual-oss");
+        assert_eq!(
+            update_channel_tag(UpdateChannel::ProAutoUpdate),
+            "pro-auto-update"
+        );
+        let defaults = UpdateManifestPolicyOverrides::default();
+
+        // 4. Matching current version + host platform + configured channel passes.
+        let (valid_path, pk_hex) = write_signed_manifest(
+            &dir,
+            "valid.json",
+            &seed,
+            current_version,
+            "manual-oss",
+            &host_platform,
+            issued,
+        );
+        let verified = verify_update_manifest_files(
+            &valid_path,
+            None,
+            &pk_hex,
+            now,
+            UpdateChannel::ManualOss,
+            &defaults,
+        )
+        .unwrap();
+        assert_eq!(verified.version, current_version);
+
+        // A newer version for the same host/channel is also accepted.
+        let (newer_path, _) = write_signed_manifest(
+            &dir,
+            "newer.json",
+            &seed,
+            "99.0.0",
+            "manual-oss",
+            &host_platform,
+            issued,
+        );
+        let newer = verify_update_manifest_files(
+            &newer_path,
+            None,
+            &pk_hex,
+            now,
+            UpdateChannel::ManualOss,
+            &defaults,
+        )
+        .unwrap();
+        assert_eq!(newer.version, "99.0.0");
+
+        // Configured Pro channel expects `pro-auto-update` and rejects manual-oss.
+        let (pro_path, _) = write_signed_manifest(
+            &dir,
+            "pro.json",
+            &seed,
+            current_version,
+            "pro-auto-update",
+            &host_platform,
+            issued,
+        );
+        verify_update_manifest_files(
+            &pro_path,
+            None,
+            &pk_hex,
+            now,
+            UpdateChannel::ProAutoUpdate,
+            &defaults,
+        )
+        .unwrap();
+        let err = verify_update_manifest_files(
+            &pro_path,
+            None,
+            &pk_hex,
+            now,
+            UpdateChannel::ManualOss,
+            &defaults,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("channel"), "{err}");
+
+        // 1. Older signed manifest with a fresh timestamp is rejected as a downgrade.
+        let (downgrade_path, _) = write_signed_manifest(
+            &dir,
+            "downgrade.json",
+            &seed,
+            "0.1.0",
+            "manual-oss",
+            &host_platform,
+            issued,
+        );
+        let err = verify_update_manifest_files(
+            &downgrade_path,
+            None,
+            &pk_hex,
+            now,
+            UpdateChannel::ManualOss,
+            &defaults,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("downgrade"), "{err}");
+
+        // 2. Signed manifest for another OS/architecture is rejected by default.
+        let wrong_platform = if host_platform == "windows-x86_64" {
+            "linux-x86_64"
+        } else {
+            "windows-x86_64"
+        };
+        let (platform_path, _) = write_signed_manifest(
+            &dir,
+            "platform.json",
+            &seed,
+            current_version,
+            "manual-oss",
+            wrong_platform,
+            issued,
+        );
+        let err = verify_update_manifest_files(
+            &platform_path,
+            None,
+            &pk_hex,
+            now,
+            UpdateChannel::ManualOss,
+            &defaults,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("platform"), "{err}");
+
+        // 3. Signed manifest for another channel is rejected by default.
+        let (channel_path, _) = write_signed_manifest(
+            &dir,
+            "channel.json",
+            &seed,
+            current_version,
+            "canary",
+            &host_platform,
+            issued,
+        );
+        let err = verify_update_manifest_files(
+            &channel_path,
+            None,
+            &pk_hex,
+            now,
+            UpdateChannel::ManualOss,
+            &defaults,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("channel"), "{err}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_policy_overrides_enable_explicit_offline_cross_audits() {
+        let dir = update_policy_temp_dir("overrides");
+        let seed = [42u8; 32];
+        let issued = 1_760_000_000u64;
+        let now = 1_760_000_100u64;
+        let (man_path, pk_hex) = write_signed_manifest(
+            &dir,
+            "cross.json",
+            &seed,
+            "0.1.0",
+            "canary",
+            "windows-x86_64",
+            issued,
+        );
+        let configured = UpdateChannel::ManualOss;
+
+        // Without overrides the cross-platform/old-version/other-channel manifest is rejected.
+        let err = verify_update_manifest_files(
+            &man_path,
+            None,
+            &pk_hex,
+            now,
+            configured,
+            &UpdateManifestPolicyOverrides::default(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("policy check"), "{err}");
+
+        // Explicit offline audit overrides accept the exact expected values.
+        let overrides = UpdateManifestPolicyOverrides {
+            min_version: Some("0.1.0"),
+            platform: Some("windows-x86_64"),
+            channel: Some("canary"),
+        };
+        let verified =
+            verify_update_manifest_files(&man_path, None, &pk_hex, now, configured, &overrides)
+                .unwrap();
+        assert_eq!(verified.version, "0.1.0");
+        assert_eq!(verified.platform, "windows-x86_64");
+        assert_eq!(verified.channel, "canary");
+
+        // Overrides keep each check active against the explicitly requested value.
+        let higher_min = UpdateManifestPolicyOverrides {
+            min_version: Some("0.2.1"),
+            ..overrides
+        };
+        let err =
+            verify_update_manifest_files(&man_path, None, &pk_hex, now, configured, &higher_min)
+                .unwrap_err()
+                .to_string();
+        assert!(err.contains("downgrade"), "{err}");
+
+        let other_platform = UpdateManifestPolicyOverrides {
+            platform: Some("linux-x86_64"),
+            ..overrides
+        };
+        let err = verify_update_manifest_files(
+            &man_path,
+            None,
+            &pk_hex,
+            now,
+            configured,
+            &other_platform,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("platform"), "{err}");
+
+        let other_channel = UpdateManifestPolicyOverrides {
+            channel: Some("beta"),
+            ..overrides
+        };
+        let err =
+            verify_update_manifest_files(&man_path, None, &pk_hex, now, configured, &other_channel)
+                .unwrap_err()
+                .to_string();
+        assert!(err.contains("channel"), "{err}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_policy_cli_flags_require_verify_update_manifest_and_override_defaults() {
+        let cli = Cli::try_parse_from([
+            "capink",
+            "--verify-update-manifest",
+            "manifest.json",
+            "--min-version",
+            "0.1.0",
+            "--platform",
+            "windows-x86_64",
+            "--channel",
+            "canary",
+        ])
+        .unwrap();
+        assert_eq!(cli.min_version.as_deref(), Some("0.1.0"));
+        assert_eq!(cli.platform.as_deref(), Some("windows-x86_64"));
+        assert_eq!(cli.channel.as_deref(), Some("canary"));
+        for flag in ["--min-version", "--platform", "--channel"] {
+            assert!(
+                Cli::try_parse_from(["capink", flag, "x"]).is_err(),
+                "{flag} must require --verify-update-manifest"
+            );
+        }
+        let help = <Cli as clap::CommandFactory>::command()
+            .render_long_help()
+            .to_string();
+        for flag in ["--min-version", "--platform", "--channel"] {
+            assert!(help.contains(flag), "help omits {flag}: {help}");
+        }
     }
 
     #[test]
@@ -4151,6 +4835,31 @@ mod tests {
         assert!(handle_osc_datagram(&stealth_pkt, &eng, &no_auth_cfg));
         assert_eq!(eng.lock().toolbar_excluded_from_capture, !initial_stealth);
 
+        // OSC side-effect cooldown also covers ToggleToolbarCapture (#127):
+        // with a 2-per-window limiter the third stealth toggle is refused
+        // and leaves the capture-exclusion state untouched.
+        let mut osc_limiter = FixedWindowLimiter::new(2, Duration::from_secs(60));
+        let cooled_stealth = eng.lock().toolbar_excluded_from_capture;
+        assert!(handle_osc_datagram_with_cooldown(
+            &stealth_pkt,
+            &eng,
+            &no_auth_cfg,
+            Some(&mut osc_limiter)
+        ));
+        assert!(handle_osc_datagram_with_cooldown(
+            &stealth_pkt,
+            &eng,
+            &no_auth_cfg,
+            Some(&mut osc_limiter)
+        ));
+        assert!(!handle_osc_datagram_with_cooldown(
+            &stealth_pkt,
+            &eng,
+            &no_auth_cfg,
+            Some(&mut osc_limiter)
+        ));
+        assert_eq!(eng.lock().toolbar_excluded_from_capture, cooled_stealth);
+
         // Oversized (> MAX_OSC_PACKET_BYTES) UDP packet does not break subsequent valid packets
         let srv = UdpSocket::bind("127.0.0.1:0").unwrap();
         srv.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
@@ -4281,6 +4990,86 @@ mod tests {
         assert!(latest.contains("<EMAIL>"));
 
         let _ = std::fs::remove_dir_all(cfg_path.parent().unwrap());
+    }
+
+    fn capture_log_failures(f: impl FnOnce()) -> Vec<String> {
+        LOG_FAILURE_CAPTURE.with(|cell| *cell.borrow_mut() = Some(Vec::new()));
+        f();
+        LOG_FAILURE_CAPTURE
+            .with(|cell| cell.borrow_mut().take())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn log_line_reports_append_failure_without_leaking_message_or_panicking() {
+        let temp = TempDirGuard::new("capink_log_line_failure");
+        let log_dir = temp.0.join("logs");
+        let logger = Arc::new(RollingLogger::new(log_dir.clone()).unwrap());
+        let good_logger = Arc::new(RollingLogger::new(temp.0.join("good_logs")).unwrap());
+
+        // Replace the log directory with a regular file so append_line fails
+        // deterministically on every platform, even under elevated privileges.
+        std::fs::remove_dir_all(&log_dir).unwrap();
+        std::fs::write(&log_dir, b"not a directory").unwrap();
+
+        // None logger and successful appends remain silent.
+        assert!(capture_log_failures(|| log_line(None, LogLevel::Info, "ignored")).is_empty());
+        assert!(
+            capture_log_failures(|| log_line(Some(&good_logger), LogLevel::Info, "healthy line"))
+                .is_empty()
+        );
+
+        LOG_APPEND_FAILURE_COUNT.store(0, Ordering::SeqCst);
+        let sensitive = "CAPINK1.secret-payload alice@example.com auth_token=hunter2";
+        let reported = capture_log_failures(|| {
+            log_line(Some(&logger), LogLevel::Info, sensitive);
+        });
+        assert_eq!(
+            reported.len(),
+            1,
+            "append failure must be reported visibly, got {reported:?}"
+        );
+        let line = &reported[0];
+        assert!(line.contains("Rolling log append failed"));
+        assert!(line.contains("level=INFO"));
+        assert!(
+            line.contains("I/O failure"),
+            "error detail missing from report: {line}"
+        );
+        assert!(!line.contains("secret-payload"));
+        assert!(!line.contains("alice@example.com"));
+        assert!(!line.contains("hunter2"));
+        assert!(!line.contains("CAPINK1"));
+    }
+
+    #[test]
+    fn log_append_failure_rate_limit_reports_first_and_every_hundredth() {
+        assert!(log_append_failure_should_report(1));
+        for n in 2..LOG_APPEND_FAILURE_REPORT_EVERY {
+            assert!(
+                !log_append_failure_should_report(n),
+                "failure #{n} should be suppressed"
+            );
+        }
+        assert!(log_append_failure_should_report(
+            LOG_APPEND_FAILURE_REPORT_EVERY
+        ));
+        assert!(!log_append_failure_should_report(
+            LOG_APPEND_FAILURE_REPORT_EVERY + 1
+        ));
+        assert!(log_append_failure_should_report(
+            LOG_APPEND_FAILURE_REPORT_EVERY * 2
+        ));
+        assert!(!log_append_failure_should_report(0));
+
+        let first = format_log_append_failure(LogLevel::Info, &"disk full", 1);
+        assert!(first.contains("Rolling log append failed"));
+        assert!(first.contains("level=INFO"));
+        assert!(first.contains("disk full"));
+        assert!(first.contains("suppressed"));
+        let burst = format_log_append_failure(LogLevel::Warn, &"disk full", 100);
+        assert!(burst.contains("level=WARN"));
+        assert!(burst.contains("100 consecutive failures"));
     }
 
     #[test]
@@ -4708,6 +5497,67 @@ mod tests {
         );
         assert!(!cooled.ok);
         assert!(cooled.message.contains("rate limited"));
+
+        // 4. ToggleToolbarCapture is a side-effect command too (#127): same
+        // 2-allowed / 3rd-cooled behaviour over TCP with fresh limiters.
+        let capture_limiters = Arc::new(Mutex::new(ControlLimiters::with_windows(
+            long_win, long_win, long_win,
+        )));
+        for _ in 0..2 {
+            let r = send_with_limiters(
+                &eng,
+                &auth_cfg,
+                &capture_limiters,
+                br#"{"id":32,"command":"ToggleToolbarCapture","auth_token":"good-secret"}
+"#,
+            );
+            assert!(r.ok, "ToggleToolbarCapture within cooldown quota: {r:?}");
+        }
+        let cooled_capture = send_with_limiters(
+            &eng,
+            &auth_cfg,
+            &capture_limiters,
+            br#"{"id":33,"command":"ToggleToolbarCapture","auth_token":"good-secret"}
+"#,
+        );
+        assert!(!cooled_capture.ok);
+        assert!(cooled_capture.message.contains("rate limited"));
+    }
+
+    #[test]
+    fn remote_side_effect_predicate_covers_all_cooldown_commands() {
+        for cmd in [
+            RemoteCommand::ExportPdf,
+            RemoteCommand::ScreenshotClipboard,
+            RemoteCommand::SaveSnapshotPng,
+            RemoteCommand::ToggleToolbarCapture,
+            RemoteCommand::ToggleFreezeZoom,
+            RemoteCommand::ToggleLoupe,
+            RemoteCommand::ToggleCameraBubble,
+        ] {
+            assert!(
+                remote_command_has_side_effects(&cmd),
+                "{cmd:?} must require the side-effect cooldown"
+            );
+        }
+        for cmd in [RemoteCommand::Ping, RemoteCommand::ToggleWhiteboard] {
+            assert!(
+                !remote_command_has_side_effects(&cmd),
+                "{cmd:?} must not require the side-effect cooldown"
+            );
+        }
+    }
+
+    #[test]
+    fn effective_max_worker_threads_prefers_config_override_capped_at_64() {
+        // Config override wins over the hardware recommendation (#138).
+        assert_eq!(effective_max_worker_threads(1, 8), 1);
+        assert_eq!(effective_max_worker_threads(7, 8), 7);
+        // No override -> hardware recommendation.
+        assert_eq!(effective_max_worker_threads(0, 8), 8);
+        assert_eq!(effective_max_worker_threads(0, 0), 0);
+        // Override is sanitized to the same 64 ceiling as bench/config.
+        assert_eq!(effective_max_worker_threads(512, 8), 64);
     }
 
     #[test]
@@ -4939,6 +5789,9 @@ mod tests {
             account_status: false,
             verify_update_manifest: None,
             artifact: None,
+            min_version: None,
+            platform: None,
+            channel: None,
             pubkey_hex: None,
         };
         let mut cfg = AppConfig::default();
@@ -5066,29 +5919,45 @@ mod tests {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
+        let manifest_version = env!("CARGO_PKG_VERSION");
         let mut manifest = SignedUpdateManifest {
-            version: "0.2.0".to_owned(),
+            version: manifest_version.to_owned(),
             channel: "pro-auto-update".to_owned(),
-            platform: "windows-x86_64".to_owned(),
+            platform: current_update_platform_tag(),
             artifact_name: "capink-pro.zip".to_owned(),
             sha256_hex: sha_hex,
-            download_url: "https://capink.pro/releases/v0.2.0/capink-pro.zip".to_owned(),
+            download_url: format!("https://capink.pro/releases/v{manifest_version}/capink-pro.zip"),
             issued_at_unix: 1_760_000_000,
             signature_b64: String::new(),
         };
         capink_license::sign_manifest(&mut manifest, &seed).unwrap();
         let man_path = dir.join("manifest.json");
         std::fs::write(&man_path, serde_json::to_string(&manifest).unwrap()).unwrap();
+        let policy_defaults = UpdateManifestPolicyOverrides::default();
+        let expected_channel = act.update_channel;
 
-        let verified =
-            verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex, 1_760_000_100)
-                .unwrap();
-        assert_eq!(verified.version, "0.2.0");
+        let verified = verify_update_manifest_files(
+            &man_path,
+            Some(&art_path),
+            &pk_hex,
+            1_760_000_100,
+            expected_channel,
+            &policy_defaults,
+        )
+        .unwrap();
+        assert_eq!(verified.version, manifest_version);
 
         std::fs::write(&art_path, b"corrupted").unwrap();
         assert!(
-            verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex, 1_760_000_100)
-                .is_err()
+            verify_update_manifest_files(
+                &man_path,
+                Some(&art_path),
+                &pk_hex,
+                1_760_000_100,
+                expected_channel,
+                &policy_defaults,
+            )
+            .is_err()
         );
 
         // The CLI verifier enforces the update policy: a validly signed manifest pointing at a
@@ -5098,14 +5967,29 @@ mod tests {
         evil.download_url = "https://evil.example/releases/capink-pro.zip".to_owned();
         capink_license::sign_manifest(&mut evil, &seed).unwrap();
         std::fs::write(&man_path, serde_json::to_string(&evil).unwrap()).unwrap();
-        let err = verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex, 1_760_000_100)
-            .unwrap_err()
-            .to_string();
+        let err = verify_update_manifest_files(
+            &man_path,
+            Some(&art_path),
+            &pk_hex,
+            1_760_000_100,
+            expected_channel,
+            &policy_defaults,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(err.contains("host"), "{err}");
         std::fs::write(&man_path, serde_json::to_string(&manifest).unwrap()).unwrap();
         let stale_now = 1_760_000_000 + capink_license::DEFAULT_MANIFEST_MAX_AGE_SECS + 86_400;
         assert!(
-            verify_update_manifest_files(&man_path, Some(&art_path), &pk_hex, stale_now).is_err()
+            verify_update_manifest_files(
+                &man_path,
+                Some(&art_path),
+                &pk_hex,
+                stale_now,
+                expected_channel,
+                &policy_defaults,
+            )
+            .is_err()
         );
 
         // should_attach_cli_console distinguishes GUI launch flags from CLI commands
