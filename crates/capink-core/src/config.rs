@@ -2082,8 +2082,9 @@ mod tests {
             .join("config.json")
     }
 
-    /// The config writer thread and its queue are process-wide: tests that hold the OS file
-    /// lock or flush must not interleave.
+    /// All paths share the writer and the in-process mutex in update_locked_at.
+    /// Keep the 40-write stress test and foreign lock tests out of the FIFO
+    /// flush window. Each test still runs its competing threads concurrently.
     static WRITER_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     fn hold_os_lock(path: &Path) -> fs::File {
@@ -2159,7 +2160,17 @@ mod tests {
         AppConfig::enqueue_update_locked(&path, |cfg| {
             cfg.tools.base_pen_width_dip = 4.0;
         });
-        AppConfig::flush_pending_config_updates();
+        assert!(
+            AppConfig::flush_pending_config_updates_within(CONFIG_FLUSH_TIMEOUT),
+            "writer must acknowledge all three updates before reading disk"
+        );
+        assert!(
+            PENDING_CONFIG_UPDATES
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|u| u.path != path)
+        );
         let cfg = AppConfig::load_or_default(&path);
         assert_eq!(cfg.tools.base_pen_width_dip, 4.0);
         assert_eq!(cfg.tools.highlighter_width_dip, 7.5);
@@ -2805,6 +2816,7 @@ mod tests {
 
     #[test]
     fn update_locked_does_not_lose_concurrent_updates() {
+        let _serial = WRITER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!(
             "capink-cfg-lock-{}-{}",
             std::process::id(),
@@ -2842,6 +2854,7 @@ mod tests {
 
     #[test]
     fn update_locked_waits_for_another_holder_of_the_os_file_lock() {
+        let _serial = WRITER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // Another process holding `<path>.lock` is simulated by a separate open file description,
         // which the in-process mutex knows nothing about.
         let dir = std::env::temp_dir().join(format!(
@@ -2891,6 +2904,7 @@ mod tests {
 
     #[test]
     fn update_locked_reports_save_failure() {
+        let _serial = WRITER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("capink-cfg-lock-fail-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("settings.json").join("child")).unwrap();
