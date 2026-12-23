@@ -662,6 +662,7 @@ export function initDemoController(deps: DemoControllerDeps) {
       });
       if (textInput && !textInput.classList.contains("hidden")) {
         textInput.style.color = engine.activeColor;
+        textInput.focus();
       }
     });
   });
@@ -879,6 +880,10 @@ export function initDemoController(deps: DemoControllerDeps) {
   widthDecBtn?.addEventListener("click", () => applyStrokeWidth(engine.activeStrokeWidth - 1));
   widthIncBtn?.addEventListener("click", () => applyStrokeWidth(engine.activeStrokeWidth + 1));
 
+  const isTextStyleControl = (target: EventTarget | null): boolean =>
+    target instanceof Element &&
+    target.closest(".color-swatch-btn, #demo-font, #demo-text-bold, #demo-text-backdrop") !== null;
+
   textInput?.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
@@ -887,9 +892,34 @@ export function initDemoController(deps: DemoControllerDeps) {
       e.preventDefault();
       e.stopPropagation();
       engine.cancelPendingText();
+    } else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "b") {
+      e.preventDefault();
+      e.stopPropagation();
+      const next = !engine.textBold;
+      engine.setTextBold(next);
+      if (textBoldBtn) setToggleVisual(textBoldBtn, next);
+    } else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      e.stopPropagation();
+      const next = !engine.textBackdrop;
+      engine.setTextBackdrop(next);
+      if (textBackdropBtn) setToggleVisual(textBackdropBtn, next);
     }
   });
-  textInput?.addEventListener("blur", () => engine.commitPendingText());
+  // Safari does not focus buttons on click, so relatedTarget is null there and
+  // the blur guard below cannot see them. Keep the focus in the text input.
+  document
+    .querySelectorAll<HTMLElement>(".color-swatch-btn, #demo-text-bold, #demo-text-backdrop")
+    .forEach((control) => {
+      control.addEventListener("mousedown", (e) => {
+        if (textInput && !textInput.classList.contains("hidden")) e.preventDefault();
+      });
+    });
+
+  textInput?.addEventListener("blur", (e) => {
+    if (isTextStyleControl(e.relatedTarget)) return;
+    engine.commitPendingText();
+  });
 
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && deps.isMobileMenuOpen()) {
