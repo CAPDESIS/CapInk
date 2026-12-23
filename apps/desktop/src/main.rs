@@ -6331,8 +6331,10 @@ mod tests {
         let listener2 = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr2 = listener2.local_addr().unwrap();
         let mut cli2 = TcpStream::connect(addr2).unwrap();
-        cli2.write_all(br#"{"id":1,"command":"ClearBoard"}
-"#)
+        cli2.write_all(
+            br#"{"id":1,"command":"ClearBoard"}
+"#,
+        )
         .unwrap();
         cli2.flush().unwrap();
         let (srv2, _) = listener2.accept().unwrap();
