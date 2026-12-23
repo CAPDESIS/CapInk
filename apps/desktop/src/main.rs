@@ -6326,13 +6326,13 @@ mod tests {
         {
             let mut lim = cooldown_limiters.lock();
             let now = Instant::now();
-            assert!(lim.side_effect_cooldown.allow(now));
+            while lim.side_effect_cooldown.allow(now) {}
         }
         let listener2 = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr2 = listener2.local_addr().unwrap();
         let mut cli2 = TcpStream::connect(addr2).unwrap();
         cli2.write_all(
-            br#"{"id":1,"command":"ClearBoard"}
+            br#"{"id":1,"command":"ToggleFreezeZoom"}
 "#,
         )
         .unwrap();
@@ -6346,8 +6346,14 @@ mod tests {
         });
         std::thread::sleep(Duration::from_millis(12));
         let free_during_cooldown_reject = cooldown_limiters.try_lock().is_some();
+        let mut reply = String::new();
+        cli2.read_to_string(&mut reply).unwrap();
         drop(cli2);
         handle2.join().unwrap();
+        assert!(
+            reply.contains("cooldown active"),
+            "the request must take the cooldown branch, got {reply}"
+        );
         assert!(
             free_during_cooldown_reject,
             "limiters mutex must not be held during side-effect cooldown finish_control_response"
