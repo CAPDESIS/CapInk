@@ -20,3 +20,41 @@
 
 /_astro/*
   Cache-Control: public, max-age=31536000, immutable
+
+/version.json
+  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
+
+# Sin hash en el nombre: se revalidan siempre (issue 157).
+/theme-init.js
+  Cache-Control: public, max-age=0, must-revalidate
+
+/index.html
+  Cache-Control: public, max-age=0, must-revalidate
+
+/404.html
+  Cache-Control: public, max-age=0, must-revalidate
+
+# Iconos y previews con nombre estable: un día de caché, sin inmutable.
+/favicon.ico
+  Cache-Control: public, max-age=86400, must-revalidate
+
+/favicon.svg
+  Cache-Control: public, max-age=86400, must-revalidate
+
+/apple-touch-icon.png
+  Cache-Control: public, max-age=86400, must-revalidate
+
+/og-preview.png
+  Cache-Control: public, max-age=86400, must-revalidate
+
+/og-preview.svg
+  Cache-Control: public, max-age=86400, must-revalidate
+
+/robots.txt
+  Cache-Control: public, max-age=3600, must-revalidate
+
+/sitemap-index.xml
+  Cache-Control: public, max-age=3600, must-revalidate
+
+/sitemap-0.xml
+  Cache-Control: public, max-age=3600, must-revalidate

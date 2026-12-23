@@ -1,12 +1,30 @@
 ---
+import { faviconURL } from "../data/favicon";
 import "../styles/global.css";
 import { SITE, SOFTWARE_SCHEMA } from "../data/site";
 import { translations } from "../data/i18n";
 
 const en = translations.en;
+
+// Optional per-page overrides (404 page); homepage defaults are unchanged.
+interface Props {
+  title?: string;
+  description?: string;
+  robots?: string;
+  /** i18n keys re-applied by the language switcher (the 404 page uses its own). */
+  titleKey?: "page_title" | "nf_page_title";
+  descriptionKey?: "meta_description" | "nf_meta_description";
+}
+const {
+  title = en.page_title,
+  description = en.meta_description,
+  robots = "index, follow",
+  titleKey = "page_title",
+  descriptionKey = "meta_description",
+} = Astro.props;
 ---
 <!doctype html>
-<html lang="en">
+<html lang="en" data-title-key={titleKey} data-description-key={descriptionKey}>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -16,33 +34,36 @@ const en = translations.en;
     />
     <script is:inline src="/theme-init.js"></script>
     <meta name="referrer" content="strict-origin-when-cross-origin" />
-    <meta name="robots" content="index, follow" />
+    <meta name="robots" content={robots} />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafbfc" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0e17" />
-    <title>{en.page_title}</title>
-    <meta id="meta-description" name="description" content={en.meta_description} />
+    <title>{title}</title>
+    <meta id="meta-description" name="description" content={description} />
     <link rel="canonical" href={SITE.url} />
     <link rel="alternate" hreflang="en" href={SITE.url} />
-    <link rel="alternate" hreflang="es" href={SITE.url} />
+    <!-- No hreflang="es": the only served document is the English SSR page
+         at SITE.url (Spanish is applied client-side), so an es alternate
+         pointing at the same URL violates the hreflang contract (#193).
+         Re-add it together with a real /es/ route, not before. -->
     <link rel="alternate" hreflang="x-default" href={SITE.url} />
     <meta property="og:site_name" content={SITE.name} />
     <meta id="meta-og-locale" property="og:locale" content="en_US" />
     <meta id="meta-og-locale-alt" property="og:locale:alternate" content="es_MX" />
-    <meta property="og:title" content={en.page_title} />
-    <meta property="og:description" content={en.meta_description} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
     <meta property="og:url" content={SITE.url} />
     <meta property="og:image" content={`${SITE.url}og-preview.png`} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content={en.page_title} />
+    <meta property="og:image:alt" content={title} />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content={en.page_title} />
-    <meta name="twitter:description" content={en.meta_description} />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={`${SITE.url}og-preview.png`} />
     <link rel="icon" sizes="any" href="/favicon.ico" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href={faviconURL} />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <script type="application/ld+json" set:html={SOFTWARE_SCHEMA} />
   </head>

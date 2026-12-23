@@ -1,4 +1,5 @@
 ---
+import { faviconURL } from "../../data/favicon";
 import Container from "../ui/Container.astro";
 import Icon from "../ui/Icon.astro";
 import { SITE } from "../../data/site";
@@ -6,13 +7,20 @@ import { translations, type TranslationKey } from "../../data/i18n";
 
 const en = translations.en;
 
+// Rooted anchors (`/#demo`) are only used outside the home page (the 404 page), where a bare
+// `#demo` points at nothing. On the home page they stay same-document anchors.
+interface Props {
+  rooted?: boolean;
+}
+const { rooted = false } = Astro.props;
+const prefix = rooted ? "/" : "";
 const navLinks: readonly { href: string; key: TranslationKey }[] = [
-  { href: "#demo", key: "nav_demo" },
-  { href: "#use-cases", key: "nav_use_cases" },
-  { href: "#features", key: "nav_features" },
-  { href: "#compare", key: "nav_compare" },
-  { href: "#pricing", key: "nav_pricing" },
-  { href: "#architecture", key: "nav_engineering" },
+  { href: `${prefix}#demo`, key: "nav_demo" },
+  { href: `${prefix}#use-cases`, key: "nav_use_cases" },
+  { href: `${prefix}#features`, key: "nav_features" },
+  { href: `${prefix}#compare`, key: "nav_compare" },
+  { href: `${prefix}#pricing`, key: "nav_pricing" },
+  { href: `${prefix}#architecture`, key: "nav_engineering" },
 ];
 ---
 <header class="site-header sticky top-0 z-40">
@@ -22,7 +30,7 @@ const navLinks: readonly { href: string; key: TranslationKey }[] = [
       class="site-header-brand flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-lg font-semibold tracking-tight text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
     >
       <img
-        src="/favicon.svg"
+        src={faviconURL}
         alt={en.logo_alt}
         data-i18n-alt="logo_alt"
         class="h-7 w-7 shrink-0 sm:h-8 sm:w-8"

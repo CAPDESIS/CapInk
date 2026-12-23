@@ -107,6 +107,12 @@ pub struct EngineConfig {
     pub fading_lifetime_ms: u64,
     pub palm_rejection: PalmRejectionConfig,
     pub quality_policy: QualityPolicy,
+    /// User-configured software-renderer worker cap from
+    /// `performance.max_worker_threads` (0 = hardware recommendation).
+    /// Carried on the engine so live software-render paths (headless
+    /// snapshot PNG) can honour it, not only smoke/bench (#138).
+    #[serde(default)]
+    pub max_worker_threads: usize,
 }
 
 impl Default for EngineConfig {
@@ -117,6 +123,7 @@ impl Default for EngineConfig {
             fading_lifetime_ms: 2_200,
             palm_rejection: PalmRejectionConfig::default(),
             quality_policy: QualityPolicy::default(),
+            max_worker_threads: 0,
         }
     }
 }
@@ -887,6 +894,16 @@ impl CapInkEngine {
         if !self.presenter_hud_enabled {
             return;
         }
+        self.push_action_hud_inner(label, now_us);
+    }
+
+    /// Outcome notices (clipboard/export/settings feedback) are not presenter
+    /// decorations: they must reach the user even with Presenter HUD off.
+    pub fn push_action_hud_always(&mut self, label: &'static str, now_us: u64) {
+        self.push_action_hud_inner(label, now_us);
+    }
+
+    fn push_action_hud_inner(&mut self, label: &'static str, now_us: u64) {
         self.last_seen_us = self.last_seen_us.max(now_us);
         self.action_hud = ActionHudState {
             label: Some(label),
@@ -1250,6 +1267,28 @@ impl CapInkEngine {
     }
 
     pub fn set_monitor(&mut self, monitor: MonitorRect) {
+        // A real geometry change (other monitor, origin or physical size) mid-gesture must not
+        // carry the in-progress interaction or a frozen frame captured at the old
+        // resolution/orientation across the jump (#201). WM_DISPLAYCHANGE also arrives for
+        // changes on OTHER monitors, so an identical geometry keeps strokes, text editing and
+        // the frozen screen untouched.
+        let current = self.doc.monitor;
+        let geometry_changed = current.id != monitor.id
+            || current.phys_x != monitor.phys_x
+            || current.phys_y != monitor.phys_y
+            || current.physical_width() != monitor.physical_width()
+            || current.physical_height() != monitor.physical_height();
+        if geometry_changed {
+            self.cancel_active_interaction();
+            // Magnifier and Redact also read `frozen_frame` outside FrozenScreen, so drop it
+            // and reset the zoom whatever the mode is.
+            self.frozen_frame = None;
+            self.zoom_scale = 1.0;
+            self.zoom_center = (0.5, 0.5);
+            if self.doc.mode == BoardMode::FrozenScreen {
+                self.set_board_mode(BoardMode::Transparent);
+            }
+        }
         self.doc.monitor = monitor;
         self.doc.recompute_all_bounds();
         for page in &mut self.pages {
@@ -1447,6 +1486,7 @@ impl CapInkEngine {
         self.quality = QualityController::with_max_tier(clean.performance.quality_policy, max_tier);
         self.quality.set_on_battery(self.on_battery);
 
+        self.config.max_worker_threads = clean.performance.max_worker_threads;
         self.max_undo_depth = clean.performance.max_undo_depth;
         self.history.set_max_depth(self.max_undo_depth);
         for page in &mut self.pages {
@@ -1844,9 +1884,11 @@ impl CapInkEngine {
         if self.spotlight_pos.take().is_some() {
             self.tiles.mark_all_dirty();
         }
-        if let Some(session) = self.active_text_session.take() {
-            self.mark_text_session_dirty(&session);
-        }
+        // Cancelling a text re-edit must restore the original item that was
+        // removed from the document when the session opened; dropping the
+        // session here would permanently lose it (not even undoable),
+        // e.g. when clear() snapshots the board right after cancelling (#188).
+        self.cancel_text_edit();
         self.filter.reset();
     }
 
@@ -3230,11 +3272,11 @@ impl CapInkEngine {
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some(op) = self.history.pop_undo() else {
+        let Some(mut op) = self.history.pop_undo() else {
             return false;
         };
         let tilt_mult = self.stroke_dirty_tilt_mult();
-        match &op {
+        match &mut op {
             HistoryOp::AddStroke(s) => {
                 if let Some(pos) = self.doc.strokes.iter().rposition(|x| x.id == s.id) {
                     let removed = self.doc.strokes.remove(pos);
@@ -3312,10 +3354,12 @@ impl CapInkEngine {
                 texts,
                 steps,
             } => {
-                self.doc.strokes = strokes.clone();
-                self.doc.shapes = shapes.clone();
-                self.doc.texts = texts.clone();
-                self.doc.steps = steps.clone();
+                // Move the saved board out of the history op instead of cloning every stroke,
+                // shape, text and step. `redo` moves the document vectors back into the op.
+                self.doc.strokes = std::mem::take(strokes);
+                self.doc.shapes = std::mem::take(shapes);
+                self.doc.texts = std::mem::take(texts);
+                self.doc.steps = std::mem::take(steps);
                 self.fading_stroke_count = self.doc.strokes.iter().filter(|s| s.fading).count();
                 self.tiles.mark_all_dirty();
             }
@@ -3330,11 +3374,11 @@ impl CapInkEngine {
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(op) = self.history.pop_redo() else {
+        let Some(mut op) = self.history.pop_redo() else {
             return false;
         };
         let tilt_mult = self.stroke_dirty_tilt_mult();
-        match &op {
+        match &mut op {
             HistoryOp::AddStroke(s) => {
                 if s.fading {
                     self.fading_stroke_count += 1;
@@ -3402,11 +3446,18 @@ impl CapInkEngine {
                     mark_step_dirty_in(&self.doc.monitor, &mut self.tiles, &removed);
                 }
             }
-            HistoryOp::ClearBoard { .. } => {
-                self.doc.strokes.clear();
-                self.doc.shapes.clear();
-                self.doc.texts.clear();
-                self.doc.steps.clear();
+            HistoryOp::ClearBoard {
+                strokes,
+                shapes,
+                texts,
+                steps,
+            } => {
+                // Capture the current board by move so a following undo restores it without
+                // cloning; the undo stack owns the op until it is popped again.
+                *strokes = std::mem::take(&mut self.doc.strokes);
+                *shapes = std::mem::take(&mut self.doc.shapes);
+                *texts = std::mem::take(&mut self.doc.texts);
+                *steps = std::mem::take(&mut self.doc.steps);
                 self.fading_stroke_count = 0;
                 self.tiles.mark_all_dirty();
             }
@@ -4624,7 +4675,9 @@ mod tests {
         cfg.input.palm_rejection.strict_stylus_only = false;
         cfg.input.palm_rejection.post_lift_guard_ms = 200;
         cfg.performance.max_undo_depth = 20;
+        cfg.performance.max_worker_threads = 7;
         engine.apply_app_config(&cfg);
+        assert_eq!(engine.config.max_worker_threads, 7);
 
         assert!(engine.shape_filled);
         assert_eq!(engine.stroke_style, StrokeStyleKind::Dashed);
@@ -5657,6 +5710,98 @@ mod tests {
     }
 
     #[test]
+    fn set_monitor_cancels_interaction_and_invalidates_frozen_frame() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+
+        // Mid-gesture stroke in progress when the monitor changes.
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.5, 1_000_000),
+        );
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Move,
+            PointSample::new(0.3, 0.25, 0.5, 1_100_000),
+        );
+        assert!(engine.active_stroke().is_some());
+
+        // Frozen frame captured at the old resolution/orientation.
+        engine.set_frozen_frame(Some(FrozenFrame {
+            width: 2,
+            height: 2,
+            rgba: vec![255; 16],
+        }));
+        engine.set_board_mode(BoardMode::FrozenScreen);
+        assert_eq!(engine.doc.mode, BoardMode::FrozenScreen);
+        assert!(engine.frozen_frame.is_some());
+
+        // Rotate to portrait geometry: the gesture and the frozen frame
+        // belong to the old monitor and must not survive the jump (#201).
+        let mon2 = MonitorRect::new(MonitorId(1), 0, 0, 720, 1280, 1.0).unwrap();
+        engine.set_monitor(mon2);
+
+        assert!(engine.active_stroke().is_none());
+        assert_ne!(engine.doc.mode, BoardMode::FrozenScreen);
+        assert!(engine.frozen_frame.is_none());
+        assert_eq!(engine.doc.monitor, mon2);
+    }
+
+    #[test]
+    fn set_monitor_with_same_geometry_keeps_stroke_and_frozen_screen() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        engine.handle_pointer(
+            PointerSource::Mouse,
+            PenButton::Primary,
+            PointerPhase::Down,
+            PointSample::new(0.2, 0.2, 0.5, 1_000_000),
+        );
+        engine.set_frozen_frame(Some(FrozenFrame {
+            width: 2,
+            height: 2,
+            rgba: vec![255; 16],
+        }));
+        engine.set_board_mode(BoardMode::FrozenScreen);
+        engine.set_zoom(2.0, (0.3, 0.4));
+
+        // Same id, origin and physical size: a display change on
+        // another monitor must not wipe the user's work.
+        let same = MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap();
+        engine.set_monitor(same);
+
+        assert!(engine.active_stroke().is_some());
+        assert_eq!(engine.doc.mode, BoardMode::FrozenScreen);
+        assert!(engine.frozen_frame.is_some());
+        assert_eq!(engine.zoom_scale, 2.0);
+    }
+
+    #[test]
+    fn set_monitor_geometry_change_drops_frozen_frame_outside_frozen_mode() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        // Magnifier/Redact style use: a frozen frame while the board is Transparent.
+        engine.set_frozen_frame(Some(FrozenFrame {
+            width: 2,
+            height: 2,
+            rgba: vec![255; 16],
+        }));
+        engine.set_zoom(2.0, (0.3, 0.4));
+        assert_eq!(engine.doc.mode, BoardMode::Transparent);
+        assert!(engine.frozen_frame.is_some());
+
+        let moved = MonitorRect::new(MonitorId(2), 1280, 0, 1280, 720, 1.0).unwrap();
+        engine.set_monitor(moved);
+
+        assert!(engine.frozen_frame.is_none());
+        assert_eq!(engine.zoom_scale, 1.0);
+        assert_eq!(engine.zoom_center, (0.5, 0.5));
+    }
+
+    #[test]
     fn frozen_frame_generation_unfreeze_and_fading_up_timestamp() {
         let mon = MonitorRect::new(MonitorId(1), 0, 0, 1280, 720, 1.0).unwrap();
         let mut engine = CapInkEngine::new(mon, EngineConfig::default());
@@ -6103,6 +6248,15 @@ mod tests {
         assert!(!engine.has_active_animations());
         assert!(!engine.tick(1_600_000));
 
+        // 2b. Outcome notices bypass the presenter gate; decorations do not.
+        engine.presenter_hud_enabled = false;
+        engine.push_action_hud("Gated", 2_000_000);
+        assert_eq!(engine.active_action_hud(2_000_000), None);
+        engine.push_action_hud_always("Always", 2_000_000);
+        assert_eq!(engine.active_action_hud(2_000_000), Some("Always"));
+        engine.presenter_hud_enabled = true;
+        engine.action_hud.label = None;
+
         // 3. Presenter Timer repaints only on whole-second changes and stops cleanly at 0
         engine.timer_adjust_secs(-290); // 10s visible
         engine.toggle_timer(2_000_000); // hide first
@@ -6258,6 +6412,45 @@ mod tests {
         engine.set_active_tool(ToolKind::Pen);
         assert!(engine.active_shape_preview().is_none());
         assert!(engine.doc.shapes.is_empty());
+    }
+
+    #[test]
+    fn cancel_and_clear_during_text_reedit_restore_original_item() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        engine.add_text_block((0.1, 0.1), 24.0, "T0".to_string());
+        engine.add_text_block((0.1, 0.4), 24.0, "T1".to_string());
+        let ids: Vec<u64> = engine.doc.texts.iter().map(|t| t.id).collect();
+
+        // Cancelling the interaction mid-reedit restores the original item
+        // (unedited) instead of discarding it with the session (#188).
+        assert!(engine.begin_reedit_text_at((0.11, 0.4)));
+        engine.text_insert_str(" edited");
+        assert_eq!(engine.doc.texts.len(), 1);
+        engine.cancel_active_interaction();
+        assert!(engine.active_text_session().is_none());
+        let restored: Vec<(u64, &str)> = engine
+            .doc
+            .texts
+            .iter()
+            .map(|t| (t.id, t.markdown.as_str()))
+            .collect();
+        assert_eq!(restored, [(ids[0], "T0"), (ids[1], "T1")]);
+
+        // Clearing mid-reedit snapshots the restored original into the
+        // ClearBoard history op, so undo recovers it (no permanent loss).
+        assert!(engine.begin_reedit_text_at((0.11, 0.4)));
+        engine.text_insert_str(" edited again");
+        engine.clear();
+        assert!(engine.doc.texts.is_empty());
+        assert!(engine.undo());
+        let restored: Vec<(u64, &str)> = engine
+            .doc
+            .texts
+            .iter()
+            .map(|t| (t.id, t.markdown.as_str()))
+            .collect();
+        assert_eq!(restored, [(ids[0], "T0"), (ids[1], "T1")]);
     }
 
     #[test]
@@ -6823,5 +7016,198 @@ mod tests {
             .map(|s| s.base_width_dip)
             .collect();
         assert_eq!(widths, vec![crate::model::MAX_STROKE_WIDTH_DIP, 0.0, 6.5]);
+    }
+
+    fn draw_pen_stroke_with_points(
+        engine: &mut CapInkEngine,
+        base_x: f32,
+        base_y: f32,
+        points: usize,
+        timestamp_us: u64,
+    ) {
+        engine.active_tool = ToolKind::Pen;
+        for index in 0..points {
+            let phase = if index == 0 {
+                PointerPhase::Down
+            } else if index + 1 == points {
+                PointerPhase::Up
+            } else {
+                PointerPhase::Move
+            };
+            let step = index as f32 * 0.001;
+            assert_eq!(
+                engine.handle_pointer(
+                    PointerSource::Pen,
+                    PenButton::Primary,
+                    phase,
+                    PointSample::new(
+                        base_x + step,
+                        base_y + step * 0.5,
+                        0.5,
+                        timestamp_us + index as u64 * 1_000,
+                    ),
+                ),
+                PointerResolution::Applied
+            );
+        }
+    }
+
+    #[test]
+    fn clear_board_undo_redo_swaps_owned_vectors_and_restores_fading_across_cycles() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+
+        // 90 solid strokes + 10 fading strokes, each with 10 points.
+        for id in 1..=100u64 {
+            let fading = id > 90;
+            let points = (0..10)
+                .map(|point| {
+                    PointSample::new(
+                        0.02 + (id % 10) as f32 * 0.09 + point as f32 * 0.002,
+                        0.05 + (id / 10) as f32 * 0.08 + point as f32 * 0.001,
+                        0.5,
+                        id * 100_000 + point as u64 * 1_000,
+                    )
+                })
+                .collect();
+            engine.doc.strokes.push(Stroke {
+                id,
+                tool: ToolKind::Pen,
+                points,
+                fading,
+                created_at_us: id * 100_000,
+                ..Stroke::default()
+            });
+        }
+        // 2 solid + 1 fading shape, text and step badge.
+        for id in 201..=203u64 {
+            let fading = id == 203;
+            engine.doc.shapes.push(ShapeItem {
+                id,
+                fading,
+                ..ShapeItem::default()
+            });
+            engine.doc.texts.push(TextItem {
+                id,
+                markdown: format!("Note {id}"),
+                fading,
+                ..TextItem::default()
+            });
+            engine.doc.steps.push(StepBadgeItem {
+                id,
+                number: (id - 200) as u32,
+                fading,
+                ..StepBadgeItem::default()
+            });
+        }
+        engine.recount_fading();
+
+        assert_eq!(engine.doc.strokes.len(), 100);
+        assert_eq!(engine.doc.shapes.len(), 3);
+        assert_eq!(engine.doc.texts.len(), 3);
+        assert_eq!(engine.doc.steps.len(), 3);
+        assert_eq!(
+            engine
+                .doc
+                .strokes
+                .iter()
+                .map(|s| s.points.len())
+                .sum::<usize>(),
+            1_000
+        );
+        assert_eq!(engine.fading_stroke_count, 10);
+        assert_eq!(engine.fading_item_count, 3);
+        assert!(engine.has_active_animations());
+
+        let expected_strokes = engine.doc.strokes.clone();
+        let expected_shapes = engine.doc.shapes.clone();
+        let expected_texts = engine.doc.texts.clone();
+        let expected_steps = engine.doc.steps.clone();
+        let stroke_ids: Vec<u64> = expected_strokes.iter().map(|s| s.id).collect();
+
+        engine.clear();
+        assert!(engine.doc.strokes.is_empty());
+        assert!(engine.doc.shapes.is_empty());
+        assert!(engine.doc.texts.is_empty());
+        assert!(engine.doc.steps.is_empty());
+        assert_eq!(engine.fading_stroke_count, 0);
+        assert_eq!(engine.fading_item_count, 0);
+        assert!(!engine.has_active_animations());
+        assert!(!engine.take_dirty_tiles().is_empty());
+
+        // Multiple undo/redo cycles must move the same owned vectors back and forth.
+        for cycle in 0..4 {
+            let rev_before_undo = engine.committed_revision();
+            assert!(engine.undo(), "undo cycle {cycle}");
+            assert_eq!(engine.doc.strokes, expected_strokes, "cycle {cycle}");
+            assert_eq!(
+                engine.doc.strokes.iter().map(|s| s.id).collect::<Vec<_>>(),
+                stroke_ids,
+                "stroke order/ids cycle {cycle}"
+            );
+            assert_eq!(engine.doc.shapes, expected_shapes, "cycle {cycle}");
+            assert_eq!(engine.doc.texts, expected_texts, "cycle {cycle}");
+            assert_eq!(engine.doc.steps, expected_steps, "cycle {cycle}");
+            assert_eq!(engine.fading_stroke_count, 10, "cycle {cycle}");
+            assert_eq!(engine.fading_item_count, 3, "cycle {cycle}");
+            assert!(engine.has_active_animations(), "cycle {cycle}");
+            assert_eq!(engine.committed_revision(), rev_before_undo + 1);
+            assert!(!engine.take_dirty_tiles().is_empty(), "cycle {cycle}");
+
+            let rev_before_redo = engine.committed_revision();
+            assert!(engine.redo(), "redo cycle {cycle}");
+            assert!(engine.doc.strokes.is_empty(), "cycle {cycle}");
+            assert!(engine.doc.shapes.is_empty(), "cycle {cycle}");
+            assert!(engine.doc.texts.is_empty(), "cycle {cycle}");
+            assert!(engine.doc.steps.is_empty(), "cycle {cycle}");
+            assert_eq!(engine.fading_stroke_count, 0, "cycle {cycle}");
+            assert_eq!(engine.fading_item_count, 0, "cycle {cycle}");
+            assert!(!engine.has_active_animations(), "cycle {cycle}");
+            assert_eq!(engine.committed_revision(), rev_before_redo + 1);
+            assert!(!engine.take_dirty_tiles().is_empty(), "cycle {cycle}");
+        }
+
+        // A final undo after redo must still restore the complete board (redo captured it).
+        assert!(engine.undo());
+        assert_eq!(engine.doc.strokes, expected_strokes);
+        assert_eq!(engine.doc.shapes, expected_shapes);
+        assert_eq!(engine.doc.texts, expected_texts);
+        assert_eq!(engine.doc.steps, expected_steps);
+        assert_eq!(engine.fading_stroke_count, 10);
+        assert_eq!(engine.fading_item_count, 3);
+        assert!(engine.redo());
+        assert!(engine.doc.strokes.is_empty());
+        assert!(!engine.redo());
+    }
+
+    #[test]
+    fn clear_board_undo_then_new_edit_drops_redo_and_keeps_history_consistent() {
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        draw_pen_stroke_with_points(&mut engine, 0.1, 0.1, 4, 1_000);
+        draw_pen_stroke_with_points(&mut engine, 0.3, 0.3, 4, 10_000);
+        engine.add_text_block((0.5, 0.5), 16.0, "Keep".into());
+        let expected_strokes = engine.doc.strokes.clone();
+        let expected_texts = engine.doc.texts.clone();
+
+        engine.clear();
+        assert!(engine.undo());
+        assert_eq!(engine.doc.strokes, expected_strokes);
+        assert_eq!(engine.doc.texts, expected_texts);
+
+        // A new edit after undo must invalidate the pending ClearBoard redo.
+        draw_pen_stroke_with_points(&mut engine, 0.7, 0.7, 4, 20_000);
+        assert_eq!(engine.doc.strokes.len(), expected_strokes.len() + 1);
+        assert_eq!(engine.doc.texts, expected_texts);
+        assert!(!engine.redo());
+        assert_eq!(engine.doc.strokes.len(), expected_strokes.len() + 1);
+        assert_eq!(engine.doc.texts, expected_texts);
+
+        // Undo removes the new stroke, leaving the restored board untouched.
+        assert!(engine.undo());
+        assert_eq!(engine.doc.strokes, expected_strokes);
+        assert_eq!(engine.doc.texts, expected_texts);
+        assert!(engine.redo());
+        assert_eq!(engine.doc.strokes.len(), expected_strokes.len() + 1);
     }
 }

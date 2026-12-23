@@ -53,6 +53,11 @@ pub fn is_export_tmp_name(name: &str) -> bool {
     n == 3
 }
 
+/// Builds the `.capink-pdf-<pid>-<nonce>-<seq>.tmp` name accepted by [`is_export_tmp_name`].
+pub fn export_pdf_tmp_name(pid: u32, nonce: u128, seq: u64) -> String {
+    format!(".capink-pdf-{pid}-{nonce}-{seq}.tmp")
+}
+
 /// Removes stale temp files in `dir` whose file name satisfies `is_own_tmp`. Returns how many
 /// were removed. Missing or unreadable directories are ignored.
 pub fn sweep_stale_tmp(dir: &Path, min_age: Duration, is_own_tmp: impl Fn(&str) -> bool) -> usize {
@@ -136,6 +141,9 @@ mod tests {
         assert!(!is_config_tmp_name("other.json.1.2.tmp", "config.json"));
         assert!(is_export_tmp_name(".capink-snap-12-34567-8.tmp"));
         assert!(is_export_tmp_name(".capink-pdf-12-34567-8.tmp"));
+        let generated = export_pdf_tmp_name(12, 34567, 8);
+        assert_eq!(generated, ".capink-pdf-12-34567-8.tmp");
+        assert!(is_export_tmp_name(&generated));
         assert!(!is_export_tmp_name(".capink-snap-12-34567.tmp"));
         assert!(!is_export_tmp_name("report.tmp"));
         assert!(!is_export_tmp_name(".capink-snap-a-b-c.tmp"));

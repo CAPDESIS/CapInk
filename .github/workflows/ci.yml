@@ -48,6 +48,15 @@ jobs:
       - if: matrix.os == 'ubuntu-latest'
         name: Verify C11 FFI header syntax
         run: cc -std=c11 -Wall -Wextra -Werror -fsyntax-only crates/capink-ffi/include/capink.h
+      - if: matrix.os == 'ubuntu-latest'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+      - if: matrix.os == 'ubuntu-latest'
+        name: Verify README Homebrew install instructions match local formula
+        run: |
+          node scripts/check-homebrew-doc.mjs
+          node --test scripts/check-homebrew-doc.test.mjs
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - if: matrix.os == 'ubuntu-latest'
         name: Doc-tests must actually run (0 doc-tests in a documented crate is a vacuous pass)
@@ -326,7 +335,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 22
+          node-version: 24.23.0
           cache: npm
           cache-dependency-path: web/site/package-lock.json
       - name: Validate Stream Deck plugin manifest and bridge syntax
@@ -364,34 +373,12 @@ jobs:
             }
             console.log("Validated Stream Deck Icon/CategoryIcon + 23 actions, all @1x/@2x icons, and bridge.js UUID mappings.");
           '
-          node -e '
-            const http = require("http");
-            const crypto = require("crypto");
-            const assert = require("assert");
-            const bridge = require("./plugins/streamdeck/com.capdesis.capink.sdPlugin/bridge.js");
-            assert.strictEqual(bridge.parsePortString("9002"), 9002);
-            assert.strictEqual(bridge.parsePortString("9002abc"), null);
-            assert.strictEqual(bridge.isLoopbackHost(" 127.0.0.1 "), true);
-            const server = http.createServer();
-            server.on("upgrade", (req, socket) => {
-              const key = req.headers["sec-websocket-key"];
-              const accept = crypto.createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
-              socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n");
-              const msg = Buffer.from(JSON.stringify({ event: "keyDown", action: "com.capdesis.capink.pen", context: "ctx1", payload: { settings: { port: 1 } } }), "utf8");
-              const hdr = Buffer.from([0x81, msg.length]);
-              socket.write(Buffer.concat([hdr, msg]));
-            });
-            server.listen(0, "127.0.0.1", () => {
-              const { port } = server.address();
-              const prevWs = globalThis.WebSocket;
-              globalThis.WebSocket = undefined;
-              const ws = bridge.startStreamDeckPlugin(["-port", String(port), "-pluginUUID", "u1", "-registerEvent", "reg"]);
-              assert(ws, "Expected fallback localhost WebSocket client when globalThis.WebSocket is undefined");
-              setTimeout(() => { ws.close(); if (server.closeAllConnections) server.closeAllConnections(); server.close(); globalThis.WebSocket = prevWs; console.log("Verified Stream Deck Node 20 RFC 6455 fallback."); process.exit(0); }, 350);
-            });
-          '
       - name: Verify Stream Deck bridge reconnect
         run: node plugins/streamdeck/bridge.reconnect.test.js
+      - name: Verify Stream Deck bridge port validation
+        run: node plugins/streamdeck/bridge.port-validation.test.js
+      - name: Verify Stream Deck keyDown dispatch and Property Inspector (#211)
+        run: node --test plugins/streamdeck/bridge.keydown.test.js plugins/streamdeck/pi.test.js
       - name: Verify User Manual Markdown & PDF determinism
         run: |
           node scripts/generate-manual.mjs --check
@@ -404,6 +391,7 @@ jobs:
         run: |
           npm ci
           npm audit --audit-level=moderate
+          npm test
           npm run build
           node check-dist.mjs
           test -f dist/theme-init.js
@@ -447,3 +435,5 @@ jobs:
         run: |
           node scripts/check-security-cet-claims.mjs
           node --test scripts/check-security-cet-claims.test.mjs
+      - name: Verify deploy live-check covers canonical host and cache contract
+        run: node --test scripts/check-deploy-live.test.mjs
