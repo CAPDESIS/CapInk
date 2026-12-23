@@ -630,11 +630,14 @@ function startStreamDeckPlugin(argv = process.argv.slice(2), options = {}) {
             : createLocalhostWebSocket(port);
         };
   const timer = typeof options.setTimeoutFn === "function" ? options.setTimeoutFn : setTimeout;
+  const clearTimer =
+    typeof options.clearTimeoutFn === "function" ? options.clearTimeoutFn : clearTimeout;
 
   let ws = null;
   let stopped = false;
   let attempt = 0;
   let reconnectScheduled = false;
+  let reconnectHandle = null;
 
   const scheduleReconnect = () => {
     if (stopped || reconnectScheduled) {
@@ -643,13 +646,11 @@ function startStreamDeckPlugin(argv = process.argv.slice(2), options = {}) {
     reconnectScheduled = true;
     const delay = reconnectDelayMs(attempt);
     attempt += 1;
-    const handle = timer(() => {
+    reconnectHandle = timer(() => {
+      reconnectHandle = null;
       reconnectScheduled = false;
       connect();
     }, delay);
-    if (handle && typeof handle.unref === "function") {
-      handle.unref();
-    }
   };
 
   const connect = () => {
@@ -807,6 +808,11 @@ function startStreamDeckPlugin(argv = process.argv.slice(2), options = {}) {
     },
     stop() {
       stopped = true;
+      if (reconnectHandle !== null) {
+        clearTimer(reconnectHandle);
+        reconnectHandle = null;
+        reconnectScheduled = false;
+      }
       if (ws && typeof ws.close === "function") {
         try {
           ws.close();
