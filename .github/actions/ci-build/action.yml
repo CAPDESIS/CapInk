@@ -1,0 +1,49 @@
+name: Build and verify a CapInk target
+description: Run tests, release builds, smoke tests, size checks and artifact upload
+inputs:
+  leg:
+    description: One target from the trusted CI matrix
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Run workspace unit tests (${{ fromJSON(inputs.leg).target }})
+      shell: bash
+      env:
+        TARGET: ${{ fromJSON(inputs.leg).target }}
+        ROSETTA: ${{ fromJSON(inputs.leg).rosetta && 'true' || 'false' }}
+      run: |
+        set -euo pipefail
+        if [ "$ROSETTA" = "true" ]; then
+          export CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER="arch -x86_64"
+        fi
+        cargo test --locked --workspace --target "$TARGET"
+    - name: Build release capink & capink-ffi (${{ fromJSON(inputs.leg).target }})
+      shell: bash
+      env:
+        TARGET: ${{ fromJSON(inputs.leg).target }}
+        OS_LABEL: ${{ fromJSON(inputs.leg).os }}
+      run: |
+        set -euo pipefail
+        cargo build --locked --release --target "$TARGET" -p capink -p capink-ffi
+        if [ "$OS_LABEL" = "macos-latest" ]; then
+          lipo -info "target/${TARGET}/release/capink"
+        fi
+    - name: Run P01–P09 smoke & benchmark suite, enforce <2.5 MiB ceiling, and stage binary
+      shell: bash
+      env:
+        LABEL: ${{ fromJSON(inputs.leg).label }}
+        TARGET: ${{ fromJSON(inputs.leg).target }}
+        EXT: ${{ fromJSON(inputs.leg).ext }}
+        ASSET: ${{ fromJSON(inputs.leg).asset }}
+        ROSETTA: ${{ fromJSON(inputs.leg).rosetta && 'true' || 'false' }}
+      run: bash .github/actions/ci-build/smoke.sh
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: build-${{ fromJSON(inputs.leg).label }}
+        path: |
+          out/${{ fromJSON(inputs.leg).label }}/${{ fromJSON(inputs.leg).asset }}
+          out/${{ fromJSON(inputs.leg).label }}/${{ fromJSON(inputs.leg).asset }}.sha256
+          out/${{ fromJSON(inputs.leg).label }}/bench.json
+        retention-days: 7
+        if-no-files-found: error

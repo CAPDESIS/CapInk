@@ -1,0 +1,49 @@
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+import { plan } from "./ci-plan.mjs";
+
+function verify(legs, rosetta) {
+  assert.equal(legs.length, 5);
+  const mac = legs.filter((leg) => leg.os === "macos-latest");
+  assert.equal(mac.length, 1);
+  assert.equal(mac[0].target, "aarch64-apple-darwin");
+  const targets = legs.flatMap((leg) => leg.extra ? [leg, leg.extra] : [leg]);
+  assert.deepEqual(targets.map((leg) => leg.target).sort(), [
+    "aarch64-apple-darwin", "aarch64-pc-windows-msvc", "aarch64-unknown-linux-gnu",
+    ...(rosetta ? ["x86_64-apple-darwin"] : []),
+    "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu",
+  ]);
+  assert.equal(new Set(targets.map((leg) => leg.asset)).size, targets.length);
+  assert.equal(new Set(targets.map((leg) => leg.label)).size, targets.length);
+  if (rosetta) {
+    assert.equal(mac[0].extra.label, "macos-x86_64");
+    assert.equal(mac[0].extra.asset, "capink-macos-x86_64");
+    assert.equal(mac[0].extra.rosetta, true);
+  } else {
+    assert.equal(mac[0].extra, undefined);
+  }
+}
+
+test("push runs six targets using one Mac for both binaries", () => verify(plan("push"), true));
+test("ordinary PR preserves all five existing targets", () => verify(plan("pull_request", ["app.rs"]), false));
+test("PR modifying the execution plan exercises both binaries", () => {
+  for (const path of [".github/workflows/ci.yml", ".github/actions/ci-build/action.yml", "scripts/ci-plan.mjs"]) {
+    verify(plan("pull_request", ["app.rs", path]), true);
+  }
+});
+test("missing evidence cannot reduce the matrix", () => {
+  assert.throws(() => plan("pull_request"));
+  assert.throws(() => plan("other", []));
+});
+
+test("require actual benchmarks and all P01 through P09 checks, including the mixed DPI pair", async () => {
+  const { verifyReport } = await import("../.github/actions/ci-build/check-report.mjs");
+  const checks = ["P01", "P02", "P03", "P04_P08", "P05", "P06", "P07", "P09"]
+    .map((key) => [key + "_fixture", true, "ok"]);
+  const report = { passed: true, checks, bench_segments_per_sec: 4 };
+  verifyReport(report);
+  for (const invalid of [
+    { passed: "true" }, { checks: [] }, { checks: checks.slice(1) },
+    { checks: [...checks, ["extra", false]] }, { bench_segments_per_sec: 0 },
+  ]) assert.throws(() => verifyReport({ ...report, ...invalid }));
+});
