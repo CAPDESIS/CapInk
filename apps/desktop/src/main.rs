@@ -2200,35 +2200,31 @@ fn handle_tcp_connection_with_limiters(
     net_cfg: &NetworkControlConfig,
     limiters: &Arc<Mutex<ControlLimiters>>,
 ) {
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
     let entry_now = Instant::now();
-    {
+    let preread_reject = {
         let mut lim = limiters.lock();
         if lim.global_tcp.is_exhausted(entry_now) {
-            finish_control_response(
-                stream,
-                &ControlResponse {
-                    id: 0,
-                    ok: false,
-                    message: "rate limited".to_owned(),
-                },
-            );
-            return;
+            Some("rate limited")
+        } else if net_cfg.require_auth && lim.auth_failures.is_exhausted(entry_now) {
+            Some("too many authentication failures")
+        } else {
+            None
         }
-        if net_cfg.require_auth && lim.auth_failures.is_exhausted(entry_now) {
-            finish_control_response(
-                stream,
-                &ControlResponse {
-                    id: 0,
-                    ok: false,
-                    message: "too many authentication failures".to_owned(),
-                },
-            );
-            return;
-        }
+    };
+    if let Some(msg) = preread_reject {
+        finish_control_response(
+            stream,
+            &ControlResponse {
+                id: 0,
+                ok: false,
+                message: msg.to_owned(),
+            },
+        );
+        return;
     }
 
     let deadline = Instant::now() + Duration::from_secs(2);
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
 
     let max_line = MAX_TCP_LINE_BYTES as usize;
     let mut line_bytes = Vec::with_capacity(256);
@@ -2311,30 +2307,26 @@ fn handle_tcp_connection_with_limiters(
     };
 
     let now = Instant::now();
-    {
+    let postread_reject = {
         let mut lim = limiters.lock();
         if !lim.global_tcp.allow(now) {
-            finish_control_response(
-                stream,
-                &ControlResponse {
-                    id: 0,
-                    ok: false,
-                    message: "rate limited".to_owned(),
-                },
-            );
-            return;
+            Some("rate limited")
+        } else if net_cfg.require_auth && lim.auth_failures.is_exhausted(now) {
+            Some("too many authentication failures")
+        } else {
+            None
         }
-        if net_cfg.require_auth && lim.auth_failures.is_exhausted(now) {
-            finish_control_response(
-                stream,
-                &ControlResponse {
-                    id: 0,
-                    ok: false,
-                    message: "too many authentication failures".to_owned(),
-                },
-            );
-            return;
-        }
+    };
+    if let Some(msg) = postread_reject {
+        finish_control_response(
+            stream,
+            &ControlResponse {
+                id: 0,
+                ok: false,
+                message: msg.to_owned(),
+            },
+        );
+        return;
     }
 
     let req: ControlRequest = match serde_json::from_str(line_str.trim_end()) {
@@ -2374,8 +2366,11 @@ fn handle_tcp_connection_with_limiters(
     }
 
     if remote_command_has_side_effects(&req.command) {
-        let mut lim = limiters.lock();
-        if !lim.side_effect_cooldown.allow(now) {
+        let allowed = {
+            let mut lim = limiters.lock();
+            lim.side_effect_cooldown.allow(now)
+        };
+        if !allowed {
             finish_control_response(
                 stream,
                 &ControlResponse {
@@ -6283,6 +6278,79 @@ mod tests {
         assert!(
             empty_human.contains("Token Configured: false"),
             "{empty_human}"
+        );
+    }
+
+    #[test]
+    fn tcp_rejection_releases_limiters_mutex_before_response() {
+        let eng = test_engine();
+        let long_win = Duration::from_secs(60);
+        let net_cfg = NetworkControlConfig {
+            require_auth: false,
+            ..Default::default()
+        };
+
+        // 1. Pre-read global rate limit rejection must NOT hold limiters mutex during finish_control_response linger.
+        let global_limiters = Arc::new(Mutex::new(ControlLimiters::with_windows(
+            long_win, long_win, long_win,
+        )));
+        {
+            let mut lim = global_limiters.lock();
+            let now = Instant::now();
+            while lim.global_tcp.allow(now) {}
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let cli = TcpStream::connect(addr).unwrap();
+        let (srv, _) = listener.accept().unwrap();
+        let eng_clone = Arc::clone(&eng);
+        let cfg_clone = net_cfg.clone();
+        let lim_clone = Arc::clone(&global_limiters);
+        let handle = std::thread::spawn(move || {
+            handle_tcp_connection_with_limiters(srv, &eng_clone, &cfg_clone, &lim_clone);
+        });
+        // Wait inside the 50 ms lingering read loop (client never shuts down write half).
+        std::thread::sleep(Duration::from_millis(12));
+        let free_during_preread_reject = global_limiters.try_lock().is_some();
+        drop(cli);
+        handle.join().unwrap();
+        assert!(
+            free_during_preread_reject,
+            "limiters mutex must not be held during pre-read finish_control_response"
+        );
+
+        // 2. Side-effect cooldown rejection must NOT hold limiters mutex during finish_control_response linger.
+        let cooldown_limiters = Arc::new(Mutex::new(ControlLimiters::with_windows(
+            long_win, long_win, long_win,
+        )));
+        {
+            let mut lim = cooldown_limiters.lock();
+            let now = Instant::now();
+            assert!(lim.side_effect_cooldown.allow(now));
+        }
+        let listener2 = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr2 = listener2.local_addr().unwrap();
+        let mut cli2 = TcpStream::connect(addr2).unwrap();
+        cli2.write_all(
+            br#"{"id":1,"command":"ClearBoard"}
+"#,
+        )
+        .unwrap();
+        cli2.flush().unwrap();
+        let (srv2, _) = listener2.accept().unwrap();
+        let eng_clone2 = Arc::clone(&eng);
+        let cfg_clone2 = net_cfg.clone();
+        let lim_clone2 = Arc::clone(&cooldown_limiters);
+        let handle2 = std::thread::spawn(move || {
+            handle_tcp_connection_with_limiters(srv2, &eng_clone2, &cfg_clone2, &lim_clone2);
+        });
+        std::thread::sleep(Duration::from_millis(12));
+        let free_during_cooldown_reject = cooldown_limiters.try_lock().is_some();
+        drop(cli2);
+        handle2.join().unwrap();
+        assert!(
+            free_during_cooldown_reject,
+            "limiters mutex must not be held during side-effect cooldown finish_control_response"
         );
     }
 }
