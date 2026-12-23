@@ -375,7 +375,9 @@ jobs:
             console.log("Validated Stream Deck Icon/CategoryIcon + 23 actions, all @1x/@2x icons, and bridge.js UUID mappings.");
           '
       - name: Verify Stream Deck bridge reconnect
-        run: node plugins/streamdeck/bridge.reconnect.test.js
+        run: |
+          node plugins/streamdeck/bridge.reconnect.test.js
+          node --test plugins/streamdeck/bridge-reconnect.test.js
       - name: Verify Stream Deck bridge port validation
         run: node plugins/streamdeck/bridge.port-validation.test.js
       - name: Verify Stream Deck keyDown dispatch and Property Inspector (#211)
