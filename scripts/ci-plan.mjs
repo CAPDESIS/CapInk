@@ -25,6 +25,17 @@ export function plan(event, paths) {
   ];
 }
 
+// The macOS coverage worker also runs Clippy and the planned binaries.
+export function partition(legs) {
+  const matrix = legs.filter((leg) => !leg.os.startsWith("macos-"));
+  const apple = legs.filter((leg) => leg.os === "macos-latest");
+  if (legs.length !== 5 || matrix.length !== 4 || apple.length !== 1 ||
+      apple[0].target !== "aarch64-apple-darwin") {
+    throw new Error("Incomplete CI matrix");
+  }
+  return { matrix, mac: apple[0] };
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const event = process.env.GITHUB_EVENT_NAME;
   let paths;
@@ -37,5 +48,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
     paths = git("diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD").split("\0");
   }
-  console.log("matrix=" + JSON.stringify(plan(event, paths)));
+  const { matrix, mac } = partition(plan(event, paths));
+  console.log("matrix=" + JSON.stringify(matrix));
+  console.log("mac=" + JSON.stringify(mac));
 }

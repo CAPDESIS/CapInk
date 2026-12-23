@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -161,7 +161,9 @@ jobs:
 
   coverage:
     name: Code Coverage (${{ matrix.os }})
-    timeout-minutes: 25
+    # One standard Mac allocation for coverage, Clippy and both Apple builds.
+    needs: matrix-plan
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -169,10 +171,23 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
-          components: llvm-tools-preview
+          components: llvm-tools-preview,clippy
+      - name: Prepare the macOS targets
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        env:
+          MAC: ${{ needs.matrix-plan.outputs.mac }}
+        run: |
+          set -euo pipefail
+          node -e 'if (JSON.parse(process.env.MAC).target !== "aarch64-apple-darwin") process.exit(1)'
+          if node -e 'process.exit(JSON.parse(process.env.MAC).extra ? 0 : 1)'; then
+            rustup target add x86_64-apple-darwin
+          fi
       - uses: taiki-e/install-action@5895f91de4427fbdb0c92d07de0f1ab559c6bf47 # cargo-llvm-cov
         with:
           tool: cargo-llvm-cov
@@ -223,6 +238,19 @@ jobs:
           path: lcov.info
           retention-days: 7
           if-no-files-found: error
+      - name: Clippy (macos-latest)
+        if: matrix.os == 'macos-latest'
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Test, build and smoke macos-arm64
+        if: matrix.os == 'macos-latest'
+        uses: ./.github/actions/ci-build
+        with:
+          leg: ${{ needs.matrix-plan.outputs.mac }}
+      - name: Test, build and smoke macos-x86_64 under Rosetta
+        if: ${{ matrix.os == 'macos-latest' && fromJSON(needs.matrix-plan.outputs.mac).extra != null }}
+        uses: ./.github/actions/ci-build
+        with:
+          leg: ${{ toJSON(fromJSON(needs.matrix-plan.outputs.mac).extra) }}
 
   matrix-plan:
     name: Plan build matrix
@@ -230,6 +258,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      mac: ${{ steps.plan.outputs.mac }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -259,7 +288,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
-          targets: ${{ matrix.extra && format('{0},{1}', matrix.target, matrix.extra.target) || matrix.target }}
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           prefix-key: "v2-${{ matrix.label }}"
@@ -267,11 +296,6 @@ jobs:
         uses: ./.github/actions/ci-build
         with:
           leg: ${{ toJSON(matrix) }}
-      - name: Test, build and smoke macos-x86_64 under Rosetta
-        if: ${{ !cancelled() && matrix.extra != null }}
-        uses: ./.github/actions/ci-build
-        with:
-          leg: ${{ toJSON(matrix.extra) }}
 
   web-site:
     name: Build Landing (capink.pro)

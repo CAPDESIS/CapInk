@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { plan } from "./ci-plan.mjs";
+import { plan, partition } from "./ci-plan.mjs";
 
 function verify(legs, rosetta) {
   assert.equal(legs.length, 5);
@@ -46,4 +46,18 @@ test("require actual benchmarks and all P01 through P09 checks, including the mi
     { passed: "true" }, { checks: [] }, { checks: checks.slice(1) },
     { checks: [...checks, ["extra", false]] }, { bench_segments_per_sec: 0 },
   ]) assert.throws(() => verifyReport({ ...report, ...invalid }));
+});
+
+test("one macOS worker carries all Apple targets, other workers are unchanged", () => {
+  for (const event of ["push", "pull_request"]) {
+    const expected = plan(event, ["app.rs"]);
+    const { matrix, mac } = partition(expected);
+    assert.equal(matrix.length, 4);
+    assert.ok(matrix.every((leg) => !leg.os.startsWith("macos-")));
+    assert.deepEqual([...matrix, mac], expected);
+    assert.equal(mac.extra?.rosetta === true, event === "push");
+    for (const invalid of [matrix, [...expected, mac], expected.slice(1)]) {
+      assert.throws(() => partition(invalid));
+    }
+  }
 });
