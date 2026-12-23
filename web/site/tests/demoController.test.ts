@@ -755,6 +755,13 @@ describe("demoController: text editing, styles and blur negatives", () => {
       expect(page.textInput.classList.contains("hidden")).toBe(false);
     }
 
+    // Safari never focuses buttons, so mousedown itself must not move the focus.
+    for (const target of [el("demo-text-bold"), el("demo-text-backdrop"), page.swatches[0]]) {
+      const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      target.dispatchEvent(down);
+      expect(down.defaultPrevented).toBe(true);
+    }
+
     // Ctrl+B toggles bold while typing.
     const ctrlB = new KeyboardEvent("keydown", { key: "b", ctrlKey: true, cancelable: true, bubbles: true });
     page.textInput.dispatchEvent(ctrlB);

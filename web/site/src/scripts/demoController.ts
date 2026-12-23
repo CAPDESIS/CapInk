@@ -662,6 +662,7 @@ export function initDemoController(deps: DemoControllerDeps) {
       });
       if (textInput && !textInput.classList.contains("hidden")) {
         textInput.style.color = engine.activeColor;
+        textInput.focus();
       }
     });
   });
@@ -905,6 +906,16 @@ export function initDemoController(deps: DemoControllerDeps) {
       if (textBackdropBtn) setToggleVisual(textBackdropBtn, next);
     }
   });
+  // Safari does not focus buttons on click, so relatedTarget is null there and
+  // the blur guard below cannot see them. Keep the focus in the text input.
+  document
+    .querySelectorAll<HTMLElement>(".color-swatch-btn, #demo-text-bold, #demo-text-backdrop")
+    .forEach((control) => {
+      control.addEventListener("mousedown", (e) => {
+        if (textInput && !textInput.classList.contains("hidden")) e.preventDefault();
+      });
+    });
+
   textInput?.addEventListener("blur", (e) => {
     if (isTextStyleControl(e.relatedTarget)) return;
     engine.commitPendingText();
