@@ -15,6 +15,8 @@ for (const page of ["index.html", "404.html"]) {
   assert.equal(output.split('href="' + iconURL + '"').length - 1, 1, page + " favicon URL");
   assert.equal(output.split('src="' + iconURL + '"').length - 1, 2, page + " header and footer logos");
   assert.ok(!output.includes('"/favicon.svg"'), page + " references a stale icon URL");
+  // style-src-elem 'self' blocks inline <style>: the rules would be lost in production.
+  assert.ok(!/<style[\s>]/i.test(output), page + " has an inline <style> that the CSP blocks");
 }
 
 // #199: the served .htaccess must canonicalize www -> apex with a 301
