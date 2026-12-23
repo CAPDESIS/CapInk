@@ -86,12 +86,14 @@ pub use session::{
 };
 pub use tiles::{DirtyRect, DirtyTile, TILE_SIZE, TileGrid};
 pub use toolbar::{
-    ANIM_SETTLE_EPS, BASE_BTN_H, BASE_BTN_W, BASE_GRIP_W, COL_ACTIVE_COBALT, COL_BLACKBOARD_BG,
-    COL_BORDER_SLATE, COL_CLICK_SKY, COL_CLOSE_ROSE, COL_DIVIDER, COL_FG_BRIGHT, COL_FG_ICON,
-    COL_FG_MUTED, COL_FREEZE_AMBER, COL_HOVER_GLASS, COL_OBSIDIAN_BG, COL_STEALTH_EMERALD,
-    COL_WHITE, COL_WHITEBOARD_BG, OBS_BG_RGBA, ResolvedTheme, ResponsiveToolbarLayout,
-    ToolbarAnimState, ToolbarPalette, ToolbarSlot, build_slots, button_tooltip_for_slot,
-    button_tooltip_for_slot_localized, compute_responsive_toolbar_layout,
+    ANIM_SETTLE_EPS, BASE_BTN_H, BASE_BTN_W, BASE_GRIP_W, BOARD_COLOR_FOREST, BOARD_COLOR_NAVY,
+    BOARD_COLOR_PAPER, BOARD_COLOR_PRESETS, BOARD_COLOR_SLATE, BOARD_COLOR_WARM, COL_ACTIVE_COBALT,
+    COL_BLACKBOARD_BG, COL_BORDER_SLATE, COL_CLICK_SKY, COL_CLOSE_ROSE, COL_DIVIDER, COL_FG_BRIGHT,
+    COL_FG_ICON, COL_FG_MUTED, COL_FREEZE_AMBER, COL_HOVER_GLASS, COL_OBSIDIAN_BG,
+    COL_STEALTH_EMERALD, COL_WHITE, COL_WHITEBOARD_BG, HALO_COLOR_AMBER, HALO_COLOR_BLUE,
+    HALO_COLOR_GREEN, HALO_COLOR_PINK, HALO_COLOR_PRESETS, OBS_BG_RGBA, ResolvedTheme,
+    ResponsiveToolbarLayout, ToolbarAnimState, ToolbarPalette, ToolbarSlot, build_slots,
+    button_tooltip_for_slot, button_tooltip_for_slot_localized, compute_responsive_toolbar_layout,
     compute_responsive_toolbar_layout_oriented, compute_toolbar_origin_for_dims,
     compute_toolbar_origin_in_rect, compute_toolbar_origin_responsive, effective_scale,
     highlighter_swatch_color, hit_test_slot_index, hit_test_slot_index_layout,

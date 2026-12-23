@@ -13,7 +13,9 @@ use capink_core::i18n::{
 };
 use capink_core::model::GridStyle;
 use capink_core::{
-    BoardMode, ColorRgba, PRESET_FONT_FAMILIES, StrokeStyleKind, sanitize_font_family,
+    BOARD_COLOR_FOREST, BOARD_COLOR_NAVY, BOARD_COLOR_PAPER, BOARD_COLOR_SLATE, BOARD_COLOR_WARM,
+    BoardMode, ColorRgba, HALO_COLOR_AMBER, HALO_COLOR_BLUE, HALO_COLOR_GREEN, HALO_COLOR_PINK,
+    PRESET_FONT_FAMILIES, StrokeStyleKind, sanitize_font_family,
 };
 use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
@@ -245,17 +247,6 @@ const IDM_KEYCAST_ROWS_2: usize = 4433;
 const IDM_KEYCAST_ROWS_3: usize = 4434;
 const IDM_KEYCAST_ROWS_4: usize = 4435;
 const IDM_KEYCAST_ROWS_5: usize = 4436;
-
-const BOARD_COLOR_SLATE: ColorRgba = ColorRgba::new(0x1E, 0x29, 0x3B, 0xFF);
-const BOARD_COLOR_NAVY: ColorRgba = ColorRgba::new(0x0F, 0x17, 0x2A, 0xFF);
-const BOARD_COLOR_FOREST: ColorRgba = ColorRgba::new(0x0B, 0x2E, 0x24, 0xFF);
-const BOARD_COLOR_WARM: ColorRgba = ColorRgba::new(0x1F, 0x17, 0x14, 0xFF);
-const BOARD_COLOR_PAPER: ColorRgba = ColorRgba::new(0xFA, 0xF7, 0xF2, 0xFF);
-
-const HALO_COLOR_AMBER: ColorRgba = ColorRgba::new(255, 204, 0, 255);
-const HALO_COLOR_BLUE: ColorRgba = ColorRgba::new(56, 189, 248, 255);
-const HALO_COLOR_PINK: ColorRgba = ColorRgba::new(244, 114, 182, 255);
-const HALO_COLOR_GREEN: ColorRgba = ColorRgba::new(74, 222, 128, 255);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TrayAction {

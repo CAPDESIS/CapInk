@@ -121,6 +121,31 @@ pub const COL_CLOSE_ROSE: ColorRgba = ColorRgba::new(0xBE, 0x12, 0x3C, 0xFF);
 pub const COL_CLICK_SKY: ColorRgba = ColorRgba::new(0x03, 0x69, 0xA1, 0xFF);
 pub const COL_WHITEBOARD_BG: ColorRgba = ColorRgba::new(0xF1, 0xF5, 0xF9, 0xFF);
 pub const COL_BLACKBOARD_BG: ColorRgba = ColorRgba::new(0x1E, 0x29, 0x3B, 0xFF);
+
+// Shared board & cursor-halo color presets (single source of truth for settings and tray).
+pub const BOARD_COLOR_SLATE: ColorRgba = COL_BLACKBOARD_BG;
+pub const BOARD_COLOR_NAVY: ColorRgba = ColorRgba::new(0x0F, 0x17, 0x2A, 0xFF);
+pub const BOARD_COLOR_FOREST: ColorRgba = ColorRgba::new(0x0B, 0x2E, 0x24, 0xFF);
+pub const BOARD_COLOR_WARM: ColorRgba = ColorRgba::new(0x1F, 0x17, 0x14, 0xFF);
+pub const BOARD_COLOR_PAPER: ColorRgba = ColorRgba::new(0xFA, 0xF7, 0xF2, 0xFF);
+pub const BOARD_COLOR_PRESETS: [ColorRgba; 5] = [
+    BOARD_COLOR_SLATE,
+    BOARD_COLOR_NAVY,
+    BOARD_COLOR_FOREST,
+    BOARD_COLOR_WARM,
+    BOARD_COLOR_PAPER,
+];
+
+pub const HALO_COLOR_AMBER: ColorRgba = ColorRgba::new(255, 204, 0, 255);
+pub const HALO_COLOR_BLUE: ColorRgba = ColorRgba::new(56, 189, 248, 255);
+pub const HALO_COLOR_PINK: ColorRgba = ColorRgba::new(244, 114, 182, 255);
+pub const HALO_COLOR_GREEN: ColorRgba = ColorRgba::new(74, 222, 128, 255);
+pub const HALO_COLOR_PRESETS: [ColorRgba; 4] = [
+    HALO_COLOR_AMBER,
+    HALO_COLOR_BLUE,
+    HALO_COLOR_PINK,
+    HALO_COLOR_GREEN,
+];
 pub const COL_FG_MUTED: ColorRgba = ColorRgba::new(0x64, 0x74, 0x8B, 0xFF);
 pub const COL_FG_ICON: ColorRgba = ColorRgba::new(0xCB, 0xD5, 0xE1, 0xFF);
 pub const COL_FG_BRIGHT: ColorRgba = ColorRgba::new(0xF8, 0xFA, 0xFC, 0xFF);
@@ -1748,5 +1773,26 @@ mod tests {
             highlighter_swatch_color(gray163, hc.fg_bright, ResolvedTheme::HighContrast),
             gray163
         );
+    }
+
+    #[test]
+    fn shared_board_and_halo_color_presets_match_canonical_palette() {
+        assert_eq!(BOARD_COLOR_PRESETS.len(), 5);
+        assert_eq!(BOARD_COLOR_PRESETS[0], COL_BLACKBOARD_BG);
+        assert_eq!(BOARD_COLOR_PRESETS[0], BOARD_COLOR_SLATE);
+        assert_eq!(BOARD_COLOR_PRESETS[1], BOARD_COLOR_NAVY);
+        assert_eq!(BOARD_COLOR_PRESETS[2], BOARD_COLOR_FOREST);
+        assert_eq!(BOARD_COLOR_PRESETS[3], BOARD_COLOR_WARM);
+        assert_eq!(BOARD_COLOR_PRESETS[4], BOARD_COLOR_PAPER);
+        assert_eq!(
+            BOARD_COLOR_PRESETS.len(),
+            crate::i18n::BOARD_COLOR_PRESET_KEYS.len()
+        );
+
+        assert_eq!(HALO_COLOR_PRESETS.len(), 4);
+        assert_eq!(HALO_COLOR_PRESETS[0], HALO_COLOR_AMBER);
+        assert_eq!(HALO_COLOR_PRESETS[1], HALO_COLOR_BLUE);
+        assert_eq!(HALO_COLOR_PRESETS[2], HALO_COLOR_PINK);
+        assert_eq!(HALO_COLOR_PRESETS[3], HALO_COLOR_GREEN);
     }
 }

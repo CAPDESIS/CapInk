@@ -17,7 +17,9 @@ use capink_core::i18n::{
     keycast_style_label, tr,
 };
 use capink_core::model::GridStyle;
-use capink_core::{ColorRgba, MonitorRect, StrokeStyleKind};
+use capink_core::{
+    BOARD_COLOR_PRESETS, ColorRgba, HALO_COLOR_PRESETS, MonitorRect, StrokeStyleKind,
+};
 use capink_render::keycast_palette;
 use parking_lot::Mutex;
 use std::cell::RefCell;
@@ -147,19 +149,6 @@ const ID_CMB_KC_MAX: u16 = 153;
 
 const SETTINGS_FADING_MS: [u64; 5] = [1_500, 2_200, 3_000, 5_000, 8_000];
 const SETTINGS_SPOTLIGHT_DIM: [f32; 5] = [0.35, 0.55, 0.65, 0.72, 0.85];
-const SETTINGS_BOARD_COLORS: [ColorRgba; 5] = [
-    ColorRgba::new(0x1E, 0x29, 0x3B, 0xFF),
-    ColorRgba::new(0x0F, 0x17, 0x2A, 0xFF),
-    ColorRgba::new(0x0B, 0x2E, 0x24, 0xFF),
-    ColorRgba::new(0x1F, 0x17, 0x14, 0xFF),
-    ColorRgba::new(0xFA, 0xF7, 0xF2, 0xFF),
-];
-const SETTINGS_HALO_COLORS: [ColorRgba; 4] = [
-    ColorRgba::new(255, 204, 0, 255),
-    ColorRgba::new(56, 189, 248, 255),
-    ColorRgba::new(244, 114, 182, 255),
-    ColorRgba::new(74, 222, 128, 255),
-];
 const SETTINGS_CAM_ZOOMS: [f32; 6] = [1.0, 1.25, 1.5, 2.0, 2.5, 3.0];
 const SETTINGS_CAM_OPACITIES: [f32; 4] = [1.0, 0.85, 0.70, 0.50];
 const SETTINGS_KC_OPACITIES: [u8; 4] = [100, 94, 85, 70];
@@ -989,7 +978,7 @@ fn populate_controls_from_draft(state: &mut SettingsState) {
         GridStyle::Ruled => 2,
         GridStyle::Grid => 3,
     };
-    let board_col_idx = SETTINGS_BOARD_COLORS
+    let board_col_idx = BOARD_COLOR_PRESETS
         .iter()
         .position(|c| {
             (c.r, c.g, c.b)
@@ -1004,7 +993,7 @@ fn populate_controls_from_draft(state: &mut SettingsState) {
         CursorHighlightShape::Circle => 0,
         CursorHighlightShape::Squircle => 1,
     };
-    let halo_col_idx = SETTINGS_HALO_COLORS
+    let halo_col_idx = HALO_COLOR_PRESETS
         .iter()
         .position(|c| {
             (c.r, c.g, c.b)
@@ -1458,9 +1447,9 @@ fn sync_draft_from_controls(state: &mut SettingsState) {
         };
         let bc_sel = cur_sel(ctrl.cmb_board_color);
         if bc_sel >= 0
-            && let Some(&col) = SETTINGS_BOARD_COLORS.get(bc_sel as usize)
+            && let Some(&col) = BOARD_COLOR_PRESETS.get(bc_sel as usize)
         {
-            let matched_existing = SETTINGS_BOARD_COLORS.iter().any(|p| {
+            let matched_existing = BOARD_COLOR_PRESETS.iter().any(|p| {
                 (p.r, p.g, p.b)
                     == (
                         state.draft_cfg.canvas.custom_board_color.r,
@@ -1486,9 +1475,9 @@ fn sync_draft_from_controls(state: &mut SettingsState) {
         state.draft_cfg.canvas.cursor_highlight.dashed = is_checked(ctrl.chk_halo_dashed);
         let hc_sel = cur_sel(ctrl.cmb_halo_color);
         if hc_sel >= 0
-            && let Some(&col) = SETTINGS_HALO_COLORS.get(hc_sel as usize)
+            && let Some(&col) = HALO_COLOR_PRESETS.get(hc_sel as usize)
         {
-            let matched_existing = SETTINGS_HALO_COLORS.iter().any(|p| {
+            let matched_existing = HALO_COLOR_PRESETS.iter().any(|p| {
                 (p.r, p.g, p.b)
                     == (
                         state.draft_cfg.canvas.cursor_highlight.color.r,
@@ -4393,7 +4382,7 @@ mod tests {
                 assert_eq!(st.draft_cfg.camera.size_dip, 380.0);
                 assert_eq!(
                     st.draft_cfg.canvas.custom_board_color,
-                    SETTINGS_BOARD_COLORS[1]
+                    BOARD_COLOR_PRESETS[1]
                 );
                 let altgr_err = try_assign_shortcut(
                     &mut st,
