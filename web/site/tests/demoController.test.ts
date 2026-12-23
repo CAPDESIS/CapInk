@@ -738,6 +738,46 @@ describe("demoController: text editing, styles and blur negatives", () => {
     expect(el("demo-text-backdrop").getAttribute("aria-pressed")).toBe("false");
   });
 
+  it("keeps pending text open when focus moves to style controls and supports Ctrl+B / Ctrl+K (#198)", async () => {
+    const env = await initDemo();
+    selectTool("text");
+    dispatchPointerOnCanvas("pointerdown", 120, 150);
+    page.textInput.value = "Shortcuts";
+
+    // Moving focus to any text style control (bold, backdrop, font, color) must NOT commit on blur.
+    for (const target of [
+      el("demo-text-bold"),
+      el("demo-text-backdrop"),
+      el("demo-font"),
+      page.swatches[0],
+    ]) {
+      page.textInput.dispatchEvent(new FocusEvent("blur", { relatedTarget: target }));
+      expect(page.textInput.classList.contains("hidden")).toBe(false);
+    }
+
+    // Ctrl+B toggles bold while typing.
+    const ctrlB = new KeyboardEvent("keydown", { key: "b", ctrlKey: true, cancelable: true, bubbles: true });
+    page.textInput.dispatchEvent(ctrlB);
+    expect(ctrlB.defaultPrevented).toBe(true);
+    expect(el("demo-text-bold").getAttribute("aria-pressed")).toBe("true");
+    expect(page.textInput.style.fontWeight).toBe("800");
+
+    // Ctrl+K toggles backdrop card while typing.
+    const ctrlK = new KeyboardEvent("keydown", { key: "k", ctrlKey: true, cancelable: true, bubbles: true });
+    page.textInput.dispatchEvent(ctrlK);
+    expect(ctrlK.defaultPrevented).toBe(true);
+    expect(el("demo-text-backdrop").getAttribute("aria-pressed")).toBe("true");
+    expect(page.textInput.style.backgroundColor).toBe("rgba(15, 23, 42, 0.88)");
+
+    // Blurring to an unrelated element still commits with the updated styles.
+    page.textInput.dispatchEvent(new FocusEvent("blur", { relatedTarget: document.body }));
+    expect(page.textInput.classList.contains("hidden")).toBe(true);
+    const op = env.ctx.calls("fillText").filter((o) => o.args[0] === "Shortcuts").at(-1)!;
+    expect(op).toBeTruthy();
+    expect(op.state.font).toContain("800");
+    expect(env.ctx.calls("roundRect").length).toBeGreaterThan(0);
+  });
+
   it("cancels text with Escape without committing and stops shortcut propagation", async () => {
     await initDemo();
     selectTool("text");
