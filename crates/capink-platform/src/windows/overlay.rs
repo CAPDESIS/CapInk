@@ -281,15 +281,19 @@ impl Drop for OverlayState {
     }
 }
 
+/// Lightweight handle to the main Win32 overlay window.
 pub struct OverlayHandle {
+    /// Underlying Win32 window handle.
     pub hwnd: HWND,
 }
 
 impl OverlayHandle {
+    /// Enables or disables kernel click-through hit testing on the overlay window.
     pub fn set_click_through(&self, click_through: bool) {
         apply_click_through(self.hwnd, click_through);
     }
 
+    /// Cloaks or uncloaks the overlay window via DWM (`DWMWA_CLOAK`).
     pub fn set_cloaked(&self, hidden: bool) {
         apply_cloaked(self.hwnd, hidden);
     }
@@ -1254,6 +1258,7 @@ fn unregister_all_hotkeys(hwnd: HWND, map: &mut BTreeMap<i32, Action>) {
     map.clear();
 }
 
+/// Computes the initial screen origin `(x, y)` for the floating toolbar on `primary`.
 pub fn compute_toolbar_origin(primary: MonitorRect, pos: ToolbarPosition) -> (i32, i32) {
     let dpi = (primary.dpi_scale * 96.0).round().max(96.0) as u32;
     let (_, _, tb_h, tb_w) = toolbar_dimensions_for(9, dpi);
