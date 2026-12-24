@@ -1,21 +1,30 @@
 /// Fixed 256×256 physical/logical pixel tile dimension for incremental invalidation.
 pub const TILE_SIZE: u32 = 256;
 
+/// Grid coordinates of a single 256×256 tile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DirtyTile {
+    /// Horizontal tile column index.
     pub tx: u32,
+    /// Vertical tile row index.
     pub ty: u32,
 }
 
+/// Clamped pixel-space rectangle covered by a dirty tile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DirtyRect {
+    /// Left pixel coordinate.
     pub x: u32,
+    /// Top pixel coordinate.
     pub y: u32,
+    /// Rectangle width in pixels.
     pub width: u32,
+    /// Rectangle height in pixels.
     pub height: u32,
 }
 
 impl DirtyTile {
+    /// Converts this tile coordinate into a pixel rectangle clamped to the surface dimensions.
     pub fn to_pixel_rect(self, surface_width: u32, surface_height: u32) -> DirtyRect {
         let x = self.tx.saturating_mul(TILE_SIZE).min(surface_width);
         let y = self.ty.saturating_mul(TILE_SIZE).min(surface_height);
@@ -50,6 +59,7 @@ pub struct TileGrid {
 }
 
 impl TileGrid {
+    /// Allocates a clean tile grid sized for a surface of `surface_width` × `surface_height` pixels.
     pub fn new(surface_width: u32, surface_height: u32) -> Self {
         let w = surface_width.clamp(1, 131_072);
         let h = surface_height.clamp(1, 131_072);
@@ -65,6 +75,7 @@ impl TileGrid {
         }
     }
 
+    /// Resizes the tracked surface and marks every tile dirty.
     pub fn resize(&mut self, surface_width: u32, surface_height: u32) {
         let w = surface_width.clamp(1, 131_072);
         let h = surface_height.clamp(1, 131_072);
@@ -77,18 +88,22 @@ impl TileGrid {
         self.mark_all_dirty();
     }
 
+    /// Returns the clamped `(width, height)` of the tracked surface in pixels.
     pub fn surface_size(&self) -> (u32, u32) {
         (self.surface_width, self.surface_height)
     }
 
+    /// Returns the total number of tiles covering the surface.
     pub fn total_tiles(&self) -> u32 {
         self.cols.saturating_mul(self.rows)
     }
 
+    /// Returns `true` if at least one tile is currently marked dirty.
     pub fn has_dirty(&self) -> bool {
         self.bits.iter().any(|&w| w != 0)
     }
 
+    /// Marks every tile on the surface as dirty.
     pub fn mark_all_dirty(&mut self) {
         let total = (self.cols as usize).saturating_mul(self.rows as usize);
         if total == 0 {

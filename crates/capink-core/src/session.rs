@@ -3,16 +3,26 @@ use crate::engine::CapInkEngine;
 use crate::hotkeys::Action;
 use crate::model::{BoardMode, ColorRgba, GridStyle, ToolKind};
 
+/// Side-effect requested from the platform host after applying an action or toolbar command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostEffect {
+    /// No host action is required.
     None,
+    /// Synchronize overlay visibility, click-through, and dirty tiles with the OS.
     SyncOverlay,
+    /// Capture a frame for freeze-zoom or loupe magnification.
     CaptureFreezeZoom,
+    /// Copy a rendered screenshot of the board to the clipboard.
     ScreenshotClipboard,
+    /// Save a PNG snapshot of the current board to disk.
     SaveSnapshotPng,
+    /// Export the current board or deck as a PDF document.
     ExportPdf,
+    /// Move the overlay window to the monitor at the given index.
     SwitchMonitor(usize),
+    /// Open the settings window.
     OpenSettings,
+    /// Terminate the application.
     Quit,
 }
 
@@ -169,6 +179,7 @@ pub fn apply_action(eng: &mut CapInkEngine, palette: &[ColorRgba], action: Actio
     }
 }
 
+/// Adjusts the width of the active drawing tool by `delta_steps` increments.
 pub fn adjust_active_tool_width(eng: &mut CapInkEngine, delta_steps: f32) {
     if !delta_steps.is_finite() {
         return;
