@@ -1013,6 +1013,7 @@ impl WindowsD2dSurface {
         }
     }
 
+    /// Resizes the Direct2D swapchain and updates DPI scaling for this surface.
     pub fn resize(&mut self, width: u32, height: u32, dpi_scale: f32) -> Result<(), RenderError> {
         self.resize_inner(width, height, dpi_scale)
             .map_err(RenderError::from)
