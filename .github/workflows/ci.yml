@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
-    # Docs-only and packaging-metadata pushes do not need the 13-job matrix.
+    # Docs-only and packaging-metadata pushes do not need the application matrix.
     paths-ignore:
       - "**/*.md"
       - "docs/**"
@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -161,7 +161,9 @@ jobs:
 
   coverage:
     name: Code Coverage (${{ matrix.os }})
-    timeout-minutes: 25
+    # One standard Mac allocation for coverage, Clippy and both Apple builds.
+    needs: matrix-plan
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -169,10 +171,23 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
-          components: llvm-tools-preview
+          components: llvm-tools-preview,clippy
+      - name: Prepare the macOS targets
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        env:
+          MAC: ${{ needs.matrix-plan.outputs.mac }}
+        run: |
+          set -euo pipefail
+          node -e 'if (JSON.parse(process.env.MAC).target !== "aarch64-apple-darwin") process.exit(1)'
+          if node -e 'process.exit(JSON.parse(process.env.MAC).extra ? 0 : 1)'; then
+            rustup target add x86_64-apple-darwin
+          fi
       - uses: taiki-e/install-action@5895f91de4427fbdb0c92d07de0f1ab559c6bf47 # cargo-llvm-cov
         with:
           tool: cargo-llvm-cov
@@ -223,6 +238,19 @@ jobs:
           path: lcov.info
           retention-days: 7
           if-no-files-found: error
+      - name: Clippy (macos-latest)
+        if: matrix.os == 'macos-latest'
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Test, build and smoke macos-arm64
+        if: matrix.os == 'macos-latest'
+        uses: ./.github/actions/ci-build
+        with:
+          leg: ${{ needs.matrix-plan.outputs.mac }}
+      - name: Test, build and smoke macos-x86_64 under Rosetta
+        if: ${{ matrix.os == 'macos-latest' && fromJSON(needs.matrix-plan.outputs.mac).extra != null }}
+        uses: ./.github/actions/ci-build
+        with:
+          leg: ${{ toJSON(fromJSON(needs.matrix-plan.outputs.mac).extra) }}
 
   matrix-plan:
     name: Plan build matrix
@@ -230,26 +258,19 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      mac: ${{ steps.plan.outputs.mac }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: node --test scripts/ci-plan.test.mjs
       - id: plan
         shell: bash
-        run: |
-          set -euo pipefail
-          FULL='[
-            {"label":"windows-x86_64","os":"windows-latest","target":"x86_64-pc-windows-msvc","ext":".exe","asset":"capink-windows-x86_64.exe","rosetta":false},
-            {"label":"windows-arm64","os":"windows-11-arm","target":"aarch64-pc-windows-msvc","ext":".exe","asset":"capink-windows-arm64.exe","rosetta":false},
-            {"label":"linux-x86_64","os":"ubuntu-latest","target":"x86_64-unknown-linux-gnu","ext":"","asset":"capink-linux-x86_64","rosetta":false},
-            {"label":"linux-arm64","os":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-gnu","ext":"","asset":"capink-linux-arm64","rosetta":false},
-            {"label":"macos-arm64","os":"macos-latest","target":"aarch64-apple-darwin","ext":"","asset":"capink-macos-arm64","rosetta":false},
-            {"label":"macos-x86_64","os":"macos-latest","target":"x86_64-apple-darwin","ext":"","asset":"capink-macos-x86_64","rosetta":true}
-          ]'
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            # The macOS runner queue dominates PR wall-clock; the Rosetta x86_64 leg runs on main only.
-            MATRIX="$(printf '%s' "$FULL" | jq -c 'map(select(.label != "macos-x86_64"))')"
-          else
-            MATRIX="$(printf '%s' "$FULL" | jq -c '.')"
-          fi
-          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ci-plan.mjs >> "$GITHUB_OUTPUT"
 
   rust-matrix:
     name: Build, Test & Smoke (${{ matrix.label }})
@@ -262,6 +283,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
@@ -269,64 +292,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           prefix-key: "v2-${{ matrix.label }}"
-      - name: Run workspace unit tests (${{ matrix.target }})
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ "${{ matrix.rosetta }}" = "true" ]; then
-            export CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER="arch -x86_64"
-          fi
-          cargo test --locked --workspace --target ${{ matrix.target }}
-      - name: Build release capink & capink-ffi (${{ matrix.target }})
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo build --locked --release --target ${{ matrix.target }} -p capink -p capink-ffi
-          if [ "${{ matrix.os }}" = "macos-latest" ]; then
-            lipo -info "target/${{ matrix.target }}/release/capink"
-          fi
-      - name: Run P01–P09 smoke & benchmark suite, enforce <2.5 MiB ceiling, and stage binary
-        shell: bash
-        run: |
-          set -euo pipefail
-          BIN="target/${{ matrix.target }}/release/capink${{ matrix.ext }}"
-          mkdir -p out
-          if [ "${{ matrix.rosetta }}" = "true" ]; then
-            arch -x86_64 "$BIN" --smoke --bench --json | tee out/bench.json
-          else
-            "$BIN" --smoke --bench --json | tee out/bench.json
-          fi
-          cp "$BIN" "out/${{ matrix.asset }}"
-          SIZE_BYTES="$(wc -c < "out/${{ matrix.asset }}" | tr -d '[:space:]')"
-          if [ "${SIZE_BYTES}" -ge 2621440 ]; then
-            echo "ERROR: ${SIZE_BYTES} bytes exceeds 2.5 MiB (2,621,440 bytes) ceiling" >&2
-            exit 1
-          fi
-          (
-            cd out
-            if command -v sha256sum >/dev/null 2>&1; then
-              sha256sum "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
-            else
-              shasum -a 256 "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
-            fi
-          )
-          {
-            echo "## Target: ${{ matrix.label }} (\`${{ matrix.target }}\`)"
-            echo "- Binary size: ${SIZE_BYTES} bytes (< 2,621,440 bytes limit)"
-            echo "- SHA-256: \`$(cut -d' ' -f1 "out/${{ matrix.asset }}.sha256")\`"
-            echo '```json'
-            cat out/bench.json
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - name: Test, build and smoke ${{ matrix.label }}
+        uses: ./.github/actions/ci-build
         with:
-          name: build-${{ matrix.label }}
-          path: |
-            out/${{ matrix.asset }}
-            out/${{ matrix.asset }}.sha256
-            out/bench.json
-          retention-days: 7
-          if-no-files-found: error
+          leg: ${{ toJSON(matrix) }}
 
   web-site:
     name: Build Landing (capink.pro)
