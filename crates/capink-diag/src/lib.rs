@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(missing_docs)]
 //! CapInk local-first observability:
 //! - Frame latency ring (`p50`, `p95`, `p99`, `fps`, `idle_repaints`, `dropped_frames`)
 //! - Privacy scrubber (strips user home paths, emails, and `CAPINK1.*` license tokens)
@@ -18,45 +19,66 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
+/// Maximum combined byte length accepted for `settings_json` and `logs_raw` when building `diag.zip`.
 pub const MAX_DIAG_INPUT_BYTES: usize = 16 * 1024 * 1024;
 const ZIP_UTF8_FLAG: u16 = 0x0800;
 
+/// Errors returned while recording logs or exporting a diagnostic archive.
 #[derive(Debug, Error)]
 pub enum DiagError {
+    /// Underlying filesystem or I/O error.
     #[error("I/O failure: {0}")]
     Io(#[from] std::io::Error),
+    /// Serialization or deserialization error for JSON payloads inside `diag.zip`.
     #[error("JSON failure: {0}")]
     Json(#[from] serde_json::Error),
+    /// Input or resulting archive exceeded `MAX_DIAG_INPUT_BYTES` or ZIP size limits.
     #[error("diagnostic archive exceeds size limits")]
     ArchiveTooLarge,
+    /// Unrecognized log verbosity string passed to log-level parsing.
     #[error("invalid log level: {0}")]
     InvalidLogLevel(String),
 }
 
+/// Summary statistics computed from recent frame durations in [`TelemetryRing`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PerfSummary {
+    /// Number of frame samples currently retained in the ring buffer.
     pub sample_count: usize,
+    /// 50th-percentile (median) frame duration in microseconds.
     pub p50_us: u64,
+    /// 95th-percentile frame duration in microseconds.
     pub p95_us: u64,
+    /// 99th-percentile frame duration in microseconds.
     pub p99_us: u64,
+    /// Maximum frame duration observed in the current window, in microseconds.
     pub max_us: u64,
+    /// Estimated frames per second derived from the recorded samples.
     pub estimated_fps: f32,
+    /// Cumulative count of frames whose duration exceeded the configured drop budget.
     pub dropped_frames: u64,
+    /// Cumulative count of idle repaints recorded by the host.
     pub idle_repaints: u64,
+    /// Active rendering quality tier when the summary was captured.
     pub quality_tier: QualityTier,
 }
 
+/// Fixed-capacity ring buffer storing recent frame durations and counters.
 #[derive(Debug, Clone)]
 pub struct TelemetryRing {
     capacity: usize,
     samples_us: VecDeque<u64>,
+    /// Cumulative count of frames exceeding `drop_budget_us`.
     pub dropped_frames: u64,
+    /// Cumulative count of idle repaints recorded by the host.
     pub idle_repaints: u64,
+    /// Active rendering quality tier reported in [`PerfSummary`].
     pub quality_tier: QualityTier,
     drop_budget_us: u64,
 }
 
 impl TelemetryRing {
+    /// Creates a ring retaining at least 16 frame samples with the given drop budget in microseconds.
     pub fn new(capacity: usize, drop_budget_us: u64) -> Self {
         Self {
             capacity: capacity.max(16),
@@ -68,11 +90,13 @@ impl TelemetryRing {
         }
     }
 
+    /// Updates the frame-drop threshold in microseconds (clamped to `1_000..=100_000`).
     #[inline]
     pub fn set_drop_budget_us(&mut self, budget_us: u64) {
         self.drop_budget_us = budget_us.clamp(1_000, 100_000);
     }
 
+    /// Records one frame duration in microseconds, incrementing `dropped_frames` if over budget.
     pub fn record_frame_us(&mut self, duration_us: u64) {
         if duration_us > self.drop_budget_us {
             self.dropped_frames += 1;
@@ -83,6 +107,7 @@ impl TelemetryRing {
         self.samples_us.push_back(duration_us);
     }
 
+    /// Computes percentile and throughput statistics across the currently buffered samples.
     pub fn summary(&self) -> PerfSummary {
         if self.samples_us.is_empty() {
             return PerfSummary {
@@ -984,10 +1009,15 @@ pub const DEFAULT_LOG_LEVEL: LogLevel = LogLevel::Info;
 /// filtering (`Error <= Warn <= Info <= Debug <= Trace`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LogLevel {
+    /// Critical failures that prevent an operation from completing.
     Error,
+    /// Recoverable issues or unexpected conditions worth investigating.
     Warn,
+    /// High-level lifecycle and state-transition messages.
     Info,
+    /// Diagnostic details useful when troubleshooting.
     Debug,
+    /// Fine-grained tracing output.
     Trace,
 }
 
@@ -1222,12 +1252,18 @@ impl RollingLogger {
     }
 }
 
+/// Host environment metadata included as `system.json` inside `diag.zip`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiagSystemInfo {
+    /// Application semantic version string.
     pub app_version: String,
+    /// Operating system identifier.
     pub os: String,
+    /// CPU architecture identifier.
     pub arch: String,
+    /// Number of detected display monitors.
     pub monitors_count: usize,
+    /// Active graphics/rendering backend name.
     pub backend: String,
 }
 
@@ -1257,6 +1293,7 @@ pub fn build_diag_zip_bytes(
     write_zip_entries(&files)
 }
 
+/// Builds a scrubbed `diag.zip` archive and writes it atomically to `output_path`.
 pub fn export_diag_zip(
     output_path: &Path,
     system: &DiagSystemInfo,

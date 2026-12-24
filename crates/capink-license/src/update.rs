@@ -11,6 +11,7 @@ use std::path::Path;
 use subtle::ConstantTimeEq as _;
 use thiserror::Error;
 
+/// Domain-separation prefix prepended before signing or verifying update manifests.
 pub const UPDATE_MANIFEST_PREFIX: &str = "CAPINK-UPDATE-V1";
 
 /// Default maximum size accepted when verifying a downloaded update artifact (256 MiB).
@@ -19,46 +20,73 @@ pub const MAX_ARTIFACT_VERIFY_BYTES: u64 = 256 * 1024 * 1024;
 /// Streaming buffer size used by [`verify_artifact_reader`].
 const ARTIFACT_READ_BUF_BYTES: usize = 64 * 1024;
 
+/// Signed metadata describing a downloadable CapInk release artifact.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SignedUpdateManifest {
+    /// Semantic version string of the release artifact.
     pub version: String,
+    /// Release channel (for example `stable` or `beta`).
     pub channel: String,
+    /// Target platform identifier.
     pub platform: String,
+    /// Expected filename of the downloaded artifact.
     pub artifact_name: String,
+    /// Lowercase hexadecimal SHA-256 digest of the artifact bytes.
     pub sha256_hex: String,
+    /// HTTPS download URL for the release artifact.
     pub download_url: String,
+    /// Unix timestamp (seconds) when the manifest was signed.
     pub issued_at_unix: u64,
+    /// URL-safe base64-encoded Ed25519 signature over the canonical manifest bytes.
     pub signature_b64: String,
 }
 
+/// Errors produced while validating a [`SignedUpdateManifest`] or release artifact.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum UpdateError {
+    /// Required manifest field was empty, malformed, or violated format rules.
     #[error("invalid update manifest field: {0}")]
     InvalidManifest(&'static str),
+    /// Manifest signature was not valid base64.
     #[error("invalid base64 encoding in manifest signature")]
     InvalidBase64,
+    /// Supplied Ed25519 public key was invalid.
     #[error("invalid Ed25519 public key")]
     InvalidKey,
+    /// Manifest Ed25519 signature did not verify.
     #[error("invalid Ed25519 signature on update manifest")]
     InvalidSignature,
+    /// Expected SHA-256 hex digest was invalid.
     #[error("invalid hex digest: {0}")]
     InvalidHex(&'static str),
+    /// Computed artifact SHA-256 did not match `sha256_hex`.
     #[error("artifact SHA-256 mismatch")]
     HashMismatch,
+    /// Artifact size exceeded the configured verification limit.
     #[error("artifact exceeds {max_bytes} byte verification cap")]
-    ArtifactTooLarge { max_bytes: u64 },
+    ArtifactTooLarge {
+        /// Configured maximum accepted artifact size in bytes.
+        max_bytes: u64,
+    },
+    /// I/O error encountered while reading the artifact stream or file.
     #[error("failed to read artifact: {0}")]
     ArtifactIo(String),
+    /// Manifest violated an enforced [`UpdatePolicy`] constraint.
     #[error("update manifest failed policy check: {0}")]
     PolicyViolation(&'static str),
 }
 
+/// Policy constraints enforced when verifying a [`SignedUpdateManifest`].
 #[derive(Debug, Clone, Default)]
 pub struct UpdatePolicy<'a> {
+    /// Hostnames permitted in `download_url`.
     pub allowed_hosts: &'a [&'a str],
+    /// Required release channel, if constrained.
     pub expected_channel: Option<&'a str>,
+    /// Required target platform, if constrained.
     pub expected_platform: Option<&'a str>,
+    /// Minimum accepted semantic version (anti-downgrade floor).
     pub min_version: Option<&'a str>,
     /// Current clock (unix seconds). When set, `issued_at_unix` is checked against it.
     pub now_unix: Option<u64>,
