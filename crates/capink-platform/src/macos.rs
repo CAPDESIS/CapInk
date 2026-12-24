@@ -167,6 +167,7 @@ fn enumerate_macos_monitors() -> Vec<MonitorRect> {
 /// Surfaced in `PlatformCapabilities::notes` when enumeration found no display.
 pub(crate) const FALLBACK_MONITOR_NOTE: &str = "WARNING: no display could be enumerated; reporting a fictional 1920x1080 @ 2.0x fallback monitor.";
 
+/// macOS display probe backed by CoreGraphics enumeration.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MacosDisplayProbe;
 
@@ -243,6 +244,7 @@ fn probe_macos_power_source() -> PowerSource {
     PowerSource::Unknown
 }
 
+/// Probes macOS hardware specifications (CPU, RAM, GPU, and monitors).
 pub fn probe_hardware_spec() -> HardwareProfileSpec {
     #[cfg(all(target_os = "macos", target_pointer_width = "64"))]
     let total_ram_mb = query_macos_ram_mb().unwrap_or(8192);

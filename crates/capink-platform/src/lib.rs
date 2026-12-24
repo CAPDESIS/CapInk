@@ -1,12 +1,18 @@
 //! Cross-platform OS adapters for CapInk.
 
+#![deny(missing_docs)]
+
 pub mod account_badge;
 pub(crate) mod export_io;
+/// Linux DRM/Wayland/X11 capability and monitor probes.
 pub mod linux;
+/// macOS CoreGraphics capability and monitor probes.
 pub mod macos;
 pub mod panic_log;
+/// Shared platform probe traits.
 pub mod traits;
 pub(crate) mod wide;
+/// Windows Win32/DWM/DirectComposition adapters.
 #[cfg(target_os = "windows")]
 pub mod windows;
 
@@ -29,37 +35,60 @@ use capink_core::hardware::{HardwareProfileSpec, SimdTier};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+/// Errors returned by platform adapter operations.
 #[derive(Debug, Error)]
 pub enum PlatformError {
+    /// Underlying OS API returned an error.
     #[error("OS API error: {0}")]
     Os(String),
+    /// Requested feature is unsupported on this OS or compositor.
     #[error("feature unsupported on this compositor/OS: {0}")]
     Unsupported(String),
 }
 
+/// Whether application windows appear in screen captures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CaptureVisibility {
+    /// Windows are visible to screen capture APIs.
     VisibleInCapture,
+    /// Windows are excluded from screen capture APIs.
     ExcludedFromCapture,
 }
 
+/// Detected runtime platform, hardware, and compositor capabilities.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlatformCapabilities {
+    /// Operating system identifier (e.g. `windows`, `macos`, `linux`).
     pub os: String,
+    /// Session or display server type.
     pub session_type: String,
+    /// Enumerated monitors and geometry.
     pub monitors: Vec<MonitorRect>,
+    /// Active graphics backend label.
     pub gpu_backend: String,
+    /// Whether a usable GPU backend is available.
     pub gpu_available: bool,
+    /// Whether `Wintab32.dll` is present on the host.
     pub wintab_dll_present: bool,
+    /// Whether capture exclusion is supported.
     pub capture_exclusion_supported: bool,
+    /// Logical CPU core count visible to this process.
     pub logical_cores: usize,
+    /// Total system RAM in MiB.
     pub total_ram_mb: u64,
+    /// Highest detected CPU SIMD tier label.
     pub simd_tier: String,
+    /// Primary GPU vendor label.
     pub gpu_vendor: String,
+    /// Primary GPU adapter name.
     pub gpu_name: String,
+    /// Dedicated VRAM of the primary GPU in MiB.
     pub gpu_vram_mb: u64,
+    /// Current power source label.
     pub power_source: String,
+    /// Recommended performance profile label.
     pub recommended_profile: String,
+    /// Informational notes and warnings produced during probing.
     pub notes: Vec<String>,
 }
 
@@ -120,6 +149,7 @@ pub(crate) fn max_display_refresh_hz(monitors: &[MonitorRect]) -> u16 {
         .unwrap_or(60)
 }
 
+/// Probes host CPU, memory, GPU, power, and display specifications.
 pub fn probe_hardware_spec() -> HardwareProfileSpec {
     #[cfg(target_os = "windows")]
     {
@@ -164,6 +194,7 @@ pub(crate) fn parse_pci_vendor_hex(raw: &str) -> Option<u32> {
     u32::from_str_radix(hex, 16).ok()
 }
 
+/// Probes full platform capabilities for the current operating system.
 pub fn probe_platform_capabilities() -> PlatformCapabilities {
     #[cfg(target_os = "windows")]
     {

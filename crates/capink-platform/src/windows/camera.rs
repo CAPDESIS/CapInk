@@ -100,21 +100,33 @@ const IDM_CAM_DEVICE_BASE: usize = 5050;
 const MAX_CAM_MENU_DEVICES: usize = 8;
 const IDM_CAM_SIZE_XL: usize = IDM_CAM_DEVICE_BASE + MAX_CAM_MENU_DEVICES;
 
+/// Pixel format of a captured raw camera frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RawVideoFormat {
+    /// 32-bit RGB (BGRX) packed frame.
     Rgb32,
+    /// 24-bit RGB packed frame.
     Rgb24,
+    /// Planar YUV 4:2:0 semi-planar (NV12) frame.
     Nv12,
+    /// Packed YUV 4:2:2 (YUY2) frame.
     Yuy2,
 }
 
+/// Latest raw video frame shared between the capture thread and renderer.
 #[derive(Debug, Clone)]
 pub struct CameraFrameSlot {
+    /// Frame width in pixels.
     pub width: u32,
+    /// Frame height in pixels.
     pub height: u32,
+    /// Row stride in bytes (negative for bottom-up buffers).
     pub stride: i32,
+    /// Pixel encoding of `data`.
     pub format: RawVideoFormat,
+    /// Raw pixel bytes.
     pub data: Vec<u8>,
+    /// Monotonically increasing frame sequence number.
     pub seq: u64,
 }
 
@@ -148,6 +160,7 @@ fn yuv_to_rgb_bt601(y: u8, u: u8, v: u8) -> (u8, u8, u8) {
     (clamp_byte(r), clamp_byte(g), clamp_byte(b))
 }
 
+/// Computes centered source crop rectangle `(x, y, w, h)` for a target aspect ratio and zoom factor.
 #[inline]
 pub fn center_crop_dims_zoomed(
     src_w: u32,
@@ -784,6 +797,7 @@ struct CameraMaskPixel {
     shadow_a: u8,
 }
 
+/// Cached alpha/border/shadow mask applied to camera bubble frames.
 pub struct CameraMaskCache {
     key: Option<CameraMaskKey>,
     pixels: Vec<CameraMaskPixel>,
@@ -796,6 +810,7 @@ impl Default for CameraMaskCache {
 }
 
 impl CameraMaskCache {
+    /// Creates an empty camera mask cache.
     pub fn new() -> Self {
         Self {
             key: None,
@@ -803,6 +818,7 @@ impl CameraMaskCache {
         }
     }
 
+    /// Applies the cached bubble shape, border, ring light, shadow, and opacity mask to `bgra`.
     #[allow(clippy::too_many_arguments)]
     pub fn apply(
         &mut self,
@@ -2276,6 +2292,7 @@ impl CameraWindowState {
 
 /// Native Win32 floating presenter camera bubble (FaceScreen parity).
 pub struct CameraWindow {
+    /// Underlying Win32 window handle.
     pub hwnd: HWND,
     state: Rc<RefCell<CameraWindowState>>,
     capture: Option<MediaFoundationCapture>,
@@ -2297,6 +2314,7 @@ impl CameraWindow {
         }
     }
 
+    /// Creates and optionally starts capture for the presenter camera bubble window.
     pub fn create(
         hinstance: HINSTANCE,
         owner_hwnd: HWND,
@@ -2383,10 +2401,12 @@ impl CameraWindow {
         })
     }
 
+    /// Returns a clone of the current camera bubble configuration.
     pub fn config(&self) -> CameraBubbleConfig {
         self.state.borrow().config.clone()
     }
 
+    /// Updates camera bubble configuration, optionally restarting video capture.
     pub fn update_config(
         &mut self,
         mut next: CameraBubbleConfig,
@@ -2452,12 +2472,14 @@ impl CameraWindow {
         }
     }
 
+    /// Repositions the camera bubble onto `monitor` and redraws it.
     pub fn reposition_to_monitor(&mut self, monitor: MonitorRect) {
         let mut st = self.state.borrow_mut();
         st.monitor = monitor;
         st.apply_rect_and_redraw(self.hwnd);
     }
 
+    /// Restarts active Media Foundation video capture using the current configuration.
     pub fn restart_capture(&mut self) {
         if self.capture.is_some() {
             let (dev_idx, fps_val, slot) = {
