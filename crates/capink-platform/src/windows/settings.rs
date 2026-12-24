@@ -427,66 +427,38 @@ struct SettingsColors {
 }
 
 /// Returns `(bg, input_bg, text, accent, divider, error_fg)` for a resolved Settings theme.
-/// Error foregrounds are chosen per theme to keep >= 4.5:1 against `bg`.
+/// All values come exclusively from `ToolbarPalette::for_theme` so Settings stays aligned with
+/// the shared theme palette and keeps >= 4.5:1 error text contrast against `bg`.
 const fn settings_theme_colors(
     resolved: ResolvedTheme,
 ) -> (COLORREF, COLORREF, COLORREF, COLORREF, COLORREF, COLORREF) {
-    match resolved {
-        ResolvedTheme::Light => (
-            COLORREF(0x00F9F5F1), // #F1F5F9
-            COLORREF(0x00FFFFFF), // #FFFFFF
-            COLORREF(0x002A170F), // #0F172A
-            COLORREF(0x00EB6325), // #2563EB
-            COLORREF(0x00E1D8CE), // #CED8E1
-            COLORREF(0x001C1CB9), // #B91C1C error (5.91:1 on #F1F5F9)
-        ),
-        ResolvedTheme::HighContrast => (
-            COLORREF(0x00000000), // #000000
-            COLORREF(0x00000000), // #000000
-            COLORREF(0x00FFFFFF), // #FFFFFF
-            COLORREF(0x0000FFFF), // #FFFF00
-            COLORREF(0x00FFFFFF), // #FFFFFF
-            COLORREF(0x00FFFFFF), // #FFFFFF error (21:1 on #000000)
-        ),
-        ResolvedTheme::Dark => (
-            COLORREF(0x001D1410), // #10141D
-            COLORREF(0x002B1E18), // #181E2B
-            COLORREF(0x00FCF8F5), // #F5F8FC
-            COLORREF(0x00FF7C4F), // #4F7CFF
-            COLORREF(0x004A382E), // #2E384A
-            COLORREF(0x00A5A5FC), // #FCA5A5 error (9.71:1 on #10141D)
-        ),
-    }
+    let p = capink_core::ToolbarPalette::for_theme(resolved);
+    (
+        to_colorref(p.settings_bg),
+        to_colorref(p.settings_input_bg),
+        to_colorref(p.settings_text),
+        to_colorref(p.settings_accent),
+        to_colorref(p.settings_divider),
+        to_colorref(p.settings_error_fg),
+    )
 }
 
 /// Returns `(bg, border, fg)` for the `CapInkHotkeyCapture` control.
-/// Unarmed borders meet >= 3.0:1 against both the control fill and the dialog background;
-/// HighContrast uses the Windows high-contrast white-on-black scheme.
+/// All values come exclusively from `ToolbarPalette::for_theme`.
 const fn capture_box_colors(armed: bool, theme: ResolvedTheme) -> (COLORREF, COLORREF, COLORREF) {
+    let p = capink_core::ToolbarPalette::for_theme(theme);
     if armed {
         (
-            COLORREF(0x00442D1E), // #1E2D44
-            COLORREF(0x00F6823B), // #3B82F6 focus border (>= 3.0:1 in every theme)
-            COLORREF(0x00FFFFFF), // #FFFFFF
+            to_colorref(p.capture_armed_bg),
+            to_colorref(p.capture_armed_border),
+            to_colorref(p.capture_armed_fg),
         )
     } else {
-        match theme {
-            ResolvedTheme::Light => (
-                COLORREF(0x00FFFFFF), // #FFFFFF
-                COLORREF(0x008B7464), // #64748B border (4.76:1 on #FFFFFF, 4.34:1 on #F1F5F9)
-                COLORREF(0x001E293B), // existing dark text
-            ),
-            ResolvedTheme::HighContrast => (
-                COLORREF(0x00000000), // #000000
-                COLORREF(0x00FFFFFF), // #FFFFFF border on #000000
-                COLORREF(0x00FFFFFF), // #FFFFFF
-            ),
-            ResolvedTheme::Dark => (
-                COLORREF(0x0033241D), // #1D2433
-                COLORREF(0x00B8A394), // #94A3B8 border (6.06:1 on #1D2433, 7.19:1 on #10141D)
-                COLORREF(0x00F8FAFC), // existing near-white text
-            ),
-        }
+        (
+            to_colorref(p.capture_unarmed_bg),
+            to_colorref(p.capture_unarmed_border),
+            to_colorref(p.capture_unarmed_fg),
+        )
     }
 }
 
@@ -632,8 +604,8 @@ struct CaptureBoxState {
 }
 
 #[inline]
-fn to_colorref(c: ColorRgba) -> COLORREF {
-    COLORREF(u32::from(c.r) | (u32::from(c.g) << 8) | (u32::from(c.b) << 16))
+const fn to_colorref(c: ColorRgba) -> COLORREF {
+    COLORREF((c.r as u32) | ((c.g as u32) << 8) | ((c.b as u32) << 16))
 }
 
 /// Converts a Win32 virtual key (`VK_*`) into a platform-neutral CapInk `KeyCode`.
@@ -4224,6 +4196,51 @@ mod tests {
         let (hc_box_bg, hc_border, _) = capture_box_colors(false, ResolvedTheme::HighContrast);
         assert_eq!(hc_box_bg.0, 0x00000000);
         assert_eq!(hc_border.0, 0x00FFFFFF);
+    }
+
+    #[test]
+    fn settings_colors_match_toolbar_palette_without_colorref_literals() {
+        for theme in [
+            ResolvedTheme::Light,
+            ResolvedTheme::Dark,
+            ResolvedTheme::HighContrast,
+        ] {
+            let p = capink_core::ToolbarPalette::for_theme(theme);
+            let (bg, input_bg, text, accent, divider, error_fg) = settings_theme_colors(theme);
+            assert_eq!(bg, to_colorref(p.settings_bg));
+            assert_eq!(input_bg, to_colorref(p.settings_input_bg));
+            assert_eq!(text, to_colorref(p.settings_text));
+            assert_eq!(accent, to_colorref(p.settings_accent));
+            assert_eq!(divider, to_colorref(p.settings_divider));
+            assert_eq!(error_fg, to_colorref(p.settings_error_fg));
+
+            assert_eq!(
+                capture_box_colors(true, theme),
+                (
+                    to_colorref(p.capture_armed_bg),
+                    to_colorref(p.capture_armed_border),
+                    to_colorref(p.capture_armed_fg),
+                )
+            );
+            assert_eq!(
+                capture_box_colors(false, theme),
+                (
+                    to_colorref(p.capture_unarmed_bg),
+                    to_colorref(p.capture_unarmed_border),
+                    to_colorref(p.capture_unarmed_fg),
+                )
+            );
+        }
+
+        let src = include_str!("settings.rs");
+        let pre_tests = src
+            .split("#[cfg(test)]")
+            .next()
+            .expect("settings.rs test module marker");
+        assert!(
+            !pre_tests.contains("COLORREF(0x"),
+            "settings.rs must not contain raw COLORREF(0x...) literals outside tests"
+        );
     }
 
     #[test]
