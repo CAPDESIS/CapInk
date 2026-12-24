@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(missing_docs)]
 //! CapInk Core Engine: persistent configuration, normalized vector ink model,
 //! One-Euro smoothing, strict palm rejection, 256px dirty-tile bitset tracking,
 //! adaptive quality tiers, AltGr-safe US/LATAM hotkeys, multi-page undo/redo

@@ -20,17 +20,25 @@ use std::collections::BTreeMap;
 
 /// Maximum number of pages allowed in a single `CapInkEngine` deck.
 pub const MAX_PAGES: usize = 256;
+/// Default click-ripple animation duration in microseconds.
 pub const RIPPLE_DURATION_US: u64 = 380_000;
+/// Default transient action HUD display duration in microseconds.
 pub const ACTION_HUD_DURATION_US: u64 = 1_400_000;
 
 /// Built-in presentation/break countdown timer overlay state (ZoomIt parity + progress HUD).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PresenterTimer {
+    /// Whether the presenter timer HUD is visible.
     pub visible: bool,
+    /// Whether the countdown is actively ticking.
     pub running: bool,
+    /// Configured initial duration in seconds.
     pub duration_secs: u32,
+    /// Remaining countdown time in milliseconds.
     pub remaining_ms: u64,
+    /// Monotonic timestamp in microseconds of the last timer tick.
     pub last_tick_us: u64,
+    /// Normalized `(x, y)` screen anchor position for the timer HUD.
     pub position: (f32, f32),
 }
 
@@ -50,62 +58,92 @@ impl Default for PresenterTimer {
 /// Visual click ripple animation slot (Presentify / Cursor Pro parity, fixed-size zero-alloc).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ClickRipple {
+    /// Normalized horizontal ripple center coordinate.
     pub x: f32,
+    /// Normalized vertical ripple center coordinate.
     pub y: f32,
+    /// RGBA tint color of the ripple ring.
     pub color: ColorRgba,
+    /// Start timestamp in microseconds.
     pub started_us: u64,
+    /// Total animation duration in microseconds.
     pub duration_us: u64,
 }
 
 /// Ephemeral on-screen badge showing CapInk tool/command feedback (zero keylogging).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ActionHudState {
+    /// Currently displayed transient status label, if any.
     pub label: Option<&'static str>,
+    /// Expiration timestamp in microseconds for [`Self::label`].
     pub expires_at_us: u64,
 }
 
 /// KeyScreen-style on-screen keycap pill entry rendered transiently by the overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyCapEntry {
+    /// Formatted keystroke chord string (e.g., `Ctrl+S`).
     pub keys: String,
+    /// Optional human-readable action name for the chord.
     pub label: String,
+    /// First display timestamp in microseconds.
     pub started_us: u64,
+    /// Expiration timestamp in microseconds.
     pub expires_at_us: u64,
+    /// Number of consecutive times this chord was repeated.
     pub repeat_count: u16,
 }
 
 /// Rolling multi-pill queue of active keycap overlays (`max_visible <= 4`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct KeyCastHudState {
+    /// Ordered ring of active KeyCast entries.
     pub entries: Vec<KeyCapEntry>,
 }
 
+/// Lifecycle phase of an incoming pointer event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PointerPhase {
+    /// Pointer pressed down.
     Down,
+    /// Pointer moved while down or hovering.
     Move,
+    /// Pointer released.
     Up,
 }
 
+/// Outcome returned after routing a pointer event through the engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PointerResolution {
+    /// Suppressed by palm-rejection heuristics.
     IgnoredPalm,
+    /// Ignored because click-through mode is active.
     IgnoredClickThrough,
+    /// Accepted and applied to the active tool state.
     Applied,
 }
 
+/// Counters summarizing pointer acceptance and palm rejections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PointerStats {
+    /// Total pointer events accepted by the engine.
     pub accepted_events: u64,
+    /// Total pointer events rejected as palm contact.
     pub rejected_palm_events: u64,
 }
 
+/// Runtime parameters governing tool sizing, ink lifetime, palm rejection, and quality.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EngineConfig {
+    /// Default pen stroke width in device-independent pixels.
     pub base_pen_width_dip: f32,
+    /// Default highlighter stroke width in device-independent pixels.
     pub highlighter_width_dip: f32,
+    /// Lifetime of fading ink strokes in milliseconds.
     pub fading_lifetime_ms: u64,
+    /// Palm-rejection configuration.
     pub palm_rejection: PalmRejectionConfig,
+    /// Adaptive frame quality policy.
     pub quality_policy: QualityPolicy,
     /// User-configured software-renderer worker cap from
     /// `performance.max_worker_threads` (0 = hardware recommendation).
@@ -128,10 +166,14 @@ impl Default for EngineConfig {
     }
 }
 
+/// Saved state for a single annotation page inside a multi-page deck.
 #[derive(Debug, Clone)]
 pub struct BoardPageState {
+    /// Committed vector document for the page.
     pub doc: BoardDocument,
+    /// Undo/redo history stack scoped to this page.
     pub history: HistoryStack,
+    /// Next sequential step-badge number for this page.
     pub next_step_number: u32,
 }
 
@@ -139,45 +181,81 @@ pub struct BoardPageState {
 /// One-Euro smoothing, incremental 256px dirty tiles, fading ink, multi-page decks,
 /// interactive text/step badges, zoom, and undo/redo.
 pub struct CapInkEngine {
+    /// Active page vector document.
     pub doc: BoardDocument,
+    /// Active engine configuration.
     pub config: EngineConfig,
+    /// Currently selected drawing or presenter tool.
     pub active_tool: ToolKind,
+    /// Currently selected ink color.
     pub active_color: ColorRgba,
+    /// Whether pointer events pass through the overlay to underlying apps.
     pub click_through: bool,
+    /// Whether the annotation overlay is visible.
     pub overlay_visible: bool,
+    /// Whether the toolbar window is excluded from screen capture.
     pub toolbar_excluded_from_capture: bool,
+    /// Whether new strokes fade out automatically.
     pub fading_ink_enabled: bool,
+    /// Whether newly created shapes are filled.
     pub shape_filled: bool,
+    /// Stroke dash style for new ink and shapes.
     pub stroke_style: StrokeStyleKind,
+    /// Whether pen strokes cycle through rainbow hues.
     pub rainbow_ink: bool,
+    /// Current hue angle in degrees for rainbow ink.
     pub rainbow_hue_deg: f32,
+    /// Whether the magnification loupe is active.
     pub loupe_enabled: bool,
+    /// Current loupe zoom factor.
     pub loupe_scale: f32,
+    /// Current loupe aperture radius in device-independent pixels.
     pub loupe_radius_dip: f32,
+    /// Normalized `(x, y)` center position of the loupe.
     pub loupe_pos: (f32, f32),
+    /// Whether mouse click ripples are enabled.
     pub click_ripples_enabled: bool,
+    /// Whether the presenter status HUD is enabled.
     pub presenter_hud_enabled: bool,
+    /// Whether the spotlight follows the cursor automatically.
     pub spotlight_follow_cursor: bool,
+    /// Whether sessions auto-save to disk.
     pub auto_save_sessions: bool,
+    /// Custom opaque board background color.
     pub custom_board_color: ColorRgba,
+    /// Cursor highlight halo settings.
     pub cursor_highlight: CursorHighlightConfig,
+    /// Current normalized `(x, y)` position of the cursor halo, if visible.
     pub cursor_highlight_pos: Option<(f32, f32)>,
+    /// On-screen KeyCast display settings.
     pub keycast_config: KeyCastConfig,
+    /// Active KeyCast HUD state.
     pub keycast_hud: KeyCastHudState,
+    /// Whether reduced-motion behavior is active.
     pub reduced_motion: bool,
+    /// Webcam presenter bubble configuration.
     pub camera_config: CameraBubbleConfig,
+    /// Whether the webcam bubble is currently active.
     pub camera_bubble_active: bool,
+    /// Presenter countdown timer state.
     pub timer: PresenterTimer,
+    /// Transient action status HUD state.
     pub action_hud: ActionHudState,
     ripples: [Option<ClickRipple>; 8],
     ripple_cursor: usize,
     active_ripple_count: u8,
     last_seen_us: u64,
+    /// Next sequential number assigned to step-badge annotations on the active page.
     pub next_step_number: u32,
+    /// Current viewport zoom scale factor.
     pub zoom_scale: f32,
+    /// Normalized `(x, y)` viewport zoom center.
     pub zoom_center: (f32, f32),
+    /// Normalized `(x, y)` spotlight aperture center, if active.
     pub spotlight_pos: Option<(f32, f32)>,
+    /// Currently frozen screen frame snapshot, if active.
     pub frozen_frame: Option<FrozenFrame>,
+    /// Cumulative pointer acceptance and palm-rejection counters.
     pub stats: PointerStats,
     next_id: u64,
     committed_revision: u64,
@@ -221,6 +299,7 @@ pub struct CapInkEngine {
 }
 
 impl CapInkEngine {
+    /// Creates a new engine instance targeting `monitor` with `config`.
     pub fn new(monitor: MonitorRect, config: EngineConfig) -> Self {
         let tiles = TileGrid::new(monitor.physical_width(), monitor.physical_height());
         let palm = PalmRejectionState::new(config.palm_rejection);
@@ -314,64 +393,77 @@ impl CapInkEngine {
         }
     }
 
+    /// Returns the in-progress stroke while drawing, if any.
     pub fn active_stroke(&self) -> Option<&Stroke> {
         self.active_stroke.as_ref()
     }
 
+    /// Returns the in-progress shape preview while dragging, if any.
     pub fn active_shape_preview(&self) -> Option<&ShapeItem> {
         self.active_shape_preview.as_ref()
     }
 
+    /// Returns the active inline text-editing session, if any.
     pub fn active_text_session(&self) -> Option<&ActiveTextSession> {
         self.active_text_session.as_ref()
     }
 
+    /// Monotonic counter incremented whenever committed document state changes.
     pub fn committed_revision(&self) -> u64 {
         self.committed_revision
     }
 
+    /// Monotonic counter incremented only for append-only ink commits.
     pub fn append_only_revision(&self) -> u64 {
         self.append_only_revision
     }
 
+    /// Returns the laser pointer trail width in device-independent pixels.
     #[inline]
     pub fn laser_width_dip(&self) -> f32 {
         self.laser_width_dip
     }
 
+    /// Sets and clamps the laser pointer trail width in device-independent pixels.
     pub fn set_laser_width_dip(&mut self, width_dip: f32) {
         if width_dip.is_finite() {
             self.laser_width_dip = width_dip.clamp(0.5, 64.0);
         }
     }
 
+    /// Returns the default shape outline width in device-independent pixels.
     #[inline]
     pub fn shape_width_dip(&self) -> f32 {
         self.shape_width_dip
     }
 
+    /// Sets and clamps the default shape outline width in device-independent pixels.
     pub fn set_shape_width_dip(&mut self, width_dip: f32) {
         if width_dip.is_finite() {
             self.shape_width_dip = width_dip.clamp(0.5, 64.0);
         }
     }
 
+    /// Returns the normalized eraser radius.
     #[inline]
     pub fn eraser_radius_norm(&self) -> f32 {
         self.eraser_radius_norm
     }
 
+    /// Sets and clamps the normalized eraser radius.
     pub fn set_eraser_radius_norm(&mut self, radius_norm: f32) {
         if radius_norm.is_finite() {
             self.eraser_radius_norm = radius_norm.clamp(0.002, 0.2);
         }
     }
 
+    /// Returns the text annotation font size in device-independent pixels.
     #[inline]
     pub fn text_font_size_dip(&self) -> f32 {
         self.text_font_size_dip
     }
 
+    /// Sets and clamps the text annotation font size in device-independent pixels.
     pub fn set_text_font_size_dip(&mut self, size_dip: f32) {
         if size_dip.is_finite() {
             let clamped = size_dip.clamp(8.0, 128.0);
@@ -385,6 +477,7 @@ impl CapInkEngine {
         }
     }
 
+    /// Sets the active ink color and updates the dirty region when needed.
     pub fn set_active_color(&mut self, color: ColorRgba) {
         self.active_color = color;
         if let Some(mut session) = self.active_text_session.take() {
@@ -394,11 +487,13 @@ impl CapInkEngine {
         }
     }
 
+    /// Returns the sanitized font family name used for new text annotations.
     #[inline]
     pub fn text_font_family(&self) -> &str {
         &self.text_font_family
     }
 
+    /// Sanitizes and sets the font family name for text annotations.
     pub fn set_text_font_family(&mut self, family: &str) {
         let clean = sanitize_font_family(family);
         self.text_font_family = clean.clone();
@@ -410,6 +505,7 @@ impl CapInkEngine {
         }
     }
 
+    /// Cycles through the preset text font families and returns the newly selected name.
     pub fn cycle_text_font(&mut self) -> &'static str {
         let pos = PRESET_FONT_FAMILIES
             .iter()
@@ -421,11 +517,13 @@ impl CapInkEngine {
         next
     }
 
+    /// Returns whether new text annotations are bold by default.
     #[inline]
     pub fn text_bold(&self) -> bool {
         self.text_bold
     }
 
+    /// Sets whether new text annotations are bold by default.
     pub fn set_text_bold(&mut self, bold: bool) {
         self.text_bold = bold;
         if let Some(mut session) = self.active_text_session.take() {
@@ -435,17 +533,20 @@ impl CapInkEngine {
         }
     }
 
+    /// Toggles bold text style and returns the updated state.
     pub fn toggle_text_bold(&mut self) -> bool {
         let next = !self.text_bold;
         self.set_text_bold(next);
         next
     }
 
+    /// Returns whether new text annotations are italic by default.
     #[inline]
     pub fn text_italic(&self) -> bool {
         self.text_italic
     }
 
+    /// Sets whether new text annotations are italic by default.
     pub fn set_text_italic(&mut self, italic: bool) {
         self.text_italic = italic;
         if let Some(mut session) = self.active_text_session.take() {
@@ -455,17 +556,20 @@ impl CapInkEngine {
         }
     }
 
+    /// Toggles italic text style and returns the updated state.
     pub fn toggle_text_italic(&mut self) -> bool {
         let next = !self.text_italic;
         self.set_text_italic(next);
         next
     }
 
+    /// Returns whether new text annotations draw a background pill.
     #[inline]
     pub fn text_background_pill(&self) -> bool {
         self.text_background_pill
     }
 
+    /// Sets whether new text annotations draw a background pill.
     pub fn set_text_background_pill(&mut self, enabled: bool) {
         self.text_background_pill = enabled;
         if let Some(mut session) = self.active_text_session.take() {
@@ -475,32 +579,38 @@ impl CapInkEngine {
         }
     }
 
+    /// Toggles the text background pill and returns the updated state.
     pub fn toggle_text_background_pill(&mut self) -> bool {
         let next = !self.text_background_pill;
         self.set_text_background_pill(next);
         next
     }
 
+    /// Returns the step-badge radius in device-independent pixels.
     #[inline]
     pub fn step_badge_radius_dip(&self) -> f32 {
         self.step_badge_radius_dip
     }
 
+    /// Sets and clamps the step-badge radius in device-independent pixels.
     pub fn set_step_badge_radius_dip(&mut self, radius_dip: f32) {
         if radius_dip.is_finite() {
             self.step_badge_radius_dip = radius_dip.clamp(6.0, 64.0);
         }
     }
 
+    /// Returns any explicit width override configured for `tool`.
     pub fn get_tool_width_dip(&self, tool: ToolKind) -> Option<f32> {
         self.per_tool_widths.get(&tool).copied()
     }
 
+    /// Returns the map of explicit per-tool width overrides.
     #[inline]
     pub fn per_tool_widths(&self) -> &BTreeMap<ToolKind, f32> {
         &self.per_tool_widths
     }
 
+    /// Sets and clamps an explicit width override for `tool`.
     pub fn set_tool_width_dip(&mut self, tool: ToolKind, width_dip: f32) {
         if width_dip.is_finite() {
             let clamped = match tool {
@@ -575,6 +685,7 @@ impl CapInkEngine {
         }
     }
 
+    /// Selects a preset pen width by index and returns the resulting width in DIPs.
     pub fn set_pen_width_preset(&mut self, idx: u8) -> f32 {
         const PRESETS: [f32; 5] = [2.0, 4.0, 8.0, 14.0, 24.0];
         let w = PRESETS[usize::from(idx).min(PRESETS.len() - 1)];
@@ -585,6 +696,7 @@ impl CapInkEngine {
         w
     }
 
+    /// Returns the effective stroke width in DIPs for the currently active tool.
     pub fn active_tool_width_dip(&self) -> f32 {
         let tool = self.active_tool;
         if let Some(ov) = self.per_tool_widths.get(&tool).copied() {
@@ -605,6 +717,7 @@ impl CapInkEngine {
         }
     }
 
+    /// Cycles through preset stroke widths for the active tool and returns the new width.
     pub fn cycle_stroke_width_preset(&mut self) -> f32 {
         const PEN_PRESETS: [f32; 5] = [2.0, 4.0, 8.0, 14.0, 24.0];
         const HIGHLIGHTER_PRESETS: [f32; 5] = [8.0, 14.0, 20.0, 28.0, 40.0];
@@ -701,6 +814,7 @@ impl CapInkEngine {
         next
     }
 
+    /// Returns whether any transient animations (fading ink, laser, ripples, HUD) are active.
     pub fn has_active_animations(&self) -> bool {
         self.fading_stroke_count > 0
             || self.fading_item_count > 0
@@ -710,6 +824,7 @@ impl CapInkEngine {
             || !self.keycast_hud.entries.is_empty()
     }
 
+    /// Returns whether the active page contains any committed or in-progress annotations.
     #[inline]
     pub fn has_any_annotations(&self) -> bool {
         !self.doc.strokes.is_empty()
@@ -726,21 +841,25 @@ impl CapInkEngine {
             + self.doc.steps.iter().filter(|b| b.fading).count();
     }
 
+    /// Returns whether any click ripples are currently active.
     #[inline]
     pub const fn has_active_ripples(&self) -> bool {
         self.active_ripple_count > 0
     }
 
+    /// Returns whether the magnification loupe is enabled.
     #[inline]
     pub fn loupe_enabled(&self) -> bool {
         self.loupe_enabled
     }
 
+    /// Returns the timestamp in microseconds of the most recent pointer event.
     #[inline]
     pub const fn last_seen_us(&self) -> u64 {
         self.last_seen_us
     }
 
+    /// Toggles the screen magnification loupe on or off.
     pub fn toggle_loupe(&mut self) {
         self.loupe_enabled = !self.loupe_enabled;
         if !self.loupe_enabled
@@ -753,6 +872,7 @@ impl CapInkEngine {
         }
     }
 
+    /// Moves the loupe aperture to normalized screen coordinates `(nx, ny)`.
     pub fn set_loupe_pos(&mut self, nx: f32, ny: f32) {
         if !nx.is_finite() || !ny.is_finite() {
             return;
@@ -778,6 +898,7 @@ impl CapInkEngine {
         self.tiles.mark_rect_f32(cx, cy, cx, cy, r_px);
     }
 
+    /// Toggles rainbow ink hue cycling on or off.
     pub fn toggle_rainbow_ink(&mut self) {
         self.rainbow_ink = !self.rainbow_ink;
     }
@@ -792,16 +913,19 @@ impl CapInkEngine {
         }
     }
 
+    /// Returns the normalized bounding box of the presenter timer HUD.
     pub fn timer_hud_aabb(&self) -> Aabb2D {
         let cx = self.timer.position.0.clamp(0.08, 0.92);
         let cy = self.timer.position.1.clamp(0.06, 0.94);
         Aabb2D::from_points(cx - 0.09, cy - 0.055, cx + 0.09, cy + 0.055)
     }
 
+    /// Toggles the presenter timer using the current monotonic timestamp.
     pub fn toggle_timer_now(&mut self) {
         self.toggle_timer(0);
     }
 
+    /// Toggles the presenter timer at `now_us`.
     pub fn toggle_timer(&mut self, now_us: u64) {
         if !self.timer.visible {
             self.timer.visible = true;
@@ -817,6 +941,7 @@ impl CapInkEngine {
         self.mark_norm_aabb_dirty(self.timer_hud_aabb(), 12.0);
     }
 
+    /// Pauses or resumes the presenter timer at `now_us`.
     pub fn timer_pause_resume(&mut self, now_us: u64) {
         if !self.timer.visible {
             self.timer.visible = true;
@@ -826,6 +951,7 @@ impl CapInkEngine {
         self.mark_norm_aabb_dirty(self.timer_hud_aabb(), 12.0);
     }
 
+    /// Adjusts the timer duration by `delta_secs` seconds, clamped to valid bounds.
     pub fn timer_adjust_secs(&mut self, delta_secs: i32) {
         let cur_secs = (self.timer.remaining_ms.div_ceil(1_000)) as i64;
         let next_secs = (cur_secs + i64::from(delta_secs)).clamp(10, 5_999) as u32;
@@ -835,6 +961,7 @@ impl CapInkEngine {
         self.mark_norm_aabb_dirty(self.timer_hud_aabb(), 12.0);
     }
 
+    /// Resets the presenter timer to its configured initial duration.
     pub fn timer_reset(&mut self) {
         self.timer.remaining_ms = u64::from(self.timer.duration_secs.clamp(10, 5_999)) * 1_000;
         self.timer.running = true;
@@ -843,6 +970,7 @@ impl CapInkEngine {
         self.mark_norm_aabb_dirty(self.timer_hud_aabb(), 12.0);
     }
 
+    /// Spawns a click-ripple animation at normalized `(nx, ny)` for `button`.
     pub fn emit_click_ripple(&mut self, nx: f32, ny: f32, button: PenButton, now_us: u64) {
         if !self.click_ripples_enabled || !nx.is_finite() || !ny.is_finite() {
             return;
@@ -869,10 +997,12 @@ impl CapInkEngine {
         self.mark_ripple_dirty(&ripple);
     }
 
+    /// Returns the fixed-size backing array of click-ripple slots.
     pub fn click_ripples(&self) -> &[Option<ClickRipple>; 8] {
         &self.ripples
     }
 
+    /// Iterates over click ripples still active at `now_us`.
     pub fn active_click_ripples(&self, now_us: u64) -> impl Iterator<Item = &ClickRipple> {
         self.ripples
             .iter()
@@ -886,10 +1016,12 @@ impl CapInkEngine {
         self.tiles.mark_rect_f32(cx, cy, cx, cy, pad_px);
     }
 
+    /// Returns the normalized bounding box of the transient action HUD.
     pub fn action_hud_aabb(&self) -> Aabb2D {
         Aabb2D::from_points(0.32, 0.84, 0.68, 0.96)
     }
 
+    /// Displays `label` in the action HUD starting at `now_us`.
     pub fn push_action_hud(&mut self, label: &'static str, now_us: u64) {
         if !self.presenter_hud_enabled {
             return;
@@ -912,6 +1044,7 @@ impl CapInkEngine {
         self.mark_norm_aabb_dirty(self.action_hud_aabb(), 12.0);
     }
 
+    /// Returns the action HUD label if it has not expired at `now_us`.
     pub fn active_action_hud(&self, now_us: u64) -> Option<&'static str> {
         if now_us < self.action_hud.expires_at_us {
             self.action_hud.label
@@ -920,6 +1053,7 @@ impl CapInkEngine {
         }
     }
 
+    /// Returns the normalized bounding box of the KeyCast HUD.
     pub fn keycast_hud_aabb(&self) -> Aabb2D {
         match self.keycast_config.position {
             KeyCastPosition::BottomCenter => Aabb2D::from_points(0.10, 0.58, 0.90, 0.99),
@@ -945,6 +1079,7 @@ impl CapInkEngine {
         out.trim().to_owned()
     }
 
+    /// Adds or increments a KeyCast entry for `keys` and optional action `label`.
     pub fn push_keycap(&mut self, keys: &str, label: &str, now_us: u64) {
         if !self.keycast_config.enabled {
             return;
@@ -989,6 +1124,7 @@ impl CapInkEngine {
         self.mark_norm_aabb_dirty(self.keycast_hud_aabb(), 16.0);
     }
 
+    /// Iterates over KeyCast entries still visible at `now_us`.
     pub fn active_keycaps(&self, now_us: u64) -> impl Iterator<Item = &KeyCapEntry> {
         self.keycast_hud
             .entries
@@ -996,6 +1132,7 @@ impl CapInkEngine {
             .filter(move |entry| now_us < entry.expires_at_us)
     }
 
+    /// Toggles the KeyCast HUD on or off and returns the new state.
     pub fn toggle_keycast_hud(&mut self) -> bool {
         self.keycast_config.enabled = !self.keycast_config.enabled;
         if !self.keycast_config.enabled && !self.keycast_hud.entries.is_empty() {
@@ -1005,6 +1142,7 @@ impl CapInkEngine {
         self.keycast_config.enabled
     }
 
+    /// Cycles to the next KeyCast anchor position and returns it.
     pub fn cycle_keycast_position(&mut self) -> KeyCastPosition {
         self.mark_norm_aabb_dirty(self.keycast_hud_aabb(), 16.0);
         self.keycast_config.position = match self.keycast_config.position {
@@ -1021,12 +1159,14 @@ impl CapInkEngine {
         self.keycast_config.position
     }
 
+    /// Cycles to the next KeyCast visual style and returns it.
     pub fn cycle_keycast_style(&mut self) -> KeyCastStyle {
         let next = self.keycast_config.style.next();
         self.set_keycast_style(next);
         next
     }
 
+    /// Sets the KeyCast visual style.
     pub fn set_keycast_style(&mut self, style: KeyCastStyle) {
         if self.keycast_config.style != style {
             self.keycast_config.style = style;
@@ -1036,6 +1176,7 @@ impl CapInkEngine {
         }
     }
 
+    /// Sets and clamps the KeyCast scale percentage.
     pub fn set_keycast_scale_pct(&mut self, pct: u16) {
         let clamped = pct.clamp(75, 160);
         if self.keycast_config.scale_pct != clamped {
@@ -1046,11 +1187,13 @@ impl CapInkEngine {
         }
     }
 
+    /// Sets and clamps the KeyCast display duration in milliseconds.
     pub fn set_keycast_duration_ms(&mut self, ms: u64) {
         let clamped = ms.clamp(400, 5_000);
         self.keycast_config.duration_ms = clamped;
     }
 
+    /// Returns the normalized bounding box of the cursor highlight halo at `(nx, ny)`.
     pub fn cursor_halo_aabb(&self, nx: f32, ny: f32) -> Aabb2D {
         let mon_w = (self.doc.monitor.width.max(1) as f32) / self.doc.monitor.dpi_scale.max(1.0);
         let mon_h = (self.doc.monitor.height.max(1) as f32) / self.doc.monitor.dpi_scale.max(1.0);
@@ -1065,6 +1208,7 @@ impl CapInkEngine {
         )
     }
 
+    /// Toggles the cursor highlight halo on or off and returns the new state.
     pub fn toggle_cursor_highlight(&mut self) -> bool {
         self.cursor_highlight.enabled = !self.cursor_highlight.enabled;
         if let Some((x, y)) = self.cursor_highlight_pos {
@@ -1078,6 +1222,7 @@ impl CapInkEngine {
         self.cursor_highlight.enabled
     }
 
+    /// Updates the normalized cursor halo position and reports whether it changed.
     pub fn set_cursor_highlight_pos(&mut self, pos_norm: Option<(f32, f32)>) -> bool {
         let next = pos_norm.and_then(|(x, y)| {
             if x.is_finite() && y.is_finite() {
@@ -1106,6 +1251,7 @@ impl CapInkEngine {
         }
     }
 
+    /// Sanitizes and applies a new cursor highlight configuration.
     pub fn set_cursor_highlight_config(&mut self, mut cfg: CursorHighlightConfig) {
         cfg.sanitize();
         if let Some((x, y)) = self.cursor_highlight_pos {
@@ -1119,21 +1265,25 @@ impl CapInkEngine {
         }
     }
 
+    /// Toggles the webcam bubble overlay on or off and returns the new state.
     pub fn toggle_camera_bubble(&mut self) -> bool {
         self.camera_bubble_active = !self.camera_bubble_active;
         self.camera_bubble_active
     }
 
+    /// Cycles to the next webcam bubble shape and returns it.
     pub fn cycle_camera_shape(&mut self) -> CameraShape {
         self.camera_config.shape = self.camera_config.shape.next();
         self.camera_config.shape
     }
 
+    /// Toggles horizontal mirroring of the webcam bubble and returns the new state.
     pub fn toggle_camera_mirror(&mut self) -> bool {
         self.camera_config.mirror = !self.camera_config.mirror;
         self.camera_config.mirror
     }
 
+    /// Sets and clamps the webcam bubble digital zoom factor.
     pub fn set_camera_zoom(&mut self, zoom: f32) -> f32 {
         if zoom.is_finite() {
             self.camera_config.zoom = zoom.clamp(1.0, 3.0);
@@ -1141,20 +1291,24 @@ impl CapInkEngine {
         self.camera_config.zoom
     }
 
+    /// Cycles to the next webcam color filter and returns it.
     pub fn cycle_camera_filter(&mut self) -> CameraFilter {
         self.camera_config.filter = self.camera_config.filter.next();
         self.camera_config.filter
     }
 
+    /// Sets the webcam bubble color grading filter.
     pub fn set_camera_filter(&mut self, filter: CameraFilter) {
         self.camera_config.filter = filter;
     }
 
+    /// Cycles to the next webcam ring light mode and returns it.
     pub fn cycle_camera_ring_light(&mut self) -> CameraRingLight {
         self.camera_config.ring_light = self.camera_config.ring_light.next();
         self.camera_config.ring_light
     }
 
+    /// Toggles the dashed border style on the cursor highlight halo.
     pub fn toggle_cursor_halo_dashed(&mut self) -> bool {
         self.cursor_highlight.dashed = !self.cursor_highlight.dashed;
         if let Some((x, y)) = self.cursor_highlight_pos {
@@ -1163,6 +1317,7 @@ impl CapInkEngine {
         self.cursor_highlight.dashed
     }
 
+    /// Cycles the cursor highlight halo shape and returns the new shape.
     pub fn toggle_cursor_halo_shape(&mut self) -> CursorHighlightShape {
         self.cursor_highlight.shape = match self.cursor_highlight.shape {
             CursorHighlightShape::Circle => CursorHighlightShape::Squircle,
@@ -1174,6 +1329,7 @@ impl CapInkEngine {
         self.cursor_highlight.shape
     }
 
+    /// Sets the custom opaque board background color.
     pub fn set_custom_board_color(&mut self, mut color: ColorRgba) {
         color.a = 255;
         self.custom_board_color = color;
@@ -1186,6 +1342,7 @@ impl CapInkEngine {
         }
     }
 
+    /// Sets and clamps the spotlight backdrop dim opacity.
     pub fn set_spotlight_dim_opacity(&mut self, dim_opacity: f32) {
         if dim_opacity.is_finite() {
             self.spotlight_dim_opacity = dim_opacity.clamp(0.15, 0.92);
@@ -1195,6 +1352,7 @@ impl CapInkEngine {
         }
     }
 
+    /// Enables or disables automatic spotlight cursor tracking.
     pub fn set_spotlight_follow_cursor(&mut self, follow: bool) {
         self.spotlight_follow_cursor = follow;
         if !follow && self.active_tool != ToolKind::Spotlight && self.spotlight_pos.take().is_some()
@@ -1203,6 +1361,7 @@ impl CapInkEngine {
         }
     }
 
+    /// Updates the normalized spotlight aperture position and reports whether it changed.
     pub fn set_spotlight_pos(&mut self, pos_norm: Option<(f32, f32)>) -> bool {
         let next = pos_norm.and_then(|(x, y)| {
             if x.is_finite() && y.is_finite() {
@@ -1235,10 +1394,12 @@ impl CapInkEngine {
         }
     }
 
+    /// Sets and clamps the fading-ink lifetime in milliseconds.
     pub fn set_fading_lifetime_ms(&mut self, ms: u64) {
         self.config.fading_lifetime_ms = ms.clamp(250, 30_000);
     }
 
+    /// Marks tiles intersecting normalized `box_norm` (expanded by `pad_dip`) as dirty.
     pub fn mark_norm_aabb_dirty(&mut self, box_norm: Aabb2D, pad_dip: f32) {
         let (x0, y0) = self
             .doc
@@ -1252,20 +1413,24 @@ impl CapInkEngine {
         self.tiles.mark_rect_f32(x0, y0, x1, y1, pad_px);
     }
 
+    /// Returns the currently active adaptive quality tier.
     pub fn quality_tier(&self) -> QualityTier {
         self.quality.current_tier()
     }
 
+    /// Informs the adaptive quality controller whether the device is on battery power.
     pub fn set_on_battery(&mut self, on_battery: bool) {
         self.on_battery = on_battery;
         self.quality.set_on_battery(on_battery);
         self.tiles.mark_all_dirty();
     }
 
+    /// Records a frame duration in microseconds and returns the resulting quality tier.
     pub fn record_frame_time_us(&mut self, frame_time_us: u64) -> QualityTier {
         self.quality.record_frame_time_us(frame_time_us)
     }
 
+    /// Updates the active monitor geometry and recalculates dirty tiles.
     pub fn set_monitor(&mut self, monitor: MonitorRect) {
         // A real geometry change (other monitor, origin or physical size) mid-gesture must not
         // carry the in-progress interaction or a frozen frame captured at the old
@@ -1299,6 +1464,7 @@ impl CapInkEngine {
             .resize(monitor.physical_width(), monitor.physical_height());
     }
 
+    /// Switches the board background mode and invalidates the viewport.
     pub fn set_board_mode(&mut self, mode: BoardMode) {
         if self.doc.mode != mode {
             if self.doc.mode == BoardMode::FrozenScreen && mode != BoardMode::FrozenScreen {
@@ -1312,6 +1478,7 @@ impl CapInkEngine {
         }
     }
 
+    /// Changes the canvas grid pattern and invalidates the viewport.
     pub fn set_grid_style(&mut self, grid: GridStyle) {
         if self.doc.grid != grid {
             self.doc.grid = grid;
@@ -1320,6 +1487,7 @@ impl CapInkEngine {
         }
     }
 
+    /// Sets or clears the frozen screen frame snapshot.
     pub fn set_frozen_frame(&mut self, frame: Option<FrozenFrame>) {
         if frame.is_some() {
             self.frozen_frame_generation = self.frozen_frame_generation.wrapping_add(1);
@@ -1328,17 +1496,20 @@ impl CapInkEngine {
         self.tiles.mark_all_dirty();
     }
 
+    /// Returns the generation identifier of the active frozen frame, if any.
     pub fn frozen_frame_generation(&self) -> Option<u64> {
         self.frozen_frame
             .as_ref()
             .map(|_| self.frozen_frame_generation)
     }
 
+    /// Returns the normalized spotlight aperture radius.
     #[inline]
     pub fn spotlight_radius_norm(&self) -> f32 {
         self.spotlight_radius_norm
     }
 
+    /// Sets and clamps the normalized spotlight aperture radius.
     pub fn set_spotlight_radius_norm(&mut self, radius_norm: f32) {
         if radius_norm.is_finite() {
             let clamped = radius_norm.clamp(0.04, 0.45);
@@ -1351,12 +1522,14 @@ impl CapInkEngine {
         }
     }
 
+    /// Adjusts the normalized spotlight aperture radius by `delta`.
     pub fn adjust_spotlight_radius(&mut self, delta: f32) {
         if delta.is_finite() {
             self.set_spotlight_radius_norm(self.spotlight_radius_norm + delta);
         }
     }
 
+    /// Adjusts the magnification loupe scale factor by `delta`.
     pub fn adjust_loupe_scale(&mut self, delta: f32) {
         if delta.is_finite() {
             let next = (self.loupe_scale + delta).clamp(1.5, 6.0);
@@ -1369,11 +1542,13 @@ impl CapInkEngine {
         }
     }
 
+    /// Returns the spotlight backdrop dim opacity.
     #[inline]
     pub fn spotlight_dim_opacity(&self) -> f32 {
         self.spotlight_dim_opacity
     }
 
+    /// Returns `(pressure_gamma, pressure_min_width_ratio, tilt_shading_strength)`.
     #[inline]
     pub fn pressure_params(&self) -> (f32, f32, f32) {
         (
@@ -1383,6 +1558,7 @@ impl CapInkEngine {
         )
     }
 
+    /// Converts normalized screen coordinates to zoomed document coordinates.
     #[inline]
     pub fn screen_norm_to_doc_norm(&self, nx: f32, ny: f32) -> (f32, f32) {
         if self.zoom_scale > 1.001 {
@@ -1396,6 +1572,7 @@ impl CapInkEngine {
         }
     }
 
+    /// Converts normalized document coordinates to zoomed screen coordinates.
     #[inline]
     pub fn doc_norm_to_screen_norm(&self, nx: f32, ny: f32) -> (f32, f32) {
         if self.zoom_scale > 1.001 {
@@ -1409,6 +1586,7 @@ impl CapInkEngine {
         }
     }
 
+    /// Sets and clamps viewport zoom `scale` centered around `center_norm`.
     pub fn set_zoom(&mut self, scale: f32, center_norm: (f32, f32)) {
         if !scale.is_finite() || !center_norm.0.is_finite() || !center_norm.1.is_finite() {
             return;
@@ -1418,23 +1596,28 @@ impl CapInkEngine {
         self.tiles.mark_all_dirty();
     }
 
+    /// Updates the palm-rejection configuration.
     pub fn set_palm_config(&mut self, cfg: PalmRejectionConfig) {
         self.config.palm_rejection = cfg;
         self.palm.set_config(cfg);
     }
 
+    /// Notifies palm rejection of stylus hover proximity state.
     pub fn set_pen_proximity(&mut self, in_proximity: bool, timestamp_us: u64) {
         self.palm.set_pen_proximity(in_proximity, timestamp_us);
     }
 
+    /// Resets the sequential step-badge counter on the active page to `1`.
     pub fn reset_step_counter(&mut self) {
         self.next_step_number = 1;
     }
 
+    /// Applies persisted [`AppConfig`] settings onto the live engine state.
     pub fn apply_app_config(&mut self, cfg: &AppConfig) {
         self.apply_app_config_with_max_tier(cfg, QualityTier::Q3Ultra);
     }
 
+    /// Applies persisted [`AppConfig`] settings using hardware-derived defaults.
     pub fn apply_app_config_with_hardware(
         &mut self,
         cfg: &AppConfig,
@@ -1563,36 +1746,44 @@ impl CapInkEngine {
         self.tiles.mark_all_dirty();
     }
 
+    /// Marks the entire tile grid dirty for a full redraw.
     pub fn mark_all_dirty(&mut self) {
         self.tiles.mark_all_dirty();
     }
 
+    /// Drains and returns all currently dirty tiles.
     pub fn take_dirty_tiles(&mut self) -> Vec<DirtyTile> {
         self.tiles.take_dirty_tiles()
     }
 
+    /// Drains all currently dirty tiles into the caller-provided buffer `out`.
     pub fn take_dirty_tiles_into(&mut self, out: &mut Vec<DirtyTile>) {
         self.tiles.take_dirty_tiles_into(out);
     }
 
+    /// Returns whether any tiles are currently marked dirty.
     pub fn has_dirty(&self) -> bool {
         self.tiles.has_dirty()
     }
 
     // --- Multi-page deck management ---
 
+    /// Returns the total number of pages in the deck.
     pub fn page_count(&self) -> usize {
         self.pages.len()
     }
 
+    /// Returns the zero-based index of the active page.
     pub fn active_page_index(&self) -> usize {
         self.active_page_index
     }
 
+    /// Appends a new blank page (capped at [`MAX_PAGES`]) and returns its index.
     pub fn add_page(&mut self) -> usize {
         self.try_add_page().unwrap_or(self.active_page_index)
     }
 
+    /// Attempts to append a new blank page, returning `None` if [`MAX_PAGES`] is reached.
     pub fn try_add_page(&mut self) -> Option<usize> {
         if self.pages.len() >= MAX_PAGES {
             return None;
@@ -1611,6 +1802,7 @@ impl CapInkEngine {
         Some(new_idx)
     }
 
+    /// Switches to page `idx` if valid and returns whether the active page changed.
     pub fn switch_page(&mut self, idx: usize) -> bool {
         if idx >= self.pages.len() {
             return false;
@@ -1648,6 +1840,7 @@ impl CapInkEngine {
         true
     }
 
+    /// Switches to the next page if one exists and returns whether it changed.
     pub fn next_page(&mut self) -> bool {
         if self.active_page_index + 1 < self.pages.len() {
             self.switch_page(self.active_page_index + 1)
@@ -1656,6 +1849,7 @@ impl CapInkEngine {
         }
     }
 
+    /// Switches to the previous page if one exists and returns whether it changed.
     pub fn prev_page(&mut self) -> bool {
         if self.active_page_index > 0 {
             self.switch_page(self.active_page_index - 1)
@@ -1664,6 +1858,7 @@ impl CapInkEngine {
         }
     }
 
+    /// Clones and returns all pages in deck order for export.
     pub fn export_deck_pages(&self) -> Vec<BoardDocument> {
         let mut out = Vec::with_capacity(self.pages.len());
         for (idx, page) in self.pages.iter().enumerate() {
@@ -1676,6 +1871,7 @@ impl CapInkEngine {
         out
     }
 
+    /// Builds a serializable [`BoardDeck`] snapshot titled `title`.
     pub fn export_deck(&self, title: impl Into<String>) -> BoardDeck {
         let mut deck = BoardDeck::new(title, self.export_deck_pages());
         deck.active_page_index = self.active_page_index;
@@ -1892,6 +2088,7 @@ impl CapInkEngine {
         self.filter.reset();
     }
 
+    /// Selects `tool` as the active drawing or presenter tool.
     pub fn set_active_tool(&mut self, tool: ToolKind) {
         if self.active_tool != tool {
             if self.active_text_session.is_some() {
@@ -1903,6 +2100,7 @@ impl CapInkEngine {
         self.click_through = false;
     }
 
+    /// Enables or disables click-through pass-through mode.
     pub fn set_click_through(&mut self, ct: bool) {
         if self.click_through != ct {
             self.click_through = ct;
@@ -2566,6 +2764,7 @@ impl CapInkEngine {
 
     // --- Interactive text session ---
 
+    /// Starts an inline text-editing session at normalized `pos_norm`.
     pub fn begin_text_edit(&mut self, pos_norm: (f32, f32)) {
         if !pos_norm.0.is_finite() || !pos_norm.1.is_finite() {
             return;
@@ -2727,6 +2926,7 @@ impl CapInkEngine {
         self.active_text_session = Some(session);
     }
 
+    /// Deletes the word preceding the caret in the active text session.
     pub fn text_delete_word_backward(&mut self) {
         let Some(mut session) = self.active_text_session.take() else {
             return;
@@ -2757,6 +2957,7 @@ impl CapInkEngine {
         self.active_text_session = Some(session);
     }
 
+    /// Moves the caret one line up in the active text session.
     pub fn text_move_up(&mut self) {
         let Some(mut session) = self.active_text_session.take() else {
             return;
@@ -2776,6 +2977,7 @@ impl CapInkEngine {
         self.active_text_session = Some(session);
     }
 
+    /// Moves the caret one line down in the active text session.
     pub fn text_move_down(&mut self) {
         let Some(mut session) = self.active_text_session.take() else {
             return;
@@ -2801,6 +3003,7 @@ impl CapInkEngine {
         self.active_text_session = Some(session);
     }
 
+    /// Inserts character `ch` at the caret in the active text session.
     pub fn text_insert_char(&mut self, ch: char) {
         if ch.is_control() {
             return;
@@ -2816,6 +3019,7 @@ impl CapInkEngine {
         self.active_text_session = Some(session);
     }
 
+    /// Deletes the character before the caret in the active text session.
     pub fn text_backspace(&mut self) {
         let Some(mut session) = self.active_text_session.take() else {
             return;
@@ -2833,6 +3037,7 @@ impl CapInkEngine {
         self.active_text_session = Some(session);
     }
 
+    /// Inserts a newline at the caret in the active text session.
     pub fn text_newline(&mut self) {
         let Some(mut session) = self.active_text_session.take() else {
             return;
@@ -2845,6 +3050,7 @@ impl CapInkEngine {
         self.active_text_session = Some(session);
     }
 
+    /// Moves the caret one character left in the active text session.
     pub fn text_move_left(&mut self) {
         let Some(mut session) = self.active_text_session.take() else {
             return;
@@ -2856,6 +3062,7 @@ impl CapInkEngine {
         self.active_text_session = Some(session);
     }
 
+    /// Moves the caret one character right in the active text session.
     pub fn text_move_right(&mut self) {
         let Some(mut session) = self.active_text_session.take() else {
             return;
@@ -2868,6 +3075,7 @@ impl CapInkEngine {
         self.active_text_session = Some(session);
     }
 
+    /// Moves the caret to the start of the current line.
     pub fn text_move_home(&mut self) {
         let Some(mut session) = self.active_text_session.take() else {
             return;
@@ -2885,6 +3093,7 @@ impl CapInkEngine {
         self.active_text_session = Some(session);
     }
 
+    /// Moves the caret to the end of the current line.
     pub fn text_move_end(&mut self) {
         let Some(mut session) = self.active_text_session.take() else {
             return;
@@ -2902,6 +3111,7 @@ impl CapInkEngine {
         self.active_text_session = Some(session);
     }
 
+    /// Deletes the character after the caret in the active text session.
     pub fn text_delete_forward(&mut self) {
         let Some(mut session) = self.active_text_session.take() else {
             return;
@@ -2915,6 +3125,7 @@ impl CapInkEngine {
         self.active_text_session = Some(session);
     }
 
+    /// Commits the active text session into the document and returns whether anything was saved.
     pub fn commit_text_edit(&mut self) -> bool {
         let Some(mut session) = self.active_text_session.take() else {
             return false;
@@ -2983,6 +3194,7 @@ impl CapInkEngine {
         true
     }
 
+    /// Cancels and discards the active text-editing session.
     pub fn cancel_text_edit(&mut self) {
         if let Some(mut session) = self.active_text_session.take() {
             let orig = session.editing_original.take();
@@ -3016,6 +3228,7 @@ impl CapInkEngine {
         }
     }
 
+    /// Adds a committed text annotation block directly to the active page.
     pub fn add_text_block(&mut self, pos_norm: (f32, f32), font_size_dip: f32, markdown: String) {
         if !pos_norm.0.is_finite() || !pos_norm.1.is_finite() || !font_size_dip.is_finite() {
             return;
@@ -3249,6 +3462,7 @@ impl CapInkEngine {
         changed
     }
 
+    /// Clears all annotations on the active page while recording undo history.
     pub fn clear(&mut self) {
         self.cancel_active_interaction();
         if self.doc.strokes.is_empty()
@@ -3271,6 +3485,7 @@ impl CapInkEngine {
         self.tiles.mark_all_dirty();
     }
 
+    /// Undoes the most recent operation on the active page and returns whether state changed.
     pub fn undo(&mut self) -> bool {
         let Some(mut op) = self.history.pop_undo() else {
             return false;
@@ -3373,6 +3588,7 @@ impl CapInkEngine {
         true
     }
 
+    /// Redoes the most recently undone operation on the active page and returns whether state changed.
     pub fn redo(&mut self) -> bool {
         let Some(mut op) = self.history.pop_redo() else {
             return false;
@@ -3471,10 +3687,12 @@ impl CapInkEngine {
         true
     }
 
+    /// Serializes the active engine deck state to JSON.
     pub fn save_json(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string_pretty(&self.doc)
     }
 
+    /// Deserializes and validates JSON deck state into the engine.
     pub fn load_json(&mut self, raw: &str) -> Result<(), serde_json::Error> {
         let mut doc: BoardDocument = serde_json::from_str(raw)?;
         validate_board_document_finite(&doc)?;
