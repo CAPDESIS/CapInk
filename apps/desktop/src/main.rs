@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+#![deny(missing_docs)]
+//! CapInk desktop application entrypoint, CLI, remote control bridge, and overlay launcher.
 #![cfg_attr(all(not(test), target_os = "windows"), windows_subsystem = "windows")]
 
 use anyhow::{Context as _, Result};
