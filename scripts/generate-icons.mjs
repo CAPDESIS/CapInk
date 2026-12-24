@@ -6,26 +6,23 @@
  * produce crisp anti-aliased PNG, Windows multi-frame ICO, Apple ICNS, master SVG,
  * Stream Deck SDK v2 icons, and web/site favicon + raster/vector OG artwork.
  */
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, "..");
-const ASSETS_ICONS = path.join(ROOT, "assets", "icons");
-const STREAMDECK_ICONS = path.join(
-  ROOT,
-  "plugins",
-  "streamdeck",
-  "com.capdesis.capink.sdPlugin",
-  "icons"
-);
-const WEB_PUBLIC = path.join(ROOT, "web", "site", "public");
+const STREAMDECK_REL = "plugins/streamdeck/com.capdesis.capink.sdPlugin/icons";
 
-fs.mkdirSync(ASSETS_ICONS, { recursive: true });
-fs.mkdirSync(STREAMDECK_ICONS, { recursive: true });
-fs.mkdirSync(WEB_PUBLIC, { recursive: true });
+const MIRRORED_PAIRS = [
+  ["assets/icons/capink-icon.svg", "web/site/public/favicon.svg"],
+  ["assets/icons/capink-256.png", `${STREAMDECK_REL}/capink.png`],
+  ["assets/icons/capink-512.png", `${STREAMDECK_REL}/capink@2x.png`],
+  ["docs/CapInk-User-Manual.pdf", "web/site/public/CapInk-User-Manual.pdf"],
+];
 
 // ---------------------------------------------------------------------------
 // Minimal PNG / ICO / ICNS Encoders (CRC32 + IHDR/IDAT/IEND)
@@ -1075,146 +1072,351 @@ const SD_SVGS = {
 };
 
 // ---------------------------------------------------------------------------
-// Generate All Assets
+// Generate & Verify All Assets
 // ---------------------------------------------------------------------------
-fs.writeFileSync(path.join(ASSETS_ICONS, "capink-icon.svg"), CAPINK_ICON_SVG);
-fs.writeFileSync(path.join(WEB_PUBLIC, "favicon.svg"), CAPINK_ICON_SVG);
-fs.writeFileSync(path.join(WEB_PUBLIC, "og-preview.svg"), OG_PREVIEW_SVG);
-fs.writeFileSync(path.join(WEB_PUBLIC, "og-preview.png"), renderOgPreviewPng());
+const PNG_MAGIC = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
-const APP_SIZES = [16, 24, 32, 48, 64, 128, 180, 256, 512, 1024];
-const pngBySize = new Map();
-const rgbaBySize = new Map();
-for (const size of APP_SIZES) {
-  const rgba = renderSupersampled(size, sampleCapInkSquircle);
-  const png = encodePng(size, size, rgba);
-  rgbaBySize.set(size, rgba);
-  pngBySize.set(size, png);
-  if (size !== 180) {
-    fs.writeFileSync(path.join(ASSETS_ICONS, `capink-${size}.png`), png);
-  }
-}
-fs.writeFileSync(path.join(WEB_PUBLIC, "apple-touch-icon.png"), pngBySize.get(180));
-
-const icoSizes = [16, 24, 32, 48, 64, 256];
-const icoBuf = buildIco(
-  icoSizes.map((size) => ({
-    size,
-    png: pngBySize.get(size),
-    rgba: rgbaBySize.get(size),
-  }))
-);
-fs.writeFileSync(path.join(ASSETS_ICONS, "capink.ico"), icoBuf);
-// The site favicon only needs the small browser frames; shipping the full 256px app ICO made it
-// ~32x the SVG already served and a byte-identical duplicate of assets/icons/capink.ico.
-const faviconBuf = buildIco(
-  [16, 32, 48].map((size) => ({
-    size,
-    png: pngBySize.get(size),
-    rgba: rgbaBySize.get(size),
-  }))
-);
-fs.writeFileSync(path.join(WEB_PUBLIC, "favicon.ico"), faviconBuf);
-
-fs.writeFileSync(
-  path.join(ASSETS_ICONS, "capink.icns"),
-  buildIcns([
-    { type: "icp4", png: pngBySize.get(16) },
-    { type: "icp5", png: pngBySize.get(32) },
-    { type: "ic11", png: pngBySize.get(32) },
-    { type: "ic12", png: pngBySize.get(64) },
-    { type: "ic07", png: pngBySize.get(128) },
-    { type: "ic13", png: pngBySize.get(256) },
-    { type: "ic08", png: pngBySize.get(256) },
-    { type: "ic14", png: pngBySize.get(512) },
-    { type: "ic09", png: pngBySize.get(512) },
-    { type: "ic10", png: pngBySize.get(1024) },
-  ])
-);
-
-const sdGlyphs = {
-  capink: (px, u, v, aa, mask) => {
-    const c = sampleCapInkSquircle(u, v, aa, 144);
-    overPremul(px, c[0], c[1], c[2], c[3] * mask);
-  },
-  category: (px, u, v, aa, mask) => {
-    const c = sampleCapInkSquircle(u, v, aa, 56);
-    overPremul(px, c[0], c[1], c[2], c[3] * mask);
-  },
-  pen: glyphPen,
-  highlighter: glyphHighlighter,
-  eraser: glyphEraser,
-  arrow: glyphArrow,
-  laser: glyphLaser,
-  spotlight: glyphSpotlight,
-  clear: glyphClear,
-  undo: glyphUndo,
-  redo: glyphRedo,
-  whiteboard: glyphWhiteboard,
-  blackboard: glyphBlackboard,
-  freeze: glyphFreeze,
-  stealth: glyphStealth,
-  clickthrough: glyphClickThrough,
-  togglefill: glyphToggleFill,
-  strokestyle: glyphStrokeStyle,
-  savepng: glyphSavePng,
-  redact: glyphRedact,
-  timer: glyphTimer,
-  loupe: glyphLoupe,
-  rainbow: glyphRainbow,
-  widthdown: glyphWidthDown,
-  widthup: glyphWidthUp,
-};
-
-for (const [name, fn] of Object.entries(sdGlyphs)) {
-  fs.writeFileSync(path.join(STREAMDECK_ICONS, `${name}.svg`), SD_SVGS[name]);
-  if (name === "capink") {
-    fs.writeFileSync(path.join(STREAMDECK_ICONS, "capink.png"), pngBySize.get(256));
-    fs.writeFileSync(path.join(STREAMDECK_ICONS, "capink@2x.png"), pngBySize.get(512));
-    continue;
-  }
-  if (name === "category") {
-    const png28 = encodePng(
-      28,
-      28,
-      renderSupersampled(28, (u, v, aa) => sampleCapInkSquircle(u, v, aa, 28))
-    );
-    const png56 = encodePng(
-      56,
-      56,
-      renderSupersampled(56, (u, v, aa) => sampleCapInkSquircle(u, v, aa, 56))
-    );
-    fs.writeFileSync(path.join(STREAMDECK_ICONS, "category.png"), png28);
-    fs.writeFileSync(path.join(STREAMDECK_ICONS, "category@2x.png"), png56);
-    continue;
-  }
-
-  const key72 = encodePng(
-    72,
-    72,
-    renderSupersampled(72, (u, v, aa) => sampleStreamDeckTile(u, v, aa, fn))
-  );
-  const key144 = encodePng(
-    144,
-    144,
-    renderSupersampled(144, (u, v, aa) => sampleStreamDeckTile(u, v, aa, fn))
-  );
-  const act20 = encodePng(
-    20,
-    20,
-    renderSupersampled(20, (u, v, aa) => sampleStreamDeckTile(u, v, aa, fn))
-  );
-  const act40 = encodePng(
-    40,
-    40,
-    renderSupersampled(40, (u, v, aa) => sampleStreamDeckTile(u, v, aa, fn))
-  );
-  fs.writeFileSync(path.join(STREAMDECK_ICONS, `${name}.png`), key72);
-  fs.writeFileSync(path.join(STREAMDECK_ICONS, `${name}@2x.png`), key144);
-  fs.writeFileSync(path.join(STREAMDECK_ICONS, `${name}-action.png`), act20);
-  fs.writeFileSync(path.join(STREAMDECK_ICONS, `${name}-action@2x.png`), act40);
+function sha256(buf) {
+  return crypto.createHash("sha256").update(buf).digest("hex");
 }
 
-console.log(
-  "Generated CapInk icons cleanly in assets/icons, Stream Deck plugin, and web/site/public."
-);
+function pngCanonicalDigest(buf) {
+  if (buf.length < 8 || !buf.subarray(0, 8).equals(PNG_MAGIC)) {
+    throw new Error("invalid PNG signature");
+  }
+  let off = 8;
+  let ihdr = null;
+  const idats = [];
+  while (off + 8 <= buf.length) {
+    const len = buf.readUInt32BE(off);
+    const type = buf.subarray(off + 4, off + 8).toString("ascii");
+    if (off + 12 + len > buf.length) {
+      throw new Error(`truncated PNG chunk ${type}`);
+    }
+    const data = buf.subarray(off + 8, off + 8 + len);
+    const storedCrc = buf.readUInt32BE(off + 8 + len);
+    const computedCrc = crc32(buf.subarray(off + 4, off + 8 + len));
+    if (storedCrc !== computedCrc) {
+      throw new Error(`bad CRC32 in PNG chunk ${type}`);
+    }
+    if (type === "IHDR") ihdr = data;
+    if (type === "IDAT") idats.push(data);
+    off += 12 + len;
+    if (type === "IEND") {
+      const scanlines = zlib.inflateSync(Buffer.concat(idats));
+      if (!ihdr || idats.length === 0) {
+        throw new Error("PNG missing IHDR or IDAT");
+      }
+      return crypto.createHash("sha256").update("png:").update(ihdr).update(scanlines).digest("hex");
+    }
+  }
+  throw new Error("PNG missing IEND");
+}
+
+function icoCanonicalDigest(buf) {
+  if (buf.length < 6) {
+    throw new Error("invalid ICO header");
+  }
+  const count = buf.readUInt16LE(4);
+  if (buf.length < 6 + count * 16) {
+    throw new Error("truncated ICO directory");
+  }
+  const h = crypto.createHash("sha256").update("ico:").update(String(count));
+  for (let i = 0; i < count; i++) {
+    const entryOff = 6 + i * 16;
+    const width = buf[entryOff];
+    const height = buf[entryOff + 1];
+    const size = buf.readUInt32LE(entryOff + 8);
+    const offset = buf.readUInt32LE(entryOff + 12);
+    if (offset + size > buf.length) {
+      throw new Error(`truncated ICO frame ${i}`);
+    }
+    const frame = buf.subarray(offset, offset + size);
+    const frameDigest =
+      frame.length >= 8 && frame.subarray(0, 8).equals(PNG_MAGIC)
+        ? pngCanonicalDigest(frame)
+        : sha256(frame);
+    h.update(`|${width}x${height}:${frameDigest}`);
+  }
+  return h.digest("hex");
+}
+
+function icnsCanonicalDigest(buf) {
+  if (buf.length < 8 || buf.subarray(0, 4).toString("ascii") !== "icns") {
+    throw new Error("invalid ICNS header");
+  }
+  const totalLen = buf.readUInt32BE(4);
+  if (totalLen > buf.length) {
+    throw new Error("truncated ICNS payload");
+  }
+  const h = crypto.createHash("sha256").update("icns:");
+  let off = 8;
+  while (off + 8 <= totalLen) {
+    const type = buf.subarray(off, off + 4).toString("ascii");
+    const size = buf.readUInt32BE(off + 4);
+    if (size < 8 || off + size > totalLen) {
+      throw new Error(`truncated ICNS block ${type}`);
+    }
+    const payload = buf.subarray(off + 8, off + size);
+    const blockDigest =
+      payload.length >= 8 && payload.subarray(0, 8).equals(PNG_MAGIC)
+        ? pngCanonicalDigest(payload)
+        : sha256(payload);
+    h.update(`|${type}:${blockDigest}`);
+    off += size;
+  }
+  return h.digest("hex");
+}
+
+function assetDigest(relPath, buf) {
+  if (relPath.endsWith(".png")) return pngCanonicalDigest(buf);
+  if (relPath.endsWith(".ico")) return icoCanonicalDigest(buf);
+  if (relPath.endsWith(".icns")) return icnsCanonicalDigest(buf);
+  return sha256(buf);
+}
+
+function buildIconAssets() {
+  const assets = new Map();
+  const emitAsset = (relPath, content) => {
+    assets.set(
+      relPath,
+      Buffer.isBuffer(content) ? content : Buffer.from(content, "utf8")
+    );
+  };
+
+  emitAsset("assets/icons/capink-icon.svg", CAPINK_ICON_SVG);
+  emitAsset("web/site/public/favicon.svg", CAPINK_ICON_SVG);
+  emitAsset("web/site/public/og-preview.svg", OG_PREVIEW_SVG);
+  emitAsset("web/site/public/og-preview.png", renderOgPreviewPng());
+
+  const APP_SIZES = [16, 24, 32, 48, 64, 128, 180, 256, 512, 1024];
+  const pngBySize = new Map();
+  const rgbaBySize = new Map();
+  for (const size of APP_SIZES) {
+    const rgba = renderSupersampled(size, sampleCapInkSquircle);
+    const png = encodePng(size, size, rgba);
+    rgbaBySize.set(size, rgba);
+    pngBySize.set(size, png);
+    if (size !== 180) {
+      emitAsset(`assets/icons/capink-${size}.png`, png);
+    }
+  }
+  emitAsset("web/site/public/apple-touch-icon.png", pngBySize.get(180));
+
+  const icoSizes = [16, 24, 32, 48, 64, 256];
+  const icoBuf = buildIco(
+    icoSizes.map((size) => ({
+      size,
+      png: pngBySize.get(size),
+      rgba: rgbaBySize.get(size),
+    }))
+  );
+  emitAsset("assets/icons/capink.ico", icoBuf);
+  // The site favicon only needs the small browser frames; shipping the full 256px app ICO made it
+  // ~32x the SVG already served and a byte-identical duplicate of assets/icons/capink.ico.
+  const faviconBuf = buildIco(
+    [16, 32, 48].map((size) => ({
+      size,
+      png: pngBySize.get(size),
+      rgba: rgbaBySize.get(size),
+    }))
+  );
+  emitAsset("web/site/public/favicon.ico", faviconBuf);
+
+  emitAsset(
+    "assets/icons/capink.icns",
+    buildIcns([
+      { type: "icp4", png: pngBySize.get(16) },
+      { type: "icp5", png: pngBySize.get(32) },
+      { type: "ic11", png: pngBySize.get(32) },
+      { type: "ic12", png: pngBySize.get(64) },
+      { type: "ic07", png: pngBySize.get(128) },
+      { type: "ic13", png: pngBySize.get(256) },
+      { type: "ic08", png: pngBySize.get(256) },
+      { type: "ic14", png: pngBySize.get(512) },
+      { type: "ic09", png: pngBySize.get(512) },
+      { type: "ic10", png: pngBySize.get(1024) },
+    ])
+  );
+
+  const sdGlyphs = {
+    capink: (px, u, v, aa, mask) => {
+      const c = sampleCapInkSquircle(u, v, aa, 144);
+      overPremul(px, c[0], c[1], c[2], c[3] * mask);
+    },
+    category: (px, u, v, aa, mask) => {
+      const c = sampleCapInkSquircle(u, v, aa, 56);
+      overPremul(px, c[0], c[1], c[2], c[3] * mask);
+    },
+    pen: glyphPen,
+    highlighter: glyphHighlighter,
+    eraser: glyphEraser,
+    arrow: glyphArrow,
+    laser: glyphLaser,
+    spotlight: glyphSpotlight,
+    clear: glyphClear,
+    undo: glyphUndo,
+    redo: glyphRedo,
+    whiteboard: glyphWhiteboard,
+    blackboard: glyphBlackboard,
+    freeze: glyphFreeze,
+    stealth: glyphStealth,
+    clickthrough: glyphClickThrough,
+    togglefill: glyphToggleFill,
+    strokestyle: glyphStrokeStyle,
+    savepng: glyphSavePng,
+    redact: glyphRedact,
+    timer: glyphTimer,
+    loupe: glyphLoupe,
+    rainbow: glyphRainbow,
+    widthdown: glyphWidthDown,
+    widthup: glyphWidthUp,
+  };
+
+  for (const [name, fn] of Object.entries(sdGlyphs)) {
+    emitAsset(`${STREAMDECK_REL}/${name}.svg`, SD_SVGS[name]);
+    if (name === "capink") {
+      emitAsset(`${STREAMDECK_REL}/capink.png`, pngBySize.get(256));
+      emitAsset(`${STREAMDECK_REL}/capink@2x.png`, pngBySize.get(512));
+      continue;
+    }
+    if (name === "category") {
+      const png28 = encodePng(
+        28,
+        28,
+        renderSupersampled(28, (u, v, aa) => sampleCapInkSquircle(u, v, aa, 28))
+      );
+      const png56 = encodePng(
+        56,
+        56,
+        renderSupersampled(56, (u, v, aa) => sampleCapInkSquircle(u, v, aa, 56))
+      );
+      emitAsset(`${STREAMDECK_REL}/category.png`, png28);
+      emitAsset(`${STREAMDECK_REL}/category@2x.png`, png56);
+      continue;
+    }
+
+    const key72 = encodePng(
+      72,
+      72,
+      renderSupersampled(72, (u, v, aa) => sampleStreamDeckTile(u, v, aa, fn))
+    );
+    const key144 = encodePng(
+      144,
+      144,
+      renderSupersampled(144, (u, v, aa) => sampleStreamDeckTile(u, v, aa, fn))
+    );
+    const act20 = encodePng(
+      20,
+      20,
+      renderSupersampled(20, (u, v, aa) => sampleStreamDeckTile(u, v, aa, fn))
+    );
+    const act40 = encodePng(
+      40,
+      40,
+      renderSupersampled(40, (u, v, aa) => sampleStreamDeckTile(u, v, aa, fn))
+    );
+    emitAsset(`${STREAMDECK_REL}/${name}.png`, key72);
+    emitAsset(`${STREAMDECK_REL}/${name}@2x.png`, key144);
+    emitAsset(`${STREAMDECK_REL}/${name}-action.png`, act20);
+    emitAsset(`${STREAMDECK_REL}/${name}-action@2x.png`, act40);
+  }
+
+  return assets;
+}
+
+function generateIconAssets(rootDir = ROOT, assets = buildIconAssets()) {
+  for (const [relPath, buf] of assets) {
+    const absPath = path.join(rootDir, relPath);
+    fs.mkdirSync(path.dirname(absPath), { recursive: true });
+    fs.writeFileSync(absPath, buf);
+  }
+  return assets.size;
+}
+
+function checkIconAssets(rootDir = ROOT, assets = buildIconAssets()) {
+  const mismatches = [];
+
+  for (const [relPath, expectedBuf] of assets) {
+    const absPath = path.join(rootDir, relPath);
+    const expectedHash = assetDigest(relPath, expectedBuf);
+    if (!fs.existsSync(absPath)) {
+      mismatches.push({ path: relPath, reason: "missing", expected: expectedHash, actual: null });
+      continue;
+    }
+    let actualHash;
+    try {
+      actualHash = assetDigest(relPath, fs.readFileSync(absPath));
+    } catch (err) {
+      mismatches.push({
+        path: relPath,
+        reason: `invalid_asset: ${err.message}`,
+        expected: expectedHash,
+        actual: "INVALID",
+      });
+      continue;
+    }
+    if (actualHash !== expectedHash) {
+      mismatches.push({ path: relPath, reason: "diverged", expected: expectedHash, actual: actualHash });
+    }
+  }
+
+  for (const [srcRel, dstRel] of MIRRORED_PAIRS) {
+    const srcAbs = path.join(rootDir, srcRel);
+    const dstAbs = path.join(rootDir, dstRel);
+    if (!fs.existsSync(srcAbs) || !fs.existsSync(dstAbs)) {
+      mismatches.push({
+        path: `${srcRel} != ${dstRel}`,
+        reason: "mirror_missing",
+        expected: fs.existsSync(srcAbs) ? sha256(fs.readFileSync(srcAbs)) : null,
+        actual: fs.existsSync(dstAbs) ? sha256(fs.readFileSync(dstAbs)) : null,
+      });
+      continue;
+    }
+    const srcHash = sha256(fs.readFileSync(srcAbs));
+    const dstHash = sha256(fs.readFileSync(dstAbs));
+    if (srcHash !== dstHash) {
+      mismatches.push({
+        path: `${srcRel} != ${dstRel}`,
+        reason: "mirror_diverged",
+        expected: srcHash,
+        actual: dstHash,
+      });
+    }
+  }
+
+  return { ok: mismatches.length === 0, count: assets.size, mismatches };
+}
+
+function main() {
+  const args = new Set(process.argv.slice(2));
+  if (args.has("--check")) {
+    const result = checkIconAssets(ROOT);
+    if (!result.ok) {
+      for (const m of result.mismatches) {
+        console.error(
+          `ERROR: ${m.path} (${m.reason}) expected=${m.expected} actual=${m.actual ?? "MISSING"}`
+        );
+      }
+      process.exit(1);
+    }
+    console.log(
+      `ICONS_CHECK_OK: ${result.count} generated assets verified (pixel/SVG parity + ${MIRRORED_PAIRS.length} byte-identical mirrors)`
+    );
+    return;
+  }
+
+  const count = generateIconAssets(ROOT);
+  console.log(
+    `Generated ${count} CapInk icons cleanly in assets/icons, Stream Deck plugin, and web/site/public.`
+  );
+}
+
+const isDirectRun =
+  process.argv[1] !== undefined && path.resolve(process.argv[1]) === __filename;
+
+if (isDirectRun) {
+  main();
+}
+
+export { MIRRORED_PAIRS, assetDigest, buildIconAssets, checkIconAssets, generateIconAssets };
