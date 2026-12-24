@@ -131,14 +131,16 @@ jobs:
             exit 1
           fi
 
+          # TLS fail-closed (#49): un IP literal no tiene SAN en el
+          # certificado y verificaba en falso. El deploy aborta con un
+          # mensaje accionable en vez de desplegar sin autenticar el
+          # servidor; el secreto debe ser el hostname del certificado.
           if [[ "$FTP_SERVER" =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then
-            SSL_VERIFY="no"
-            SSL_CHECK_HOST="no"
-            echo "::warning::FTP_SERVER is an IPv4 literal; switch secret to Hostinger cert hostname to enforce TLS certificate verification"
-          else
-            SSL_VERIFY="yes"
-            SSL_CHECK_HOST="yes"
+            echo "ERROR: FTP_SERVER is an IPv4 literal and cannot be TLS-verified; set the secret to the Hostinger certificate hostname" >&2
+            exit 1
           fi
+          SSL_VERIFY="yes"
+          SSL_CHECK_HOST="yes"
 
           TMP_HOME="$(mktemp -d)"
           trap 'rm -rf "$TMP_HOME"' EXIT
