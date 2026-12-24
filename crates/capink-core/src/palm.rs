@@ -1,19 +1,28 @@
 use serde::{Deserialize, Serialize};
 
+/// Physical input device class originating a pointer event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PointerSource {
+    /// Active stylus or digitizer pen.
     Pen,
+    /// Capacitive finger or palm touch contact.
     Touch,
+    /// Mouse or trackpad pointer.
     Mouse,
 }
 
+/// Logical stylus button state associated with a pointer event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PenButton {
+    /// Primary pen tip or left mouse button.
     Primary,
+    /// Side barrel button on the stylus.
     Barrel,
+    /// Inverted eraser end of the stylus.
     EraserTip,
 }
 
+/// Configuration for strict stylus-only palm rejection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PalmRejectionConfig {
@@ -32,13 +41,18 @@ impl Default for PalmRejectionConfig {
     }
 }
 
+/// Outcome returned by palm rejection for an incoming pointer event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PalmDecision {
+    /// Allow the event to draw with the active tool.
     AllowDraw,
+    /// Allow the event to erase ink.
     AllowErase,
+    /// Ignore the event as accidental palm or suppressed touch input.
     RejectPalm,
 }
 
+/// Stateful palm rejection tracker handling stylus proximity, contacts, and post-lift guards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PalmRejectionState {
     config: PalmRejectionConfig,
@@ -61,6 +75,7 @@ impl Default for PalmRejectionState {
 }
 
 impl PalmRejectionState {
+    /// Creates a new tracker initialized with `config`.
     pub const fn new(config: PalmRejectionConfig) -> Self {
         Self {
             config,
@@ -92,14 +107,17 @@ impl PalmRejectionState {
         }
     }
 
+    /// Returns the active palm rejection configuration.
     pub const fn config(&self) -> PalmRejectionConfig {
         self.config
     }
 
+    /// Replaces the active palm rejection configuration.
     pub fn set_config(&mut self, config: PalmRejectionConfig) {
         self.config = config;
     }
 
+    /// Records whether a stylus is currently inside digitizer proximity at `timestamp_us`.
     pub fn set_pen_proximity(&mut self, in_proximity: bool, timestamp_us: u64) {
         self.pen_in_proximity = in_proximity;
         if in_proximity {

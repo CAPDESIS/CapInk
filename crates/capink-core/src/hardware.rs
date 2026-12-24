@@ -5,12 +5,19 @@ use serde::{Deserialize, Serialize};
 /// Identified GPU hardware vendor via PCI vendor ID or platform probe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum GpuVendor {
+    /// NVIDIA discrete or workstation GPU.
     Nvidia,
+    /// AMD Radeon discrete or integrated GPU.
     Amd,
+    /// Intel integrated or Arc GPU.
     Intel,
+    /// Apple Silicon unified GPU.
     Apple,
+    /// Qualcomm Adreno GPU.
     Qualcomm,
+    /// Software rasterizer such as Microsoft WARP or llvmpipe.
     SoftwareWarp,
+    /// Unrecognized or unreported vendor.
     #[default]
     Unknown,
 }
@@ -29,6 +36,7 @@ impl GpuVendor {
         }
     }
 
+    /// Returns the human-readable vendor name.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Nvidia => "NVIDIA",
@@ -47,27 +55,40 @@ impl GpuVendor {
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
 )]
 pub enum GpuClass {
+    /// No GPU adapter reported.
     #[default]
     None,
+    /// CPU-based software rasterizer.
     Software,
+    /// Integrated GPU sharing system memory.
     Integrated,
+    /// Discrete GPU with standard VRAM capacity.
     Discrete,
+    /// Discrete GPU with high VRAM capacity (`>= 3 GiB`, or `>= 4 GiB` unified Apple Silicon).
     DiscreteHighVram,
 }
 
 /// Probed GPU adapter summary used for hardware profile recommendations and telemetry.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct GpuAdapterInfo {
+    /// Adapter display name reported by the graphics backend.
     pub name: String,
+    /// Classified hardware vendor.
     pub vendor: GpuVendor,
+    /// PCI device identifier (or `0` when unavailable).
     pub device_id: u32,
+    /// Dedicated video memory in MiB (or unified budget for Apple Silicon).
     pub dedicated_vram_mb: u64,
+    /// Shared system memory available to the adapter in MiB.
     pub shared_memory_mb: u64,
+    /// Whether the adapter is a software fallback rasterizer.
     pub is_software: bool,
+    /// Derived performance tier classification.
     pub class: GpuClass,
 }
 
 impl GpuAdapterInfo {
+    /// Builds an adapter summary and computes its [`GpuClass`] tier.
     pub fn classify(
         name: String,
         vendor: GpuVendor,
@@ -111,15 +132,21 @@ impl GpuAdapterInfo {
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
 )]
 pub enum SimdTier {
+    /// Portable scalar code path with no SIMD acceleration.
     #[default]
     Scalar,
+    /// ARM NEON instruction set.
     Neon,
+    /// x86-64 SSE4.2 instruction set.
     Sse42,
+    /// x86-64 AVX2 instruction set.
     Avx2,
+    /// x86-64 AVX-512 instruction set.
     Avx512,
 }
 
 impl SimdTier {
+    /// Returns the human-readable SIMD instruction-set label.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Avx512 => "AVX-512",
@@ -134,13 +161,17 @@ impl SimdTier {
 /// Host power state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum PowerSource {
+    /// Connected to mains/AC power.
     Ac,
+    /// Running on battery power.
     Battery,
+    /// Power source could not be determined.
     #[default]
     Unknown,
 }
 
 impl PowerSource {
+    /// Returns the human-readable power source label.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Ac => "AC",
@@ -153,11 +184,16 @@ impl PowerSource {
 /// User-selectable or hardware-auto-selected CapInk performance profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum PerformanceProfile {
+    /// Automatically selects a profile from probed hardware and power state.
     #[default]
     Auto,
+    /// Low-power profile capped for battery life and minimal CPU/GPU usage.
     Eco,
+    /// Balanced profile for everyday laptops and integrated GPUs.
     Balanced,
+    /// High-throughput profile for workstation CPUs and capable GPUs.
     Performance,
+    /// Unthrottled profile allowing maximum quality and worker parallelism.
     Ultra,
 }
 
@@ -173,6 +209,7 @@ impl PerformanceProfile {
         }
     }
 
+    /// Returns the canonical display label for this profile.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Auto => "Auto",
@@ -183,6 +220,7 @@ impl PerformanceProfile {
         }
     }
 
+    /// Parses a profile name case-insensitively, accepting common aliases.
     pub fn from_str_lossy(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "auto" => Some(Self::Auto),
@@ -266,14 +304,23 @@ pub fn animation_timer_ms_for_fps(fps: u16) -> u32 {
 /// Host hardware characteristics inspected at startup or via `--check-env`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HardwareProfileSpec {
+    /// Number of logical CPU cores available to the process.
     pub logical_cores: usize,
+    /// Total installed physical RAM in MiB.
     pub total_ram_mb: u64,
+    /// Detected CPU SIMD tier.
     pub simd_tier: SimdTier,
+    /// Primary GPU adapter information, if probed.
     pub primary_gpu: Option<GpuAdapterInfo>,
+    /// Number of graphics adapters detected on the host.
     pub gpu_count: usize,
+    /// Current AC or battery power source.
     pub power_source: PowerSource,
+    /// Whether the operating system battery-saver mode is active.
     pub battery_saver: bool,
+    /// Combined active display area in megapixels.
     pub total_display_megapixels: f32,
+    /// Highest refresh rate in Hz across active displays.
     #[serde(default = "default_display_refresh_hz")]
     pub max_display_refresh_hz: u16,
 }
@@ -297,14 +344,20 @@ impl Default for HardwareProfileSpec {
 /// Non-blocking warning when the user explicitly overrides above hardware recommendation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ProfileAdvisoryCode {
+    /// Host is currently on battery or in battery-saver mode.
     OnBattery,
+    /// Host RAM is below the recommended threshold for the chosen profile.
     LowRam,
+    /// Only software rasterization (no hardware GPU) is available.
     SoftwareGpuOnly,
+    /// Ultra profile was requested on an integrated GPU.
     IntegratedGpuForUltra,
+    /// Host logical core count is below the recommended threshold.
     LowCoreCount,
 }
 
 impl ProfileAdvisoryCode {
+    /// Returns the localized advisory explanation string for `locale`.
     pub fn localized_message(self, locale: Locale) -> &'static str {
         let key = match self {
             Self::OnBattery => UiKey::AdvisoryOnBattery,
@@ -317,24 +370,37 @@ impl ProfileAdvisoryCode {
     }
 }
 
+/// Advisory warning pairing a reason code with requested and recommended profiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileAdvisory {
+    /// Specific hardware or power condition triggering the advisory.
     pub code: ProfileAdvisoryCode,
+    /// Profile explicitly selected by the user.
     pub requested: PerformanceProfile,
+    /// Profile recommended by the hardware heuristic.
     pub recommended: PerformanceProfile,
 }
 
 /// Resolved runtime parameters derived from hardware spec + requested profile.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HardwareRecommendation {
+    /// Profile recommended automatically for this host.
     pub recommended: PerformanceProfile,
+    /// Profile actually applied (honoring explicit overrides).
     pub effective: PerformanceProfile,
+    /// Upper quality tier ceiling for adaptive degradation.
     pub max_quality_tier: QualityTier,
+    /// Effective target frame rate in Hz.
     pub target_fps: u16,
+    /// Frame budget derived from [`Self::target_fps`] in microseconds.
     pub target_frame_budget_us: u64,
+    /// Whether battery power forces [`QualityTier::Q0LowLatency`].
     pub force_q0_on_battery: bool,
+    /// Maximum worker threads recommended for CPU-bound work.
     pub max_worker_threads: usize,
+    /// Whether the renderer should prefer a discrete/high-performance GPU.
     pub prefer_high_perf_gpu: bool,
+    /// Optional non-blocking advisory when the user overrides above [`Self::recommended`].
     pub advisory: Option<ProfileAdvisory>,
 }
 

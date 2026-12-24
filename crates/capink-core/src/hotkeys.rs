@@ -3,50 +3,88 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use thiserror::Error;
 
+/// Activation scope required for a hotkey binding to fire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HotkeyScope {
+    /// Active globally regardless of overlay visibility.
     AlwaysGlobal,
+    /// Active only while the overlay window is visible.
     WhenOverlayVisible,
+    /// Active only when the canvas is interactive (not click-through).
     WhenCanvasInteractive,
 }
 
+/// Logical command dispatched by hotkeys or toolbar actions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Action {
+    /// Toggle overlay window visibility.
     ToggleOverlay,
+    /// Toggle click-through passthrough mode.
     ToggleClickThrough,
+    /// Toggle excluding the toolbar from screen capture.
     ToggleToolbarCaptureVisibility,
+    /// Clear all ink on the current page.
     ClearBoard,
+    /// Undo the most recent ink operation.
     Undo,
+    /// Redo the most recently undone ink operation.
     Redo,
+    /// Switch the active drawing tool.
     SelectTool(ToolKind),
+    /// Advance to the next color in the active palette.
     CycleColor,
+    /// Toggle whiteboard background mode.
     ToggleWhiteboard,
+    /// Toggle blackboard background mode.
     ToggleBlackboard,
+    /// Toggle frozen-screen zoom mode.
     ToggleFreezeZoom,
+    /// Toggle temporary fading ink mode.
     ToggleFadingInk,
+    /// Toggle filled shape rendering.
     ToggleShapeFilled,
+    /// Cycle solid, dashed, and dotted stroke styles.
     CycleStrokeStyle,
+    /// Cycle the text annotation font family.
     CycleTextFont,
+    /// Toggle the pill backdrop behind text annotations.
     ToggleTextBackdrop,
+    /// Toggle the presenter timer.
     ToggleTimer,
+    /// Adjust the presenter timer duration by the given number of seconds.
     AdjustTimerSecs(i32),
+    /// Reset the presenter timer to its configured start value.
     ResetTimer,
+    /// Toggle the screen magnifier loupe.
     ToggleLoupe,
+    /// Toggle rainbow ink color cycling.
     ToggleRainbowInk,
+    /// Toggle cursor highlight halo rendering.
     ToggleCursorHighlight,
+    /// Toggle the presenter camera bubble overlay.
     ToggleCameraBubble,
+    /// Toggle the keycast HUD overlay.
     ToggleKeyCastHud,
+    /// Copy a board screenshot to the clipboard.
     ScreenshotClipboard,
+    /// Save a PNG snapshot of the current board to disk.
     SaveSnapshotPng,
+    /// Export the current board or deck to PDF.
     ExportPdf,
+    /// Switch to the next board page.
     NextPage,
+    /// Switch to the previous board page.
     PrevPage,
+    /// Append and activate a new blank board page.
     NewPage,
+    /// Increase the active tool stroke width.
     IncreaseWidth,
+    /// Decrease the active tool stroke width.
     DecreaseWidth,
 }
 
 impl Action {
+    /// Returns the [`HotkeyScope`] governing when this action may be triggered.
     pub const fn hotkey_scope(self) -> HotkeyScope {
         match self {
             Self::ToggleOverlay | Self::ToggleCameraBubble => HotkeyScope::AlwaysGlobal,
@@ -129,22 +167,32 @@ impl Action {
     ];
 }
 
+/// Physical keyboard layout used when validating AltGr safety rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum KeyboardLayout {
+    /// Standard US ANSI layout.
     UsAnsi,
+    /// Spanish / Latin American layout with `AltGr` dead/symbol keys.
     LatamEs,
 }
 
+/// Modifier key bitset associated with a [`HotkeyBinding`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct Modifiers {
+    /// Control key modifier.
     pub ctrl: bool,
+    /// Shift key modifier.
     pub shift: bool,
+    /// Alt / Option key modifier.
     pub alt: bool,
+    /// Super / Windows / Command key modifier.
     pub meta: bool,
+    /// Explicit Right Alt (`AltGr`) state on international keyboards.
     pub right_alt_gr: bool,
 }
 
 impl Modifiers {
+    /// Default `Ctrl+Shift` modifier chord.
     pub const CTRL_SHIFT: Self = Self {
         ctrl: true,
         shift: true,
@@ -153,6 +201,7 @@ impl Modifiers {
         right_alt_gr: false,
     };
 
+    /// AltGr-safe `Ctrl+Shift+Alt` modifier chord.
     pub const CTRL_ALT_SAFE: Self = Self {
         ctrl: true,
         shift: true,
@@ -168,61 +217,116 @@ impl Modifiers {
     }
 }
 
+/// Logical bindable key code independent of OS virtual-key constants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum KeyCode {
+    /// Letter `A` key.
     A,
+    /// Letter `B` key.
     B,
+    /// Letter `C` key.
     C,
+    /// Letter `D` key.
     D,
+    /// Letter `E` key.
     E,
+    /// Letter `F` key.
     F,
+    /// Letter `G` key.
     G,
+    /// Letter `H` key.
     H,
+    /// Letter `I` key.
     I,
+    /// Letter `J` key.
     J,
+    /// Letter `K` key.
     K,
+    /// Letter `L` key.
     L,
+    /// Letter `M` key.
     M,
+    /// Letter `N` key.
     N,
+    /// Letter `O` key.
     O,
+    /// Letter `P` key.
     P,
+    /// Letter `Q` key.
     Q,
+    /// Letter `R` key.
     R,
+    /// Letter `S` key.
     S,
+    /// Letter `T` key.
     T,
+    /// Letter `U` key.
     U,
+    /// Letter `V` key.
     V,
+    /// Letter `W` key.
     W,
+    /// Letter `X` key.
     X,
+    /// Letter `Y` key.
     Y,
+    /// Letter `Z` key.
     Z,
+    /// Digit `0` key.
     Digit0,
+    /// Digit `1` key.
     Digit1,
+    /// Digit `2` key.
     Digit2,
+    /// Digit `3` key.
     Digit3,
+    /// Digit `4` key.
     Digit4,
+    /// Digit `5` key.
     Digit5,
+    /// Digit `6` key.
     Digit6,
+    /// Digit `7` key.
     Digit7,
+    /// Digit `8` key.
     Digit8,
+    /// Digit `9` key.
     Digit9,
+    /// Left bracket `[` key.
     BracketLeft,
+    /// Right bracket `]` key.
     BracketRight,
+    /// Page Up navigation key.
     PageUp,
+    /// Page Down navigation key.
     PageDown,
+    /// Function key `F1`.
     F1,
+    /// Function key `F2`.
     F2,
+    /// Function key `F3`.
     F3,
+    /// Function key `F4`.
     F4,
+    /// Function key `F5`.
     F5,
+    /// Function key `F6`.
     F6,
+    /// Function key `F7`.
     F7,
+    /// Function key `F8`.
     F8,
+    /// Function key `F9`.
     F9,
+    /// Function key `F10`.
     F10,
+    /// Function key `F11`.
     F11,
+    /// Function key `F12`.
     F12,
+    /// Space bar key.
     Space,
+    /// Escape key.
     Escape,
 }
 
@@ -286,17 +390,22 @@ impl KeyCode {
     ];
 }
 
+/// Modifier chord paired with a primary [`KeyCode`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct HotkeyBinding {
+    /// Required modifier keys.
     pub modifiers: Modifiers,
+    /// Primary key to trigger the binding.
     pub key: KeyCode,
 }
 
 impl HotkeyBinding {
+    /// Constructs a new hotkey binding from `modifiers` and `key`.
     pub const fn new(modifiers: Modifiers, key: KeyCode) -> Self {
         Self { modifiers, key }
     }
 
+    /// Formats this binding as a human-readable shortcut label (for example `Ctrl+Shift+P`).
     pub fn format_display(&self) -> String {
         let mut parts: Vec<&'static str> = Vec::with_capacity(6);
         if self.modifiers.ctrl {
@@ -375,22 +484,42 @@ impl HotkeyBinding {
     }
 }
 
+/// Validation or deserialization error produced by a [`HotkeyProfile`].
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum HotkeyError {
+    /// Binding lacks any primary modifier (`Ctrl`, `Alt`, or `Win`/`Meta`).
     #[error("binding for {action:?} requires a primary modifier (Ctrl, Alt, or Win)")]
-    MissingModifier { action: Action },
+    MissingModifier {
+        /// Action whose binding is missing a modifier.
+        action: Action,
+    },
+    /// Binding collides with `AltGr` (`Ctrl+RightAlt`) on Spanish/LATAM keyboards.
     #[error("binding for {action:?} collides with LATAM AltGr (Ctrl+RightAlt)")]
-    AltGrCollision { action: Action },
+    AltGrCollision {
+        /// Action whose binding collides with `AltGr`.
+        action: Action,
+    },
+    /// Two actions share the same hotkey binding.
     #[error("duplicate binding shared between {first:?} and {second:?}")]
-    DuplicateBinding { first: Action, second: Action },
+    DuplicateBinding {
+        /// First action using the binding.
+        first: Action,
+        /// Second action using the same binding.
+        second: Action,
+    },
+    /// Hotkey profile JSON could not be parsed.
     #[error("failed to parse hotkey profile JSON: {0}")]
     InvalidJson(String),
 }
 
+/// Named collection of validated hotkey bindings for a keyboard layout.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HotkeyProfile {
+    /// User-visible profile name.
     pub name: String,
+    /// Target keyboard layout used for conflict/AltGr validation.
     pub layout: KeyboardLayout,
+    /// Mapping from logical [`Action`] to [`HotkeyBinding`].
     #[serde(with = "bindings_as_vec")]
     pub bindings: BTreeMap<Action, HotkeyBinding>,
 }
@@ -629,6 +758,7 @@ impl HotkeyProfile {
         }
     }
 
+    /// Validates that every binding has a primary modifier, avoids LATAM `AltGr` collisions, and is unique.
     pub fn validate(&self) -> Result<(), HotkeyError> {
         let mut seen: HashSet<HotkeyBinding> = HashSet::new();
         let mut owner: BTreeMap<HotkeyBinding, Action> = BTreeMap::new();
@@ -657,16 +787,19 @@ impl HotkeyProfile {
         Ok(())
     }
 
+    /// Returns the display label for the binding assigned to `action`, if present.
     pub fn binding_label(&self, action: Action) -> Option<String> {
         self.bindings
             .get(&action)
             .map(HotkeyBinding::format_display)
     }
 
+    /// Serializes this hotkey profile as pretty-printed JSON.
     pub fn to_json(&self) -> Result<String, HotkeyError> {
         serde_json::to_string_pretty(self).map_err(|e| HotkeyError::InvalidJson(e.to_string()))
     }
 
+    /// Deserializes a hotkey profile from JSON and validates it before returning.
     pub fn from_json(raw: &str) -> Result<Self, HotkeyError> {
         let profile: Self =
             serde_json::from_str(raw).map_err(|e| HotkeyError::InvalidJson(e.to_string()))?;
