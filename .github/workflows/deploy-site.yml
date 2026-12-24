@@ -170,7 +170,7 @@ jobs:
           echo "Resolved FTP target directory: ${TARGET_DIR}"
 
           lftp -e "set cmd:fail-exit true; set ftp:ssl-allow true; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ftp:passive-mode true; set ssl:verify-certificate ${SSL_VERIFY}; set ssl:check-hostname ${SSL_CHECK_HOST}; set net:max-retries 3; set net:timeout 20; open -p ${PORT} ${FTP_SERVER}; mirror --reverse --delete --verbose --parallel=4 --exclude-glob .well-known/ --exclude-glob .well-known/** --exclude-glob cgi-bin/ web/site/dist ${TARGET_DIR}; bye"
-      - name: Purge Cloudflare edge cache (if configured)
+      - name: Purge Cloudflare edge cache
         env:
           CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -189,7 +189,11 @@ jobs:
             python3 -c 'import json, sys; d = json.loads(sys.argv[1]); assert d.get("success") is True, f"Cloudflare purge failed: {d}"' "$RESP"
             echo "Cloudflare cache purged cleanly for capink.pro."
           else
-            echo "Cloudflare cache purge secrets not configured (CLOUDFLARE_ZONE_ID / CLOUDFLARE_API_TOKEN); skipping edge purge."
+            # Fail-closed (#52): sin secretos de purga el deploy no puede
+            # garantizar que el edge sirva el release nuevo; un verde con
+            # cache vieja es exactamente el fallo que el issue describe.
+            echo "ERROR: Cloudflare purge secrets not configured (CLOUDFLARE_ZONE_ID / CLOUDFLARE_API_TOKEN); refusing a deploy that cannot purge the edge" >&2
+            exit 1
           fi
       - name: Verify live site
         env:
