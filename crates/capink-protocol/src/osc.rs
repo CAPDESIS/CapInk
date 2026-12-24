@@ -1,41 +1,62 @@
+//! OSC 1.0 UDP message parsing, encoding, and mapping to [`RemoteCommand`].
+
 use crate::control::RemoteCommand;
 use capink_core::{ColorRgba, ToolKind};
 use thiserror::Error;
 
+/// Maximum number of arguments permitted in a single OSC message.
 pub const MAX_OSC_ARGS: usize = 32;
+/// Maximum allowed wire size in bytes for an OSC UDP packet.
 pub const MAX_OSC_PACKET_BYTES: usize = 8_192;
 
+/// Error returned when decoding or validating an OSC 1.0 message.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum OscError {
+    /// Packet ended before a required string, argument, or 4-byte padding boundary completed.
     #[error("empty or truncated OSC packet")]
     Truncated,
+    /// OSC address is malformed, oversized, or missing its leading `/`.
     #[error("invalid OSC address (must start with '/')")]
     InvalidAddress,
+    /// Type tag string is missing its leading `,`, contains unsupported tags, or exceeds [`MAX_OSC_ARGS`].
     #[error("missing or invalid OSC type tag string")]
     InvalidTypeTag,
+    /// Address, type tag, or string argument is not valid UTF-8.
     #[error("invalid UTF-8 string in OSC packet")]
     InvalidUtf8,
+    /// Floating-point argument is `NaN` or infinite.
     #[error("non-finite float (NaN or Inf) in OSC packet")]
     InvalidFloat,
+    /// Alignment padding bytes after a string terminator are not all zero.
     #[error("non-zero padding byte in OSC string")]
     InvalidPadding,
+    /// Packet contains unread bytes after the declared argument list.
     #[error("trailing bytes after OSC arguments")]
     TrailingBytes,
+    /// Address or string argument contains an interior NUL byte.
     #[error("interior NUL byte in OSC string")]
     InteriorNul,
 }
 
+/// Typed argument carried inside an [`OscMessage`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum OscArg {
+    /// 32-bit signed big-endian integer (`i`).
     Int(i32),
+    /// Finite 32-bit big-endian IEEE 754 float (`f`).
     Float(f32),
+    /// NUL-terminated UTF-8 string (`s`).
     String(String),
+    /// Boolean flag encoded as `T` or `F` with zero payload bytes.
     Bool(bool),
 }
 
+/// Decoded OSC 1.0 message containing a command address and typed arguments.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OscMessage {
+    /// OSC address pattern (for example, `"/capink/undo"`).
     pub address: String,
+    /// Ordered list of decoded message arguments.
     pub args: Vec<OscArg>,
 }
 
@@ -94,6 +115,7 @@ fn is_valid_osc_address(addr: &str) -> bool {
 }
 
 impl OscMessage {
+    /// Decodes a raw OSC 1.0 UDP packet while enforcing packet size, padding, UTF-8, and finiteness checks.
     pub fn parse(buf: &[u8]) -> Result<Self, OscError> {
         if buf.len() > MAX_OSC_PACKET_BYTES {
             return Err(OscError::InvalidAddress);
@@ -155,6 +177,7 @@ impl OscMessage {
         Ok(Self { address, args })
     }
 
+    /// Encodes this message into a 4-byte-aligned OSC 1.0 wire buffer.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(64);
         push_osc_str(&mut out, &self.address);
@@ -180,6 +203,7 @@ impl OscMessage {
         out
     }
 
+    /// Validates address, argument count, finiteness, interior NUL bytes, and packet size before encoding.
     pub fn encode_checked(&self) -> Result<Vec<u8>, OscError> {
         if self.address.as_bytes().contains(&0) {
             return Err(OscError::InteriorNul);
@@ -206,6 +230,7 @@ impl OscMessage {
         Ok(encoded)
     }
 
+    /// Maps a `/capink/*` OSC message into a [`RemoteCommand`], returning `None` if unknown or malformed.
     pub fn to_remote_command(&self) -> Option<RemoteCommand> {
         match self.address.as_str() {
             "/capink/clear" => Some(RemoteCommand::ClearBoard),

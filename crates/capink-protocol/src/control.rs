@@ -1,76 +1,135 @@
+//! Remote control command, request/response, and LAN mobile stroke packet types.
+
 use capink_core::{
     CameraFilter, ColorRgba, KeyCastStyle, PenButton, PointSample, PointerPhase, PointerSource,
     ToolKind,
 };
 use serde::{Deserialize, Serialize};
 
+/// Command sent over OSC or the JSON-RPC control bridge to control the CapInk desktop overlay.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum RemoteCommand {
+    /// Clears all annotations on the current page.
     ClearBoard,
+    /// Reverts the most recent annotation action.
     Undo,
+    /// Re-applies the most recently undone action.
     Redo,
+    /// Advances to the next annotation page.
     NextPage,
+    /// Returns to the previous annotation page.
     PrevPage,
+    /// Toggles overlay visibility.
     ToggleOverlay,
+    /// Toggles click-through input passthrough mode.
     ToggleClickThrough,
+    /// Toggles whether the toolbar appears in screen capture.
     ToggleToolbarCapture,
+    /// Toggles the solid whiteboard backdrop.
     ToggleWhiteboard,
+    /// Toggles the solid blackboard backdrop.
     ToggleBlackboard,
+    /// Toggles the freeze-zoom capture mode.
     ToggleFreezeZoom,
+    /// Toggles fading ink mode.
     ToggleFadingInk,
+    /// Toggles filled vs. outlined rendering for shape tools.
     ToggleShapeFilled,
+    /// Cycles through available stroke styles.
     CycleStrokeStyle,
+    /// Sets the active text-tool font family.
     SetTextFont {
+        /// Font family name to select for text annotations.
         font_family: String,
     },
+    /// Cycles to the next text-tool font family.
     CycleTextFont,
+    /// Toggles the backdrop behind text annotations.
     ToggleTextBackdrop,
+    /// Starts or pauses the presentation timer.
     ToggleTimer,
+    /// Adds or subtracts seconds from the presentation timer.
     AdjustTimerSecs(i32),
+    /// Resets the presentation timer to its initial duration.
     ResetTimer,
+    /// Toggles the screen magnifier loupe.
     ToggleLoupe,
+    /// Toggles rainbow ink color cycling.
     ToggleRainbowInk,
+    /// Toggles the cursor highlight ring.
     ToggleCursorHighlight,
+    /// Toggles the camera bubble overlay.
     ToggleCameraBubble,
+    /// Cycles through camera bubble mask shapes.
     CycleCameraShape,
+    /// Toggles horizontal mirroring of the camera feed.
     ToggleCameraMirror,
+    /// Sets the digital zoom factor for the camera bubble.
     SetCameraZoom {
+        /// Target zoom multiplier.
         zoom: f32,
     },
+    /// Cycles through available camera color filters.
     CycleCameraFilter,
+    /// Sets a specific camera color filter.
     SetCameraFilter {
+        /// Camera filter preset to apply.
         filter: CameraFilter,
     },
+    /// Cycles camera ring-light brightness/mode.
     CycleCameraRingLight,
+    /// Toggles between cursor halo visual styles.
     ToggleCursorHaloStyle,
+    /// Toggles between cursor halo shapes.
     ToggleCursorHaloShape,
+    /// Toggles the on-screen key-cast HUD.
     ToggleKeyCastHud,
+    /// Cycles through key-cast HUD visual styles.
     CycleKeyCastStyle,
+    /// Sets a specific key-cast HUD visual style.
     SetKeyCastStyle {
+        /// Key-cast HUD style preset to apply.
         style: KeyCastStyle,
     },
+    /// Displays a transient keycap overlay in the key-cast HUD.
     ShowKeyCap {
+        /// Key chord text to display.
         keys: String,
+        /// Optional descriptive caption shown alongside the key chord.
         #[serde(default)]
         label: Option<String>,
     },
+    /// Captures the annotated frame to the system clipboard.
     ScreenshotClipboard,
+    /// Saves the current frame as a PNG snapshot.
     SaveSnapshotPng,
+    /// Exports the current session pages to a PDF document.
     ExportPdf,
+    /// Selects the active drawing tool.
     SetTool(ToolKind),
+    /// Sets the active drawing color.
     SetColor(ColorRgba),
+    /// Increases the active stroke width by one step.
     IncreaseWidth,
+    /// Decreases the active stroke width by one step.
     DecreaseWidth,
+    /// Sets an explicit stroke width in device-independent pixels.
     SetWidth {
+        /// Target stroke width in DIPs.
         width_dip: f32,
     },
+    /// Liveness check command that returns an acknowledgement without mutating state.
     Ping,
 }
 
+/// Request envelope sent over the JSON-RPC control bridge.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct ControlRequest {
+    /// Caller-assigned correlation identifier echoed in [`ControlResponse::id`].
     pub id: u64,
+    /// Remote command to execute.
     pub command: RemoteCommand,
+    /// Optional shared-secret bearer token for authenticating the request.
     #[serde(default)]
     pub auth_token: Option<String>,
 }
@@ -88,25 +147,36 @@ impl std::fmt::Debug for ControlRequest {
     }
 }
 
+/// Response envelope returned by the JSON-RPC control bridge.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ControlResponse {
+    /// Correlation identifier copied from the matching [`ControlRequest::id`].
     pub id: u64,
+    /// Whether the command was accepted and executed successfully.
     pub ok: bool,
+    /// Human-readable status or error message.
     pub message: String,
 }
 
 /// Low-latency LAN packet sent by iPadOS (`PencilKit`) or Android Companion at 120Hz+.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MobileStrokePacket {
+    /// Sender session identifier (1..=64 non-control characters).
     pub session_id: String,
+    /// Monotonic packet sequence number within the session.
     pub seq: u64,
+    /// Wire pointer phase name (`"down"`, `"move"`, or `"up"`).
     pub phase: String,
+    /// Input device class producing the sample.
     pub source: PointerSource,
+    /// Active stylus or pointer button state.
     pub button: PenButton,
+    /// Normalized pointer coordinates, pressure, tilt, and timestamp.
     pub sample: PointSample,
 }
 
 impl MobileStrokePacket {
+    /// Parses [`Self::phase`] into a typed [`PointerPhase`], returning `None` for unknown values.
     pub fn parsed_phase(&self) -> Option<PointerPhase> {
         match self.phase.as_str() {
             "down" => Some(PointerPhase::Down),
@@ -116,6 +186,7 @@ impl MobileStrokePacket {
         }
     }
 
+    /// Validates identifier length/characters, phase name, finiteness, and numeric bounds.
     pub fn validate(&self) -> Result<(), &'static str> {
         let char_count = self.session_id.chars().count();
         if char_count == 0 || char_count > 64 {
