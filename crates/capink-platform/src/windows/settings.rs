@@ -33,12 +33,13 @@ use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateFontW, CreatePen, CreateSolidBrush,
     DEFAULT_CHARSET, DEFAULT_PITCH, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW,
-    EndPaint, FF_DONTCARE, FW_NORMAL, FW_SEMIBOLD, FillRect, FrameRect, HBRUSH, HDC, HFONT,
-    HGDIOBJ, InvalidateRect, LineTo, MoveToEx, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID,
-    RoundRect, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+    EndPaint, FF_DONTCARE, FW_NORMAL, FW_SEMIBOLD, FillRect, FrameRect, GetMonitorInfoW, HBRUSH,
+    HDC, HFONT, HGDIOBJ, InvalidateRect, LineTo, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromWindow, MoveToEx, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, RoundRect,
+    SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED, DRAWITEMSTRUCT};
+use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED, DRAWITEMSTRUCT, SetScrollInfo};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_F1, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7,
@@ -52,13 +53,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetWindowLongPtrW, GetWindowTextW, HMENU, HWND_TOPMOST, IDC_ARROW, IsWindow,
     LB_ADDSTRING, LB_GETCURSEL, LB_RESETCONTENT, LB_SETCURSEL, LB_SETTABSTOPS, LBN_SELCHANGE,
     LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LBS_USETABSTOPS, LoadCursorW, LoadIconW, PostMessageW,
-    RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
-    ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_COMMAND, WM_CREATE, WM_CTLCOLORBTN,
+    RegisterClassW, SB_BOTTOM, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION,
+    SB_THUMBTRACK, SB_TOP, SB_VERT, SCROLLBAR_COMMAND, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE,
+    SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    WHEEL_DELTA, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_COMMAND, WM_CREATE, WM_CTLCOLORBTN,
     WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM,
-    WM_ERASEBKGND, WM_GETDLGCODE, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_NCDESTROY, WM_PAINT,
-    WM_SETFOCUS, WM_SETFONT, WM_SYSKEYDOWN, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD,
-    WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    WM_ERASEBKGND, WM_GETDLGCODE, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_MOUSEWHEEL,
+    WM_NCDESTROY, WM_PAINT, WM_SETFOCUS, WM_SETFONT, WM_SIZE, WM_SYSKEYDOWN, WM_VSCROLL, WNDCLASSW,
+    WS_BORDER, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_OVERLAPPED, WS_SYSMENU,
+    WS_TABSTOP, WS_THICKFRAME, WS_VISIBLE, WS_VSCROLL,
 };
 use windows::core::{PCWSTR, w};
 
@@ -86,6 +90,96 @@ pub(crate) fn current_settings_hwnd() -> HWND {
 #[inline]
 fn scale_dpi(dip: i32, dpi: u32) -> i32 {
     ((i64::from(dip) * i64::from(dpi.max(96)) + 48) / 96) as i32
+}
+
+/// Computes Settings window outer bounds `(x, y, w, h)` clamped strictly within
+/// the active monitor work area `(wx, wy, ww, wh)` and centered when smaller.
+fn compute_settings_window_bounds(
+    desired_w: i32,
+    desired_h: i32,
+    work_rect: (i32, i32, u32, u32),
+) -> (i32, i32, i32, i32) {
+    let (wx, wy, ww, wh) = work_rect;
+    let max_w = (ww as i32).max(1);
+    let max_h = (wh as i32).max(1);
+    let w = desired_w.clamp(1, max_w);
+    let h = desired_h.clamp(1, max_h);
+    let x = wx + ((max_w - w) / 2).max(0);
+    let y = wy + ((max_h - h) / 2).max(0);
+    (x, y, w, h)
+}
+
+/// Returns `(needs_vscroll, max_scroll, clamped_pos)` for vertical scrolling.
+fn compute_vertical_scroll_state(
+    content_h: i32,
+    viewport_h: i32,
+    current_pos: i32,
+) -> (bool, i32, i32) {
+    let max_scroll = (content_h - viewport_h.max(0)).max(0);
+    let needs_vscroll = max_scroll > 0;
+    let clamped_pos = current_pos.clamp(0, max_scroll);
+    (needs_vscroll, max_scroll, clamped_pos)
+}
+
+fn monitor_work_rect_for_hwnd(hwnd: HWND) -> Option<(i32, i32, u32, u32)> {
+    // SAFETY: Querying monitor work rect for the live Settings HWND.
+    unsafe {
+        let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(hmon, &mut info).as_bool() {
+            return None;
+        }
+        let r = info.rcWork;
+        let w = (r.right - r.left).max(1) as u32;
+        let h = (r.bottom - r.top).max(1) as u32;
+        Some((r.left, r.top, w, h))
+    }
+}
+
+fn sync_settings_scroll_and_layout(hwnd: HWND, st: &mut SettingsState) {
+    let mut client = RECT::default();
+    // SAFETY: Reading live client rect for the Settings window HWND.
+    unsafe {
+        let _ = GetClientRect(hwnd, &mut client);
+    }
+    let viewport_h = (client.bottom - client.top).max(1);
+    let content_h = scale_dpi(SETTINGS_CLIENT_H_DIP, st.dpi);
+    let (_needs_vscroll, max_scroll, clamped_pos) =
+        compute_vertical_scroll_state(content_h, viewport_h, st.scroll_y);
+    st.scroll_y = clamped_pos;
+
+    let si = SCROLLINFO {
+        cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
+        fMask: SIF_RANGE | SIF_PAGE | SIF_POS,
+        nMin: 0,
+        nMax: content_h.max(1) - 1,
+        nPage: viewport_h.min(content_h.max(1)) as u32,
+        nPos: st.scroll_y,
+        nTrackPos: st.scroll_y,
+    };
+    // SAFETY: Updating vertical scrollbar state and repositioning child controls on UI thread.
+    unsafe {
+        let _ = SetScrollInfo(hwnd, SB_VERT, &si, true);
+        for &(child, dip_rect, _) in &st.child_layouts {
+            if !IsWindow(Some(child)).as_bool() {
+                continue;
+            }
+            let _ = SetWindowPos(
+                child,
+                None,
+                scale_dpi(dip_rect[0], st.dpi),
+                scale_dpi(dip_rect[1], st.dpi) - st.scroll_y,
+                scale_dpi(dip_rect[2], st.dpi),
+                scale_dpi(dip_rect[3], st.dpi),
+                windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        let _ = InvalidateRect(Some(hwnd), None, true);
+    }
+    let _ = max_scroll;
 }
 
 const DWMWA_USE_IMMERSIVE_DARK_MODE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(20);
@@ -576,6 +670,7 @@ struct SettingsState {
     font_regular: Option<HFONT>,
     font_bold: Option<HFONT>,
     dpi: u32,
+    scroll_y: i32,
     colors: SettingsColors,
     controls: Option<SettingsControls>,
     child_layouts: Vec<(HWND, [i32; 4], bool)>,
@@ -3246,6 +3341,7 @@ fn create_settings_window(
         font_regular: ui_font(scale_dpi(15, initial_dpi), false),
         font_bold: ui_font(scale_dpi(15, initial_dpi), true),
         dpi: initial_dpi,
+        scroll_y: 0,
         colors,
         controls: None,
         child_layouts: Vec::with_capacity(88),
@@ -3273,6 +3369,8 @@ fn create_settings_window(
         let style = WS_OVERLAPPED
             | WS_CAPTION
             | WS_SYSMENU
+            | WS_THICKFRAME
+            | WS_VSCROLL
             | WS_CLIPCHILDREN
             | if show_visible {
                 WS_VISIBLE
@@ -3288,12 +3386,11 @@ fn create_settings_window(
             bottom: scale_dpi(SETTINGS_CLIENT_H_DIP, initial_dpi),
         };
         let _ = AdjustWindowRectExForDpi(&mut win_rc, style, false, ex_style, initial_dpi);
-        let win_w = (win_rc.right - win_rc.left).max(400);
-        let win_h = (win_rc.bottom - win_rc.top).max(320);
+        let desired_w = (win_rc.right - win_rc.left).max(400);
+        let desired_h = (win_rc.bottom - win_rc.top).max(320);
 
-        let (wx, wy, ww, wh) = work_rect_for_monitor(&monitor);
-        let x = wx + ((ww as i32 - win_w) / 2).max(0);
-        let y = wy + ((wh as i32 - win_h) / 2).max(0);
+        let work_rect = work_rect_for_monitor(&monitor);
+        let (x, y, win_w, win_h) = compute_settings_window_bounds(desired_w, desired_h, work_rect);
 
         let hwnd = CreateWindowExW(
             ex_style,
@@ -3323,9 +3420,8 @@ fn create_settings_window(
             let _ = AdjustWindowRectExForDpi(&mut adj, style, false, ex_style, live_dpi);
             let rw = (adj.right - adj.left).max(400);
             let rh = (adj.bottom - adj.top).max(320);
-            let rx = wx + ((ww as i32 - rw) / 2).max(0);
-            let ry = wy + ((wh as i32 - rh) / 2).max(0);
-            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), rx, ry, rw, rh, SWP_NOACTIVATE);
+            let (rx, ry, cw, ch) = compute_settings_window_bounds(rw, rh, work_rect);
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), rx, ry, cw, ch, SWP_NOACTIVATE);
             apply_dpi_rescale(hwnd, live_dpi);
         }
 
@@ -3406,7 +3502,7 @@ fn apply_dpi_rescale(hwnd: HWND, new_dpi: u32) {
                 child,
                 None,
                 scale_dpi(dip_rect[0], clean_dpi),
-                scale_dpi(dip_rect[1], clean_dpi),
+                scale_dpi(dip_rect[1], clean_dpi) - st.scroll_y,
                 scale_dpi(dip_rect[2], clean_dpi),
                 scale_dpi(dip_rect[3], clean_dpi),
                 windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER | SWP_NOACTIVATE,
@@ -3420,6 +3516,7 @@ fn apply_dpi_rescale(hwnd: HWND, new_dpi: u32) {
         }
         let _ = InvalidateRect(Some(hwnd), None, true);
     }
+    sync_settings_scroll_and_layout(hwnd, &mut st);
 }
 
 unsafe extern "system" fn capture_box_wnd_proc(
@@ -3879,21 +3976,66 @@ unsafe fn settings_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 }
             }
         }
+        WM_SIZE => {
+            if let Ok(mut st) = rc.try_borrow_mut() {
+                sync_settings_scroll_and_layout(hwnd, &mut st);
+            }
+            return LRESULT(0);
+        }
+        WM_VSCROLL => {
+            if let Ok(mut st) = rc.try_borrow_mut() {
+                let mut client = RECT::default();
+                // SAFETY: Reading Settings window client rect for scroll step computation.
+                unsafe {
+                    let _ = GetClientRect(hwnd, &mut client);
+                }
+                let viewport_h = (client.bottom - client.top).max(1);
+                let content_h = scale_dpi(SETTINGS_CLIENT_H_DIP, st.dpi);
+                let (_, max_scroll, _) =
+                    compute_vertical_scroll_state(content_h, viewport_h, st.scroll_y);
+                let line_step = scale_dpi(28, st.dpi).max(16);
+                let page_step = (viewport_h - line_step).max(line_step);
+                let cmd = SCROLLBAR_COMMAND((wparam.0 & 0xFFFF) as i32);
+                let thumb = ((wparam.0 >> 16) & 0xFFFF) as i32;
+                st.scroll_y = match cmd {
+                    SB_LINEUP => st.scroll_y - line_step,
+                    SB_LINEDOWN => st.scroll_y + line_step,
+                    SB_PAGEUP => st.scroll_y - page_step,
+                    SB_PAGEDOWN => st.scroll_y + page_step,
+                    SB_TOP => 0,
+                    SB_BOTTOM => max_scroll,
+                    SB_THUMBTRACK | SB_THUMBPOSITION => thumb,
+                    _ => st.scroll_y,
+                };
+                sync_settings_scroll_and_layout(hwnd, &mut st);
+            }
+            return LRESULT(0);
+        }
+        WM_MOUSEWHEEL => {
+            if let Ok(mut st) = rc.try_borrow_mut() {
+                let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
+                let line_step = scale_dpi(28, st.dpi).max(16);
+                let wheel = WHEEL_DELTA as i32;
+                st.scroll_y -= (delta * line_step * 3) / wheel;
+                sync_settings_scroll_and_layout(hwnd, &mut st);
+            }
+            return LRESULT(0);
+        }
         WM_DPICHANGED => {
             let new_dpi = (wparam.0 & 0xFFFF) as u32;
             if lparam.0 != 0 {
-                // SAFETY: Repositioning Settings window to OS-suggested DPI rect.
+                // SAFETY: Repositioning Settings window to OS-suggested DPI rect clamped to monitor work area.
                 unsafe {
                     let rect = &*(lparam.0 as *const RECT);
-                    let _ = SetWindowPos(
-                        hwnd,
-                        Some(HWND_TOPMOST),
-                        rect.left,
-                        rect.top,
-                        rect.right - rect.left,
-                        rect.bottom - rect.top,
-                        SWP_NOACTIVATE,
-                    );
+                    let raw_w = (rect.right - rect.left).max(400);
+                    let raw_h = (rect.bottom - rect.top).max(320);
+                    let (rx, ry, cw, ch) = if let Some(work_rect) = monitor_work_rect_for_hwnd(hwnd)
+                    {
+                        compute_settings_window_bounds(raw_w, raw_h, work_rect)
+                    } else {
+                        (rect.left, rect.top, raw_w, raw_h)
+                    };
+                    let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), rx, ry, cw, ch, SWP_NOACTIVATE);
                 }
             }
             apply_dpi_rescale(hwnd, new_dpi);
@@ -4140,6 +4282,57 @@ mod tests {
     impl Drop for TempCfgDir {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn settings_window_clamps_to_work_area_and_scrolls_bottom_actions_into_view() {
+        // (label, dpi, work_rect (wx, wy, ww, wh), chrome_w, chrome_h)
+        let cases = [
+            ("1366x768@96DPI", 96u32, (0, 0, 1366u32, 720u32), 16, 39),
+            ("1920x1080@144DPI", 144u32, (0, 0, 1920u32, 1008u32), 24, 58),
+            ("1920x1080@168DPI", 168u32, (0, 0, 1920u32, 1008u32), 28, 68),
+        ];
+
+        for (label, dpi, work_rect, chrome_w, chrome_h) in cases {
+            let (_wx, wy, ww, wh) = work_rect;
+            let content_w = scale_dpi(SETTINGS_CLIENT_W_DIP, dpi);
+            let content_h = scale_dpi(SETTINGS_CLIENT_H_DIP, dpi);
+            let desired_w = content_w + chrome_w;
+            let desired_h = content_h + chrome_h;
+
+            let (x, y, win_w, win_h) =
+                compute_settings_window_bounds(desired_w, desired_h, work_rect);
+            assert!(x >= work_rect.0, "{label}: x={x} < wx");
+            assert!(y >= wy, "{label}: y={y} < wy");
+            assert!(
+                x + win_w <= work_rect.0 + ww as i32,
+                "{label}: right edge exceeds work area"
+            );
+            assert!(
+                y + win_h <= wy + wh as i32,
+                "{label}: bottom edge {bottom} exceeds work area {limit}",
+                bottom = y + win_h,
+                limit = wy + wh as i32
+            );
+
+            let viewport_h = (win_h - chrome_h).max(1);
+            let (_needs_scroll, max_scroll, pos) =
+                compute_vertical_scroll_state(content_h, viewport_h, i32::MAX);
+            assert_eq!(pos, max_scroll, "{label}: clamp to max_scroll");
+
+            for (name, rect) in [
+                ("lbl_status", layout_rect::LBL_STATUS),
+                ("btn_apply_save", layout_rect::BTN_APPLY_SAVE),
+                ("btn_close", layout_rect::BTN_CLOSE),
+            ] {
+                let top = scale_dpi(rect[1], dpi) - max_scroll;
+                let bottom = top + scale_dpi(rect[3], dpi);
+                assert!(
+                    top >= 0 && bottom <= viewport_h,
+                    "{label}: {name} [{top}..{bottom}] unreachable in viewport 0..{viewport_h} (max_scroll={max_scroll})"
+                );
+            }
         }
     }
 
