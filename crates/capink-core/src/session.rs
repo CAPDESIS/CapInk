@@ -268,7 +268,14 @@ pub fn apply_toolbar_item(
     match item {
         ToolbarItem::Pen => toggle_or_select_toolbar_tool(eng, ToolKind::Pen),
         ToolbarItem::Highlighter => toggle_or_select_toolbar_tool(eng, ToolKind::Highlighter),
-        ToolbarItem::Eraser => toggle_or_select_toolbar_tool(eng, ToolKind::EraserStroke),
+        ToolbarItem::Eraser => toggle_or_select_toolbar_tool(
+            eng,
+            if shift_held {
+                ToolKind::EraserArea
+            } else {
+                ToolKind::EraserStroke
+            },
+        ),
         ToolbarItem::Arrow => toggle_or_select_toolbar_tool(eng, ToolKind::Arrow),
         ToolbarItem::Rect => toggle_or_select_toolbar_tool(eng, ToolKind::Rect),
         ToolbarItem::Ellipse => toggle_or_select_toolbar_tool(eng, ToolKind::Ellipse),
@@ -960,5 +967,15 @@ mod tests {
             HostEffect::SyncOverlay
         );
         assert!(eng.click_through);
+
+        // Shift+click on Eraser selects EraserArea directly from the desktop toolbar (#140).
+        eng.active_tool = ToolKind::EraserStroke;
+        eng.click_through = false;
+        assert_eq!(
+            apply_toolbar_item(&mut eng, &palette, ToolbarItem::Eraser, true),
+            HostEffect::SyncOverlay
+        );
+        assert_eq!(eng.active_tool, ToolKind::EraserArea);
+        assert!(!eng.click_through);
     }
 }
