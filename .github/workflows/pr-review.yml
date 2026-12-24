@@ -36,7 +36,6 @@ jobs:
           import re
           import subprocess
           import sys
-          import tomllib
           import yaml
 
           root = pathlib.Path(".").resolve()
@@ -237,10 +236,11 @@ jobs:
               else "; ".join(web_violations[:6]),
           )
 
-          # 6. Validate PR review configs, CODEOWNERS, and YAML issue templates
+          # 6. Validate CODEOWNERS and YAML issue templates.
+          # The third-party review bot configs (.coderabbit.yaml,
+          # .sourcery.yaml, .pr_agent.toml) are no longer required: #56 retires
+          # them, so this guard must not demand files that no longer exist.
           yaml_targets = [
-              ".coderabbit.yaml",
-              ".sourcery.yaml",
               ".github/ISSUE_TEMPLATE/bug_report.yml",
               ".github/ISSUE_TEMPLATE/feature_request.yml",
               ".github/ISSUE_TEMPLATE/performance_or_hardware.yml",
@@ -259,23 +259,14 @@ jobs:
               except Exception as exc:
                   cfg_errors.append(f"{rel} invalid YAML: {exc}")
 
-          pr_agent = root / ".pr_agent.toml"
-          if not pr_agent.is_file():
-              cfg_errors.append(".pr_agent.toml missing")
-          else:
-              try:
-                  tomllib.loads(pr_agent.read_text(encoding="utf-8"))
-              except Exception as exc:
-                  cfg_errors.append(f".pr_agent.toml invalid TOML: {exc}")
-
           codeowners = root / ".github" / "CODEOWNERS"
           if not codeowners.is_file() or not codeowners.read_text(encoding="utf-8").strip():
               cfg_errors.append(".github/CODEOWNERS missing or empty")
 
           record(
-              "Multi-agent review configs & issue templates",
+              "CODEOWNERS & issue templates",
               len(cfg_errors) == 0,
-              f"Validated {len(yaml_targets)} YAML files + .pr_agent.toml + CODEOWNERS"
+              f"Validated {len(yaml_targets)} YAML files + CODEOWNERS"
               if not cfg_errors
               else "; ".join(cfg_errors),
           )
