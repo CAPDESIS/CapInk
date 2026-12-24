@@ -359,6 +359,56 @@ mod tests {
     }
 
     #[test]
+    fn overlay_wnd_proc_inner_stays_decomposed_under_pedantic_limit() {
+        let overlay_src = include_str!("windows/overlay.rs");
+        let production = overlay_src
+            .rsplit_once("\n#[cfg(test)]\nmod tests {")
+            .map(|(head, _)| head)
+            .expect("overlay.rs must keep production code before mod tests");
+
+        let mut found_inner = false;
+        let mut helper_count = 0usize;
+        let lines: Vec<&str> = production.lines().collect();
+        let mut i = 0;
+        while i < lines.len() {
+            let line = lines[i];
+            let is_inner = line.starts_with("fn overlay_wnd_proc_inner(");
+            let is_helper = line.starts_with("fn wnd_handle_");
+            if is_inner || is_helper {
+                let start = i;
+                while i < lines.len() && lines[i] != "}" {
+                    i += 1;
+                }
+                assert!(
+                    i < lines.len(),
+                    "unclosed function starting at line {}",
+                    start + 1
+                );
+                let len = i - start + 1;
+                assert!(
+                    len <= 100,
+                    "{} occupies {len} lines (must stay <= 100)",
+                    line.trim()
+                );
+                if is_inner {
+                    found_inner = true;
+                } else {
+                    helper_count += 1;
+                }
+            }
+            i += 1;
+        }
+        assert!(
+            found_inner,
+            "overlay_wnd_proc_inner must exist in overlay.rs"
+        );
+        assert!(
+            helper_count >= 20,
+            "expected >= 20 wnd_handle_* helpers, found {helper_count}"
+        );
+    }
+
+    #[test]
     fn macos_and_linux_capability_probes_report_truthful_stub_flags() {
         let mac = macos::probe_capabilities();
         assert_eq!(mac.os, "macos");
