@@ -2,11 +2,14 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Locale {
     #[default]
+    /// English locale (`en-US`).
     En,
+    /// Spanish locale (`es-ES`).
     Es,
 }
 
 impl Locale {
+    /// Returns the short two-letter ISO language code (`"en"` or `"es"`).
     #[inline]
     pub const fn code(self) -> &'static str {
         match self {
@@ -15,6 +18,7 @@ impl Locale {
         }
     }
 
+    /// Returns the canonical BCP-47 locale tag (`"en-US"` or `"es-ES"`).
     #[inline]
     pub const fn bcp47_tag(self) -> &'static str {
         match self {
@@ -28,12 +32,16 @@ impl Locale {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum LanguageSetting {
     #[default]
+    /// Follow the operating system locale.
     System,
+    /// Force English (`en-US`).
     En,
+    /// Force Spanish (`es-ES`).
     Es,
 }
 
 impl LanguageSetting {
+    /// Parses a language preference string lossily, defaulting unknown inputs to [`Self::System`].
     pub fn from_str_lossy(raw: &str) -> Self {
         let lower = raw.trim().to_ascii_lowercase();
         if lower == "es" || lower.starts_with("es-") || lower.starts_with("es_") {
@@ -45,6 +53,7 @@ impl LanguageSetting {
         }
     }
 
+    /// Returns the persisted canonical tag (`"system"`, `"en-US"`, or `"es-ES"`).
     #[inline]
     pub const fn canonical_tag(self) -> &'static str {
         match self {
@@ -54,6 +63,7 @@ impl LanguageSetting {
         }
     }
 
+    /// Resolves this setting to a concrete [`Locale`], using `system_locale` for [`Self::System`].
     #[inline]
     pub const fn resolve(self, system_locale: Locale) -> Locale {
         match self {
@@ -67,387 +77,765 @@ impl LanguageSetting {
 /// Complete catalog of user-facing UI keys across toolbar, tray, menus, windows, and advisories.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum UiKey {
+    /// Localized string for "CapInk Overlay".
     WindowOverlayTitle,
+    /// Localized string for "CapInk Toolbar".
     WindowToolbarTitle,
+    /// Localized string for "CapInk Tooltip".
     WindowTooltipTitle,
+    /// Localized string for "CapInk - Screen Annotation".
     TrayAppTooltip,
+    /// Localized string for "Move Toolbar (Drag)".
     ToolbarGripTooltip,
+    /// Localized string for "Expand Toolbar".
     ToolbarExpandTooltip,
+    /// Localized string for "Collapse Toolbar".
     ToolbarCollapseTooltip,
+    /// Localized string for "Pen - Draw".
     ToolPen,
+    /// Localized string for "Highlighter".
     ToolHighlighter,
+    /// Localized string for "Eraser".
     ToolEraser,
+    /// Localized string for "Area Eraser".
     ToolEraserArea,
+    /// Localized string for "Arrow".
     ToolArrow,
+    /// Localized string for "Rectangle".
     ToolRectangle,
+    /// Localized string for "Ellipse".
     ToolEllipse,
+    /// Localized string for "Line".
     ToolLine,
+    /// Localized string for "Text Block".
     ToolTextBlock,
+    /// Localized string for "Step Badge".
     ToolStepBadge,
+    /// Localized string for "Laser Pointer".
     ToolLaserPointer,
+    /// Localized string for "Spotlight".
     ToolSpotlight,
+    /// Localized string for "Privacy Redact / Mosaic".
     ToolRedact,
+    /// Localized string for "Magnifier Loupe".
     ToolLoupe,
+    /// Localized string for "Break Timer".
     ToolTimer,
+    /// Localized string for "Rainbow Ink".
     ToolRainbowInk,
+    /// Localized string for "Board Mode (White / Black / Clear)".
     ToolBoardMode,
+    /// Localized string for "Cycle Canvas Grid".
     ToolCycleGrid,
+    /// Localized string for "Freeze + Zoom".
     ToolFreezeZoom,
+    /// Localized string for "Cycle Color".
     ToolCycleColor,
+    /// Localized string for "Undo".
     ToolUndo,
+    /// Localized string for "Redo".
     ToolRedo,
+    /// Localized string for "Clear Board".
     ToolClearBoard,
+    /// Localized string for "Previous Page".
     ToolPrevPage,
+    /// Localized string for "Next Page".
     ToolNextPage,
+    /// Localized string for "Hide from Capture".
     ToolHideFromCapture,
+    /// Localized string for "Click-Through".
     ToolClickThrough,
+    /// Localized string for "Hide to Tray (Shift+Click to Quit)".
     ToolHideOrQuit,
+    /// Localized string for "Decrease Stroke Width".
     ToolDecreaseWidth,
+    /// Localized string for "Increase Stroke Width".
     ToolIncreaseWidth,
+    /// Localized string for "Cycle Stroke Width".
     ToolCycleWidth,
+    /// Localized string for "Compact Mode".
     MenuCompactMode,
+    /// Localized string for "Hide from Capture (OBS/Zoom)".
     MenuHideFromCaptureObs,
+    /// Localized string for "Scale".
     MenuScale,
+    /// Localized string for "Position".
     MenuPosition,
+    /// Localized string for "Top Left".
     PosTopLeft,
+    /// Localized string for "Top Center".
     PosTopCenter,
+    /// Localized string for "Top Right".
     PosTopRight,
+    /// Localized string for "Bottom Left".
     PosBottomLeft,
+    /// Localized string for "Bottom Center".
     PosBottomCenter,
+    /// Localized string for "Bottom Right".
     PosBottomRight,
+    /// Localized string for "Theme".
     MenuTheme,
+    /// Localized string for "System (Auto)".
     ThemeSystem,
+    /// Localized string for "Dark (Obsidian)".
     ThemeDark,
+    /// Localized string for "Light (Daylight)".
     ThemeLight,
+    /// Localized string for "High Contrast (AAA)".
     ThemeHighContrast,
+    /// Localized string for "Language".
     MenuLanguage,
+    /// Localized string for "System (Auto)".
     LangSystem,
+    /// Localized string for "English".
     LangEnglish,
+    /// Localized string for "Español".
     LangSpanish,
+    /// Localized string for "Monitor Target".
     MenuMonitorTarget,
+    /// Localized string for "All Monitors (Virtual Desktop)".
     MonitorAll,
+    /// Localized string for "Active Monitor (Follow Cursor)".
     MonitorActive,
+    /// Localized string for "Monitor 1 (Primary)".
     MonitorSpecificPrimary,
+    /// Localized string for "Monitor".
     MonitorSpecificNth,
+    /// Localized string for "Performance Profile".
     MenuPerformanceProfile,
+    /// Localized string for "Auto (Hardware-Adaptive)".
     ProfileAuto,
+    /// Localized string for "Eco (Low Power)".
     ProfileEco,
+    /// Localized string for "Balanced".
     ProfileBalanced,
+    /// Localized string for "Performance".
     ProfilePerformance,
+    /// Localized string for "Ultra (Max Cores + dGPU)".
     ProfileUltra,
+    /// Localized string for "(Recommended)".
     ProfileRecommendedTag,
+    /// Localized string for "Refresh Rate / FPS".
     MenuRefreshRate,
+    /// Localized string for "Auto (Match Monitor Hz)".
     RefreshAuto,
+    /// Localized string for "60 Hz (Power Saver)".
     Refresh60,
+    /// Localized string for "120 Hz".
     Refresh120,
+    /// Localized string for "144 Hz".
     Refresh144,
+    /// Localized string for "240 Hz".
     Refresh240,
+    /// Localized string for "360 Hz".
     Refresh360,
+    /// Localized string for "Uncapped (Up to 1000 Hz)".
     RefreshUncapped,
+    /// Localized string for "Reduce Motion".
     MenuReducedMotion,
+    /// Localized string for "Orientation".
     MenuOrientation,
+    /// Localized string for "Horizontal".
     OrientationHorizontal,
+    /// Localized string for "Vertical".
     OrientationVertical,
+    /// Localized string for "Auto-Hide While Drawing".
     MenuAutoHideDrawing,
+    /// Localized string for "Cursor Brush Ring".
     MenuCursorRing,
+    /// Localized string for "Click Ripples".
     MenuClickRipples,
+    /// Localized string for "Action OSD Pill".
     MenuPresenterHud,
+    /// Localized string for "Spotlight Lens".
     MenuSpotlight,
+    /// Localized string for "Magnifier Loupe".
     MenuLoupe,
+    /// Localized string for "Break Timer".
     MenuTimer,
+    /// Localized string for "Break Timer (+1 min)".
     MenuTimerPlusMinute,
+    /// Localized string for "Reset Break Timer".
     MenuTimerReset,
+    /// Localized string for "Rainbow Ink".
     MenuRainbowInk,
+    /// Localized string for "Start with OS".
     MenuAutostart,
+    /// Localized string for "Reset Toolbar Defaults".
     MenuResetToolbarDefaults,
+    /// Localized string for "Shape Fill (Background)".
     ToolToggleFill,
+    /// Localized string for "Shape Border Style".
     ToolStrokeStyle,
+    /// Localized string for "Settings & Shortcuts".
     ToolSettings,
+    /// Localized string for "Save PNG Snapshot".
     ToolSavePng,
+    /// Localized string for "Snapshot saved".
     OverlaySnapshotSaved,
+    /// Localized string for "Toggle Overlay".
     MenuToggleOverlay,
+    /// Localized string for "Toggle Click-Through".
     MenuToggleClickThrough,
+    /// Localized string for "Freeze + Zoom".
     MenuFreezeZoom,
+    /// Localized string for "Board Mode".
     MenuBoardMode,
+    /// Localized string for "Shape Fill (Background)".
     MenuShapeFill,
+    /// Localized string for "Shape Border Style".
     MenuStrokeStyle,
+    /// Localized string for "Solid".
     StrokeStyleSolid,
+    /// Localized string for "Dashed".
     StrokeStyleDashed,
+    /// Localized string for "Dotted".
     StrokeStyleDotted,
+    /// Localized string for "Settings & Shortcuts...".
     MenuSettingsShortcuts,
+    /// Localized string for "Transparent Overlay".
     BoardTransparentOverlay,
+    /// Localized string for "Whiteboard".
     BoardWhiteboard,
+    /// Localized string for "Blackboard".
     BoardBlackboard,
+    /// Localized string for "Screenshot to Clipboard".
     MenuScreenshotClipboard,
+    /// Localized string for "Export PDF".
     MenuExportPdf,
+    /// Localized string for "Clear Board".
     MenuClearBoard,
+    /// Localized string for "Export Diagnostics (diag.zip)...".
     MenuExportDiagnostics,
+    /// Localized string for "Quit CapInk".
     MenuQuitCapInk,
+    /// Localized string for "Pen".
     GdiPen,
+    /// Localized string for "Hi".
     GdiHighlighter,
+    /// Localized string for "Ers".
     GdiEraser,
+    /// Localized string for "Arr".
     GdiArrow,
+    /// Localized string for "Rect".
     GdiRect,
+    /// Localized string for "Elp".
     GdiEllipse,
+    /// Localized string for "Lin".
     GdiLine,
+    /// Localized string for "Txt".
     GdiText,
+    /// Localized UI key `GdiStep`.
     GdiStep,
+    /// Localized string for "Las".
     GdiLaser,
+    /// Localized string for "Spt".
     GdiSpotlight,
+    /// Localized string for "Red".
     GdiRedact,
+    /// Localized string for "Lup".
     GdiLoupe,
+    /// Localized string for "Tmr".
     GdiTimer,
+    /// Localized string for "Brd".
     GdiBoardClear,
+    /// Localized string for "Wht".
     GdiBoardWhite,
+    /// Localized string for "Blk".
     GdiBoardBlack,
+    /// Localized string for "Grd".
     GdiGrid,
+    /// Localized string for "Frz".
     GdiFreeze,
+    /// Localized UI key `GdiColor`.
     GdiColor,
+    /// Localized string for "Undo".
     GdiUndo,
+    /// Localized string for "Redo".
     GdiRedo,
+    /// Localized string for "Clr".
     GdiClear,
+    /// Localized string for "<Pg".
     GdiPrevPage,
+    /// Localized string for "Pg>".
     GdiNextPage,
+    /// Localized string for "Eye".
     GdiCapture,
+    /// Localized string for "Clk".
     GdiClickThrough,
+    /// Localized UI key `GdiClose`.
     GdiClose,
+    /// Localized UI key `GdiGrip`.
     GdiGrip,
+    /// Localized UI key `GdiExpand`.
     GdiExpand,
+    /// Localized UI key `GdiCollapse`.
     GdiCollapse,
+    /// Localized string for "-".
     GdiDecreaseWidth,
+    /// Localized string for "+".
     GdiIncreaseWidth,
+    /// Localized string for "W".
     GdiWidthCycle,
+    /// Localized string for "Stroke Width".
     MenuStrokeWidth,
+    /// Localized string for "XS (2 px)".
     MenuStrokeWidthXs,
+    /// Localized string for "S (4 px)".
     MenuStrokeWidthS,
+    /// Localized string for "M (8 px)".
     MenuStrokeWidthM,
+    /// Localized string for "L (14 px)".
     MenuStrokeWidthL,
+    /// Localized string for "XL (24 px)".
     MenuStrokeWidthXl,
+    /// Localized string for "Width +".
     HudWidthIncreased,
+    /// Localized string for "Width -".
     HudWidthDecreased,
+    /// Localized string for "Width Preset".
     HudWidthCycled,
+    /// Localized string for "Click".
     KeyCastClick,
+    /// Localized string for "Right Click".
     KeyCastRightClick,
+    /// Localized string for "Middle Click".
     KeyCastMiddleClick,
+    /// Localized string for "Wheel ↑".
     KeyCastWheelUp,
+    /// Localized string for "Wheel ↓".
     KeyCastWheelDown,
+    /// Localized string for "Slate".
     BoardColorSlate,
+    /// Localized string for "Navy".
     BoardColorNavy,
+    /// Localized string for "Forest".
     BoardColorForest,
+    /// Localized string for "Studio".
     BoardColorStudio,
+    /// Localized string for "Paper".
     BoardColorPaper,
+    /// Localized UI key `KeyCastScopeNote`.
     KeyCastScopeNote,
+    /// Localized string for "Export failed".
     HudExportFailed,
+    /// Localized string for "Diagnostics exported".
     HudDiagnosticsExported,
+    /// Localized string for "Screenshot copied to clipboard".
     HudClipboardCopied,
+    /// Localized string for "Settings not saved".
     HudSettingsSaveFailed,
+    /// Localized string for "Autostart not updated".
     HudAutostartFailed,
+    /// Localized string for "OSS · Manual Updates".
     AccountBadgeOssManual,
+    /// Localized string for "Pro · Continuous Auto-Updates".
     AccountBadgeProAuto,
+    /// Localized string for "Pro · Offline Grace".
     AccountBadgeProGrace,
+    /// Localized string for "License · Re-verification Needed".
     AccountBadgeInvalid,
+    /// Localized UI key `AdvisoryOnBattery`.
     AdvisoryOnBattery,
+    /// Localized UI key `AdvisoryLowRam`.
     AdvisoryLowRam,
+    /// Localized UI key `AdvisorySoftwareGpuOnly`.
     AdvisorySoftwareGpuOnly,
+    /// Localized UI key `AdvisoryIntegratedGpuForUltra`.
     AdvisoryIntegratedGpuForUltra,
+    /// Localized UI key `AdvisoryLowCoreCount`.
     AdvisoryLowCoreCount,
+    /// Localized string for "Fill".
     GdiFill,
+    /// Localized string for "Dash".
     GdiStrokeStyle,
+    /// Localized UI key `GdiSettings`.
     GdiSettings,
+    /// Localized string for "CapInk - Settings & Shortcuts".
     SettingsTitle,
+    /// Localized string for "General, Canvas & Shapes".
     SettingsSectionGeneral,
+    /// Localized string for "Keyboard Shortcuts (Global Hotkeys)".
     SettingsSectionShortcuts,
+    /// Localized string for "Fill shapes with background color".
     SettingsShapeFillLabel,
+    /// Localized string for "Shape border:".
     SettingsStrokeStyleLabel,
+    /// Localized string for "Keyboard layout:".
     SettingsLayoutLabel,
+    /// Localized string for "US ANSI (Default)".
     SettingsLayoutUs,
+    /// Localized string for "LATAM Spanish (AltGr-Safe)".
     SettingsLayoutLatam,
+    /// Localized string for "Enable global shortcuts".
     SettingsGlobalHotkeys,
+    /// Localized UI key `SettingsCapturePrompt`.
     SettingsCapturePrompt,
+    /// Localized string for "Change Shortcut...".
     SettingsCaptureBtn,
+    /// Localized string for "Reset Selected".
     SettingsResetActionBtn,
+    /// Localized string for "Reset All Shortcuts".
     SettingsResetAllShortcutsBtn,
+    /// Localized string for "Reset Toolbar Icons".
     SettingsResetToolbarBtn,
+    /// Localized string for "Apply & Save".
     SettingsApplySaveBtn,
+    /// Localized string for "Close".
     SettingsCloseBtn,
+    /// Localized string for "Settings and shortcuts saved.".
     SettingsSavedOk,
+    /// Localized UI key `SettingsErrApplyNotifyFailed`.
     SettingsErrApplyNotifyFailed,
+    /// Localized string for "Shortcut already used by another action:".
     SettingsErrDuplicate,
+    /// Localized UI key `SettingsErrAltGr`.
     SettingsErrAltGr,
+    /// Localized UI key `SettingsErrInvalidKey`.
     SettingsErrInvalidKey,
+    /// Localized string for "New Board Page".
     ActionNewPage,
+    /// Localized string for "Fading Ink".
     ActionToggleFadingInk,
+    /// Localized string for "User Manual (PDF)".
     MenuOpenUserManual,
+    /// Localized string for "Text Style".
     MenuTextStyle,
+    /// Localized string for "Text Font".
     MenuTextFont,
+    /// Localized string for "Text Size".
     MenuTextSize,
+    /// Localized string for "Bold Text (Ctrl+B)".
     MenuTextBold,
+    /// Localized string for "Italic Text (Ctrl+I)".
     MenuTextItalic,
+    /// Localized string for "Text Backdrop Card".
     MenuTextBackdrop,
+    /// Localized string for "Text font:".
     SettingsTextFontLabel,
+    /// Localized string for "Text size:".
     SettingsTextSizeLabel,
+    /// Localized string for "Show contrast card behind text".
     SettingsTextBackdropLabel,
+    /// Localized string for "Bold text".
     SettingsTextBoldLabel,
+    /// Localized string for "Italic text".
     SettingsTextItalicLabel,
+    /// Localized string for "Cycle Text Font".
     ActionCycleTextFont,
+    /// Localized string for "Toggle Text Backdrop".
     ActionToggleTextBackdrop,
+    /// Localized string for "Text Font Changed".
     HudTextFontUpdated,
+    /// Localized string for "Text Backdrop: On".
     HudTextBackdropOn,
+    /// Localized string for "Text Backdrop: Off".
     HudTextBackdropOff,
+    /// Localized string for "Text Bold: On".
     HudTextBoldOn,
+    /// Localized string for "Text Bold: Off".
     HudTextBoldOff,
+    /// Localized string for "Text Italic: On".
     HudTextItalicOn,
+    /// Localized string for "Text Italic: Off".
     HudTextItalicOff,
+    /// Localized string for "Cursor Highlight Halo".
     MenuCursorHalo,
+    /// Localized string for "Show Persistent Halo".
     MenuCursorHaloToggle,
+    /// Localized string for "Color: Amber Spotlight".
     MenuHaloColorAmber,
+    /// Localized string for "Color: Cobalt Blue".
     MenuHaloColorBlue,
+    /// Localized string for "Color: Magenta".
     MenuHaloColorPink,
+    /// Localized string for "Color: Emerald".
     MenuHaloColorGreen,
+    /// Localized string for "Size: S (20 px)".
     MenuHaloSizeSmall,
+    /// Localized string for "Size: M (28 px)".
     MenuHaloSizeMedium,
+    /// Localized string for "Size: L (40 px)".
     MenuHaloSizeLarge,
+    /// Localized string for "Floating Camera (FaceScreen)".
     MenuCameraBubble,
+    /// Localized string for "Show Floating Camera".
     MenuCameraToggle,
+    /// Localized string for "Shape: Circle".
     MenuCameraShapeCircle,
+    /// Localized string for "Shape: Rounded Square".
     MenuCameraShapeSquare,
+    /// Localized string for "Shape: Widescreen 16:9".
     MenuCameraShapeWide,
+    /// Localized string for "Mirror Horizontally".
     MenuCameraMirror,
+    /// Localized string for "Accent Ring Border".
     MenuCameraBorder,
+    /// Localized string for "Camera Size: S (160 px)".
     MenuCameraSizeSmall,
+    /// Localized string for "Camera Size: M (220 px)".
     MenuCameraSizeMedium,
+    /// Localized string for "Camera Size: L (300 px)".
     MenuCameraSizeLarge,
+    /// Localized string for "Camera Size: XL (380 px)".
     MenuCameraSizeXl,
+    /// Localized string for "Reset Corner Position".
     MenuCameraCorner,
+    /// Localized string for "No Webcam Detected (Avatar)".
     MenuCameraNoDevice,
+    /// Localized string for "KeyCast HUD (KeyScreen)".
     MenuKeyCastHud,
+    /// Localized string for "Show KeyCast HUD".
     MenuKeyCastToggle,
+    /// Localized string for "Show Mouse Click Pills".
     MenuKeyCastMouseClicks,
+    /// Localized string for "Visual Format".
     MenuKeyCastFormat,
+    /// Localized string for "Position".
     MenuKeyCastPosition,
+    /// Localized string for "Size".
     MenuKeyCastSize,
+    /// Localized string for "Display Duration".
     MenuKeyCastDuration,
+    /// Localized string for "Show Action Labels".
     MenuKeyCastActionLabel,
+    /// Localized UI key `MenuKeyCastCompactSymbols`.
     MenuKeyCastCompactSymbols,
+    /// Localized string for "Keycap 3D".
     KeyCastStyleKeycap3D,
+    /// Localized string for "Glass Pill".
     KeyCastStyleGlassPill,
+    /// Localized string for "Light Card".
     KeyCastStyleLightCard,
+    /// Localized string for "Chat Bubble".
     KeyCastStyleChatBubble,
+    /// Localized string for "Minimal Tape".
     KeyCastStyleMinimalTape,
+    /// Localized string for "High Contrast".
     KeyCastStyleHighContrast,
+    /// Localized string for "Small (85%)".
     KeyCastSizeSmall,
+    /// Localized string for "Medium (100%)".
     KeyCastSizeMedium,
+    /// Localized string for "Large (125%)".
     KeyCastSizeLarge,
+    /// Localized string for "Extra Large (145%)".
     KeyCastSizeXl,
+    /// Localized string for "Position: Bottom Center".
     KeyCastPosBottomCenter,
+    /// Localized string for "Position: Bottom Left".
     KeyCastPosBottomLeft,
+    /// Localized string for "Position: Bottom Right".
     KeyCastPosBottomRight,
+    /// Localized string for "Position: Top Center".
     KeyCastPosTopCenter,
+    /// Localized string for "Position: Top Left".
     KeyCastPosTopLeft,
+    /// Localized string for "Position: Top Right".
     KeyCastPosTopRight,
+    /// Localized string for "KeyCast Studio (KeyScreen)".
     SettingsSectionKeyCast,
+    /// Localized string for "Format:".
     SettingsKeyCastStyleLabel,
+    /// Localized string for "Position:".
     SettingsKeyCastPosLabel,
+    /// Localized string for "Size:".
     SettingsKeyCastSizeLabel,
+    /// Localized string for "Duration:".
     SettingsKeyCastDurationLabel,
+    /// Localized string for "Show action labels".
     SettingsKeyCastLabelsChk,
+    /// Localized string for "Symbols \u{2303} \u{21E7} \u{2325}".
     SettingsKeyCastSymbolsChk,
+    /// Localized string for "Mouse clicks & wheel".
     SettingsKeyCastMouseChk,
+    /// Localized string for "Persistent cursor halo".
     SettingsCursorHaloLabel,
+    /// Localized string for "KeyCast keycap HUD (KeyScreen)".
     SettingsKeyCastLabel,
+    /// Localized string for "Mirror camera".
     SettingsCameraMirrorLabel,
+    /// Localized string for "Cursor Highlight Halo".
     ActionToggleCursorHighlight,
+    /// Localized string for "Floating Camera Bubble".
     ActionToggleCameraBubble,
+    /// Localized string for "KeyCast HUD".
     ActionToggleKeyCastHud,
+    /// Localized string for "Cursor Halo: On".
     HudCursorHaloOn,
+    /// Localized string for "Cursor Halo: Off".
     HudCursorHaloOff,
+    /// Localized string for "Floating Camera: On".
     HudCameraOn,
+    /// Localized string for "Floating Camera: Off".
     HudCameraOff,
+    /// Localized string for "KeyCast HUD: On".
     HudKeyCastOn,
+    /// Localized string for "KeyCast HUD: Off".
     HudKeyCastOff,
     // Toolbar + Presentify + FaceScreen + KeyScreen additions
+    /// Localized string for "Floating Camera (FaceScreen)".
     ToolFloatingCamera,
+    /// Localized string for "Cursor Highlight Halo".
     ToolCursorHalo,
+    /// Localized UI key `GdiCamera`.
     GdiCamera,
+    /// Localized string for "Rbw".
     GdiRainbow,
+    /// Localized string for "Hlo".
     GdiCursorHalo,
+    /// Localized string for "Custom Color Board".
     BoardCustomColor,
+    /// Localized string for "Canvas Grid".
     MenuGridStyle,
+    /// Localized string for "Blank".
     GridBlank,
+    /// Localized string for "Dotted".
     GridDots,
+    /// Localized string for "Ruled".
     GridRuled,
+    /// Localized string for "Grid".
     GridSquare,
+    /// Localized string for "Auto-Erase / Vaporize (Presentify)".
     MenuFadingInk,
+    /// Localized string for "Auto-Erase Strokes & Shapes".
     MenuFadingToggle,
+    /// Localized string for "Vaporize Duration".
     MenuFadingDuration,
+    /// Localized string for "Auto-Save Sessions on Clear/Hide".
     MenuAutoSaveSessions,
+    /// Localized string for "Spotlight Follows Cursor".
     MenuSpotlightFollow,
+    /// Localized string for "Spotlight Dimming".
     MenuSpotlightDim,
+    /// Localized string for "Shape: Circle".
     MenuHaloShapeCircle,
+    /// Localized string for "Shape: Squircle".
     MenuHaloShapeSquircle,
+    /// Localized string for "Border: Solid".
     MenuHaloStyleSolid,
+    /// Localized string for "Border: Dashed".
     MenuHaloStyleDashed,
+    /// Localized string for "Shape: Squircle".
     MenuCameraShapeSquircle,
+    /// Localized string for "Shape: Portrait Oval".
     MenuCameraShapeOval,
+    /// Localized string for "Shape: Portrait 3:4".
     MenuCameraShapePortrait,
+    /// Localized string for "Cycle Screen Corner".
     MenuCameraCycleCorner,
+    /// Localized string for "Camera Zoom (1.0x-3.0x)".
     MenuCameraZoom,
+    /// Localized string for "Color Look / Filter".
     MenuCameraFilter,
+    /// Localized string for "Natural (Off)".
     CameraFilterNone,
+    /// Localized string for "Warm".
     CameraFilterWarm,
+    /// Localized string for "Cool".
     CameraFilterCool,
+    /// Localized string for "Studio Contrast".
     CameraFilterStudio,
+    /// Localized string for "Black & White".
     CameraFilterBw,
+    /// Localized string for "Virtual Ring Light".
     MenuCameraRingLight,
+    /// Localized string for "Off".
     CameraRingOff,
+    /// Localized string for "Daylight White".
     CameraRingDaylight,
+    /// Localized string for "Warm Studio".
     CameraRingWarm,
+    /// Localized string for "Soft Ice Glow".
     CameraRingSoft,
+    /// Localized string for "Soft Drop Shadow".
     MenuCameraShadow,
+    /// Localized string for "Show Name Tag".
     MenuCameraLabel,
+    /// Localized string for "Hide from Screen Capture (OBS)".
     MenuCameraExcludeCapture,
+    /// Localized string for "Camera Opacity".
     MenuCameraOpacity,
+    /// Localized string for "Opacity".
     MenuKeyCastOpacity,
+    /// Localized string for "Visible Rows".
     MenuKeyCastMaxVisible,
+    /// Localized string for "Floating Camera Studio (FaceScreen)".
     SettingsSectionCamera,
+    /// Localized string for "Auto-erase annotations".
     SettingsAutoEraseChk,
+    /// Localized string for "Vaporize after:".
     SettingsAutoEraseDurLabel,
+    /// Localized string for "Rainbow ink".
     SettingsRainbowChk,
+    /// Localized string for "Auto-save PNG".
     SettingsAutoSaveChk,
+    /// Localized string for "Canvas grid:".
     SettingsGridStyleLabel,
+    /// Localized string for "Halo shape:".
     SettingsHaloShapeLabel,
+    /// Localized string for "Dashed".
     SettingsHaloDashedChk,
+    /// Localized string for "Halo color:".
     SettingsHaloColorLabel,
+    /// Localized string for "Shape:".
     SettingsCameraShapeLabel,
+    /// Localized string for "Zoom:".
     SettingsCameraZoomLabel,
+    /// Localized string for "Filter:".
     SettingsCameraFilterLabel,
+    /// Localized string for "Ring Light:".
     SettingsCameraRingLabel,
+    /// Localized string for "Border".
     SettingsCameraBorderChk,
+    /// Localized string for "Shadow".
     SettingsCameraShadowChk,
+    /// Localized string for "Name tag:".
     SettingsCameraLabelChk,
+    /// Localized string for "Webcam:".
     SettingsCameraDeviceLabel,
+    /// Localized string for "Opacity:".
     SettingsCameraOpacityLabel,
+    /// Localized string for "Size:".
     SettingsCameraSizeLabel,
+    /// Localized string for "S (160 px)".
     SettingsCameraSizeSmall,
+    /// Localized string for "M (220 px)".
     SettingsCameraSizeMedium,
+    /// Localized string for "L (300 px)".
     SettingsCameraSizeLarge,
+    /// Localized string for "XL (380 px)".
     SettingsCameraSizeXl,
+    /// Localized string for "Opacity:".
     SettingsKeyCastOpacityLabel,
+    /// Localized string for "Rows:".
     SettingsKeyCastMaxLabel,
+    /// Localized string for "Auto-Erase: On".
     HudFadingInkOn,
+    /// Localized string for "Auto-Erase: Off".
     HudFadingInkOff,
+    /// Localized string for "CapInk ready · Ctrl+Shift+D toggle".
     HudReadyStartup,
+    /// Localized UI key `HudHotkeyConflict`.
     HudHotkeyConflict,
+    /// Localized string for "Drawing & Canvas".
     MenuGroupDrawingCanvas,
+    /// Localized string for "Presenter Studio".
     MenuGroupPresenterStudio,
+    /// Localized string for "Export & Save".
     MenuGroupExportSave,
+    /// Localized string for "Appearance & System".
     MenuGroupAppearanceSystem,
+    /// Localized string for "Frame Shape".
     MenuCameraFrameShape,
+    /// Localized string for "Bubble Size".
     MenuCameraSize,
+    /// Localized string for "Camera Device".
     MenuCameraDevice,
 }
 
 impl UiKey {
+    /// Slice containing every defined [`UiKey`] variant in catalog order.
     pub const ALL: &'static [UiKey] = &[
         Self::WindowOverlayTitle,
         Self::WindowToolbarTitle,
