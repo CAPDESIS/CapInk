@@ -3,56 +3,94 @@ use crate::hotkeys::{Action, HotkeyProfile, KeyboardLayout};
 use crate::i18n::{Locale, UiKey, tr};
 use crate::model::{ColorRgba, MonitorRect, ToolKind, is_bright_color};
 
+/// Baseline toolbar drag-grip width in DIPs at 100% scale.
 pub const BASE_GRIP_W: i32 = 24;
+/// Baseline toolbar button width in DIPs at 100% scale.
 pub const BASE_BTN_W: i32 = 38;
+/// Baseline toolbar button height in DIPs at 100% scale.
 pub const BASE_BTN_H: i32 = 36;
+/// Convergence epsilon below which animated toolbar values snap to their targets.
 pub const ANIM_SETTLE_EPS: f32 = 0.002;
 
 /// Resolved visual theme for CapInk surfaces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ResolvedTheme {
+    /// Obsidian dark chrome palette.
     #[default]
     Dark,
+    /// Light slate chrome palette.
     Light,
+    /// Maximum-contrast black/white/cyan accessibility palette.
     HighContrast,
 }
 
 /// Complete color palette for toolbar, tooltips, badges, and boards under a resolved theme.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToolbarPalette {
+    /// Theme variant this palette corresponds to.
     pub theme: ResolvedTheme,
+    /// Primary toolbar background fill.
     pub bg: ColorRgba,
+    /// Outer toolbar border color.
     pub border: ColorRgba,
+    /// Group separator rule color inside the toolbar.
     pub divider: ColorRgba,
+    /// Button background fill while hovered.
     pub hover_glass: ColorRgba,
+    /// Button background fill while pressed.
     pub press_glass: ColorRgba,
+    /// Active selection pill fill for drawing tools.
     pub active_accent: ColorRgba,
+    /// Active pill fill for capture-stealth mode.
     pub stealth_emerald: ColorRgba,
+    /// Active pill fill for freeze/zoom mode.
     pub freeze_amber: ColorRgba,
+    /// Destructive/close accent fill.
     pub close_rose: ColorRgba,
+    /// Active pill fill for click-through mode.
     pub click_sky: ColorRgba,
+    /// Muted foreground color for secondary glyphs and captions.
     pub fg_muted: ColorRgba,
+    /// Standard toolbar icon foreground color.
     pub fg_icon: ColorRgba,
+    /// High-emphasis foreground color for active/primary labels.
     pub fg_bright: ColorRgba,
+    /// Foreground color rendered atop active pill fills.
     pub fg_on_active: ColorRgba,
+    /// Tooltip panel background fill.
     pub tooltip_bg: ColorRgba,
+    /// Tooltip panel border color.
     pub tooltip_border: ColorRgba,
+    /// Tooltip label foreground color.
     pub tooltip_fg: ColorRgba,
+    /// Settings window background fill.
     pub settings_bg: ColorRgba,
+    /// Settings input field background fill.
     pub settings_input_bg: ColorRgba,
+    /// Settings primary text foreground color.
     pub settings_text: ColorRgba,
+    /// Settings primary accent color.
     pub settings_accent: ColorRgba,
+    /// Settings section divider color.
     pub settings_divider: ColorRgba,
+    /// Settings validation error foreground color.
     pub settings_error_fg: ColorRgba,
+    /// Background fill when a hotkey-capture box is armed.
     pub capture_armed_bg: ColorRgba,
+    /// Border color when a hotkey-capture box is armed.
     pub capture_armed_border: ColorRgba,
+    /// Foreground color when a hotkey-capture box is armed.
     pub capture_armed_fg: ColorRgba,
+    /// Background fill when a hotkey-capture box is idle.
     pub capture_unarmed_bg: ColorRgba,
+    /// Border color when a hotkey-capture box is idle.
     pub capture_unarmed_border: ColorRgba,
+    /// Foreground color when a hotkey-capture box is idle.
     pub capture_unarmed_fg: ColorRgba,
 }
 
 impl ToolbarPalette {
+    /// Returns the canonical WCAG-checked palette for `theme`.
     pub const fn for_theme(theme: ResolvedTheme) -> Self {
         match theme {
             ResolvedTheme::Dark => Self {
@@ -157,25 +195,43 @@ impl ToolbarPalette {
 }
 
 // Obsidian Stealth Pill Palette (all Dark active pill fills >= 4.5:1 WCAG AA vs white)
+/// Raw sRGBA bytes for the obsidian dark toolbar background.
 pub const OBS_BG_RGBA: [u8; 4] = [0x0B, 0x11, 0x20, 0xFF];
+/// Obsidian dark toolbar background color.
 pub const COL_OBSIDIAN_BG: ColorRgba = ColorRgba::new(0x0B, 0x11, 0x20, 0xFF);
+/// Slate toolbar border color.
 pub const COL_BORDER_SLATE: ColorRgba = ColorRgba::new(0x33, 0x41, 0x55, 0xFF);
+/// Subtle toolbar group divider color.
 pub const COL_DIVIDER: ColorRgba = ColorRgba::new(0x1E, 0x29, 0x3B, 0xFF);
+/// Translucent-style hover glass fill for dark toolbar buttons.
 pub const COL_HOVER_GLASS: ColorRgba = ColorRgba::new(0x1A, 0x24, 0x38, 0xFF);
+/// Active cobalt selection pill fill.
 pub const COL_ACTIVE_COBALT: ColorRgba = ColorRgba::new(0x25, 0x63, 0xEB, 0xFF);
+/// Active emerald pill fill for capture-stealth mode.
 pub const COL_STEALTH_EMERALD: ColorRgba = ColorRgba::new(0x04, 0x78, 0x57, 0xFF);
+/// Active amber pill fill for freeze/zoom mode.
 pub const COL_FREEZE_AMBER: ColorRgba = ColorRgba::new(0xB4, 0x53, 0x09, 0xFF);
+/// Active rose pill fill for close/hide actions.
 pub const COL_CLOSE_ROSE: ColorRgba = ColorRgba::new(0xBE, 0x12, 0x3C, 0xFF);
+/// Active sky pill fill for click-through mode.
 pub const COL_CLICK_SKY: ColorRgba = ColorRgba::new(0x03, 0x69, 0xA1, 0xFF);
+/// Default whiteboard surface fill.
 pub const COL_WHITEBOARD_BG: ColorRgba = ColorRgba::new(0xF1, 0xF5, 0xF9, 0xFF);
+/// Default blackboard surface fill.
 pub const COL_BLACKBOARD_BG: ColorRgba = ColorRgba::new(0x1E, 0x29, 0x3B, 0xFF);
 
 // Shared board & cursor-halo color presets (single source of truth for settings and tray).
+/// Slate blackboard preset color.
 pub const BOARD_COLOR_SLATE: ColorRgba = COL_BLACKBOARD_BG;
+/// Deep navy board preset color.
 pub const BOARD_COLOR_NAVY: ColorRgba = ColorRgba::new(0x0F, 0x17, 0x2A, 0xFF);
+/// Forest green chalkboard preset color.
 pub const BOARD_COLOR_FOREST: ColorRgba = ColorRgba::new(0x0B, 0x2E, 0x24, 0xFF);
+/// Warm espresso board preset color.
 pub const BOARD_COLOR_WARM: ColorRgba = ColorRgba::new(0x1F, 0x17, 0x14, 0xFF);
+/// Off-white paper board preset color.
 pub const BOARD_COLOR_PAPER: ColorRgba = ColorRgba::new(0xFA, 0xF7, 0xF2, 0xFF);
+/// Ordered list of built-in custom board color presets.
 pub const BOARD_COLOR_PRESETS: [ColorRgba; 5] = [
     BOARD_COLOR_SLATE,
     BOARD_COLOR_NAVY,
@@ -184,25 +240,38 @@ pub const BOARD_COLOR_PRESETS: [ColorRgba; 5] = [
     BOARD_COLOR_PAPER,
 ];
 
+/// Amber cursor-halo preset color.
 pub const HALO_COLOR_AMBER: ColorRgba = ColorRgba::new(255, 204, 0, 255);
+/// Sky-blue cursor-halo preset color.
 pub const HALO_COLOR_BLUE: ColorRgba = ColorRgba::new(56, 189, 248, 255);
+/// Pink cursor-halo preset color.
 pub const HALO_COLOR_PINK: ColorRgba = ColorRgba::new(244, 114, 182, 255);
+/// Green cursor-halo preset color.
 pub const HALO_COLOR_GREEN: ColorRgba = ColorRgba::new(74, 222, 128, 255);
+/// Ordered list of built-in cursor-halo color presets.
 pub const HALO_COLOR_PRESETS: [ColorRgba; 4] = [
     HALO_COLOR_AMBER,
     HALO_COLOR_BLUE,
     HALO_COLOR_PINK,
     HALO_COLOR_GREEN,
 ];
+/// Muted foreground color for secondary toolbar chrome.
 pub const COL_FG_MUTED: ColorRgba = ColorRgba::new(0x64, 0x74, 0x8B, 0xFF);
+/// Standard icon foreground color for dark toolbar chrome.
 pub const COL_FG_ICON: ColorRgba = ColorRgba::new(0xCB, 0xD5, 0xE1, 0xFF);
+/// Bright foreground color for high-emphasis dark toolbar chrome.
 pub const COL_FG_BRIGHT: ColorRgba = ColorRgba::new(0xF8, 0xFA, 0xFC, 0xFF);
+/// Pure opaque white color constant.
 pub const COL_WHITE: ColorRgba = ColorRgba::new(0xFF, 0xFF, 0xFF, 0xFF);
 
+/// A single rendered slot along the floating toolbar strip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolbarSlot {
+    /// Drag-handle grip at the leading edge of the toolbar.
     Grip,
+    /// Action or tool button corresponding to a configured [`ToolbarItem`].
     Item(ToolbarItem),
+    /// Trailing toggle that expands or collapses the compact toolbar layout.
     ToggleCompact,
 }
 
@@ -222,6 +291,7 @@ pub fn build_slots(cfg: &ToolbarConfig) -> Vec<ToolbarSlot> {
     slots
 }
 
+/// Returns `true` when `item` selects or highlights the given drawing `tool`.
 #[inline]
 pub fn item_matches_tool(item: ToolbarItem, tool: ToolKind) -> bool {
     matches!(
@@ -244,6 +314,7 @@ pub fn item_matches_tool(item: ToolbarItem, tool: ToolKind) -> bool {
     )
 }
 
+/// Returns the index in `slots` matching `tool`, if present.
 #[inline]
 pub fn tool_slot_index(slots: &[ToolbarSlot], tool: ToolKind) -> Option<usize> {
     slots
@@ -251,6 +322,7 @@ pub fn tool_slot_index(slots: &[ToolbarSlot], tool: ToolKind) -> Option<usize> {
         .position(|slot| matches!(slot, ToolbarSlot::Item(item) if item_matches_tool(*item, tool)))
 }
 
+/// Returns `true` when `slot` represents a selectable drawing/presentation tool.
 #[inline]
 pub fn is_tool_slot(slot: ToolbarSlot) -> bool {
     matches!(
@@ -272,6 +344,7 @@ pub fn is_tool_slot(slot: ToolbarSlot) -> bool {
     )
 }
 
+/// Returns `true` when a vertical/horizontal divider should be drawn immediately before `idx`.
 #[inline]
 pub fn is_divider_before(slots: &[ToolbarSlot], idx: usize) -> bool {
     if idx == 0 || idx >= slots.len() {
@@ -329,16 +402,25 @@ pub fn is_divider_before(slots: &[ToolbarSlot], idx: usize) -> bool {
 /// Pure animation state machine for toolbar hover, press, and active-tool pill transitions.
 #[derive(Debug, Clone)]
 pub struct ToolbarAnimState {
+    /// Slot index currently hovered by the pointer, if any.
     pub hovered_btn: Option<usize>,
+    /// Per-slot normalized hover interpolation values `[0.0..=1.0]`.
     pub hover_t: Vec<f32>,
+    /// Slot index currently pressed by the pointer, if any.
     pub pressed_btn: Option<usize>,
+    /// Per-slot normalized press interpolation values `[0.0..=1.0]`.
     pub press_t: Vec<f32>,
+    /// Slot index currently holding the active-tool pill, if visible in this layout.
     pub active_pill_idx: Option<usize>,
+    /// Current animated pill origin coordinate in toolbar-local physical pixels.
     pub active_pill_x: f32,
+    /// Target pill origin coordinate in toolbar-local physical pixels.
     pub target_pill_x: f32,
+    /// Current active-pill opacity `[0.0..=1.0]`.
     pub active_pill_alpha: f32,
     target_pill_alpha: f32,
     active_pill_vel: f32,
+    /// When `true`, state transitions snap immediately with zero animation frames.
     pub reduced_motion: bool,
 }
 
@@ -374,6 +456,7 @@ impl ToolbarAnimState {
         }
     }
 
+    /// Immediately snaps hover, press, and active-pill state to their current target values.
     pub fn snap_all_to_targets(&mut self) {
         for (i, h) in self.hover_t.iter_mut().enumerate() {
             *h = if self.hovered_btn == Some(i) {
@@ -394,6 +477,7 @@ impl ToolbarAnimState {
         self.active_pill_alpha = self.target_pill_alpha;
     }
 
+    /// Updates the currently hovered slot index, clamping out-of-bounds indices to `None`.
     pub fn set_hover(&mut self, idx: Option<usize>) {
         self.hovered_btn = idx.filter(|&i| i < self.hover_t.len());
         if self.reduced_motion {
@@ -401,6 +485,7 @@ impl ToolbarAnimState {
         }
     }
 
+    /// Updates the currently pressed slot index, clamping out-of-bounds indices to `None`.
     pub fn set_pressed(&mut self, idx: Option<usize>) {
         self.pressed_btn = idx.filter(|&i| i < self.press_t.len());
         if self.reduced_motion {
@@ -408,6 +493,7 @@ impl ToolbarAnimState {
         }
     }
 
+    /// Sets the active tool and slides the pill toward its horizontal slot position.
     pub fn set_active_tool(
         &mut self,
         slots: &[ToolbarSlot],
@@ -434,6 +520,7 @@ impl ToolbarAnimState {
         }
     }
 
+    /// Sets the active tool using the horizontal coordinates from `layout`.
     pub fn set_active_tool_with_layout(
         &mut self,
         slots: &[ToolbarSlot],
@@ -458,6 +545,7 @@ impl ToolbarAnimState {
         }
     }
 
+    /// Synchronizes slot buffers and pill coordinates for a horizontal responsive layout.
     pub fn sync_layout_responsive(
         &mut self,
         slots: &[ToolbarSlot],
@@ -561,6 +649,7 @@ impl ToolbarAnimState {
         self.active_pill_vel = 0.0;
     }
 
+    /// Resizes slot buffers and snaps the active pill for a changed slot count or scale.
     pub fn sync_layout(&mut self, slots: &[ToolbarSlot], dpi: u32, cfg_scale: f32) {
         let count = slots.len().max(1);
         self.hover_t.resize(count, 0.0);
@@ -580,6 +669,7 @@ impl ToolbarAnimState {
         }
     }
 
+    /// Resets hover/press state and snaps the active pill for a new horizontal slot list.
     pub fn reset_for_slots(
         &mut self,
         slots: &[ToolbarSlot],
@@ -608,6 +698,7 @@ impl ToolbarAnimState {
         self.active_pill_vel = 0.0;
     }
 
+    /// Returns `true` when any hover, press, or pill value has not yet settled to its target.
     pub fn is_animating(&self) -> bool {
         for i in 0..self.hover_t.len() {
             let h_target = if self.hovered_btn == Some(i) {
@@ -764,6 +855,7 @@ pub fn highlighter_swatch_color(
     }
 }
 
+/// Computes the combined DPI and user-configured toolbar scale factor (clamped to `[0.6, 2.5]`).
 #[inline]
 pub fn effective_scale(dpi: u32, cfg_scale: f32) -> f32 {
     let scale = if cfg_scale.is_finite() {
@@ -774,6 +866,7 @@ pub fn effective_scale(dpi: u32, cfg_scale: f32) -> f32 {
     (dpi.max(96) as f32 / 96.0) * scale
 }
 
+/// Converts a DIP measurement to rounded physical pixels (minimum `1`) using DPI and user scale.
 #[inline]
 pub fn scale_px_with(dip: i32, dpi: u32, cfg_scale: f32) -> i32 {
     ((dip as f32) * effective_scale(dpi, cfg_scale))
@@ -781,6 +874,7 @@ pub fn scale_px_with(dip: i32, dpi: u32, cfg_scale: f32) -> i32 {
         .max(1.0) as i32
 }
 
+/// Returns `(grip_w, btn_w, btn_h, total_w)` in physical pixels for `slot_count`, `dpi`, and `cfg_scale`.
 #[inline]
 pub fn toolbar_dimensions_for_scale(
     slot_count: usize,
@@ -795,11 +889,13 @@ pub fn toolbar_dimensions_for_scale(
     (grip_w, btn_w, btn_h, total_w)
 }
 
+/// Returns `(grip_w, btn_w, btn_h, total_w)` in physical pixels at default user scale (`1.0`).
 #[inline]
 pub fn toolbar_dimensions_for(slot_count: usize, dpi: u32) -> (i32, i32, i32, i32) {
     toolbar_dimensions_for_scale(slot_count, dpi, 1.0)
 }
 
+/// Returns the left physical-pixel X offset for slot `idx`.
 #[inline]
 pub fn slot_left_px(idx: usize, dpi: u32, cfg_scale: f32) -> f32 {
     let grip_w = scale_px_with(BASE_GRIP_W, dpi, cfg_scale);
@@ -811,6 +907,7 @@ pub fn slot_left_px(idx: usize, dpi: u32, cfg_scale: f32) -> f32 {
     }
 }
 
+/// Returns `(left, right)` physical-pixel bounds for slot `idx`.
 #[inline]
 pub fn slot_bounds_px(idx: usize, grip_w: i32, btn_w: i32) -> (f32, f32) {
     if idx == 0 {
@@ -824,13 +921,21 @@ pub fn slot_bounds_px(idx: usize, grip_w: i32, btn_w: i32) -> (f32, f32) {
 /// Work-area-aware responsive toolbar dimensions & ergonomic ultrawide insets.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ResponsiveToolbarLayout {
+    /// Final scale factor after clamping to the monitor work area.
     pub effective_scale: f32,
+    /// Scaled grip thickness in physical pixels.
     pub grip_w: i32,
+    /// Scaled button width in physical pixels.
     pub btn_w: i32,
+    /// Scaled button height in physical pixels.
     pub btn_h: i32,
+    /// Total toolbar width in physical pixels.
     pub total_w: i32,
+    /// Total toolbar height in physical pixels.
     pub total_h: i32,
+    /// Horizontal edge margin (widened on ultrawide monitors).
     pub margin_x: i32,
+    /// Vertical edge margin in physical pixels.
     pub margin_y: i32,
 }
 
@@ -972,6 +1077,7 @@ pub fn slot_rect_px_oriented(
     }
 }
 
+/// Hit-tests `(x, y)` in toolbar-local pixels against `slot_count` slots under `orientation`.
 pub fn hit_test_slot_index_oriented(
     x: i32,
     y: i32,
@@ -995,6 +1101,7 @@ pub fn hit_test_slot_index_oriented(
     }
 }
 
+/// Returns the left physical-pixel X offset for slot `idx` under `layout`.
 #[inline]
 pub fn slot_left_px_layout(idx: usize, layout: ResponsiveToolbarLayout) -> f32 {
     if idx == 0 {
@@ -1004,11 +1111,13 @@ pub fn slot_left_px_layout(idx: usize, layout: ResponsiveToolbarLayout) -> f32 {
     }
 }
 
+/// Returns `(left, right)` physical-pixel bounds for slot `idx` under `layout`.
 #[inline]
 pub fn slot_bounds_px_layout(idx: usize, layout: ResponsiveToolbarLayout) -> (f32, f32) {
     slot_bounds_px(idx, layout.grip_w, layout.btn_w)
 }
 
+/// Hit-tests horizontal coordinate `x` in toolbar-local pixels under `layout`.
 pub fn hit_test_slot_index_layout(
     x: i32,
     slot_count: usize,
@@ -1255,6 +1364,7 @@ pub fn button_tooltip_for_slot(
     button_tooltip_for_slot_localized(slot, compact, hotkeys, Locale::En)
 }
 
+/// Hit-tests horizontal coordinate `x` in toolbar-local pixels using DPI and user scale.
 pub fn hit_test_slot_index(x: i32, slot_count: usize, dpi: u32, cfg_scale: f32) -> usize {
     if slot_count <= 1 {
         return 0;

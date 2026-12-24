@@ -1,16 +1,19 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+/// Maximum number of samples per spatial chunk in [`Stroke::chunks`].
 pub const CHUNK_SIZE: usize = 64;
 
 /// Widest stroke or shape width (DIP) any tool can create (per-tool and config clamps stop at
 /// 128). Loaded documents and renderers clamp to it, so a corrupt width cannot flood every tile.
 pub const MAX_STROKE_WIDTH_DIP: f32 = 128.0;
-/// Smallest/largest legitimate text font size (DIP), matching `ToolsConfig` sanitization.
+/// Smallest legitimate text font size (DIP), matching `ToolsConfig` sanitization.
 pub const MIN_TEXT_FONT_SIZE_DIP: f32 = 8.0;
+/// Largest legitimate text font size (DIP), matching `ToolsConfig` sanitization.
 pub const MAX_TEXT_FONT_SIZE_DIP: f32 = 128.0;
-/// Smallest/largest legitimate step badge radius (DIP), matching `ToolsConfig` sanitization.
+/// Smallest legitimate step badge radius (DIP), matching `ToolsConfig` sanitization.
 pub const MIN_STEP_RADIUS_DIP: f32 = 6.0;
+/// Largest legitimate step badge radius (DIP), matching `ToolsConfig` sanitization.
 pub const MAX_STEP_RADIUS_DIP: f32 = 64.0;
 
 #[inline]
@@ -34,17 +37,24 @@ pub fn clamp_width_dip(width_dip: f32) -> f32 {
     clamp_finite_range(width_dip, 4.0, 0.0, MAX_STROKE_WIDTH_DIP)
 }
 
+/// Validation errors returned when constructing or parsing core geometry/color types.
 #[derive(Debug, Error)]
 pub enum ModelError {
+    /// Hex color string was malformed or contained non-ASCII/non-hex characters.
     #[error("invalid hex color '{0}'")]
     InvalidHexColor(String),
+    /// Monitor dimensions, DPI scale, or refresh rate fell outside supported bounds.
     #[error(
         "invalid monitor (width={width}, height={height}, dpi_scale={dpi_scale}, refresh_rate_hz={refresh_rate_hz})"
     )]
     InvalidMonitor {
+        /// Rejected monitor width (logical DIP or physical pixels depending on constructor).
         width: u32,
+        /// Rejected monitor height (logical DIP or physical pixels depending on constructor).
         height: u32,
+        /// Rejected DPI scale factor.
         dpi_scale: f32,
+        /// Rejected refresh rate in Hz.
         refresh_rate_hz: u16,
     },
 }
@@ -52,9 +62,13 @@ pub enum ModelError {
 /// Axis-aligned bounding box in normalized monitor coordinates `[0.0..1.0]`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Aabb2D {
+    /// Minimum X bound.
     pub min_x: f32,
+    /// Minimum Y bound.
     pub min_y: f32,
+    /// Maximum X bound.
     pub max_x: f32,
+    /// Maximum Y bound.
     pub max_y: f32,
 }
 
@@ -73,6 +87,7 @@ impl Aabb2D {
         max_y: 0.0,
     };
 
+    /// Creates a bounding box directly from explicit `(min_x, min_y, max_x, max_y)` bounds.
     pub const fn new(min_x: f32, min_y: f32, max_x: f32, max_y: f32) -> Self {
         Self {
             min_x,
@@ -82,6 +97,7 @@ impl Aabb2D {
         }
     }
 
+    /// Creates a normalized bounding box spanning two points, or [`Self::EMPTY`] if any coordinate is non-finite.
     pub fn from_points(x0: f32, y0: f32, x1: f32, y1: f32) -> Self {
         if !x0.is_finite() || !y0.is_finite() || !x1.is_finite() || !y1.is_finite() {
             return Self::EMPTY;
@@ -94,6 +110,7 @@ impl Aabb2D {
         }
     }
 
+    /// Returns `true` when all bounds are finite and non-inverted (`min <= max`).
     pub fn is_valid(&self) -> bool {
         self.min_x.is_finite()
             && self.min_y.is_finite()
@@ -103,6 +120,7 @@ impl Aabb2D {
             && self.min_y <= self.max_y
     }
 
+    /// Expands this box to include finite point `(x, y)`.
     pub fn expand_point(&mut self, x: f32, y: f32) {
         if !x.is_finite() || !y.is_finite() {
             return;
@@ -120,6 +138,7 @@ impl Aabb2D {
         }
     }
 
+    /// Expands this box to enclose `other` when `other` is valid.
     pub fn expand_aabb(&mut self, other: Aabb2D) {
         if !other.is_valid() {
             return;
@@ -128,6 +147,7 @@ impl Aabb2D {
         self.expand_point(other.max_x, other.max_y);
     }
 
+    /// Returns `true` when both boxes are valid and overlap.
     pub fn intersects(&self, other: Aabb2D) -> bool {
         self.is_valid()
             && other.is_valid()
@@ -137,6 +157,7 @@ impl Aabb2D {
             && self.max_y >= other.min_y
     }
 
+    /// Returns `true` when finite point `(x, y)` lies within this box expanded by non-negative `pad`.
     pub fn contains_point(&self, x: f32, y: f32, pad: f32) -> bool {
         if !self.is_valid() || !x.is_finite() || !y.is_finite() || !pad.is_finite() {
             return false;
@@ -149,32 +170,48 @@ impl Aabb2D {
 /// Chunked spatial index for long strokes (`CHUNK_SIZE = 64`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SegmentChunk {
+    /// Inclusive index of the first sample in this chunk.
     pub start_idx: u32,
+    /// Exclusive index past the last sample in this chunk.
     pub end_idx: u32,
+    /// Bounding box covering the samples in this chunk.
     pub bounds: Aabb2D,
 }
 
 /// Premultiplied-ready sRGBA color (`0..=255`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ColorRgba {
+    /// Red channel (`0..=255`).
     pub r: u8,
+    /// Green channel (`0..=255`).
     pub g: u8,
+    /// Blue channel (`0..=255`).
     pub b: u8,
+    /// Alpha channel (`0..=255`).
     pub a: u8,
 }
 
 impl ColorRgba {
+    /// Creates an sRGBA color from raw 8-bit channels.
     pub const fn new(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self { r, g, b, a }
     }
 
+    /// Primary blue accent ink preset (`#4F7CFF`).
     pub const BLUE_ACCENT: Self = Self::new(0x4F, 0x7C, 0xFF, 0xFF);
+    /// Coral red ink preset (`#FF4B5C`).
     pub const CORAL_RED: Self = Self::new(0xFF, 0x4B, 0x5C, 0xFF);
+    /// Emerald green ink preset (`#22C55E`).
     pub const EMERALD: Self = Self::new(0x22, 0xC5, 0x5E, 0xFF);
+    /// Amber yellow ink preset (`#FBBF24`).
     pub const AMBER: Self = Self::new(0xFB, 0xBF, 0x24, 0xFF);
+    /// Chalk white ink preset (`#F8FAFC`).
     pub const CHALK_WHITE: Self = Self::new(0xF8, 0xFA, 0xFC, 0xFF);
+    /// Ink black preset (`#111827`).
     pub const INK_BLACK: Self = Self::new(0x11, 0x18, 0x27, 0xFF);
+    /// Translucent yellow highlighter preset (`#FACC1588`).
     pub const HIGHLIGHT_YELLOW: Self = Self::new(0xFA, 0xCC, 0x15, 0x88);
+    /// High-visibility crimson laser pointer preset (`#FF2D55`).
     pub const LASER_CRIMSON: Self = Self::new(0xFF, 0x2D, 0x55, 0xFF);
 
     /// High-contrast preset palette tuned for dark IDEs, light slides, and terminals.
@@ -189,6 +226,7 @@ impl ColorRgba {
         ]
     }
 
+    /// Parses a 6-digit (`#RRGGBB`) or 8-digit (`#RRGGBBAA`) ASCII hex color string.
     pub fn from_hex(hex: &str) -> Result<Self, ModelError> {
         let raw = hex.trim().strip_prefix('#').unwrap_or(hex.trim());
         if !raw.is_ascii() {
@@ -219,6 +257,7 @@ impl ColorRgba {
         }
     }
 
+    /// Formats this color as uppercase `#RRGGBB` when opaque or `#RRGGBBAA` when translucent.
     pub fn to_hex(self) -> String {
         if self.a == 255 {
             format!("#{:02X}{:02X}{:02X}", self.r, self.g, self.b)
@@ -227,6 +266,7 @@ impl ColorRgba {
         }
     }
 
+    /// Converts 8-bit sRGBA channels to normalized `[0.0..=1.0]` floats.
     pub fn to_f32_rgba(self) -> [f32; 4] {
         [
             f32::from(self.r) / 255.0,
@@ -297,6 +337,7 @@ fn normalize_refresh_rate_hz(hz: u16) -> Result<u16, u16> {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "RawMonitorRect")]
 pub struct MonitorRect {
+    /// Stable display identifier.
     pub id: MonitorId,
     /// Origin X in virtual-desktop DIPs.
     pub x: i32,
@@ -390,6 +431,7 @@ impl TryFrom<RawMonitorRect> for MonitorRect {
 }
 
 impl MonitorRect {
+    /// Creates a validated monitor rectangle deriving physical origin from `dpi_scale`.
     pub fn new(
         id: MonitorId,
         x: i32,
@@ -403,6 +445,7 @@ impl MonitorRect {
         Self::with_physical_origin(id, x, y, phys_x, phys_y, width, height, dpi_scale)
     }
 
+    /// Creates a validated monitor rectangle with an explicit physical pixel origin.
     #[allow(clippy::too_many_arguments)]
     pub fn with_physical_origin(
         id: MonitorId,
@@ -443,6 +486,7 @@ impl MonitorRect {
         })
     }
 
+    /// Creates a validated monitor rectangle with explicit physical pixel origin and dimensions.
     #[allow(clippy::too_many_arguments)]
     pub fn with_physical_bounds(
         id: MonitorId,
@@ -573,7 +617,9 @@ impl MonitorRect {
 /// A single captured pointer/stylus sample in normalized monitor coordinates `[0.0..1.0]`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PointSample {
+    /// Normalized X coordinate `[0.0..=1.0]`.
     pub x: f32,
+    /// Normalized Y coordinate `[0.0..=1.0]`.
     pub y: f32,
     /// Normalized pen pressure `[0.0..=1.0]`. Mouse/fallback defaults to `0.5`.
     pub pressure: f32,
@@ -586,6 +632,7 @@ pub struct PointSample {
 }
 
 impl PointSample {
+    /// Creates a sanitized pointer sample, replacing non-finite values and clamping pressure to `[0.05..=1.0]`.
     pub fn new(x: f32, y: f32, pressure: f32, timestamp_us: u64) -> Self {
         Self {
             x: finite_or(x, 0.0),
@@ -597,6 +644,7 @@ impl PointSample {
         }
     }
 
+    /// Applies stylus tilt angles in degrees, clamping each axis to `[-90.0..=90.0]`.
     pub fn with_tilt(mut self, tilt_x: f32, tilt_y: f32) -> Self {
         self.tilt_x = finite_or(tilt_x, 0.0).clamp(-90.0, 90.0);
         self.tilt_y = finite_or(tilt_y, 0.0).clamp(-90.0, 90.0);
@@ -604,6 +652,7 @@ impl PointSample {
     }
 }
 
+/// Converts a hue angle in degrees to a vivid neon sRGBA color with the given `alpha`.
 #[inline]
 pub fn hsv_to_rgba(hue_deg: f32, alpha: u8) -> ColorRgba {
     let h = if hue_deg.is_finite() {
@@ -651,70 +700,111 @@ pub fn rainbow_color_at_arc(seed_deg: f32, arc_len_dip: f32, alpha: u8) -> Color
     hsv_to_rgba(seed + arc * 0.45, alpha)
 }
 
+/// Active annotation or presentation tool mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ToolKind {
+    /// Freehand opaque pen ink.
     Pen,
+    /// Translucent marker highlighter.
     Highlighter,
+    /// Whole-stroke eraser.
     EraserStroke,
+    /// Area/region eraser.
     EraserArea,
+    /// Straight line segment tool.
     Line,
+    /// Directional arrow shape tool.
     Arrow,
+    /// Rectangle shape tool.
     Rect,
+    /// Ellipse/circle shape tool.
     Ellipse,
+    /// Multi-line Markdown text block tool.
     TextBlock,
+    /// Numbered step badge tool.
     StepBadge,
+    /// Ephemeral laser pointer trail tool.
     Laser,
+    /// Screen-dimming spotlight focus tool.
     Spotlight,
+    /// Solid redaction rectangle tool.
     Redact,
 }
 
+/// Overlay canvas background mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum BoardMode {
+    /// Transparent overlay showing the live desktop beneath annotations.
     #[default]
     Transparent,
+    /// Opaque light whiteboard backdrop.
     Whiteboard,
+    /// Opaque dark blackboard backdrop.
     Blackboard,
+    /// Frozen screenshot backdrop captured when entering freeze mode.
     FrozenScreen,
+    /// Solid custom-colored board backdrop.
     CustomColor,
 }
 
+/// Optional background guide pattern drawn on opaque board modes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum GridStyle {
+    /// No guide pattern.
     #[default]
     Blank,
+    /// Regular dot-grid pattern.
     Dots,
+    /// Horizontal ruled lines.
     Ruled,
+    /// Orthogonal graph grid.
     Grid,
 }
 
+/// Stroke dash pattern for freehand strokes and vector shapes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum StrokeStyleKind {
+    /// Continuous solid line.
     #[default]
     Solid,
+    /// Repeating dashed line.
     Dashed,
+    /// Repeating dotted line.
     Dotted,
 }
 
+/// Freehand ink or laser stroke recorded on a board.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Stroke {
+    /// Unique monotonic item identifier.
     pub id: u64,
+    /// Tool that produced this stroke.
     pub tool: ToolKind,
+    /// Base stroke color (ignored when `rainbow` is `true`).
     pub color: ColorRgba,
     /// Base stroke width in DIPs at `pressure = 1.0`.
     pub base_width_dip: f32,
+    /// Ordered normalized pointer samples along the stroke.
     pub points: Vec<PointSample>,
+    /// Whether the stroke automatically fades out after creation.
     pub fading: bool,
     /// Remaining opacity multiplier `[0.0..=1.0]` for fading ink / laser.
     pub opacity: f32,
+    /// Monotonic creation timestamp in microseconds.
     pub created_at_us: u64,
+    /// Line dash style.
     #[serde(default)]
     pub style: StrokeStyleKind,
+    /// Whether the stroke renders with a continuous rainbow gradient.
     #[serde(default)]
     pub rainbow: bool,
+    /// Starting hue angle in degrees for rainbow ink strokes.
     #[serde(default)]
     pub rainbow_seed_deg: f32,
+    /// Cached normalized bounding box across all samples.
     #[serde(skip)]
     pub bounds: Aabb2D,
+    /// Cached spatial chunks for fast hit-testing and culling.
     #[serde(skip)]
     pub chunks: Vec<SegmentChunk>,
 }
@@ -781,34 +871,51 @@ impl Stroke {
     }
 }
 
+/// Geometric vector shape primitive stored on a board.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ShapeKind {
+    /// Straight line segment.
     Line,
+    /// Line with arrowhead at the end point.
     Arrow,
+    /// Axis-aligned rectangle.
     Rect,
+    /// Axis-aligned ellipse.
     Ellipse,
+    /// Solid redaction block.
     Redact,
 }
 
+/// Vector shape annotation recorded on a board.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ShapeItem {
+    /// Unique monotonic item identifier.
     pub id: u64,
+    /// Geometric shape primitive.
     pub kind: ShapeKind,
+    /// Stroke/fill color.
     pub color: ColorRgba,
+    /// Outline width in DIPs.
     pub width_dip: f32,
     /// Start point in normalized monitor coordinates.
     pub start: (f32, f32),
     /// End point in normalized monitor coordinates.
     pub end: (f32, f32),
+    /// Whether closed shapes render filled.
     pub filled: bool,
+    /// Outline dash style.
     #[serde(default)]
     pub style: StrokeStyleKind,
+    /// Whether the shape automatically fades out after creation.
     #[serde(default)]
     pub fading: bool,
+    /// Remaining opacity multiplier `[0.0..=1.0]`.
     #[serde(default = "default_opacity_one")]
     pub opacity: f32,
+    /// Monotonic creation timestamp in microseconds.
     #[serde(default)]
     pub created_at_us: u64,
+    /// Cached normalized bounding box enclosing `start` and `end`.
     #[serde(default)]
     pub bounds: Aabb2D,
 }
@@ -833,31 +940,71 @@ impl Default for ShapeItem {
 }
 
 impl ShapeItem {
+    /// Recomputes the cached normalized bounding box from `start` and `end`.
     pub fn recompute_bounds(&mut self) {
         self.bounds = Aabb2D::from_points(self.start.0, self.start.1, self.end.0, self.end.1);
     }
 }
 
+/// Owned parsed Markdown line inside a [`MarkdownBlock`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MarkdownLine {
-    Heading { level: u8, text: String },
-    Bullet { text: String },
-    CodeLine { text: String },
-    Paragraph { text: String },
+    /// ATX heading line (`#`, `##`, `###`).
+    Heading {
+        /// Heading level (`1..=3`).
+        level: u8,
+        /// Heading text without leading `#` markers.
+        text: String,
+    },
+    /// Bullet list item (`- ` or `* `).
+    Bullet {
+        /// Bullet text without the list marker.
+        text: String,
+    },
+    /// Line inside a fenced code block.
+    CodeLine {
+        /// Raw verbatim code line text.
+        text: String,
+    },
+    /// Plain paragraph text line with inline backticks stripped.
+    Paragraph {
+        /// Rendered paragraph text.
+        text: String,
+    },
 }
 
+/// Sequence of owned parsed Markdown lines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MarkdownBlock {
+    /// Ordered parsed lines.
     pub lines: Vec<MarkdownLine>,
 }
 
 /// Zero-copy borrowed Markdown line emitted by [`iter_markdown_lines`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MarkdownLineRef<'a> {
-    Heading { level: u8, text: &'a str },
-    Bullet { text: &'a str },
-    CodeLine { text: &'a str },
-    Paragraph { text: std::borrow::Cow<'a, str> },
+    /// ATX heading line (`#`, `##`, `###`).
+    Heading {
+        /// Heading level (`1..=3`).
+        level: u8,
+        /// Borrowed heading text without leading `#` markers.
+        text: &'a str,
+    },
+    /// Bullet list item (`- ` or `* `).
+    Bullet {
+        /// Borrowed bullet text without the list marker.
+        text: &'a str,
+    },
+    /// Line inside a fenced code block.
+    CodeLine {
+        /// Borrowed verbatim code line text.
+        text: &'a str,
+    },
+    /// Plain paragraph text line with inline backticks stripped when present.
+    Paragraph {
+        /// Borrowed or owned paragraph text.
+        text: std::borrow::Cow<'a, str>,
+    },
 }
 
 /// Zero-allocation Markdown line iterator supporting headings, bullets, and fenced code blocks.
@@ -926,8 +1073,9 @@ pub fn parse_markdown_lines(source: &str) -> MarkdownBlock {
     MarkdownBlock { lines }
 }
 
-/// Curated cross-platform font families surfaced across Settings, Tray, and Web demo.
+/// Default cross-platform UI font family name for text annotations.
 pub const DEFAULT_TEXT_FONT_FAMILY: &str = "Segoe UI";
+/// Curated cross-platform font families surfaced across Settings, Tray, and Web demo.
 pub const PRESET_FONT_FAMILIES: &[&str] = &[
     "Segoe UI",
     "Consolas",
@@ -941,6 +1089,7 @@ pub const PRESET_FONT_FAMILIES: &[&str] = &[
     "Impact",
 ];
 
+/// Returns an owned copy of [`DEFAULT_TEXT_FONT_FAMILY`].
 pub fn default_text_font_family() -> String {
     DEFAULT_TEXT_FONT_FAMILY.to_owned()
 }
@@ -987,9 +1136,13 @@ pub fn sanitize_font_family(raw: &str) -> String {
 /// Broad typographic family category used for cross-platform fallback and PDF Base-14 font mapping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FontGenericCategory {
+    /// Sans-serif typeface family.
     Sans,
+    /// Serif typeface family.
     Serif,
+    /// Fixed-width monospace typeface family.
     Monospace,
+    /// Handwritten/script typeface family.
     Handwritten,
 }
 
@@ -1040,28 +1193,41 @@ pub fn classify_font_family(family: &str) -> FontGenericCategory {
     }
 }
 
+/// Committed Markdown text annotation placed on a board.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TextItem {
+    /// Unique monotonic item identifier.
     pub id: u64,
+    /// Text foreground color.
     pub color: ColorRgba,
     /// Anchor position in normalized monitor coordinates.
     pub pos: (f32, f32),
+    /// Font size in DIPs.
     pub font_size_dip: f32,
+    /// Sanitized font family name.
     #[serde(default = "default_text_font_family")]
     pub font_family: String,
+    /// Whether text renders bold.
     #[serde(default)]
     pub bold: bool,
+    /// Whether text renders italic.
     #[serde(default)]
     pub italic: bool,
+    /// Whether text renders on a contrasting pill backdrop.
     #[serde(default)]
     pub background_pill: bool,
+    /// Raw Markdown source text.
     pub markdown: String,
+    /// Whether the text block automatically fades out.
     #[serde(default)]
     pub fading: bool,
+    /// Remaining opacity multiplier `[0.0..=1.0]`.
     #[serde(default = "default_opacity_one")]
     pub opacity: f32,
+    /// Monotonic creation timestamp in microseconds.
     #[serde(default)]
     pub created_at_us: u64,
+    /// Cached normalized bounding box estimated for the viewport.
     #[serde(default)]
     pub bounds: Aabb2D,
 }
@@ -1117,6 +1283,7 @@ impl TextItem {
         )
     }
 
+    /// Updates `self.bounds` using [`Self::estimate_bounds`] for the given viewport DIP size.
     pub fn recompute_bounds(&mut self, viewport_width_dip: f32, viewport_height_dip: f32) {
         self.bounds = Self::estimate_bounds(
             self.pos,
@@ -1128,17 +1295,26 @@ impl TextItem {
     }
 }
 
+/// Numbered circular step badge annotation placed on a board.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StepBadgeItem {
+    /// Unique monotonic item identifier.
     pub id: u64,
+    /// Displayed step number.
     pub number: u32,
+    /// Badge center in normalized monitor coordinates.
     pub pos: (f32, f32),
+    /// Badge fill color.
     pub color: ColorRgba,
+    /// Badge radius in DIPs.
     pub radius_dip: f32,
+    /// Whether the badge automatically fades out.
     #[serde(default)]
     pub fading: bool,
+    /// Remaining opacity multiplier `[0.0..=1.0]`.
     #[serde(default = "default_opacity_one")]
     pub opacity: f32,
+    /// Monotonic creation timestamp in microseconds.
     #[serde(default)]
     pub created_at_us: u64,
 }
@@ -1158,21 +1334,32 @@ impl Default for StepBadgeItem {
     }
 }
 
+/// In-progress text editing buffer before committing a [`TextItem`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ActiveTextSession {
+    /// Anchor position in normalized monitor coordinates.
     pub pos: (f32, f32),
+    /// Editable UTF-8 text buffer.
     pub buffer: String,
+    /// Active font size in DIPs.
     pub font_size_dip: f32,
+    /// Active font family name.
     #[serde(default = "default_text_font_family")]
     pub font_family: String,
+    /// Bold flag for the active text session.
     #[serde(default)]
     pub bold: bool,
+    /// Italic flag for the active text session.
     #[serde(default)]
     pub italic: bool,
+    /// Background-pill flag for the active text session.
     #[serde(default)]
     pub background_pill: bool,
+    /// Active text color.
     pub color: ColorRgba,
+    /// Caret position measured in Unicode scalar values.
     pub cursor_char_idx: usize,
+    /// Original `(index, item)` snapshot when editing an existing text block.
     #[serde(skip)]
     pub editing_original: Option<(usize, TextItem)>,
 }
@@ -1194,41 +1381,57 @@ impl Default for ActiveTextSession {
     }
 }
 
+/// Captured RGBA frame buffer backing freeze-screen mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrozenFrame {
+    /// Frame width in physical pixels.
     pub width: u32,
+    /// Frame height in physical pixels.
     pub height: u32,
+    /// Tightly packed RGBA8 pixel data (`width * height * 4` bytes).
     pub rgba: Vec<u8>,
 }
 
+/// Serializable annotation document for a single monitor page.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BoardDocument {
+    /// Document format schema version.
     #[serde(default = "BoardDocument::current_schema_version")]
     pub schema_version: u32,
+    /// Monitor geometry associated with this board.
     pub monitor: MonitorRect,
+    /// Board backdrop mode.
     #[serde(default)]
     pub mode: BoardMode,
+    /// Custom backdrop color used when `mode` is [`BoardMode::CustomColor`].
     #[serde(default = "default_custom_board_color_model")]
     pub custom_board_color: ColorRgba,
+    /// Background guide grid style.
     #[serde(default)]
     pub grid: GridStyle,
+    /// Recorded freehand strokes.
     #[serde(default)]
     pub strokes: Vec<Stroke>,
+    /// Recorded geometric shapes.
     #[serde(default)]
     pub shapes: Vec<ShapeItem>,
+    /// Recorded Markdown text blocks.
     #[serde(default)]
     pub texts: Vec<TextItem>,
+    /// Recorded numbered step badges.
     #[serde(default)]
     pub steps: Vec<StepBadgeItem>,
 }
 
 impl BoardDocument {
+    /// Current serialized schema version for [`BoardDocument`].
     pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 
     const fn current_schema_version() -> u32 {
         Self::CURRENT_SCHEMA_VERSION
     }
 
+    /// Creates an empty transparent board document bound to `monitor`.
     pub fn new(monitor: MonitorRect) -> Self {
         Self {
             schema_version: Self::CURRENT_SCHEMA_VERSION,
@@ -1262,23 +1465,29 @@ impl BoardDocument {
 /// Multi-page deck of boards with metadata.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BoardDeck {
+    /// Deck format schema version.
     #[serde(default = "BoardDeck::current_schema_version")]
     pub schema_version: u32,
+    /// Human-readable deck title.
     #[serde(default)]
     pub title: String,
+    /// Zero-based index of the currently active page.
     #[serde(default)]
     pub active_page_index: usize,
+    /// Ordered board pages belonging to this deck.
     #[serde(default)]
     pub pages: Vec<BoardDocument>,
 }
 
 impl BoardDeck {
+    /// Current serialized schema version for [`BoardDeck`].
     pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 
     const fn current_schema_version() -> u32 {
         Self::CURRENT_SCHEMA_VERSION
     }
 
+    /// Creates a new deck starting on page `0` with the provided `title` and `pages`.
     pub fn new(title: impl Into<String>, pages: Vec<BoardDocument>) -> Self {
         Self {
             schema_version: Self::CURRENT_SCHEMA_VERSION,
