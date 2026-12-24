@@ -15,16 +15,23 @@ use windows::Win32::System::Memory::{
 };
 use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
 
+/// Captured RGBA screen region snapshot.
 pub struct ScreenSnapshot {
+    /// Image width in pixels.
     pub width: u32,
+    /// Image height in pixels.
     pub height: u32,
+    /// Tightly packed RGBA8 pixel data.
     pub rgba: Vec<u8>,
 }
 
 /// Top-down 32bpp BGRA8 desktop snapshot with opaque alpha (`255`), matching Direct2D memory layout.
 pub struct BgraScreenSnapshot {
+    /// Image width in pixels.
     pub width: u32,
+    /// Image height in pixels.
     pub height: u32,
+    /// Tightly packed BGRA8 pixel data.
     pub bgra: Vec<u8>,
 }
 
@@ -150,6 +157,7 @@ pub fn capture_screen_region(
     })
 }
 
+/// Writes a captured `ScreenSnapshot` to `path` as a PNG file.
 pub fn save_snapshot_png(snapshot: &ScreenSnapshot, path: &Path) -> Result<(), PlatformError> {
     let png_bytes = encode_rgba_png(snapshot.width, snapshot.height, &snapshot.rgba)
         .map_err(|e| PlatformError::Os(e.to_string()))?;

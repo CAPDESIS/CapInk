@@ -27,6 +27,7 @@ const PEN_MASK_TILT_Y: u32 = 0x0000_0008;
 
 /// Wintab32 window messages (`wintab.h`).
 pub const WT_PACKET: u32 = 0x7FF0;
+/// Wintab proximity window message identifier (`WT_PROXIMITY`).
 pub const WT_PROXIMITY: u32 = 0x7FF5;
 
 const WTI_DEFCONTEXT: u32 = 3;
@@ -80,11 +81,17 @@ pub fn qpc_now_us() -> u64 {
 }
 
 #[derive(Debug, Clone)]
+/// Normalized pointer/stylus input sample decoded from Win32 or Wintab.
 pub struct DecodedPointer {
+    /// Input API source that produced this sample.
     pub source: PointerSource,
+    /// Active stylus or mouse button.
     pub button: PenButton,
+    /// Transition phase (down, move, up, cancel).
     pub phase: PointerPhase,
+    /// Position, pressure, tilt, and timestamp payload.
     pub sample: PointSample,
+    /// Whether the pointer is hovering without contact.
     pub is_hover: bool,
 }
 
@@ -92,6 +99,7 @@ pub struct DecodedPointer {
 pub struct WintabLoader;
 
 impl WintabLoader {
+    /// Returns whether `Wintab32.dll` is available in the system search path.
     pub fn is_present() -> bool {
         // SAFETY: Probing whether `Wintab32.dll` exists in System32 and releasing it immediately.
         unsafe {
