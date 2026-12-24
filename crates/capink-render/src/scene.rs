@@ -9,10 +9,13 @@ use thiserror::Error;
 /// Arrowhead leg length multiplier relative to stroke width in DIPs.
 pub const ARROW_HEAD_RATIO: f32 = 3.8;
 
+/// Errors returned by rendering surfaces and PNG encoding.
 #[derive(Debug, Error)]
 pub enum RenderError {
+    /// Failed while encoding a framebuffer as PNG bytes.
     #[error("PNG encoding error: {0}")]
     Png(String),
+    /// Failure reported by the underlying GPU or software backend.
     #[error("Renderer backend error: {0}")]
     Backend(String),
 }
@@ -20,8 +23,11 @@ pub enum RenderError {
 /// Unified rendering surface abstraction implemented by both the Windows Direct2D
 /// compositor surface and the cross-platform 256×256 software tiled renderer.
 pub trait SurfaceRenderer {
+    /// Resizes the surface backing store to the given physical pixel dimensions and DPI scale.
     fn resize(&mut self, width: u32, height: u32, dpi_scale: f32) -> Result<(), RenderError>;
+    /// Redraws dirty tiles if needed and returns whether the frame changed.
     fn render_if_dirty(&mut self, engine: &mut CapInkEngine) -> Result<bool, RenderError>;
+    /// Releases transient scratch buffers or cached GPU resources when idle.
     fn trim_memory(&mut self) {}
 }
 
@@ -173,25 +179,43 @@ pub fn arrowhead_legs(tip: (f32, f32), dx: f32, dy: f32, head: f32) -> Option<[(
 /// Visual tokens for each selectable `KeyCastStyle` format, shared across D2D, software, and GDI preview.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct KeyCastPalette {
+    /// Background color of the outer KeyCast container.
     pub outer_bg: ColorRgba,
+    /// Border color of the outer KeyCast container.
     pub outer_border: ColorRgba,
+    /// Border stroke width of the outer container in DIPs.
     pub outer_border_width: f32,
+    /// Corner radius of the outer container in DIPs.
     pub outer_radius: f32,
+    /// Optional left/bottom accent bar color for styles that render one.
     pub accent_bar: Option<ColorRgba>,
+    /// Background fill color of individual key chips.
     pub chip_bg: ColorRgba,
+    /// Border color of individual key chips.
     pub chip_border: ColorRgba,
+    /// Optional 3D bottom lip color for keycap-style chips.
     pub chip_lip: Option<ColorRgba>,
+    /// Optional top inner highlight color for keycap-style chips.
     pub chip_top_highlight: Option<ColorRgba>,
+    /// Foreground text color inside key chips.
     pub chip_text: ColorRgba,
+    /// Corner radius of individual key chips in DIPs.
     pub chip_radius: f32,
+    /// Foreground color for secondary KeyCast labels.
     pub label_text: ColorRgba,
+    /// Background fill color for repeat-count badges.
     pub repeat_bg: ColorRgba,
+    /// Foreground text color for repeat-count badges.
     pub repeat_text: ColorRgba,
+    /// Base row height in DIPs before DPI scaling.
     pub row_height_base: f32,
+    /// Whether chords are separated by an inline `+` glyph.
     pub inline_plus_sep: bool,
+    /// Whether the outer container draws a speech-bubble pointer tail.
     pub bubble_tail: bool,
 }
 
+/// Returns the static visual palette for the given [`KeyCastStyle`].
 pub const fn keycast_palette(style: KeyCastStyle) -> KeyCastPalette {
     match style {
         KeyCastStyle::Keycap3D => KeyCastPalette {

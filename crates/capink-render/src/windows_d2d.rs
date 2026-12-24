@@ -776,6 +776,7 @@ fn can_incremental_append_committed(
     }
 }
 
+/// Windows Direct2D 1.1 + Direct3D 11 + DirectComposition rendering surface.
 pub struct WindowsD2dSurface {
     hwnd: HWND,
     preferred_backend: RendererBackend,
@@ -844,6 +845,7 @@ impl WindowsD2dSurface {
         (false, primary, count, "SoftwareTiledRenderer".to_owned())
     }
 
+    /// Creates a Direct2D surface bound to `hwnd` with explicit backend, GPU preference, and locale options.
     pub fn new_with_options(
         hwnd: isize,
         width: u32,
@@ -917,6 +919,7 @@ impl WindowsD2dSurface {
         self.cursor_ring.map(|(nx, ny, _, _)| (nx, ny))
     }
 
+    /// Updates the optional cursor brush preview ring rendered on the surface.
     pub fn set_cursor_ring(
         &mut self,
         pos_norm: Option<(f32, f32)>,
@@ -938,6 +941,7 @@ impl WindowsD2dSurface {
         };
     }
 
+    /// Creates a Direct2D surface using the requested backend with default GPU preference and `en-US` locale.
     pub fn new_with_backend(
         hwnd: isize,
         width: u32,
@@ -948,6 +952,7 @@ impl WindowsD2dSurface {
         Self::new_with_options(hwnd, width, height, dpi_scale, backend, true, "en-US")
     }
 
+    /// Creates a Direct2D surface using [`RendererBackend::Auto`] and default options.
     pub fn new(hwnd: HWND, width: u32, height: u32, dpi_scale: f32) -> Result<Self, RenderError> {
         Self::new_with_options(
             hwnd.0 as isize,
