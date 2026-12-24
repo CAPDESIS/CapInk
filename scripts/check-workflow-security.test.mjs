@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { checkWorkflowSecurity, loadWorkflowFiles } from "./check-workflow-security.mjs";
+import { checkFtpsTls, checkWorkflowSecurity, loadWorkflowFiles } from "./check-workflow-security.mjs";
 
 test("repository workflows enforce concurrency, persist-credentials: false, and PR cache scoping", () => {
   const workflows = loadWorkflowFiles();
@@ -86,4 +86,29 @@ test("unguarded setup-node npm cache in ci.yml fails", () => {
   assert.ok(
     checkWorkflowSecurity(badNodeCache).some((e) => e.includes("setup-node cache must be disabled on pull_request")),
   );
+});
+
+const DEPLOY = ".github/workflows/deploy-site.yml";
+
+test("deploy-site FTPS pins the certificate identity and verifies TLS (#49)", () => {
+  const yml = loadWorkflowFiles()[DEPLOY];
+  assert.deepEqual(checkFtpsTls(DEPLOY, yml), []);
+});
+
+test("an IPv4 FTP_SERVER that aborts every deploy or relaxes TLS fails the contract (#49)", () => {
+  const yml = loadWorkflowFiles()[DEPLOY];
+  const aborting = yml.replace(
+    'FTP_TLS_HOST="$FTP_SERVER"\n',
+    'FTP_TLS_HOST="$FTP_SERVER"\n          echo "ERROR: FTP_SERVER is an IPv4 literal and cannot be TLS-verified" >&2\n',
+  );
+  assert.ok(checkFtpsTls(DEPLOY, aborting).some((e) => e.includes("not abort every deploy")));
+
+  const relaxed = yml.replace('SSL_VERIFY="yes"', 'SSL_VERIFY="no"');
+  assert.ok(checkFtpsTls(DEPLOY, relaxed).some((e) => e.includes("never be disabled")));
+
+  const rawAddress = yml.replace(/open -p \$\{PORT\} \$\{FTP_TLS_HOST\}/g, "open -p ${PORT} ${FTP_SERVER}");
+  assert.ok(checkFtpsTls(DEPLOY, rawAddress).some((e) => e.includes("never the raw FTP_SERVER address")));
+
+  const noPin = yml.replace(/ \| sudo tee -a \/etc\/hosts > \/dev\/null/, "");
+  assert.ok(checkFtpsTls(DEPLOY, noPin).some((e) => e.includes("pin capink-upload.hstgr.io") || e.includes("capink-upload.hstgr.io")));
 });

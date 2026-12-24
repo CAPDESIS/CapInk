@@ -131,13 +131,18 @@ jobs:
             exit 1
           fi
 
+          # TLS identity is separate from the TCP address (#49). FTP_SERVER is an
+          # IPv4 literal, which the certificate cannot match, so verification is
+          # never relaxed: the Hostinger certificate name resolves to that IP
+          # through /etc/hosts for this job only, and every lftp/netrc use takes
+          # the certificate name. The IP is never printed. A certificate that
+          # does not validate aborts the job before anything is uploaded.
+          SSL_VERIFY="yes"
+          SSL_CHECK_HOST="yes"
+          FTP_TLS_HOST="$FTP_SERVER"
           if [[ "$FTP_SERVER" =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then
-            SSL_VERIFY="no"
-            SSL_CHECK_HOST="no"
-            echo "::warning::FTP_SERVER is an IPv4 literal; switch secret to Hostinger cert hostname to enforce TLS certificate verification"
-          else
-            SSL_VERIFY="yes"
-            SSL_CHECK_HOST="yes"
+            FTP_TLS_HOST="capink-upload.hstgr.io"
+            printf '%s %s\n' "$FTP_SERVER" "$FTP_TLS_HOST" | sudo tee -a /etc/hosts > /dev/null
           fi
 
           TMP_HOME="$(mktemp -d)"
@@ -145,16 +150,21 @@ jobs:
           umask 077
           NETRC_FILE="${TMP_HOME}/.netrc"
           {
-            printf 'machine %s\n' "$FTP_SERVER"
+            printf 'machine %s\n' "$FTP_TLS_HOST"
             printf 'login %s\n' "$FTP_USERNAME"
             printf 'password %s\n' "$FTP_PASSWORD"
           } > "$NETRC_FILE"
           chmod 600 "$NETRC_FILE"
           export HOME="$TMP_HOME"
 
-          ROOT_LISTING="$(
-            lftp -e "set cmd:fail-exit true; set ftp:ssl-allow true; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ftp:passive-mode true; set ssl:verify-certificate ${SSL_VERIFY}; set ssl:check-hostname ${SSL_CHECK_HOST}; set net:max-retries 3; set net:timeout 20; open -p ${PORT} ${FTP_SERVER}; cls -1a; bye"
-          )"
+          # First contact with the server: lftp verifies the certificate chain and
+          # name here (fail-exit), before any listing is trusted or file uploaded.
+          if ! ROOT_LISTING="$(
+            lftp -e "set cmd:fail-exit true; set ftp:ssl-allow true; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ftp:passive-mode true; set ssl:verify-certificate ${SSL_VERIFY}; set ssl:check-hostname ${SSL_CHECK_HOST}; set net:max-retries 3; set net:timeout 20; open -p ${PORT} ${FTP_TLS_HOST}; cls -1a; bye"
+          )"; then
+            echo "ERROR: FTPS connection or TLS certificate validation failed for ${FTP_TLS_HOST}; nothing was uploaded" >&2
+            exit 1
+          fi
 
           if printf '%s\n' "$ROOT_LISTING" | grep -Eqx 'public_html/?'; then
             TARGET_DIR="public_html"
@@ -169,7 +179,7 @@ jobs:
           fi
           echo "Resolved FTP target directory: ${TARGET_DIR}"
 
-          lftp -e "set cmd:fail-exit true; set ftp:ssl-allow true; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ftp:passive-mode true; set ssl:verify-certificate ${SSL_VERIFY}; set ssl:check-hostname ${SSL_CHECK_HOST}; set net:max-retries 3; set net:timeout 20; open -p ${PORT} ${FTP_SERVER}; mirror --reverse --delete --verbose --parallel=4 --exclude-glob .well-known/ --exclude-glob .well-known/** --exclude-glob cgi-bin/ web/site/dist ${TARGET_DIR}; bye"
+          lftp -e "set cmd:fail-exit true; set ftp:ssl-allow true; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ftp:passive-mode true; set ssl:verify-certificate ${SSL_VERIFY}; set ssl:check-hostname ${SSL_CHECK_HOST}; set net:max-retries 3; set net:timeout 20; open -p ${PORT} ${FTP_TLS_HOST}; mirror --reverse --delete --verbose --parallel=4 --exclude-glob .well-known/ --exclude-glob .well-known/** --exclude-glob cgi-bin/ web/site/dist ${TARGET_DIR}; bye"
       - name: Purge Cloudflare edge cache (if configured)
         env:
           CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
