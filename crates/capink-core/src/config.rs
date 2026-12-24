@@ -25,18 +25,24 @@ fn clamp_finite(value: f32, default: f32, min: f32, max: f32) -> f32 {
     }
 }
 
+/// Errors returned when loading or saving configuration files.
 #[derive(Debug, Error)]
 pub enum ConfigError {
+    /// Filesystem I/O failure.
     #[error("config I/O error: {0}")]
     Io(#[from] std::io::Error),
+    /// JSON serialization or deserialization failure.
     #[error("config JSON error: {0}")]
     Json(#[from] serde_json::Error),
 }
 
+/// Persisted ink color palette and currently selected swatch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PaletteConfig {
+    /// Ordered list of RGBA palette swatches.
     pub colors: Vec<ColorRgba>,
+    /// Index of the active swatch in [`Self::colors`].
     pub active_index: usize,
 }
 
@@ -50,9 +56,12 @@ impl Default for PaletteConfig {
 }
 
 impl PaletteConfig {
+    /// Minimum number of colors retained after sanitization.
     pub const MIN_COLORS: usize = 6;
+    /// Maximum number of colors retained after sanitization.
     pub const MAX_COLORS: usize = 24;
 
+    /// Clamps the palette length to `[MIN_COLORS, MAX_COLORS]` and resets out-of-range selection.
     pub fn sanitize(&mut self) {
         if self.colors.len() < Self::MIN_COLORS {
             let defaults = ColorRgba::default_palette();
@@ -69,31 +78,50 @@ impl PaletteConfig {
     }
 }
 
+/// Default widths, opacities, and style settings for drawing tools.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ToolsConfig {
+    /// Base pen stroke width in device-independent pixels.
     pub base_pen_width_dip: f32,
+    /// Highlighter stroke width in device-independent pixels.
     pub highlighter_width_dip: f32,
+    /// Laser pointer trail width in device-independent pixels.
     pub laser_width_dip: f32,
+    /// Shape outline stroke width in device-independent pixels.
     pub shape_width_dip: f32,
+    /// Normalized eraser radius relative to the canvas dimension.
     pub eraser_radius_norm: f32,
+    /// Default opacity for highlighter strokes in `[0.05, 1.0]`.
     pub highlighter_opacity: f32,
+    /// Whether newly drawn shapes are filled by default.
     pub shape_filled_default: bool,
+    /// Default stroke dash style for new ink and shape elements.
     pub default_stroke_style: StrokeStyleKind,
+    /// Enables rainbow gradient cycling along pen strokes.
     #[serde(default)]
     pub rainbow_ink: bool,
+    /// Angle snapping increment in degrees when constraining lines or arrows.
     pub snap_angle_deg: f32,
+    /// Default font size in device-independent pixels for text annotations.
     pub text_font_size_dip: f32,
+    /// Sanitized font family name for text annotations.
     #[serde(default = "default_text_font_family")]
     pub text_font_family: String,
+    /// Renders text annotations in bold by default.
     #[serde(default)]
     pub text_bold: bool,
+    /// Renders text annotations in italics by default.
     #[serde(default)]
     pub text_italic: bool,
+    /// Draws a rounded background pill behind text annotations by default.
     #[serde(default)]
     pub text_background_pill: bool,
+    /// Radius of numbered step badges in device-independent pixels.
     pub step_badge_radius_dip: f32,
+    /// Optional per-tool width overrides in device-independent pixels.
     pub per_tool_widths: BTreeMap<ToolKind, f32>,
+    /// Optional per-tool opacity overrides in `[0.05, 1.0]`.
     pub per_tool_opacities: BTreeMap<ToolKind, f32>,
 }
 
@@ -123,6 +151,7 @@ impl Default for ToolsConfig {
 }
 
 impl ToolsConfig {
+    /// Clamps numeric fields, sanitizes the font family, and normalizes per-tool maps.
     pub fn sanitize(&mut self) {
         self.base_pen_width_dip = clamp_finite(self.base_pen_width_dip, 4.0, 0.5, 64.0);
         self.highlighter_width_dip = clamp_finite(self.highlighter_width_dip, 18.0, 2.0, 128.0);
@@ -144,27 +173,43 @@ impl ToolsConfig {
     }
 }
 
+/// Platform tablet/stylus input backend selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum TabletBackend {
+    /// Automatically choose the best available backend for the host OS.
     #[default]
     Auto,
+    /// Windows Ink API.
     WindowsInk,
+    /// Legacy Wintab driver API.
     Wintab,
+    /// Generic pointer events API.
     PointerEvents,
 }
 
+/// Stylus pressure, tilt, smoothing, and palm-rejection settings.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InputConfig {
+    /// Exponent curve applied to normalized stylus pressure.
     pub pressure_gamma: f32,
+    /// Minimum stroke width ratio at lowest non-zero pressure.
     pub pressure_min_width_ratio: f32,
+    /// Strength of tilt-based shading adjustments.
     pub tilt_shading_strength: f32,
+    /// Enables One Euro stroke smoothing.
     pub smoothing_enabled: bool,
+    /// Minimum cutoff frequency in Hz for stroke smoothing.
     pub min_cutoff_hz: f32,
+    /// Speed coefficient controlling adaptive smoothing responsiveness.
     pub beta: f32,
+    /// Derivative cutoff frequency in Hz for stroke smoothing.
     pub d_cutoff_hz: f32,
+    /// Palm-rejection thresholds and guard durations.
     pub palm_rejection: PalmRejectionConfig,
+    /// Enables switching to the eraser when using the stylus tail end.
     pub eraser_tip_enabled: bool,
+    /// Preferred tablet input backend.
     pub tablet_backend: TabletBackend,
 }
 
@@ -186,6 +231,7 @@ impl Default for InputConfig {
 }
 
 impl InputConfig {
+    /// Clamps filter, pressure, tilt, and palm-rejection parameters into valid bounds.
     pub fn sanitize(&mut self) {
         self.pressure_gamma = clamp_finite(self.pressure_gamma, 1.0, 0.2, 4.0);
         self.pressure_min_width_ratio =
@@ -236,11 +282,15 @@ mod overrides_as_vec {
     }
 }
 
+/// Keyboard layout, global shortcut toggle, and user binding overrides.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HotkeysConfig {
+    /// Active keyboard layout used to resolve default bindings and AltGr safety rules.
     pub layout: KeyboardLayout,
+    /// Enables global OS-level shortcuts while the overlay is inactive.
     pub global_enabled: bool,
+    /// Per-action overrides layered over the layout's default hotkey profile.
     #[serde(with = "overrides_as_vec")]
     pub overrides: BTreeMap<Action, HotkeyBinding>,
 }
@@ -256,6 +306,7 @@ impl Default for HotkeysConfig {
 }
 
 impl HotkeysConfig {
+    /// Drops invalid, duplicate, or colliding overrides so the resolved profile stays valid.
     pub fn sanitize(&mut self) {
         let defaults = HotkeyProfile::default_for(self.layout);
         let raw_overrides = std::mem::take(&mut self.overrides);
@@ -319,50 +370,76 @@ impl HotkeysConfig {
     }
 }
 
+/// Docked or custom normalized screen position for the floating toolbar.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub enum ToolbarPosition {
+    /// Docked near the top-left corner.
     TopLeft,
+    /// Centered near the top edge.
     TopCenter,
+    /// Docked near the top-right corner.
     TopRight,
+    /// Docked near the bottom-left corner.
     BottomLeft,
+    /// Centered near the bottom edge.
     #[default]
     BottomCenter,
+    /// Docked near the bottom-right corner.
     BottomRight,
+    /// Custom normalized anchor position in `[0.0, 1.0]`.
     Custom {
+        /// Normalized horizontal position in `[0.0, 1.0]`.
         x_norm: f32,
+        /// Normalized vertical position in `[0.0, 1.0]`.
         y_norm: f32,
     },
 }
 
+/// Layout orientation of the floating toolbar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum ToolbarOrientation {
+    /// Buttons arranged in a horizontal bar.
     #[default]
     Horizontal,
+    /// Buttons arranged in a vertical rail.
     Vertical,
 }
 
+/// Visual theme for the floating toolbar chrome.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum ToolbarTheme {
+    /// Dark translucent chrome.
     Dark,
+    /// Light translucent chrome.
     Light,
+    /// Follow the operating system appearance.
     #[default]
     System,
+    /// High-contrast accessible chrome.
     HighContrast,
 }
 
+/// Motion reduction preference for UI transitions and animations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum MotionPreference {
+    /// Follow the operating system reduced-motion setting.
     #[default]
     System,
+    /// Minimize or disable non-essential animations.
     Reduced,
+    /// Allow all animations.
     Full,
 }
 
+/// Accessibility preferences affecting motion, contrast, and input debouncing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AccessibilityConfig {
+    /// Reduced-motion policy for transitions and animations.
     pub reduced_motion: MotionPreference,
+    /// Enables high-contrast styling overrides.
     pub high_contrast: bool,
+    /// Minimum debounce interval in milliseconds for repeated triggers.
     pub debounce_ms: u64,
 }
 
@@ -377,24 +454,32 @@ impl Default for AccessibilityConfig {
 }
 
 impl AccessibilityConfig {
+    /// Caps `debounce_ms` to at most `1_000` milliseconds.
     pub fn sanitize(&mut self) {
         self.debounce_ms = self.debounce_ms.min(1_000);
     }
 }
 
+/// Strategy for selecting which monitor(s) the overlay targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum MonitorTargetMode {
+    /// Target the monitor containing the active window or cursor.
     #[default]
     ActiveMonitor,
+    /// Span across all connected monitors.
     AllMonitors,
+    /// Pin the overlay to a specific monitor index.
     SpecificMonitor {
+        /// Zero-based monitor index.
         index: usize,
     },
 }
 
+/// Display targeting preferences for multi-monitor setups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DisplayConfig {
+    /// Active monitor targeting strategy.
     pub monitor_target: MonitorTargetMode,
 }
 
@@ -407,6 +492,7 @@ impl Default for DisplayConfig {
 }
 
 impl DisplayConfig {
+    /// Clamps `SpecificMonitor.index` to at most `15`.
     pub fn sanitize(&mut self) {
         if let MonitorTargetMode::SpecificMonitor { index } = &mut self.monitor_target {
             *index = (*index).min(15);
@@ -414,58 +500,106 @@ impl DisplayConfig {
     }
 }
 
+/// Individual action or tool button that can appear on the floating toolbar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ToolbarItem {
+    /// Freehand pen tool.
     Pen,
+    /// Translucent highlighter tool.
     Highlighter,
+    /// Stroke eraser tool.
     Eraser,
+    /// Arrow shape tool.
     Arrow,
+    /// Rectangle shape tool.
     Rect,
+    /// Ellipse shape tool.
     Ellipse,
+    /// Straight line tool.
     Line,
+    /// Text annotation tool.
     Text,
+    /// Numbered step badge tool.
     StepBadge,
+    /// Ephemeral laser pointer tool.
     Laser,
+    /// Screen spotlight dim/focus toggle.
     Spotlight,
+    /// Redaction rectangle tool.
     Redact,
+    /// Screen magnification loupe toggle.
     Loupe,
+    /// Presenter countdown timer toggle.
     Timer,
+    /// Cycle board background mode.
     BoardMode,
+    /// Cycle canvas grid style.
     GridStyle,
+    /// Toggle frozen screen zoom.
     FreezeZoom,
+    /// Cycle active ink color.
     ColorCycle,
+    /// Undo the last change.
     Undo,
+    /// Redo the last undone change.
     Redo,
+    /// Clear all annotations on the active page.
     ClearBoard,
+    /// Switch to the previous annotation page.
     PrevPage,
+    /// Switch to the next annotation page.
     NextPage,
+    /// Capture screen excluding toolbar chrome.
     StealthCapture,
+    /// Toggle click-through pass-through mode.
     ClickThrough,
+    /// Open the settings window.
     Settings,
+    /// Hide the overlay or quit the app.
     HideOrQuit,
+    /// Toggle filled shapes by default.
     ToggleFill,
+    /// Cycle stroke dash style.
     StrokeStyle,
+    /// Decrease active tool width.
     DecreaseWidth,
+    /// Increase active tool width.
     IncreaseWidth,
+    /// Cycle through preset stroke widths.
     WidthCycle,
+    /// Toggle webcam bubble overlay.
     Camera,
+    /// Toggle rainbow ink mode.
     Rainbow,
+    /// Toggle cursor highlight halo.
     CursorHalo,
 }
 
+/// Layout, appearance, and item configuration for the floating toolbar.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ToolbarConfig {
+    /// Whether the floating toolbar is shown.
     pub visible: bool,
+    /// Docked or custom anchor position on screen.
     pub position: ToolbarPosition,
+    /// Horizontal or vertical toolbar layout.
     pub orientation: ToolbarOrientation,
+    /// Visual theme for the toolbar surface.
     pub theme: ToolbarTheme,
+    /// Toolbar background opacity in `[0.25, 1.0]`.
     pub opacity: f32,
+    /// Toolbar UI scale factor in `[0.6, 2.5]`.
     pub scale: f32,
+    /// Excludes the toolbar window from screen capture when supported.
     pub excluded_from_capture: bool,
+    /// Automatically hides the toolbar while actively drawing.
     pub auto_hide_while_drawing: bool,
+    /// Uses [`Self::compact_items`] instead of [`Self::full_items`].
     pub compact: bool,
+    /// Ordered buttons shown in compact toolbar mode.
     pub compact_items: Vec<ToolbarItem>,
+    /// Ordered buttons shown in full toolbar mode.
     pub full_items: Vec<ToolbarItem>,
 }
 
@@ -500,6 +634,7 @@ fn dedup_toolbar_items(items: &mut Vec<ToolbarItem>) {
 }
 
 impl ToolbarConfig {
+    /// Returns the default button list for compact toolbar mode.
     pub fn default_compact_items() -> Vec<ToolbarItem> {
         vec![
             ToolbarItem::ClickThrough,
@@ -513,6 +648,7 @@ impl ToolbarConfig {
         ]
     }
 
+    /// Returns the default button list for full toolbar mode.
     pub fn default_full_items() -> Vec<ToolbarItem> {
         vec![
             ToolbarItem::ClickThrough,
@@ -552,6 +688,7 @@ impl ToolbarConfig {
         ]
     }
 
+    /// Clamps numeric values, deduplicates toolbar items, and keeps `ClickThrough` accessible.
     pub fn sanitize(&mut self) {
         self.opacity = clamp_finite(self.opacity, 0.94, 0.25, 1.0);
         self.scale = clamp_finite(self.scale, 1.0, 0.6, 2.5);
@@ -601,12 +738,17 @@ impl ToolbarConfig {
     }
 }
 
+/// Spotlight vignette settings used to focus attention on a screen region.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SpotlightConfig {
+    /// Whether the spotlight overlay is active.
     pub enabled: bool,
+    /// Normalized radius of the illuminated aperture.
     pub radius_norm: f32,
+    /// Opacity of the dimmed backdrop outside the aperture.
     pub dim_opacity: f32,
+    /// Continuously moves the spotlight aperture to follow the cursor.
     #[serde(default)]
     pub follow_cursor: bool,
 }
@@ -622,10 +764,13 @@ impl Default for SpotlightConfig {
     }
 }
 
+/// Ephemeral ink fade-out settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FadingInkConfig {
+    /// Whether strokes automatically fade away after [`Self::lifetime_ms`].
     pub enabled: bool,
+    /// Duration in milliseconds before ink fades out completely.
     pub lifetime_ms: u64,
 }
 
@@ -653,24 +798,36 @@ const fn canvas_default_timer_secs() -> u32 {
     300
 }
 
+/// Geometric shape rendered for the cursor highlight halo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum CursorHighlightShape {
+    /// Circular highlight halo.
     #[default]
     Circle,
+    /// Rounded squircle highlight halo.
     Squircle,
 }
 
+/// Appearance and tracking settings for the cursor highlight halo.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CursorHighlightConfig {
+    /// Whether the cursor highlight halo is rendered.
     pub enabled: bool,
+    /// Base RGBA color of the halo ring and translucent fill.
     pub color: ColorRgba,
+    /// Halo radius in device-independent pixels.
     pub radius_dip: f32,
+    /// Fill opacity inside the halo in `[0.0, 0.6]`.
     pub fill_opacity: f32,
+    /// Ring stroke width in device-independent pixels.
     pub ring_width_dip: f32,
+    /// Keeps tracking the cursor while click-through mode is enabled.
     pub follow_in_click_through: bool,
+    /// Geometric outline shape of the halo.
     #[serde(default)]
     pub shape: CursorHighlightShape,
+    /// Renders the halo ring with a dashed stroke.
     #[serde(default)]
     pub dashed: bool,
 }
@@ -691,6 +848,7 @@ impl Default for CursorHighlightConfig {
 }
 
 impl CursorHighlightConfig {
+    /// Clamps radius, fill opacity, and ring width, and enforces an opaque ring color.
     pub fn sanitize(&mut self) {
         self.radius_dip = clamp_finite(self.radius_dip, 28.0, 12.0, 96.0);
         self.fill_opacity = clamp_finite(self.fill_opacity, 0.24, 0.0, 0.6);
@@ -699,18 +857,26 @@ impl CursorHighlightConfig {
     }
 }
 
+/// Visual rendering theme for KeyCast on-screen keystroke overlays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum KeyCastStyle {
+    /// Elevated 3D keycap style.
     #[default]
     Keycap3D,
+    /// Translucent glass pill style.
     GlassPill,
+    /// Light card surface style.
     LightCard,
+    /// Rounded chat-bubble style.
     ChatBubble,
+    /// Minimal horizontal ticker tape style.
     MinimalTape,
+    /// High-contrast AAA-friendly style.
     HighContrast,
 }
 
 impl KeyCastStyle {
+    /// Ordered list of all available KeyCast styles.
     pub const ALL: [Self; 6] = [
         Self::Keycap3D,
         Self::GlassPill,
@@ -720,6 +886,7 @@ impl KeyCastStyle {
         Self::HighContrast,
     ];
 
+    /// Advances to the next style in [`Self::ALL`], wrapping around.
     #[inline]
     pub const fn next(self) -> Self {
         match self {
@@ -732,6 +899,7 @@ impl KeyCastStyle {
         }
     }
 
+    /// Returns the canonical lowercase identifier for this style.
     #[inline]
     pub const fn canonical_name(self) -> &'static str {
         match self {
@@ -744,6 +912,7 @@ impl KeyCastStyle {
         }
     }
 
+    /// Parses a style name or alias case-insensitively.
     pub fn parse_name(raw: &str) -> Option<Self> {
         const TABLE: &[(&str, KeyCastStyle)] = &[
             ("keycap3d", KeyCastStyle::Keycap3D),
@@ -855,29 +1024,47 @@ pub fn format_keycast_token_ascii(token: &str, compact_symbols: bool) -> &str {
     trimmed
 }
 
+/// Screen anchor corner or edge for the KeyCast overlay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum KeyCastPosition {
+    /// Bottom center of the screen.
     #[default]
     BottomCenter,
+    /// Bottom-left corner.
     BottomLeft,
+    /// Bottom-right corner.
     BottomRight,
+    /// Top center of the screen.
     TopCenter,
+    /// Top-left corner.
     TopLeft,
+    /// Top-right corner.
     TopRight,
 }
 
+/// On-screen keystroke and mouse-click display settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct KeyCastConfig {
+    /// Whether KeyCast overlay rendering is enabled.
     pub enabled: bool,
+    /// Visual theme applied to KeyCast pills/keycaps.
     pub style: KeyCastStyle,
+    /// Screen anchor position for KeyCast entries.
     pub position: KeyCastPosition,
+    /// Display lifetime of each entry in milliseconds.
     pub duration_ms: u64,
+    /// Scale percentage in `[75, 160]`.
     pub scale_pct: u16,
+    /// Opacity percentage in `[45, 100]`.
     pub opacity_pct: u8,
+    /// Shows mouse click events alongside keystrokes.
     pub show_mouse_clicks: bool,
+    /// Shows friendly action names for recognized hotkeys.
     pub show_action_label: bool,
+    /// Uses compact symbols instead of full key words.
     pub compact_symbols: bool,
+    /// Maximum number of simultaneous visible entries in `[1, 5]`.
     pub max_visible: u8,
 }
 
@@ -899,6 +1086,7 @@ impl Default for KeyCastConfig {
 }
 
 impl KeyCastConfig {
+    /// Clamps duration, scale, opacity, and max visible entry count.
     pub fn sanitize(&mut self) {
         self.duration_ms = self.duration_ms.clamp(400, 5_000);
         self.scale_pct = self.scale_pct.clamp(75, 160);
@@ -906,29 +1094,39 @@ impl KeyCastConfig {
         self.max_visible = self.max_visible.clamp(1, 5);
     }
 
+    /// Returns [`Self::scale_pct`] normalized as a multiplier in `[0.75, 1.6]`.
     #[inline]
     pub fn scale_factor(self) -> f32 {
         f32::from(self.scale_pct.clamp(75, 160)) / 100.0
     }
 
+    /// Returns [`Self::opacity_pct`] normalized to `[0.45, 1.0]`.
     #[inline]
     pub fn opacity_factor(self) -> f32 {
         f32::from(self.opacity_pct.clamp(45, 100)) / 100.0
     }
 }
 
+/// Masking shape applied to the webcam presenter bubble.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum CameraShape {
+    /// Circular frame.
     #[default]
     Circle,
+    /// Rounded square frame.
     RoundedSquare,
+    /// Squircle (superellipse) frame.
     Squircle,
+    /// Vertical/horizontal oval frame.
     Oval,
+    /// Portrait aspect frame.
     Portrait,
+    /// Widescreen 16:9 frame.
     Wide16x9,
 }
 
 impl CameraShape {
+    /// Ordered list of all supported camera bubble shapes.
     pub const ALL: [Self; 6] = [
         Self::Circle,
         Self::RoundedSquare,
@@ -938,6 +1136,7 @@ impl CameraShape {
         Self::Wide16x9,
     ];
 
+    /// Advances to the next shape in [`Self::ALL`], wrapping around.
     #[inline]
     pub const fn next(self) -> Self {
         match self {
@@ -950,6 +1149,7 @@ impl CameraShape {
         }
     }
 
+    /// Returns the canonical lowercase identifier for this shape.
     #[inline]
     pub const fn canonical_name(self) -> &'static str {
         match self {
@@ -962,6 +1162,7 @@ impl CameraShape {
         }
     }
 
+    /// Parses a shape name or alias case-insensitively.
     pub fn parse_name(raw: &str) -> Option<Self> {
         let t = raw.trim();
         for &variant in &Self::ALL {
@@ -979,17 +1180,24 @@ impl CameraShape {
     }
 }
 
+/// Color grading filter applied to the webcam bubble feed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum CameraFilter {
+    /// Unmodified camera feed.
     #[default]
     None,
+    /// Warm color temperature shift.
     Warm,
+    /// Cool color temperature shift.
     Cool,
+    /// Enhanced studio contrast curve.
     StudioContrast,
+    /// Monochrome grayscale conversion.
     BlackAndWhite,
 }
 
 impl CameraFilter {
+    /// Ordered list of all available camera filters.
     pub const ALL: [Self; 5] = [
         Self::None,
         Self::Warm,
@@ -998,6 +1206,7 @@ impl CameraFilter {
         Self::BlackAndWhite,
     ];
 
+    /// Advances to the next filter in [`Self::ALL`], wrapping around.
     #[inline]
     pub const fn next(self) -> Self {
         match self {
@@ -1009,6 +1218,7 @@ impl CameraFilter {
         }
     }
 
+    /// Returns the canonical lowercase identifier for this filter.
     #[inline]
     pub const fn canonical_name(self) -> &'static str {
         match self {
@@ -1020,6 +1230,7 @@ impl CameraFilter {
         }
     }
 
+    /// Parses a filter name or alias case-insensitively.
     pub fn parse_name(raw: &str) -> Option<Self> {
         let t = raw.trim();
         for &variant in &Self::ALL {
@@ -1040,18 +1251,25 @@ impl CameraFilter {
     }
 }
 
+/// Simulated key-light ring rendered around the webcam bubble border.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum CameraRingLight {
+    /// No ring light effect.
     #[default]
     Off,
+    /// Neutral daylight glow.
     Daylight,
+    /// Warm tungsten glow.
     Warm,
+    /// Soft diffused glow.
     SoftGlow,
 }
 
 impl CameraRingLight {
+    /// Ordered list of all available ring light modes.
     pub const ALL: [Self; 4] = [Self::Off, Self::Daylight, Self::Warm, Self::SoftGlow];
 
+    /// Advances to the next ring light mode in [`Self::ALL`], wrapping around.
     #[inline]
     pub const fn next(self) -> Self {
         match self {
@@ -1062,6 +1280,7 @@ impl CameraRingLight {
         }
     }
 
+    /// Returns the canonical lowercase identifier for this mode.
     #[inline]
     pub const fn canonical_name(self) -> &'static str {
         match self {
@@ -1072,6 +1291,7 @@ impl CameraRingLight {
         }
     }
 
+    /// Parses a ring light mode name or alias case-insensitively.
     pub fn parse_name(raw: &str) -> Option<Self> {
         let t = raw.trim();
         for &variant in &Self::ALL {
@@ -1101,45 +1321,71 @@ const fn default_custom_board_color() -> ColorRgba {
     ColorRgba::new(22, 48, 38, 255)
 }
 
+/// Screen corner or custom normalized position for the webcam bubble.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub enum CameraCorner {
+    /// Top-left screen corner.
     TopLeft,
+    /// Top-right screen corner.
     TopRight,
+    /// Bottom-left screen corner.
     BottomLeft,
+    /// Bottom-right screen corner.
     #[default]
     BottomRight,
+    /// Custom normalized anchor position in `[0.0, 1.0]`.
     Custom {
+        /// Normalized horizontal position in `[0.0, 1.0]`.
         x_norm: f32,
+        /// Normalized vertical position in `[0.0, 1.0]`.
         y_norm: f32,
     },
 }
 
+/// Appearance, framing, device, and capture settings for the webcam bubble overlay.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CameraBubbleConfig {
+    /// Masking shape applied to the camera feed.
     pub shape: CameraShape,
+    /// Bubble size in device-independent pixels.
     pub size_dip: f32,
+    /// Mirrors the video feed horizontally.
     pub mirror: bool,
+    /// Draws a border ring around the bubble.
     pub border_enabled: bool,
+    /// Opaque RGBA color of the border ring.
     pub border_color: ColorRgba,
+    /// Border stroke width in device-independent pixels.
     #[serde(default = "cam_default_border_width")]
     pub border_width_dip: f32,
+    /// Overall bubble opacity in `[0.35, 1.0]`.
     pub opacity: f32,
+    /// Anchor corner or custom normalized screen position.
     pub corner: CameraCorner,
+    /// Zero-based camera capture device index.
     pub device_index: u32,
+    /// Requested capture frame rate in `[15, 60]`.
     pub target_fps: u16,
+    /// Digital zoom factor in `[1.0, 3.0]`.
     #[serde(default = "cam_default_zoom")]
     pub zoom: f32,
+    /// Color grading filter applied to frames.
     #[serde(default)]
     pub filter: CameraFilter,
+    /// Simulated ring light effect around the border.
     #[serde(default)]
     pub ring_light: CameraRingLight,
+    /// Renders a drop shadow behind the bubble.
     #[serde(default = "canvas_default_true")]
     pub shadow_enabled: bool,
+    /// Displays a text nameplate beneath the bubble.
     #[serde(default)]
     pub label_enabled: bool,
+    /// Text shown in the nameplate when enabled (trimmed and capped to 48 characters).
     #[serde(default)]
     pub label_text: String,
+    /// Excludes the camera bubble window from screen capture when supported.
     #[serde(default)]
     pub excluded_from_capture: bool,
 }
@@ -1169,6 +1415,7 @@ impl Default for CameraBubbleConfig {
 }
 
 impl CameraBubbleConfig {
+    /// Clamps dimensions, opacity, frame rate, zoom, nameplate text, and custom coordinates.
     pub fn sanitize(&mut self) {
         self.size_dip = clamp_finite(self.size_dip, 220.0, 120.0, 440.0);
         self.border_width_dip = clamp_finite(self.border_width_dip, 3.5, 1.5, 8.0);
@@ -1191,28 +1438,42 @@ impl CameraBubbleConfig {
     }
 }
 
+/// Default canvas appearance and presenter-aid settings.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CanvasConfig {
+    /// Initial board background mode on launch.
     pub default_board_mode: BoardMode,
+    /// Grid pattern rendered on opaque board modes.
     pub grid_style: GridStyle,
+    /// Draws a subtle ring around the active cursor.
     pub cursor_ring: bool,
+    /// Animates expanding ripples on mouse clicks.
     #[serde(default = "canvas_default_true")]
     pub click_ripples: bool,
+    /// Shows the compact presenter status HUD.
     #[serde(default = "canvas_default_true")]
     pub presenter_hud: bool,
+    /// Magnification factor for the screen loupe in `[1.5, 6.0]`.
     #[serde(default = "canvas_default_loupe_scale")]
     pub loupe_scale: f32,
+    /// Default countdown timer duration in seconds.
     #[serde(default = "canvas_default_timer_secs")]
     pub timer_default_secs: u32,
+    /// Spotlight dim/focus overlay settings.
     pub spotlight: SpotlightConfig,
+    /// Fading-ink lifetime settings.
     pub fading_ink: FadingInkConfig,
+    /// Cursor highlight halo settings.
     #[serde(default)]
     pub cursor_highlight: CursorHighlightConfig,
+    /// On-screen KeyCast settings.
     #[serde(default)]
     pub keycast: KeyCastConfig,
+    /// Automatically persists annotation sessions to disk.
     #[serde(default)]
     pub auto_save_sessions: bool,
+    /// Opaque RGBA background color used for the custom board mode.
     #[serde(default = "default_custom_board_color")]
     pub custom_board_color: ColorRgba,
 }
@@ -1238,6 +1499,7 @@ impl Default for CanvasConfig {
 }
 
 impl CanvasConfig {
+    /// Clamps canvas limits, delegates nested sanitization, and keeps board color opaque.
     pub fn sanitize(&mut self) {
         self.loupe_scale = clamp_finite(self.loupe_scale, 2.5, 1.5, 6.0);
         self.timer_default_secs = self.timer_default_secs.clamp(10, 5_999);
@@ -1250,20 +1512,29 @@ impl CanvasConfig {
     }
 }
 
+/// Preferred 2D rendering backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum RendererBackend {
+    /// Automatically select hardware rendering with software fallback.
     #[default]
     Auto,
+    /// Direct2D hardware-accelerated renderer on Windows.
     Direct2D,
+    /// Portable CPU software renderer.
     Software,
 }
 
+/// Frame-rate, rendering, worker-pool, and undo-history limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PerformanceConfig {
+    /// Adaptive frame quality policy.
     pub quality_policy: QualityPolicy,
+    /// Maximum number of undo steps retained in memory.
     pub max_undo_depth: usize,
+    /// Preferred 2D rendering backend.
     pub renderer: RendererBackend,
+    /// Hardware performance profile preset.
     pub profile: PerformanceProfile,
     /// `0` means automatic scaling derived from hardware probe + selected `profile`.
     pub max_worker_threads: usize,
@@ -1285,6 +1556,7 @@ impl Default for PerformanceConfig {
 }
 
 impl PerformanceConfig {
+    /// Clamps frame budget, undo depth, worker threads, and target FPS.
     pub fn sanitize(&mut self) {
         self.quality_policy.target_frame_budget_us = self
             .quality_policy
@@ -1296,16 +1568,25 @@ impl PerformanceConfig {
     }
 }
 
+/// Local OSC and TCP remote-control listener settings.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NetworkControlConfig {
+    /// Enables the UDP/OSC remote control listener.
     pub osc_enabled: bool,
+    /// IP address or hostname bound by the OSC listener.
     pub osc_bind_addr: String,
+    /// UDP port bound by the OSC listener.
     pub osc_port: u16,
+    /// Enables the TCP remote control listener.
     pub tcp_enabled: bool,
+    /// IP address or hostname bound by the TCP listener.
     pub tcp_bind_addr: String,
+    /// TCP port bound by the TCP listener.
     pub tcp_port: u16,
+    /// Requires presenting [`Self::auth_token`] on incoming control commands.
     pub require_auth: bool,
+    /// Shared secret token required when [`Self::require_auth`] is `true`.
     pub auth_token: String,
 }
 
@@ -1340,6 +1621,7 @@ impl Default for NetworkControlConfig {
 }
 
 impl NetworkControlConfig {
+    /// Restores loopback defaults when bind addresses are blank or ports are zero.
     pub fn sanitize(&mut self) {
         if self.osc_bind_addr.trim().is_empty() {
             self.osc_bind_addr = "127.0.0.1".to_owned();
@@ -1356,10 +1638,13 @@ impl NetworkControlConfig {
     }
 }
 
+/// Operating-system integration and locale preferences.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SystemConfig {
+    /// Launches CapInk automatically when signing into the OS session.
     pub autostart: bool,
+    /// Canonical BCP-47 language tag or `"system"` to follow the OS locale.
     pub language: String,
 }
 
@@ -1373,6 +1658,7 @@ impl Default for SystemConfig {
 }
 
 impl SystemConfig {
+    /// Normalizes `language` to a supported canonical tag or `"system"`.
     pub fn sanitize(&mut self) {
         self.language = LanguageSetting::from_str_lossy(&self.language)
             .canonical_tag()
@@ -1380,19 +1666,27 @@ impl SystemConfig {
     }
 }
 
+/// Application update distribution channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum UpdateChannel {
+    /// Manual updates for the open-source build.
     #[default]
     ManualOss,
+    /// Automatic updates enabled for verified Pro licenses.
     ProAutoUpdate,
 }
 
+/// License status badge displayed in the account settings UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum AccountLicenseBadge {
+    /// Open-source build using manual updates.
     #[default]
     OssManual,
+    /// Active verified Pro license with automatic updates.
     ProAutoUpdate,
+    /// Pro license inside its offline grace period.
     ProGrace,
+    /// Stored license token failed verification.
     Invalid,
 }
 
@@ -1400,9 +1694,13 @@ pub enum AccountLicenseBadge {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AccountLicenseConfig {
+    /// Email address associated with the license (display metadata only).
     pub email: String,
+    /// Raw offline-verifiable `CAPINK1` license token string.
     pub license_token: String,
+    /// Selected application update channel.
     pub update_channel: UpdateChannel,
+    /// Periodically checks for new releases when enabled.
     pub auto_check_updates: bool,
     /// Highest wall-clock Unix time ever observed (anti-rollback floor for license expiry).
     pub last_seen_unix: u64,
@@ -1440,6 +1738,7 @@ impl std::fmt::Debug for AccountLicenseConfig {
 }
 
 impl AccountLicenseConfig {
+    /// Trims and caps email/token lengths and falls back to `ManualOss` without a token.
     pub fn sanitize(&mut self) {
         self.email = self.email.trim().chars().take(320).collect();
         self.license_token = self.license_token.trim().chars().take(16_384).collect();
@@ -1472,20 +1771,34 @@ impl AccountLicenseConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
+    /// Persisted configuration schema version.
     pub schema_version: u32,
+    /// Ink color palette settings.
     pub palette: PaletteConfig,
+    /// Drawing tool widths, opacities, and defaults.
     pub tools: ToolsConfig,
+    /// Stylus input, smoothing, and palm-rejection settings.
     pub input: InputConfig,
+    /// Keyboard layout and hotkey overrides.
     pub hotkeys: HotkeysConfig,
+    /// Floating toolbar layout and item lists.
     pub toolbar: ToolbarConfig,
+    /// Canvas background and presenter-aid settings.
     pub canvas: CanvasConfig,
+    /// Performance, renderer, and undo-depth settings.
     pub performance: PerformanceConfig,
+    /// Local OSC/TCP remote control settings.
     pub network: NetworkControlConfig,
+    /// OS integration and language preferences.
     pub system: SystemConfig,
+    /// Accessibility motion, contrast, and debounce preferences.
     pub accessibility: AccessibilityConfig,
+    /// Multi-monitor display targeting preferences.
     pub display: DisplayConfig,
+    /// Webcam bubble overlay preferences.
     #[serde(default)]
     pub camera: CameraBubbleConfig,
+    /// Account, offline license token, and update channel preferences.
     pub account: AccountLicenseConfig,
 }
 
@@ -1592,6 +1905,7 @@ fn report_config_write_error(detail: &str) {
 }
 
 impl AppConfig {
+    /// Current configuration schema version written on save.
     pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 
     /// Returns the OS-conventional configuration path for CapInk.
