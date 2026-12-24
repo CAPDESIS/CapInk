@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(missing_docs)]
 //! Offline-first pure-Rust Ed25519 license token validation (`CAPINK1.<payload_b64>.<sig_b64>`).
 //!
 //! # Example
@@ -13,6 +14,7 @@
 //! ```
 
 mod ed25519;
+/// Signed update-manifest and streaming release-artifact verification.
 pub mod update;
 
 pub use update::{
@@ -27,6 +29,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+/// Versioned prefix expected on every compact license token (`CAPINK1.<payload>.<sig>`).
 pub const TOKEN_PREFIX: &str = "CAPINK1";
 
 /// Production license-verification public key (64 hex chars), baked in at build time via the
@@ -40,57 +43,88 @@ pub const EMBEDDED_LICENSE_PUBKEY_HEX: Option<&str> =
 pub const EMBEDDED_UPDATE_PUBKEY_HEX: Option<&str> =
     option_env!("CAPINK_EMBEDDED_UPDATE_PUBKEY_HEX");
 
+/// Distribution or billing channel authorized by a license token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum LicenseChannel {
+    /// Direct web checkout processed via Stripe.
     StripeWeb,
+    /// Microsoft Store distribution channel.
     MicrosoftStore,
+    /// Apple App Store distribution channel.
     AppleAppStore,
+    /// Google Play distribution channel.
     GooglePlay,
+    /// Unofficial or self-compiled open-source build channel.
     OpenSourceSelfBuild,
 }
 
+/// Entitlement tier granted by a license token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum LicenseTier {
+    /// Single-user personal license.
     Personal,
+    /// Cross-platform personal bundle.
     AllPlatformsBundle,
+    /// Team license covering up to five seats.
     Team5Seats,
 }
 
+/// Signed claims encoded inside a `CAPINK1` license token.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LicensePayload {
+    /// Unique identifier for this license grant.
     pub license_id: String,
+    /// Opaque hash identifying the license holder without embedding raw PII.
     pub holder_hash: String,
+    /// Product slug the token applies to.
     pub product: String,
+    /// Entitled license tier.
     pub tier: LicenseTier,
+    /// Authorized distribution or purchase channels.
     pub channels: Vec<LicenseChannel>,
+    /// Unix timestamp (seconds) when the token was issued.
     pub issued_at_unix: u64,
+    /// Optional Unix timestamp (seconds) when the token expires.
     pub expires_at_unix: Option<u64>,
+    /// Days after `expires_at_unix` during which offline verification remains accepted.
     pub offline_grace_days: u32,
 }
 
+/// Result returned when a license token passes signature and policy verification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedLicense {
+    /// Decoded and verified license payload.
     pub payload: LicensePayload,
+    /// `true` when the token is past `expires_at_unix` but still within `offline_grace_days`.
     pub in_grace_period: bool,
 }
 
+/// Errors produced while signing, decoding, or verifying a license token.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum LicenseError {
+    /// Token did not match the three-segment `CAPINK1.<payload>.<sig>` structure.
     #[error("malformed license token format")]
     MalformedFormat,
+    /// Payload or signature segment was not valid URL-safe base64 without padding.
     #[error("invalid base64 encoding")]
     InvalidBase64,
+    /// Decoded payload failed JSON parsing or schema validation.
     #[error("invalid JSON payload: {0}")]
     InvalidPayload(String),
+    /// Token `product` claim did not match the expected product identifier.
     #[error("wrong product '{0}'")]
     WrongProduct(String),
+    /// Ed25519 signature verification failed.
     #[error("invalid Ed25519 signature")]
     InvalidSignature,
+    /// Supplied public key bytes were invalid or wrong length.
     #[error("invalid Ed25519 key")]
     InvalidKey,
+    /// Current time exceeded `expires_at_unix` plus `offline_grace_days`.
     #[error("license expired beyond offline grace window")]
     Expired,
+    /// Current time preceded `issued_at_unix` beyond allowed clock skew.
     #[error("license token is not valid yet (issued_at_unix is in the future)")]
     NotYetValid,
 }

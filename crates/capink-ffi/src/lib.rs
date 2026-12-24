@@ -1,3 +1,4 @@
+#![deny(missing_docs)]
 //! Stable C-ABI bridge exposing `capink-core` and `capink-license` to Android (JNI/Kotlin)
 //! and iOS/iPadOS (Swift/PencilKit).
 
@@ -156,6 +157,8 @@ pub struct CapInkHandle {
     engine: Mutex<CapInkEngine>,
 }
 
+/// Returns a static NUL-terminated UTF-8 string containing the `capink-ffi` crate version.
+/// Returns `null` if an unexpected panic is caught at the FFI boundary.
 #[unsafe(no_mangle)]
 pub extern "C" fn capink_version() -> *const c_char {
     ffi_catch("capink_version", || VERSION_CSTR.as_ptr()).unwrap_or(std::ptr::null())
