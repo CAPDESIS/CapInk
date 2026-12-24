@@ -1956,7 +1956,8 @@ fn hud_label_for_action(
     let key = match action {
         Action::SelectTool(ToolKind::Pen) => UiKey::ToolPen,
         Action::SelectTool(ToolKind::Highlighter) => UiKey::ToolHighlighter,
-        Action::SelectTool(ToolKind::EraserStroke | ToolKind::EraserArea) => UiKey::ToolEraser,
+        Action::SelectTool(ToolKind::EraserStroke) => UiKey::ToolEraser,
+        Action::SelectTool(ToolKind::EraserArea) => UiKey::ToolEraserArea,
         Action::SelectTool(ToolKind::Arrow) => UiKey::ToolArrow,
         Action::SelectTool(ToolKind::Rect) => UiKey::ToolRectangle,
         Action::SelectTool(ToolKind::Ellipse) => UiKey::ToolEllipse,
@@ -3910,6 +3911,9 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
                 sync_overlay_and_toolbar(hwnd, rc);
             }
         }
+        TrayAction::SelectTool(tool) => {
+            dispatch_action(hwnd, rc, Action::SelectTool(tool));
+        }
         TrayAction::SetTextFont(family) => {
             if let Ok(st) = rc.try_borrow() {
                 let mut eng = st.engine.lock();
@@ -4983,6 +4987,7 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
                         spotlight_follow_cursor: eng.spotlight_follow_cursor,
                         spotlight_dim_opacity: eng.spotlight_dim_opacity(),
                         active_pen_width_dip: eng.config.base_pen_width_dip,
+                        active_tool: eng.active_tool,
                         shape_filled: eng.shape_filled,
                         stroke_style: eng.stroke_style,
                         text_font_family: eng.text_font_family().to_owned(),

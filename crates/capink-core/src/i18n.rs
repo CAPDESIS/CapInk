@@ -77,6 +77,7 @@ pub enum UiKey {
     ToolPen,
     ToolHighlighter,
     ToolEraser,
+    ToolEraserArea,
     ToolArrow,
     ToolRectangle,
     ToolEllipse,
@@ -458,6 +459,7 @@ impl UiKey {
         Self::ToolPen,
         Self::ToolHighlighter,
         Self::ToolEraser,
+        Self::ToolEraserArea,
         Self::ToolArrow,
         Self::ToolRectangle,
         Self::ToolEllipse,
@@ -853,6 +855,8 @@ pub const fn tr(locale: Locale, key: UiKey) -> &'static str {
         (Locale::Es, UiKey::ToolHighlighter) => "Resaltador",
         (Locale::En, UiKey::ToolEraser) => "Eraser",
         (Locale::Es, UiKey::ToolEraser) => "Borrador",
+        (Locale::En, UiKey::ToolEraserArea) => "Area Eraser",
+        (Locale::Es, UiKey::ToolEraserArea) => "Borrador de área",
         (Locale::En, UiKey::ToolArrow) => "Arrow",
         (Locale::Es, UiKey::ToolArrow) => "Flecha",
         (Locale::En, UiKey::ToolRectangle) => "Rectangle",
@@ -1664,9 +1668,8 @@ pub const fn action_label(locale: Locale, action: crate::hotkeys::Action) -> &'s
         Action::Redo => tr(locale, UiKey::ToolRedo),
         Action::SelectTool(ToolKind::Pen) => tr(locale, UiKey::ToolPen),
         Action::SelectTool(ToolKind::Highlighter) => tr(locale, UiKey::ToolHighlighter),
-        Action::SelectTool(ToolKind::EraserStroke | ToolKind::EraserArea) => {
-            tr(locale, UiKey::ToolEraser)
-        }
+        Action::SelectTool(ToolKind::EraserStroke) => tr(locale, UiKey::ToolEraser),
+        Action::SelectTool(ToolKind::EraserArea) => tr(locale, UiKey::ToolEraserArea),
         Action::SelectTool(ToolKind::Arrow) => tr(locale, UiKey::ToolArrow),
         Action::SelectTool(ToolKind::Rect) => tr(locale, UiKey::ToolRectangle),
         Action::SelectTool(ToolKind::Ellipse) => tr(locale, UiKey::ToolEllipse),

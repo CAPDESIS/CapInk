@@ -15,7 +15,7 @@ use capink_core::model::GridStyle;
 use capink_core::{
     BOARD_COLOR_FOREST, BOARD_COLOR_NAVY, BOARD_COLOR_PAPER, BOARD_COLOR_SLATE, BOARD_COLOR_WARM,
     BoardMode, ColorRgba, HALO_COLOR_AMBER, HALO_COLOR_BLUE, HALO_COLOR_GREEN, HALO_COLOR_PINK,
-    PRESET_FONT_FAMILIES, StrokeStyleKind, sanitize_font_family,
+    PRESET_FONT_FAMILIES, StrokeStyleKind, ToolKind, sanitize_font_family,
 };
 use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
@@ -247,6 +247,8 @@ const IDM_KEYCAST_ROWS_2: usize = 4433;
 const IDM_KEYCAST_ROWS_3: usize = 4434;
 const IDM_KEYCAST_ROWS_4: usize = 4435;
 const IDM_KEYCAST_ROWS_5: usize = 4436;
+const IDM_TOOL_ERASER_STROKE: usize = 4440;
+const IDM_TOOL_ERASER_AREA: usize = 4441;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TrayAction {
@@ -266,6 +268,7 @@ pub enum TrayAction {
     SetStrokeWidthPreset(u8),
     ToggleShapeFilled,
     SetStrokeStyle(StrokeStyleKind),
+    SelectTool(ToolKind),
     SetTextFont(String),
     ToggleTextBold,
     ToggleTextItalic,
@@ -357,6 +360,7 @@ pub struct TrayMenuState {
     pub spotlight_follow_cursor: bool,
     pub spotlight_dim_opacity: f32,
     pub active_pen_width_dip: f32,
+    pub active_tool: ToolKind,
     pub shape_filled: bool,
     pub stroke_style: StrokeStyleKind,
     pub text_font_family: String,
@@ -672,6 +676,24 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
                     tr(loc, UiKey::MenuAutoSaveSessions),
                 );
                 append_popup_menu(hdrawing_menu, hfading_menu, tr(loc, UiKey::MenuFadingInk));
+            }
+
+            if let Ok(heraser_menu) = CreatePopupMenu() {
+                for (cmd, tool, key) in [
+                    (
+                        IDM_TOOL_ERASER_STROKE,
+                        ToolKind::EraserStroke,
+                        UiKey::ToolEraser,
+                    ),
+                    (
+                        IDM_TOOL_ERASER_AREA,
+                        ToolKind::EraserArea,
+                        UiKey::ToolEraserArea,
+                    ),
+                ] {
+                    append_str_item(heraser_menu, state.active_tool == tool, cmd, tr(loc, key));
+                }
+                append_popup_menu(hdrawing_menu, heraser_menu, tr(loc, UiKey::ToolEraser));
             }
 
             append_popup_menu(hmenu, hdrawing_menu, tr(loc, UiKey::MenuGroupDrawingCanvas));
@@ -1577,6 +1599,8 @@ pub(crate) fn map_menu_id_to_action(cmd_id: usize) -> Option<TrayAction> {
         IDM_STROKE_SOLID => Some(TrayAction::SetStrokeStyle(StrokeStyleKind::Solid)),
         IDM_STROKE_DASHED => Some(TrayAction::SetStrokeStyle(StrokeStyleKind::Dashed)),
         IDM_STROKE_DOTTED => Some(TrayAction::SetStrokeStyle(StrokeStyleKind::Dotted)),
+        IDM_TOOL_ERASER_STROKE => Some(TrayAction::SelectTool(ToolKind::EraserStroke)),
+        IDM_TOOL_ERASER_AREA => Some(TrayAction::SelectTool(ToolKind::EraserArea)),
         IDM_OPEN_SETTINGS => Some(TrayAction::OpenSettings),
         IDM_OPEN_USER_MANUAL => Some(TrayAction::OpenUserManual),
         IDM_TOGGLE_REDUCED_MOTION => Some(TrayAction::ToggleReducedMotion),
@@ -1979,6 +2003,7 @@ mod tests {
             spotlight_follow_cursor: true,
             spotlight_dim_opacity: 0.72,
             active_pen_width_dip: 8.0,
+            active_tool: ToolKind::EraserArea,
             shape_filled: true,
             stroke_style: StrokeStyleKind::Dashed,
             text_font_family: "Consolas".to_owned(),
@@ -2035,6 +2060,16 @@ mod tests {
             assert_eq!(GetMenuItemCount(Some(stroke_sub)), 3);
             assert!(is_checked(stroke_sub, IDM_STROKE_DASHED));
             assert!(!is_checked(stroke_sub, IDM_STROKE_SOLID));
+            assert_eq!(
+                map_menu_id_to_action(IDM_TOOL_ERASER_STROKE),
+                Some(TrayAction::SelectTool(ToolKind::EraserStroke))
+            );
+            assert_eq!(
+                map_menu_id_to_action(IDM_TOOL_ERASER_AREA),
+                Some(TrayAction::SelectTool(ToolKind::EraserArea))
+            );
+            assert!(is_checked(drawing_sub, IDM_TOOL_ERASER_AREA));
+            assert!(!is_checked(drawing_sub, IDM_TOOL_ERASER_STROKE));
 
             let text_sub = GetSubMenu(drawing_sub, 4);
             assert!(!text_sub.is_invalid());
