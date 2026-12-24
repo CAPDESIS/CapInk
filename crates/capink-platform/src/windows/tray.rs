@@ -2044,7 +2044,7 @@ mod tests {
 
             let drawing_sub = GetSubMenu(hmenu1, 5);
             assert!(!drawing_sub.is_invalid());
-            assert_eq!(GetMenuItemCount(Some(drawing_sub)), 7);
+            assert_eq!(GetMenuItemCount(Some(drawing_sub)), 8);
 
             let width_sub = GetSubMenu(drawing_sub, 1);
             assert_eq!(GetMenuItemCount(Some(width_sub)), 5);
