@@ -10,6 +10,7 @@ use capink_core::model::{
     ShapeItem, ShapeKind, StepBadgeItem, Stroke, StrokeStyleKind, TextItem, ToolKind,
     iter_markdown_lines, rainbow_color_at_arc,
 };
+use capink_core::redact::paint_layers;
 use capink_core::{
     CapInkEngine, DirtyRect, DirtyTile, KeyCapEntry, KeyCastPosition, QualityTier,
     format_keycast_token_ascii,
@@ -1172,40 +1173,61 @@ impl<S: PixelSurface> SurfacePainter<S> {
             xform,
         );
 
-        for stroke in &engine.doc.strokes {
-            self.draw_stroke_clipped(stroke, rect, doc_clip, dpi, tier, pressure_params, xform);
+        // A Redact hides what was created before it; newer items and live input stay on top.
+        let frozen = engine.frozen_frame.as_ref();
+        let preview = engine.active_shape_preview();
+        let redact_preview = preview.filter(|p| p.kind == ShapeKind::Redact);
+        for layer in paint_layers(&engine.doc.shapes) {
+            for stroke in &engine.doc.strokes {
+                if layer.holds(stroke.id, stroke.created_at_us) {
+                    self.draw_stroke_clipped(
+                        stroke,
+                        rect,
+                        doc_clip,
+                        dpi,
+                        tier,
+                        pressure_params,
+                        xform,
+                    );
+                }
+            }
+            if layer.is_newest()
+                && let Some(active) = engine.active_stroke()
+            {
+                self.draw_stroke_clipped(active, rect, doc_clip, dpi, tier, pressure_params, xform);
+            }
+            for shape in &engine.doc.shapes {
+                if shape.kind != ShapeKind::Redact && layer.holds(shape.id, shape.created_at_us) {
+                    self.draw_shape_clipped(shape, frozen, rect, doc_clip, dpi, xform);
+                }
+            }
+            if layer.is_newest()
+                && redact_preview.is_none()
+                && let Some(preview) = preview
+            {
+                self.draw_shape_clipped(preview, frozen, rect, doc_clip, dpi, xform);
+            }
+            for text in &engine.doc.texts {
+                if layer.holds(text.id, text.created_at_us) {
+                    self.draw_text_clipped(text, rect, doc_clip, dpi, mon_w_dip, mon_h_dip, xform);
+                }
+            }
+            if layer.is_newest()
+                && let Some(session) = engine.active_text_session()
+            {
+                self.draw_active_text_session_clipped(session, rect, dpi, xform);
+            }
+            for step in &engine.doc.steps {
+                if layer.holds(step.id, step.created_at_us) {
+                    self.draw_step_badge_clipped(step, rect, doc_clip, dpi, xform);
+                }
+            }
+            if let Some(redact) = layer.redact {
+                self.draw_shape_clipped(redact, frozen, rect, doc_clip, dpi, xform);
+            }
         }
-        if let Some(active) = engine.active_stroke() {
-            self.draw_stroke_clipped(active, rect, doc_clip, dpi, tier, pressure_params, xform);
-        }
-        for shape in &engine.doc.shapes {
-            self.draw_shape_clipped(
-                shape,
-                engine.frozen_frame.as_ref(),
-                rect,
-                doc_clip,
-                dpi,
-                xform,
-            );
-        }
-        if let Some(preview) = engine.active_shape_preview() {
-            self.draw_shape_clipped(
-                preview,
-                engine.frozen_frame.as_ref(),
-                rect,
-                doc_clip,
-                dpi,
-                xform,
-            );
-        }
-        for text in &engine.doc.texts {
-            self.draw_text_clipped(text, rect, doc_clip, dpi, mon_w_dip, mon_h_dip, xform);
-        }
-        if let Some(session) = engine.active_text_session() {
-            self.draw_active_text_session_clipped(session, rect, dpi, xform);
-        }
-        for step in &engine.doc.steps {
-            self.draw_step_badge_clipped(step, rect, doc_clip, dpi, xform);
+        if let Some(preview) = redact_preview {
+            self.draw_shape_clipped(preview, frozen, rect, doc_clip, dpi, xform);
         }
         if engine.loupe_enabled {
             self.draw_loupe_clipped(engine, rect, dpi, xform);

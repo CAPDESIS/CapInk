@@ -41,6 +41,8 @@ pub mod model;
 pub mod palm;
 /// Adaptive rendering quality tier controller.
 pub mod quality;
+/// Privacy Redact paint order and removal of covered content from vector exports.
+pub mod redact;
 /// High-level action and toolbar dispatch producing host effects.
 pub mod session;
 /// Compact 256px dirty-tile invalidation bitset.

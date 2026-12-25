@@ -1,9 +1,10 @@
 use crate::filter::pressure_radius_dip;
 use crate::model::{
-    BoardDocument, BoardMode, ColorRgba, FontGenericCategory, GridStyle, MarkdownLine, ShapeKind,
-    StrokeStyleKind, ToolKind, classify_font_family, contrast_text_color, is_bright_color,
-    parse_markdown_lines,
+    BoardDocument, BoardMode, ColorRgba, FontGenericCategory, GridStyle, MarkdownLine, ShapeItem,
+    ShapeKind, StrokeStyleKind, ToolKind, classify_font_family, contrast_text_color,
+    is_bright_color, parse_markdown_lines,
 };
+use crate::redact::{PaintLayer, censor, paint_layers};
 
 #[inline]
 fn pdf_font_key(category: FontGenericCategory, bold: bool, italic: bool) -> &'static str {
@@ -262,6 +263,9 @@ fn render_grid(
 }
 
 fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>) {
+    // What a Redact covers must not reach the file: painting over it leaves it recoverable.
+    let censored = censor(doc, w, h);
+    let doc = censored.as_ref();
     let mut stream = String::with_capacity(4096);
 
     // Optional solid background for Whiteboard / Blackboard exports
@@ -294,8 +298,63 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
     let mut alpha_levels: Vec<u8> = vec![255];
     let mut last_alpha: u8 = 255;
 
+    for layer in paint_layers(&doc.shapes) {
+        render_layer(
+            &mut stream,
+            doc,
+            layer,
+            w,
+            h,
+            &mut alpha_levels,
+            &mut last_alpha,
+        );
+        if let Some(redact) = layer.redact {
+            render_redact(&mut stream, redact, w, h, &mut last_alpha);
+        }
+    }
+
+    if last_alpha != 255 {
+        stream.push_str("/GAFF gs\n");
+    }
+    (stream, alpha_levels)
+}
+
+fn render_redact(stream: &mut String, shape: &ShapeItem, w: f32, h: f32, last_alpha: &mut u8) {
+    let x0 = shape.start.0 * w;
+    let y0 = h - (shape.start.1 * h);
+    let x1 = shape.end.0 * w;
+    let y1 = h - (shape.end.1 * h);
+    if !x0.is_finite() || !y0.is_finite() || !x1.is_finite() || !y1.is_finite() {
+        return;
+    }
+    if *last_alpha != 255 {
+        stream.push_str("/GAFF gs\n");
+        *last_alpha = 255;
+    }
+    let rx = x0.min(x1);
+    let ry = y0.min(y1);
+    let rw = (x1 - x0).abs();
+    let rh = (y1 - y0).abs();
+    stream.push_str("[] 0 d\n0.12 0.16 0.23 rg\n");
+    let _ = writeln!(stream, "{rx:.2} {ry:.2} {rw:.2} {rh:.2} re f");
+}
+
+/// Draws the items of one paint layer; its Redact is drawn afterwards by the caller.
+fn render_layer(
+    stream: &mut String,
+    doc: &BoardDocument,
+    layer: PaintLayer<'_>,
+    w: f32,
+    h: f32,
+    alpha_levels: &mut Vec<u8>,
+    last_alpha: &mut u8,
+) {
     // Vector strokes
-    for stroke in &doc.strokes {
+    for stroke in doc
+        .strokes
+        .iter()
+        .filter(|s| layer.holds(s.id, s.created_at_us))
+    {
         if stroke.points.is_empty()
             || !stroke.base_width_dip.is_finite()
             || !stroke.opacity.is_finite()
@@ -311,11 +370,11 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
             continue;
         }
         if push_alpha_state(
-            &mut stream,
+            stream,
             stroke.color,
             stroke.opacity,
-            &mut alpha_levels,
-            &mut last_alpha,
+            alpha_levels,
+            last_alpha,
         )
         .is_none()
         {
@@ -323,8 +382,8 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
         }
         let base_width = stroke.base_width_dip.clamp(0.5, 1024.0);
         let is_highlighter = matches!(stroke.tool, ToolKind::Highlighter);
-        push_rgb_stroke(&mut stream, stroke.color);
-        push_dash_style(&mut stream, stroke.style, base_width);
+        push_rgb_stroke(stream, stroke.color);
+        push_dash_style(stream, stroke.style, base_width);
         if stroke.points.len() == 1 {
             let p = &stroke.points[0];
             let x = p.x * w;
@@ -392,7 +451,11 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
     }
 
     // Vector shapes
-    for shape in &doc.shapes {
+    for shape in doc
+        .shapes
+        .iter()
+        .filter(|s| s.kind != ShapeKind::Redact && layer.holds(s.id, s.created_at_us))
+    {
         if !shape.opacity.is_finite() || shape.opacity <= 0.01 {
             continue;
         }
@@ -404,15 +467,7 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
         {
             continue;
         }
-        if shape.kind != ShapeKind::Redact
-            && push_alpha_state(
-                &mut stream,
-                shape.color,
-                shape.opacity,
-                &mut alpha_levels,
-                &mut last_alpha,
-            )
-            .is_none()
+        if push_alpha_state(stream, shape.color, shape.opacity, alpha_levels, last_alpha).is_none()
         {
             continue;
         }
@@ -424,13 +479,13 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
             continue;
         }
 
-        push_rgb_stroke(&mut stream, shape.color);
+        push_rgb_stroke(stream, shape.color);
         if shape.filled {
-            push_rgb_fill(&mut stream, shape.color);
+            push_rgb_fill(stream, shape.color);
         }
         let width = shape.width_dip.clamp(1.0, 1024.0);
         let _ = writeln!(stream, "{width:.2} w");
-        push_dash_style(&mut stream, shape.style, width);
+        push_dash_style(stream, shape.style, width);
 
         match shape.kind {
             ShapeKind::Line => {
@@ -469,33 +524,26 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
                 let cy = (y0 + y1) * 0.5;
                 let rx = (x1 - x0).abs() * 0.5;
                 let ry = (y1 - y0).abs() * 0.5;
-                push_circle_path(&mut stream, cx, cy, rx, ry);
+                push_circle_path(stream, cx, cy, rx, ry);
                 let op = if shape.filled { "B" } else { "S" };
                 let _ = writeln!(stream, "{op}");
             }
-            ShapeKind::Redact => {
-                if last_alpha != 255 {
-                    stream.push_str("/GAFF gs\n");
-                    last_alpha = 255;
-                }
-                let rx = x0.min(x1);
-                let ry = y0.min(y1);
-                let rw = (x1 - x0).abs();
-                let rh = (y1 - y0).abs();
-                stream.push_str("[] 0 d\n0.12 0.16 0.23 rg\n");
-                let _ = writeln!(stream, "{rx:.2} {ry:.2} {rw:.2} {rh:.2} re f");
-            }
+            ShapeKind::Redact => {} // drawn by `render_redact`, on top of its layer
         }
     }
 
-    if last_alpha != 255 {
+    if *last_alpha != 255 {
         stream.push_str("/GAFF gs\n");
-        last_alpha = 255;
+        *last_alpha = 255;
     }
     stream.push_str("[] 0 d\n");
 
     // Step badges (numbered filled circles)
-    for step in &doc.steps {
+    for step in doc
+        .steps
+        .iter()
+        .filter(|s| layer.holds(s.id, s.created_at_us))
+    {
         if step.color.a == 0
             || !step.pos.0.is_finite()
             || !step.pos.1.is_finite()
@@ -510,23 +558,15 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
         if !cx.is_finite() || !cy.is_finite() {
             continue;
         }
-        if push_alpha_state(
-            &mut stream,
-            step.color,
-            step.opacity,
-            &mut alpha_levels,
-            &mut last_alpha,
-        )
-        .is_none()
-        {
+        if push_alpha_state(stream, step.color, step.opacity, alpha_levels, last_alpha).is_none() {
             continue;
         }
         let r = step.radius_dip.clamp(6.0, 1024.0);
-        push_rgb_fill(&mut stream, step.color);
-        push_circle_path(&mut stream, cx, cy, r, r);
+        push_rgb_fill(stream, step.color);
+        push_circle_path(stream, cx, cy, r, r);
         stream.push_str("f\n");
 
-        push_rgb_fill(&mut stream, contrast_text_color(step.color));
+        push_rgb_fill(stream, contrast_text_color(step.color));
         let label = step.number.to_string();
         let font_size = (r * 1.15).max(8.0);
         let approx_w = (label.len() as f32) * font_size * 0.52;
@@ -539,7 +579,11 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
     }
 
     // Text blocks (Markdown headings, bullets, fenced code blocks, and paragraphs)
-    for text in &doc.texts {
+    for text in doc
+        .texts
+        .iter()
+        .filter(|t| layer.holds(t.id, t.created_at_us))
+    {
         if !text.pos.0.is_finite()
             || !text.pos.1.is_finite()
             || !text.font_size_dip.is_finite()
@@ -554,15 +598,7 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
         if !base_x.is_finite() || !base_y.is_finite() {
             continue;
         }
-        if push_alpha_state(
-            &mut stream,
-            text.color,
-            text.opacity,
-            &mut alpha_levels,
-            &mut last_alpha,
-        )
-        .is_none()
-        {
+        if push_alpha_state(stream, text.color, text.opacity, alpha_levels, last_alpha).is_none() {
             continue;
         }
         let parsed = parse_markdown_lines(&text.markdown);
@@ -611,7 +647,7 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
                         _ => 1.12,
                     };
                     let h_size = (size * scale).max(10.0);
-                    push_rgb_fill(&mut stream, text.color);
+                    push_rgb_fill(stream, text.color);
                     let escaped = escape_pdf_text(&line_text);
                     let _ = writeln!(
                         stream,
@@ -620,7 +656,7 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
                     base_y -= h_size * 1.35;
                 }
                 MarkdownLine::Bullet { text: line_text } => {
-                    push_rgb_fill(&mut stream, text.color);
+                    push_rgb_fill(stream, text.color);
                     let bullet_line = format!("\u{2022} {line_text}");
                     let escaped = escape_pdf_text(&bullet_line);
                     let _ = writeln!(
@@ -651,7 +687,7 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
                     base_y -= line_h;
                 }
                 MarkdownLine::Paragraph { text: line_text } => {
-                    push_rgb_fill(&mut stream, text.color);
+                    push_rgb_fill(stream, text.color);
                     let escaped = escape_pdf_text(&line_text);
                     let _ = writeln!(
                         stream,
@@ -662,12 +698,6 @@ fn render_page_content(doc: &BoardDocument, w: f32, h: f32) -> (String, Vec<u8>)
             }
         }
     }
-
-    if last_alpha != 255 {
-        stream.push_str("/GAFF gs\n");
-        let _ = last_alpha;
-    }
-    (stream, alpha_levels)
 }
 
 /// Exports a single `BoardDocument` to a valid, self-contained vector PDF 1.4 byte buffer.

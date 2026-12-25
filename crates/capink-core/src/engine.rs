@@ -3873,10 +3873,19 @@ fn repair_board_document_ids(doc: &mut BoardDocument) {
         next += 1;
         id
     };
+    // Creation order is lost here, so Redacts are numbered last: they keep covering everything.
+    let redact = |s: &&mut ShapeItem| s.kind == ShapeKind::Redact;
     doc.strokes.iter_mut().for_each(|s| s.id = fresh());
-    doc.shapes.iter_mut().for_each(|s| s.id = fresh());
+    doc.shapes
+        .iter_mut()
+        .filter(|s| !redact(s))
+        .for_each(|s| s.id = fresh());
     doc.texts.iter_mut().for_each(|t| t.id = fresh());
     doc.steps.iter_mut().for_each(|s| s.id = fresh());
+    doc.shapes
+        .iter_mut()
+        .filter(redact)
+        .for_each(|s| s.id = fresh());
 }
 
 fn validate_board_document_finite(doc: &BoardDocument) -> Result<(), serde_json::Error> {
