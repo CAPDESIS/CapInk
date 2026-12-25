@@ -7,6 +7,9 @@
 //!
 //! Painting a Redact on top is enough on screen and in raster exports. A vector export keeps the
 //! bytes of whatever is underneath, so [`censor`] also takes the covered content out.
+//!
+//! The censoring pushes into plain vectors instead of chaining iterators: each `flat_map` or
+//! `collect` over these types is compiled again, and the Windows binary has a size ceiling.
 
 use std::borrow::Cow;
 
@@ -181,47 +184,40 @@ impl Zone {
         (t0 <= t1).then_some((t0, t1))
     }
 
-    /// What is left of this area once `hole` is taken out (up to four pieces).
-    fn minus(self, hole: &Zone) -> Vec<Zone> {
+    /// Pushes what is left of this area once `hole` is taken out (up to four pieces).
+    fn minus(self, hole: &Zone, left: &mut Vec<Zone>) {
         if !self.overlaps(hole) {
-            return vec![self];
+            left.push(self);
+            return;
         }
         let (mid_x0, mid_x1) = (self.x0.max(hole.x0), self.x1.min(hole.x1));
-        [
-            Zone {
-                x1: hole.x0,
-                ..self
-            },
-            Zone {
-                x0: hole.x1,
-                ..self
-            },
-            Zone {
-                x0: mid_x0,
-                x1: mid_x1,
-                y1: hole.y0,
-                ..self
-            },
-            Zone {
-                x0: mid_x0,
-                x1: mid_x1,
-                y0: hole.y1,
-                ..self
-            },
-        ]
-        .into_iter()
-        .filter(Zone::has_area)
-        .collect()
+        for (x0, y0, x1, y1) in [
+            (self.x0, self.y0, hole.x0, self.y1),
+            (hole.x1, self.y0, self.x1, self.y1),
+            (mid_x0, self.y0, mid_x1, hole.y0),
+            (mid_x0, hole.y1, mid_x1, self.y1),
+        ] {
+            let piece = Zone { x0, y0, x1, y1 };
+            if piece.has_area() {
+                left.push(piece);
+            }
+        }
     }
 }
 
-/// Parts of the polyline outside `zone`, or `None` when it never enters it.
-fn outside(points: &[PointSample], zone: &Zone) -> Option<Vec<Vec<PointSample>>> {
+/// Polylines cut out of one, in drawing order.
+type Parts = Vec<Vec<PointSample>>;
+
+/// Pushes the parts of the polyline outside `zone` and tells whether it ever enters it.
+fn outside(points: &[PointSample], zone: &Zone, parts: &mut Parts) -> bool {
     if let [only] = points {
-        return zone.contains(only.x, only.y).then(Vec::new);
+        let hit = zone.contains(only.x, only.y);
+        if !hit {
+            parts.push(vec![*only]);
+        }
+        return hit;
     }
     let mut hit = false;
-    let mut parts = Vec::new();
     let mut current: Vec<PointSample> = Vec::new();
     for pair in points.windows(2) {
         let (a, b) = (pair[0], pair[1]);
@@ -248,32 +244,28 @@ fn outside(points: &[PointSample], zone: &Zone) -> Option<Vec<Vec<PointSample>>>
             parts.push(std::mem::take(&mut current));
         }
         if t1 < 1.0 {
-            current.extend([at(t1), b]);
+            current.push(at(t1));
+            current.push(b);
         }
     }
     if !current.is_empty() {
         parts.push(current);
     }
-    hit.then_some(parts)
+    hit
 }
 
-/// Applies every zone to the polyline; `None` when none of them touches it.
-fn cut(points: &[PointSample], zones: &[Zone]) -> Option<Vec<Vec<PointSample>>> {
+/// The polyline without what the zones cover, and whether any of them touches it.
+fn cut(points: &[PointSample], zones: &[Zone]) -> (Parts, bool) {
     let mut parts = vec![points.to_vec()];
     let mut touched = false;
     for zone in zones {
-        parts = parts
-            .into_iter()
-            .flat_map(|part| match outside(&part, zone) {
-                Some(left) => {
-                    touched = true;
-                    left
-                }
-                None => vec![part],
-            })
-            .collect();
+        let mut left = Vec::new();
+        for part in &parts {
+            touched |= outside(part, zone, &mut left);
+        }
+        parts = left;
     }
-    touched.then_some(parts)
+    (parts, touched)
 }
 
 /// Page and monitor sizes. Widths and font sizes are DIPs on screen and points on the page, so a
@@ -298,21 +290,27 @@ impl View {
 }
 
 fn grown(zones: &[Zone], pad: (f32, f32)) -> Vec<Zone> {
-    zones.iter().map(|z| z.grown(pad)).collect()
+    let mut out = zones.to_vec();
+    for zone in &mut out {
+        *zone = zone.grown(pad);
+    }
+    out
 }
 
 fn censor_stroke(
     view: View,
     stroke: &crate::model::Stroke,
     zones: &[Zone],
-) -> Vec<crate::model::Stroke> {
+    out: &mut Vec<crate::model::Stroke>,
+) {
     if !stroke.base_width_dip.is_finite()
         || stroke
             .points
             .iter()
             .any(|p| !p.x.is_finite() || !p.y.is_finite())
     {
-        return vec![stroke.clone()]; // the exporter never draws it
+        out.push(stroke.clone()); // the exporter never draws it
+        return;
     }
     let base = stroke.base_width_dip.clamp(0.5, 1024.0);
     let half = if stroke.tool == ToolKind::Highlighter || stroke.style != StrokeStyleKind::Solid {
@@ -324,21 +322,20 @@ fn censor_stroke(
             .map(|p| pressure_radius_dip(base, p))
             .fold(0.25, f32::max)
     };
-    let Some(parts) = cut(&stroke.points, &grown(zones, view.pad(half))) else {
-        return vec![stroke.clone()];
-    };
+    let (parts, touched) = cut(&stroke.points, &grown(zones, view.pad(half)));
+    if !touched {
+        out.push(stroke.clone());
+        return;
+    }
     let mut empty = stroke.clone();
     empty.points = Vec::new();
     empty.chunks = Vec::new();
-    parts
-        .into_iter()
-        .map(|points| {
-            let mut piece = empty.clone();
-            piece.points = points;
-            piece.recompute_bounds();
-            piece
-        })
-        .collect()
+    for points in parts {
+        let mut piece = empty.clone();
+        piece.points = points;
+        piece.recompute_bounds();
+        out.push(piece);
+    }
 }
 
 fn piece(shape: &ShapeItem, kind: ShapeKind, start: (f32, f32), end: (f32, f32)) -> ShapeItem {
@@ -350,14 +347,15 @@ fn piece(shape: &ShapeItem, kind: ShapeKind, start: (f32, f32), end: (f32, f32))
     out
 }
 
-fn censor_shape(view: View, shape: &ShapeItem, zones: &[Zone]) -> Vec<ShapeItem> {
+fn censor_shape(view: View, shape: &ShapeItem, zones: &[Zone], out: &mut Vec<ShapeItem>) {
     let (a, b) = (shape.start, shape.end);
     if zones.is_empty()
         || shape.kind == ShapeKind::Redact
         || !shape.width_dip.is_finite()
         || ![a.0, a.1, b.0, b.1].iter().all(|v| v.is_finite())
     {
-        return vec![shape.clone()];
+        out.push(shape.clone());
+        return;
     }
     let width = shape.width_dip.clamp(1.0, 1024.0);
     let pad = view.pad(width * 0.5);
@@ -372,55 +370,54 @@ fn censor_shape(view: View, shape: &ShapeItem, zones: &[Zone]) -> Vec<ShapeItem>
             let head = view.pad((width * 3.5).max(12.0) + width * 0.5);
             let head_covered = shape.kind == ShapeKind::Arrow
                 && zones.iter().any(|z| z.grown(head).contains(b.0, b.1));
-            let shaft = [point(a), point(b)];
-            let parts = cut(&shaft, &inked);
-            if parts.is_none() && !head_covered {
-                return vec![shape.clone()];
+            let (parts, touched) = cut(&[point(a), point(b)], &inked);
+            if !touched && !head_covered {
+                out.push(shape.clone());
+                return;
             }
-            parts
-                .unwrap_or_else(|| vec![shaft.to_vec()])
-                .iter()
-                .map(|part| {
-                    let tip = part[part.len() - 1];
-                    let keeps_head =
-                        shape.kind == ShapeKind::Arrow && !head_covered && (tip.x, tip.y) == b;
-                    line(
-                        part,
-                        if keeps_head {
-                            ShapeKind::Arrow
-                        } else {
-                            ShapeKind::Line
-                        },
-                    )
-                })
-                .collect()
+            for part in &parts {
+                let tip = part[part.len() - 1];
+                let keeps_head =
+                    shape.kind == ShapeKind::Arrow && !head_covered && (tip.x, tip.y) == b;
+                out.push(line(
+                    part,
+                    if keeps_head {
+                        ShapeKind::Arrow
+                    } else {
+                        ShapeKind::Line
+                    },
+                ));
+            }
         }
         ShapeKind::Rect if shape.filled => {
             let mut left = vec![Zone::spanning(a, b)];
             for hole in &inked {
-                left = left.into_iter().flat_map(|z| z.minus(hole)).collect();
+                let mut rest = Vec::new();
+                for z in left {
+                    z.minus(hole, &mut rest);
+                }
+                left = rest;
             }
-            left.iter()
-                .map(|z| piece(shape, ShapeKind::Rect, (z.x0, z.y0), (z.x1, z.y1)))
-                .collect()
+            for z in left {
+                out.push(piece(shape, ShapeKind::Rect, (z.x0, z.y0), (z.x1, z.y1)));
+            }
         }
         ShapeKind::Rect => {
             let z = Zone::spanning(a, b);
             let corners = [(z.x0, z.y0), (z.x1, z.y0), (z.x1, z.y1), (z.x0, z.y1)];
+            let before = out.len();
             let mut touched = false;
-            let mut lines = Vec::new();
             for i in 0..4 {
-                let edge = [point(corners[i]), point(corners[(i + 1) % 4])];
-                let parts = cut(&edge, &inked);
-                touched |= parts.is_some();
-                lines.extend(
-                    parts
-                        .unwrap_or_else(|| vec![edge.to_vec()])
-                        .iter()
-                        .map(|part| line(part, ShapeKind::Line)),
-                );
+                let (parts, hit) = cut(&[point(corners[i]), point(corners[(i + 1) % 4])], &inked);
+                touched |= hit;
+                for part in &parts {
+                    out.push(line(part, ShapeKind::Line));
+                }
             }
-            if touched { lines } else { vec![shape.clone()] }
+            if !touched {
+                out.truncate(before);
+                out.push(shape.clone());
+            }
         }
         ShapeKind::Ellipse => {
             let c = ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
@@ -441,13 +438,11 @@ fn censor_shape(view: View, shape: &ShapeItem, zones: &[Zone]) -> Vec<ShapeItem>
                     && inside_ring(z.x1, z.y1);
                 z.reaches_ellipse(c, outer) && !clear_of_ring
             });
-            if covered {
-                Vec::new()
-            } else {
-                vec![shape.clone()]
+            if !covered {
+                out.push(shape.clone());
             }
         }
-        ShapeKind::Redact => vec![shape.clone()],
+        ShapeKind::Redact => out.push(shape.clone()),
     }
 }
 
@@ -621,21 +616,17 @@ pub(crate) fn censor(doc: &BoardDocument, page_w: f32, page_h: f32) -> Cow<'_, B
     };
 
     let mut out = doc.clone();
-    out.strokes = doc
-        .strokes
-        .iter()
-        .flat_map(|s| censor_stroke(view, s, &over(s.id, s.created_at_us)))
-        .collect();
-    out.shapes = doc
-        .shapes
-        .iter()
-        .flat_map(|s| censor_shape(view, s, &over(s.id, s.created_at_us)))
-        .collect();
-    out.texts = doc
-        .texts
-        .iter()
-        .map(|t| censor_text(view, t, &over(t.id, t.created_at_us)))
-        .collect();
+    out.strokes.clear();
+    for s in &doc.strokes {
+        censor_stroke(view, s, &over(s.id, s.created_at_us), &mut out.strokes);
+    }
+    out.shapes.clear();
+    for s in &doc.shapes {
+        censor_shape(view, s, &over(s.id, s.created_at_us), &mut out.shapes);
+    }
+    for t in &mut out.texts {
+        *t = censor_text(view, t, &over(t.id, t.created_at_us));
+    }
     out.steps.retain(|s| {
         if !s.radius_dip.is_finite() {
             return true;
