@@ -247,9 +247,14 @@ jobs:
           grep -Fq "Page not found | CapInk" "$NOT_FOUND_BODY"
           rm -f "$NOT_FOUND_BODY"
 
-          THEME_JS="$(bash scripts/live-site-curl.sh -fsSL "https://capink.pro/theme-init.js")"
-          echo "Verified /theme-init.js -> ${#THEME_JS} B"
-          printf '%s' "$THEME_JS" | grep -Fq "capink-theme"
+          # Verify the exact URL in the published HTML, including its content hash.
+          THEME_SHA="$(sha256sum web/site/dist/theme-init.js)"
+          THEME_PATH="/theme-init.js?v=${THEME_SHA:0:12}"
+          grep -Fq "src=\"$THEME_PATH\"" "$TMP_HTML"
+          bash scripts/live-site-curl.sh -fsSL "https://capink.pro${THEME_PATH}" -o "$RUNNER_TEMP/live-theme-init.js"
+          cmp web/site/dist/theme-init.js "$RUNNER_TEMP/live-theme-init.js"
+          grep -Fq "capink-theme" "$RUNNER_TEMP/live-theme-init.js"
+          echo "Verified ${THEME_PATH}"
           ROBOTS_TXT="$(bash scripts/live-site-curl.sh -fsSL "https://capink.pro/robots.txt")"
           printf '%s' "$ROBOTS_TXT" | grep -Fq "https://capink.pro/sitemap-index.xml"
           SITEMAP_INDEX="$(bash scripts/live-site-curl.sh -fsSL "https://capink.pro/sitemap-index.xml")"
