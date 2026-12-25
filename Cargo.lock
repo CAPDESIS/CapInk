@@ -43,7 +43,7 @@ dependencies = [
 
 [[package]]
 name = "capink"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "capink-core",
@@ -66,7 +66,7 @@ dependencies = [
 
 [[package]]
 name = "capink-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -75,7 +75,7 @@ dependencies = [
 
 [[package]]
 name = "capink-diag"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "capink-core",
  "crc32fast",
@@ -87,7 +87,7 @@ dependencies = [
 
 [[package]]
 name = "capink-ffi"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "capink-core",
  "capink-license",
@@ -96,7 +96,7 @@ dependencies = [
 
 [[package]]
 name = "capink-license"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "base64",
  "serde",
@@ -109,7 +109,7 @@ dependencies = [
 
 [[package]]
 name = "capink-platform"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "capink-core",
  "capink-diag",
@@ -124,7 +124,7 @@ dependencies = [
 
 [[package]]
 name = "capink-protocol"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "capink-core",
  "serde",
@@ -134,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "capink-render"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "capink-core",
  "png",

@@ -256,8 +256,7 @@ jobs:
           node scripts/generate-manual.mjs --check
 
           cp crates/capink-ffi/include/capink.h all-assets/capink.h
-          cp docs/CapInk-User-Manual.pdf all-assets/CapInk-User-Manual.pdf
-          cp docs/USER_MANUAL.md all-assets/USER_MANUAL.md
+          node scripts/generate-manual.mjs --bundle-dir all-assets
           cp LICENSE-MIT all-assets/LICENSE-MIT
           cp LICENSE-APACHE all-assets/LICENSE-APACHE
           cp Cargo.lock all-assets/Cargo.lock
@@ -277,7 +276,7 @@ jobs:
             local dir="${STAGE}/zip_${out_zip}"
             mkdir -p "$dir"
             cp "all-assets/${src_bin}" "${dir}/capink.exe"
-            cp docs/CapInk-User-Manual.pdf docs/USER_MANUAL.md README.md LICENSE-MIT LICENSE-APACHE "$dir/"
+            cp all-assets/CapInk-User-Manual.pdf all-assets/USER_MANUAL.md README.md LICENSE-MIT LICENSE-APACHE "$dir/"
             (cd "$dir" && zip -9 -q -r "${GITHUB_WORKSPACE}/all-assets/${out_zip}" .)
             unzip -t "all-assets/${out_zip}" >/dev/null
             ZIP_LIST="$(unzip -Z1 "all-assets/${out_zip}")"
@@ -291,7 +290,7 @@ jobs:
             mkdir -p "$dir"
             cp "all-assets/${src_bin}" "${dir}/capink"
             chmod +x "${dir}/capink"
-            cp docs/CapInk-User-Manual.pdf docs/USER_MANUAL.md README.md LICENSE-MIT LICENSE-APACHE "$dir/"
+            cp all-assets/CapInk-User-Manual.pdf all-assets/USER_MANUAL.md README.md LICENSE-MIT LICENSE-APACHE "$dir/"
             tar -czf "all-assets/${out_tgz}" -C "$dir" capink CapInk-User-Manual.pdf USER_MANUAL.md README.md LICENSE-MIT LICENSE-APACHE
             TGZ_LIST="$(tar -tzf "all-assets/${out_tgz}")"
             printf '%s\n' "$TGZ_LIST" | grep -Fxq "CapInk-User-Manual.pdf"
