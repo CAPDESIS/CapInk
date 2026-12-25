@@ -16,6 +16,7 @@ use capink_core::model::{
     StrokeStyleKind, TextItem, ToolKind, iter_markdown_lines, rainbow_color_at_arc,
     sanitize_font_family,
 };
+use capink_core::redact::{paint_layers, redact_hides_fading};
 use capink_core::{
     CapInkEngine, DirtyTile, KeyCapEntry, KeyCastPosition, QualityTier, format_keycast_token,
 };
@@ -1295,10 +1296,14 @@ impl WindowsD2dSurface {
             engine.frozen_frame_generation(),
         );
         let cur_counts = CommittedCounts::from_engine(engine);
-        let cache_hit = self.res.as_ref().is_some_and(|r| {
-            r.committed_cache.is_some() && r.committed_cache_key == Some(cache_key)
-        });
-        let incremental_base = if !cache_hit {
+        // Fading ink older than a Redact must stay under it, so it is drawn with the committed
+        // layers (repainted every frame) instead of on top of the cache.
+        let fading_under_redact = redact_hides_fading(&engine.doc);
+        let cache_hit = !fading_under_redact
+            && self.res.as_ref().is_some_and(|r| {
+                r.committed_cache.is_some() && r.committed_cache_key == Some(cache_key)
+            });
+        let incremental_base = if !cache_hit && !fading_under_redact {
             self.res.as_ref().and_then(|r| {
                 let _ = r.committed_cache.as_ref()?;
                 let pk = r.committed_cache_key?;
@@ -1446,53 +1451,80 @@ impl WindowsD2dSurface {
                             surf_h,
                         );
 
-                        for stroke in &engine.doc.strokes {
-                            if !stroke.fading {
-                                draw_d2d_stroke(
-                                    res,
-                                    stroke,
-                                    surf_w,
-                                    surf_h,
-                                    qtier,
-                                    pressure_params,
-                                    stroke_scratch,
-                                )?;
+                        for layer in paint_layers(&engine.doc.shapes) {
+                            for stroke in &engine.doc.strokes {
+                                if (!stroke.fading || fading_under_redact)
+                                    && layer.holds(stroke.id, stroke.created_at_us)
+                                {
+                                    draw_d2d_stroke(
+                                        res,
+                                        stroke,
+                                        surf_w,
+                                        surf_h,
+                                        qtier,
+                                        pressure_params,
+                                        stroke_scratch,
+                                    )?;
+                                }
                             }
-                        }
-                        for shape in &engine.doc.shapes {
-                            if !shape.fading {
+                            for shape in &engine.doc.shapes {
+                                if (!shape.fading || fading_under_redact)
+                                    && shape.kind != ShapeKind::Redact
+                                    && layer.holds(shape.id, shape.created_at_us)
+                                {
+                                    draw_d2d_shape_with_frozen(
+                                        res,
+                                        shape,
+                                        engine.frozen_frame.as_ref(),
+                                        surf_w,
+                                        surf_h,
+                                    );
+                                }
+                            }
+                            if !engine.doc.texts.is_empty()
+                                && let Some(dw) = res.dwrite.as_ref()
+                            {
+                                for text in &engine.doc.texts {
+                                    if (!text.fading || fading_under_redact)
+                                        && layer.holds(text.id, text.created_at_us)
+                                    {
+                                        draw_d2d_text(
+                                            res,
+                                            dw,
+                                            text,
+                                            surf_w,
+                                            surf_h,
+                                            utf16_scratch,
+                                        )?;
+                                    }
+                                }
+                            }
+                            if !engine.doc.steps.is_empty()
+                                && let Some(dw) = res.dwrite.as_ref()
+                            {
+                                for step in &engine.doc.steps {
+                                    if (!step.fading || fading_under_redact)
+                                        && layer.holds(step.id, step.created_at_us)
+                                    {
+                                        draw_d2d_step_badge(
+                                            res,
+                                            dw,
+                                            step,
+                                            surf_w,
+                                            surf_h,
+                                            utf16_scratch,
+                                        )?;
+                                    }
+                                }
+                            }
+                            if let Some(redact) = layer.redact {
                                 draw_d2d_shape_with_frozen(
                                     res,
-                                    shape,
+                                    redact,
                                     engine.frozen_frame.as_ref(),
                                     surf_w,
                                     surf_h,
                                 );
-                            }
-                        }
-                        if !engine.doc.texts.is_empty()
-                            && let Some(dw) = res.dwrite.as_ref()
-                        {
-                            for text in &engine.doc.texts {
-                                if !text.fading {
-                                    draw_d2d_text(res, dw, text, surf_w, surf_h, utf16_scratch)?;
-                                }
-                            }
-                        }
-                        if !engine.doc.steps.is_empty()
-                            && let Some(dw) = res.dwrite.as_ref()
-                        {
-                            for step in &engine.doc.steps {
-                                if !step.fading {
-                                    draw_d2d_step_badge(
-                                        res,
-                                        dw,
-                                        step,
-                                        surf_w,
-                                        surf_h,
-                                        utf16_scratch,
-                                    )?;
-                                }
                             }
                         }
                     }
@@ -1504,8 +1536,10 @@ impl WindowsD2dSurface {
             draw_res?;
             end_res?;
 
-            res.committed_cache_key = Some(cache_key);
-            res.committed_counts = Some(cur_counts);
+            // Fading ink baked above expires without bumping `committed_revision`, so this cache
+            // must not be reused or appended to.
+            res.committed_cache_key = (!fading_under_redact).then_some(cache_key);
+            res.committed_counts = (!fading_under_redact).then_some(cur_counts);
         }
 
         let backbuffer = res
@@ -1546,7 +1580,7 @@ impl WindowsD2dSurface {
 
                 res.d2d_ctx.SetTransform(&zoom_mat);
                 for stroke in &engine.doc.strokes {
-                    if stroke.fading {
+                    if stroke.fading && !fading_under_redact {
                         draw_d2d_stroke(
                             res,
                             stroke,
@@ -1559,7 +1593,7 @@ impl WindowsD2dSurface {
                     }
                 }
                 for shape in &engine.doc.shapes {
-                    if shape.fading {
+                    if shape.fading && !fading_under_redact && shape.kind != ShapeKind::Redact {
                         draw_d2d_shape_with_frozen(
                             res,
                             shape,
@@ -1571,12 +1605,12 @@ impl WindowsD2dSurface {
                 }
                 if let Some(dw) = res.dwrite.as_ref() {
                     for text in &engine.doc.texts {
-                        if text.fading {
+                        if text.fading && !fading_under_redact {
                             draw_d2d_text(res, dw, text, surf_w, surf_h, utf16_scratch)?;
                         }
                     }
                     for step in &engine.doc.steps {
-                        if step.fading {
+                        if step.fading && !fading_under_redact {
                             draw_d2d_step_badge(res, dw, step, surf_w, surf_h, utf16_scratch)?;
                         }
                     }
@@ -4207,6 +4241,69 @@ mod tests {
             let _ = staging.Unmap();
             Some(out)
         }
+    }
+
+    #[test]
+    fn live_warp_fading_ink_baked_under_redact_leaves_no_ghost_in_committed_cache() {
+        use capink_core::{
+            EngineConfig, MonitorId, MonitorRect, PenButton, PointerPhase, PointerSource,
+        };
+
+        let win = HiddenD2dTestWindow::new(640, 360);
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 360, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        engine.set_board_mode(BoardMode::Transparent);
+        engine.set_grid_style(GridStyle::Blank);
+        let mut surface = WindowsD2dSurface::new_with_backend(
+            win.hwnd.0 as isize,
+            640,
+            360,
+            1.0,
+            RendererBackend::Software,
+        )
+        .unwrap();
+
+        let mut drag = |tool: ToolKind, from: (f32, f32), to: (f32, f32), at: u64| {
+            engine.active_tool = tool;
+            for (phase, (x, y), t) in [
+                (PointerPhase::Down, from, at),
+                (PointerPhase::Move, to, at + 500),
+                (PointerPhase::Up, to, at + 1_000),
+            ] {
+                engine.handle_pointer(
+                    PointerSource::Mouse,
+                    PenButton::Primary,
+                    phase,
+                    PointSample::new(x, y, 0.5, t),
+                );
+            }
+        };
+        drag(ToolKind::Laser, (0.1, 0.2), (0.3, 0.2), 1_000_000);
+        drag(ToolKind::Redact, (0.6, 0.4), (0.8, 0.6), 1_500_000);
+        drag(ToolKind::Laser, (0.1, 0.8), (0.3, 0.8), 2_000_000);
+
+        // Painted pixels around a horizontal trail at `y` px, away from the Redact.
+        let inked = |bgra: &[u8], y: usize| {
+            (y - 8..y + 8)
+                .flat_map(|py| (48..208).map(move |px| (py * 640 + px) * 4 + 3))
+                .filter(|&alpha| bgra[alpha] != 0)
+                .count()
+        };
+
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+        let baked = read_committed_cache_bgra(&surface).unwrap();
+        assert!(
+            inked(&baked, 72) > 0 && inked(&baked, 288) > 0,
+            "both trails are painted into the cache while the older one is under the Redact"
+        );
+
+        // The first trail expires, the newer one is still fading.
+        engine.tick(3_300_000);
+        assert_eq!(engine.doc.strokes.len(), 1);
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+        let after = read_committed_cache_bgra(&surface).unwrap();
+        assert_eq!(inked(&after, 72), 0, "expired trail left in the cache");
+        assert_eq!(inked(&after, 288), 0, "fading trail left in the cache");
     }
 
     #[test]
