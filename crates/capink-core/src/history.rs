@@ -1,37 +1,63 @@
 use crate::model::{ShapeItem, StepBadgeItem, Stroke, TextItem};
 use std::collections::VecDeque;
 
+/// Reversible vector ink mutation recorded on the undo/redo stack.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HistoryOp {
+    /// Appends a completed freehand stroke.
     AddStroke(Stroke),
+    /// Removes a stroke at `index` (e.g., eraser stroke).
     RemoveStroke {
+        /// Original index inside the page stroke list.
         index: usize,
+        /// Removed stroke value.
         stroke: Stroke,
     },
+    /// Appends a geometric shape item.
     AddShape(ShapeItem),
+    /// Removes a shape item at `index`.
     RemoveShape {
+        /// Original index inside the page shape list.
         index: usize,
+        /// Removed shape value.
         shape: ShapeItem,
     },
+    /// Appends a text block annotation.
     AddText(TextItem),
+    /// Removes a text block annotation at `index`.
     RemoveText {
+        /// Original index inside the page text list.
         index: usize,
+        /// Removed text block value.
         text: TextItem,
     },
+    /// Replaces an existing text block at `index`.
     ReplaceText {
+        /// Index inside the page text list.
         index: usize,
+        /// Text block value before editing.
         previous: TextItem,
+        /// Text block value after editing.
         next: TextItem,
     },
+    /// Appends a numbered step badge annotation.
     AddStep(StepBadgeItem),
+    /// Removes a step badge annotation at `index`.
     RemoveStep {
+        /// Original index inside the page step list.
         index: usize,
+        /// Removed step badge value.
         step: StepBadgeItem,
     },
+    /// Clears all annotations on the active page in one atomic operation.
     ClearBoard {
+        /// Strokes removed by clearing.
         strokes: Vec<Stroke>,
+        /// Shapes removed by clearing.
         shapes: Vec<ShapeItem>,
+        /// Text blocks removed by clearing.
         texts: Vec<TextItem>,
+        /// Step badges removed by clearing.
         steps: Vec<StepBadgeItem>,
     },
 }
@@ -74,6 +100,7 @@ pub fn estimate_op_bytes(op: &HistoryOp) -> usize {
     }
 }
 
+/// Bounded undo/redo stack enforcing both depth and estimated heap byte limits.
 #[derive(Debug, Clone)]
 pub struct HistoryStack {
     undo_stack: VecDeque<HistoryOp>,
@@ -91,6 +118,7 @@ impl Default for HistoryStack {
 }
 
 impl HistoryStack {
+    /// Creates a new history stack with `max_depth` (floored to 16) and [`MAX_HISTORY_BYTES`].
     pub fn new(max_depth: usize) -> Self {
         Self {
             undo_stack: VecDeque::new(),
@@ -109,6 +137,7 @@ impl HistoryStack {
         self.trim_redo();
     }
 
+    /// Returns the estimated heap footprint of the undo stack in bytes.
     pub fn undo_bytes(&self) -> usize {
         self.undo_bytes
     }
@@ -147,40 +176,47 @@ impl HistoryStack {
         self.trim_undo();
     }
 
+    /// Updates the maximum operation depth (floored to 16) and trims excess entries.
     pub fn set_max_depth(&mut self, max_depth: usize) {
         self.max_depth = max_depth.max(16);
         self.trim_undo();
         self.trim_redo();
     }
 
+    /// Pushes a new operation onto the undo stack and clears the redo stack.
     pub fn push(&mut self, op: HistoryOp) {
         self.redo_stack.clear();
         self.redo_bytes = 0;
         self.append_undo(op);
     }
 
+    /// Pops and returns the most recent undo operation, if any.
     pub fn pop_undo(&mut self) -> Option<HistoryOp> {
         let op = self.undo_stack.pop_back()?;
         self.undo_bytes = self.undo_bytes.saturating_sub(estimate_op_bytes(&op));
         Some(op)
     }
 
+    /// Pushes an undone operation onto the redo stack, trimming to budget.
     pub fn push_redo(&mut self, op: HistoryOp) {
         self.redo_bytes += estimate_op_bytes(&op);
         self.redo_stack.push_back(op);
         self.trim_redo();
     }
 
+    /// Pops and returns the most recent redo operation, if any.
     pub fn pop_redo(&mut self) -> Option<HistoryOp> {
         let op = self.redo_stack.pop_back()?;
         self.redo_bytes = self.redo_bytes.saturating_sub(estimate_op_bytes(&op));
         Some(op)
     }
 
+    /// Pushes an operation onto the undo stack without clearing the redo stack.
     pub fn push_undo_direct(&mut self, op: HistoryOp) {
         self.append_undo(op);
     }
 
+    /// Removes all entries from both the undo and redo stacks.
     pub fn clear(&mut self) {
         self.undo_stack.clear();
         self.redo_stack.clear();
@@ -188,10 +224,12 @@ impl HistoryStack {
         self.redo_bytes = 0;
     }
 
+    /// Returns `true` if there is at least one operation available to undo.
     pub fn can_undo(&self) -> bool {
         !self.undo_stack.is_empty()
     }
 
+    /// Returns `true` if there is at least one operation available to redo.
     pub fn can_redo(&self) -> bool {
         !self.redo_stack.is_empty()
     }

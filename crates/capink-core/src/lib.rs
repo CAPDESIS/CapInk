@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(missing_docs)]
 //! CapInk Core Engine: persistent configuration, normalized vector ink model,
 //! One-Euro smoothing, strict palm rejection, 256px dirty-tile bitset tracking,
 //! adaptive quality tiers, AltGr-safe US/LATAM hotkeys, multi-page undo/redo
@@ -16,21 +17,37 @@
 //! assert!(debouncer.try_trigger(DebounceKey::Repeatable, 1_050));
 //! ```
 
+/// Persistent configuration types and validation helpers.
 pub mod config;
+/// Deterministic action debouncing and single-flight guards.
 pub mod debounce;
+/// Main drawing engine state machine and presenter helpers.
 pub mod engine;
+/// Pure-Rust PDF 1.4 board and deck exporter.
 pub mod export_pdf;
+/// One-Euro pointer smoothing and variable-width stroke tessellation.
 pub mod filter;
+/// Hardware probing and adaptive performance profile recommendations.
 pub mod hardware;
+/// Multi-page undo/redo history stack.
 pub mod history;
+/// AltGr-safe US/LATAM keyboard layout mapping and hotkey bindings.
 pub mod hotkeys;
+/// Localized UI string tables and formatting helpers.
 pub mod i18n;
+/// Normalized vector ink document model and color utilities.
 pub mod model;
+/// Strict stylus-only palm rejection state machine.
 pub mod palm;
+/// Adaptive rendering quality tier controller.
 pub mod quality;
+/// High-level action and toolbar dispatch producing host effects.
 pub mod session;
+/// Compact 256px dirty-tile invalidation bitset.
 pub mod tiles;
+/// Temporary file cleanup utilities.
 pub mod tmpsweep;
+/// Floating toolbar layout, palette, and hit-testing logic.
 pub mod toolbar;
 
 pub use config::{

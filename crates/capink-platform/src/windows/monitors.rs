@@ -43,6 +43,7 @@ pub(crate) fn sort_monitors_primary_first(entries: &mut [(bool, MonitorRect)]) -
         .collect()
 }
 
+/// Enumerates connected Win32 monitors as `MonitorRect` entries.
 pub fn enumerate_monitors() -> Vec<MonitorRect> {
     let mut collected: Vec<(bool, MonitorRect)> = Vec::new();
     let ptr = &mut collected as *mut Vec<(bool, MonitorRect)>;
@@ -62,6 +63,7 @@ pub fn enumerate_monitors() -> Vec<MonitorRect> {
 }
 
 #[derive(Debug, Default, Clone, Copy)]
+/// Windows display probe backed by `EnumDisplayMonitors`.
 pub struct WindowsDisplayProbe;
 
 impl crate::traits::DisplayProbe for WindowsDisplayProbe {

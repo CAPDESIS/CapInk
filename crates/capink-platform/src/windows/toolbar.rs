@@ -96,16 +96,27 @@ pub(crate) const WM_APP_SET_CAPTURE_VISIBILITY: u32 = WM_APP + 5;
 pub(crate) const WM_APP_REFRESH_APPEARANCE: u32 = WM_APP + 6;
 pub(crate) const WM_APP_RELOAD_TOOLBAR: u32 = WM_APP + 7;
 
+/// Overlay command ID: toggle freeze/zoom mode.
 pub const EXEC_ACTION_TOGGLE_FREEZE_ZOOM: usize = 1;
+/// Overlay command ID: toggle overlay visibility.
 pub const EXEC_ACTION_TOGGLE_OVERLAY: usize = 2;
+/// Overlay command ID: quit application.
 pub const EXEC_ACTION_QUIT: usize = 3;
+/// Overlay command ID: copy screenshot to clipboard.
 pub const EXEC_ACTION_SCREENSHOT: usize = 4;
+/// Overlay command ID: save snapshot as PNG.
 pub const EXEC_ACTION_SAVE_PNG: usize = 5;
+/// Overlay command ID: export session as PDF.
 pub const EXEC_ACTION_EXPORT_PDF: usize = 6;
+/// Overlay command ID: capture loupe region.
 pub const EXEC_ACTION_CAPTURE_LOUPE: usize = 7;
+/// Overlay command ID: toggle magnifier loupe.
 pub const EXEC_ACTION_TOGGLE_LOUPE: usize = 8;
+/// Overlay command ID: open settings dialog.
 pub const EXEC_ACTION_OPEN_SETTINGS: usize = 9;
+/// Overlay command ID: toggle camera bubble.
 pub const EXEC_ACTION_TOGGLE_CAMERA: usize = 10;
+/// Overlay command ID: clear drawing board.
 pub const EXEC_ACTION_CLEAR_BOARD: usize = 11;
 
 const TIMER_TOOLBAR_ANIM: usize = 1;
@@ -419,8 +430,10 @@ struct ToolbarState {
     cached_icons: Option<CachedIconGeometries>,
 }
 
+/// Handle to the floating non-activating Win32 toolbar window.
 #[derive(Clone)]
 pub struct ToolbarWindow {
+    /// Underlying Win32 window handle.
     pub hwnd: HWND,
     pending_monitor: Arc<Mutex<Option<MonitorRect>>>,
     pending_appearance: Arc<Mutex<Option<PendingAppearance>>>,
@@ -857,6 +870,7 @@ fn hide_tooltip(rc: &Rc<RefCell<ToolbarState>>) {
 }
 
 impl ToolbarWindow {
+    /// Creates the floating toolbar window using default configuration.
     pub fn create(
         hinstance: HINSTANCE,
         engine: Arc<Mutex<CapInkEngine>>,
@@ -880,6 +894,7 @@ impl ToolbarWindow {
         )
     }
 
+    /// Creates the floating toolbar window with explicit palette and origin.
     pub fn create_with_options(
         hinstance: HINSTANCE,
         engine: Arc<Mutex<CapInkEngine>>,
@@ -919,6 +934,7 @@ impl ToolbarWindow {
         Ok(tb)
     }
 
+    /// Creates the floating toolbar window initialized from `app_config`.
     #[allow(clippy::too_many_arguments)]
     pub fn create_with_app_config(
         hinstance: HINSTANCE,
@@ -947,6 +963,7 @@ impl ToolbarWindow {
         )
     }
 
+    /// Creates the floating toolbar window with explicit `toolbar_config` and persistence path.
     #[allow(clippy::too_many_arguments)]
     pub fn create_with_config(
         hinstance: HINSTANCE,
@@ -1304,6 +1321,7 @@ impl ToolbarWindow {
     }
 }
 
+/// Applies capture visibility affinity (`WDA_EXCLUDEFROMCAPTURE` or `WDA_NONE`) to `hwnd`.
 pub fn apply_capture_visibility(hwnd: HWND, visibility: CaptureVisibility) {
     let flag = match visibility {
         CaptureVisibility::ExcludedFromCapture => WDA_EXCLUDEFROMCAPTURE,

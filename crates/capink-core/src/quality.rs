@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+/// Rendering quality tier ordered from lowest latency to highest visual fidelity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum QualityTier {
     /// Minimum latency mode: disables shadows/halo AA, forces battery power-save.
@@ -12,6 +13,7 @@ pub enum QualityTier {
     Q3Ultra = 3,
 }
 
+/// Policy parameters governing adaptive quality tier transitions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct QualityPolicy {
@@ -59,10 +61,12 @@ const fn clamp_quality_tier(tier: QualityTier, max_tier: QualityTier) -> Quality
 }
 
 impl QualityController {
+    /// Creates a controller with `policy` and `QualityTier::Q3Ultra` as the ceiling.
     pub const fn new(policy: QualityPolicy) -> Self {
         Self::with_max_tier(policy, QualityTier::Q3Ultra)
     }
 
+    /// Creates a controller with `policy` capped at `max_tier`.
     pub const fn with_max_tier(policy: QualityPolicy, max_tier: QualityTier) -> Self {
         Self {
             policy,
@@ -74,10 +78,12 @@ impl QualityController {
         }
     }
 
+    /// Returns the configured maximum quality tier.
     pub const fn max_tier(&self) -> QualityTier {
         self.max_tier
     }
 
+    /// Updates the policy and ceiling tier, clamping the current tier and resetting hysteresis counters.
     pub fn set_policy_and_max_tier(&mut self, policy: QualityPolicy, max_tier: QualityTier) {
         self.policy = policy;
         self.max_tier = max_tier;
@@ -86,6 +92,7 @@ impl QualityController {
         self.consecutive_under_budget = 0;
     }
 
+    /// Returns the active quality tier after applying battery power-save and ceiling clamps.
     pub const fn current_tier(&self) -> QualityTier {
         if self.on_battery && self.policy.force_q0_on_battery {
             QualityTier::Q0LowLatency
@@ -94,10 +101,12 @@ impl QualityController {
         }
     }
 
+    /// Updates whether the host is currently running on battery power.
     pub fn set_on_battery(&mut self, on_battery: bool) {
         self.on_battery = on_battery;
     }
 
+    /// Records a measured frame duration in microseconds and returns the resulting tier.
     pub fn record_frame_time_us(&mut self, frame_time_us: u64) -> QualityTier {
         if self.on_battery && self.policy.force_q0_on_battery {
             return QualityTier::Q0LowLatency;

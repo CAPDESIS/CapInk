@@ -91,6 +91,7 @@ impl OneEuroFilter2D {
         }
     }
 
+    /// Clears internal filter state so the next point starts a fresh stroke.
     pub fn reset(&mut self) {
         self.last_ts_us = None;
         self.x_filter.reset();
@@ -99,6 +100,7 @@ impl OneEuroFilter2D {
         self.dy_filter.reset();
     }
 
+    /// Filters a raw pointer coordinate sampled at `timestamp_us` (microseconds).
     pub fn filter_point(&mut self, x: f32, y: f32, timestamp_us: u64) -> (f32, f32) {
         if !x.is_finite() || !y.is_finite() {
             return if self.x_filter.initialized && self.y_filter.initialized {
@@ -156,15 +158,20 @@ impl OneEuroFilter2D {
 /// GPU-ready vertex for variable-width pressure stroke ribbon rendering.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct RibbonVertex {
+    /// X coordinate in DIPs.
     pub x: f32,
+    /// Y coordinate in DIPs.
     pub y: f32,
+    /// Signed distance from the stroke centerline normalized for anti-aliasing.
     pub edge_distance: f32,
 }
 
 /// A tessellated triangle-strip ribbon representing a variable-width stroke in DIP coordinates.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StrokeRibbon {
+    /// Tessellated ribbon vertices.
     pub vertices: Vec<RibbonVertex>,
+    /// Triangle indices referencing [`Self::vertices`].
     pub indices: Vec<u32>,
 }
 

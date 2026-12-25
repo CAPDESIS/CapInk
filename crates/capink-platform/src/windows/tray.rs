@@ -250,133 +250,255 @@ const IDM_KEYCAST_ROWS_5: usize = 4436;
 const IDM_TOOL_ERASER_STROKE: usize = 4440;
 const IDM_TOOL_ERASER_AREA: usize = 4441;
 
+/// User action triggered from the system tray context menu.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TrayAction {
+    /// Toggle overlay visibility.
     ToggleOverlay,
+    /// Toggle kernel click-through mode.
     ToggleClickThrough,
+    /// Toggle toolbar exclusion from screen capture.
     ToggleToolbarCaptureVisibility,
+    /// Toggle freeze/zoom screen mode.
     ToggleFreezeZoom,
+    /// Select active board background mode.
     SetBoardMode(BoardMode),
+    /// Set custom board background color.
     SetCustomBoardColor(ColorRgba),
+    /// Select board grid overlay style.
     SetGridStyle(GridStyle),
+    /// Select monitor targeting mode.
     SetMonitorTarget(MonitorTargetMode),
+    /// Switch active monitor by index.
     SwitchMonitor(usize),
+    /// Select toolbar color theme.
     SetTheme(ToolbarTheme),
+    /// Select UI language setting.
     SetLanguage(LanguageSetting),
+    /// Select performance profile.
     SetProfile(PerformanceProfile),
+    /// Select target frame rate in Hz.
     SetTargetFps(u16),
+    /// Select stroke width preset index.
     SetStrokeWidthPreset(u8),
+    /// Toggle filled shapes mode.
     ToggleShapeFilled,
+    /// Select active stroke style.
     SetStrokeStyle(StrokeStyleKind),
+    /// Select active drawing tool.
     SelectTool(ToolKind),
+    /// Set text tool font family.
     SetTextFont(String),
+    /// Toggle bold text formatting.
     ToggleTextBold,
+    /// Toggle italic text formatting.
     ToggleTextItalic,
+    /// Toggle pill backdrop behind text annotations.
     ToggleTextBackdrop,
+    /// Open the settings dialog.
     OpenSettings,
+    /// Open the user manual.
     OpenUserManual,
+    /// Toggle reduced motion preference.
     ToggleReducedMotion,
+    /// Toggle auto-hide toolbar while drawing.
     ToggleAutoHide,
+    /// Toggle cursor ring indicator.
     ToggleCursorRing,
+    /// Toggle click ripple feedback.
     ToggleClickRipples,
+    /// Toggle presenter HUD overlay.
     TogglePresenterHud,
+    /// Toggle presenter timer visibility.
     ToggleTimer,
+    /// Add one minute to the presenter timer.
     TimerPlusMinute,
+    /// Reset the presenter timer.
     TimerReset,
+    /// Toggle magnifier loupe.
     ToggleLoupe,
+    /// Toggle rainbow ink mode.
     ToggleRainbowInk,
+    /// Toggle fading ink mode.
     ToggleFadingInk,
+    /// Set fading ink lifetime in milliseconds.
     SetFadingLifetimeMs(u64),
+    /// Toggle automatic session saving.
     ToggleAutoSaveSessions,
+    /// Toggle spotlight cursor tracking.
     ToggleSpotlightFollowCursor,
+    /// Set spotlight dim overlay opacity.
     SetSpotlightDimOpacity(f32),
+    /// Toggle cursor highlight halo.
     ToggleCursorHighlight,
+    /// Set cursor highlight halo shape.
     SetCursorHaloShape(CursorHighlightShape),
+    /// Toggle dashed cursor highlight halo.
     SetCursorHaloDashed(bool),
+    /// Set cursor highlight halo color.
     SetCursorHaloColor(ColorRgba),
+    /// Set cursor highlight halo radius.
     SetCursorHaloRadius(f32),
+    /// Toggle floating camera bubble.
     ToggleCameraBubble,
+    /// Set camera bubble shape.
     SetCameraShape(CameraShape),
+    /// Set camera zoom multiplier.
     SetCameraZoom(f32),
+    /// Set camera color filter.
     SetCameraFilter(CameraFilter),
+    /// Set camera ring light style.
     SetCameraRingLight(CameraRingLight),
+    /// Toggle horizontal mirror on camera feed.
     ToggleCameraMirror,
+    /// Toggle camera bubble border.
     ToggleCameraBorder,
+    /// Toggle camera bubble drop shadow.
     ToggleCameraShadow,
+    /// Toggle presenter label on camera bubble.
     ToggleCameraLabel,
+    /// Toggle excluding camera bubble from capture.
     ToggleCameraExcludeCapture,
+    /// Set camera bubble opacity.
     SetCameraOpacity(f32),
+    /// Set camera bubble size.
     SetCameraSize(f32),
+    /// Cycle camera bubble corner anchor.
     CycleCameraCorner,
+    /// Select active camera device index.
     SetCameraDevice(u32),
+    /// Toggle KeyCast input HUD.
     ToggleKeyCastHud,
+    /// Toggle mouse click display in KeyCast HUD.
     ToggleKeyCastMouseClicks,
+    /// Toggle KeyCast action labels.
     ToggleKeyCastActionLabel,
+    /// Toggle compact keycap symbols in KeyCast HUD.
     ToggleKeyCastCompactSymbols,
+    /// Set KeyCast HUD visual style.
     SetKeyCastStyle(KeyCastStyle),
+    /// Set KeyCast HUD scale percentage.
     SetKeyCastScalePct(u16),
+    /// Set KeyCast HUD opacity percentage.
     SetKeyCastOpacityPct(u8),
+    /// Set maximum visible KeyCast rows.
     SetKeyCastMaxVisible(u8),
+    /// Set KeyCast item display duration in milliseconds.
     SetKeyCastDurationMs(u64),
+    /// Set KeyCast screen position.
     SetKeyCastPosition(KeyCastPosition),
+    /// Toggle launch at OS startup.
     ToggleAutostart,
+    /// Copy screenshot to clipboard.
     ScreenshotClipboard,
+    /// Save snapshot as PNG file.
     SaveSnapshotPng,
+    /// Export current session to PDF.
     ExportPdf,
+    /// Export diagnostics bundle.
     ExportDiagnostics,
+    /// Clear drawing board.
     ClearBoard,
+    /// Quit application.
     Quit,
 }
 
+/// Snapshot of runtime state rendered into the system tray context menu.
 #[derive(Debug, Clone)]
 pub struct TrayMenuState {
+    /// Whether the overlay is currently visible.
     pub overlay_visible: bool,
+    /// Whether click-through mode is enabled.
     pub click_through: bool,
+    /// Whether the toolbar is excluded from screen capture.
     pub toolbar_excluded_from_capture: bool,
+    /// Whether freeze/zoom mode is active.
     pub frozen: bool,
+    /// Active board background mode.
     pub board_mode: BoardMode,
+    /// Custom board background color.
     pub custom_board_color: ColorRgba,
+    /// Active grid overlay style.
     pub grid_style: GridStyle,
+    /// Total number of detected monitors.
     pub monitor_count: usize,
+    /// Index of the currently active monitor.
     pub active_monitor_idx: usize,
+    /// Active monitor targeting mode.
     pub monitor_target: MonitorTargetMode,
+    /// Active toolbar theme.
     pub theme: ToolbarTheme,
+    /// Configured UI language setting.
     pub language: LanguageSetting,
+    /// Selected performance profile.
     pub profile: PerformanceProfile,
+    /// Hardware-recommended performance profile.
     pub recommended_profile: PerformanceProfile,
+    /// Target frame rate in Hz.
     pub target_fps: u16,
+    /// Refresh rate of the active monitor in Hz.
     pub active_monitor_hz: u16,
+    /// Whether reduced motion is active.
     pub reduced_motion: bool,
+    /// Whether the toolbar auto-hides while drawing.
     pub auto_hide_while_drawing: bool,
+    /// Whether the cursor ring indicator is enabled.
     pub cursor_ring: bool,
+    /// Whether click ripple effects are enabled.
     pub click_ripples: bool,
+    /// Whether the presenter HUD is visible.
     pub presenter_hud: bool,
+    /// Whether the presenter timer is visible.
     pub timer_visible: bool,
+    /// Whether the magnifier loupe is enabled.
     pub loupe_enabled: bool,
+    /// Whether rainbow ink mode is enabled.
     pub rainbow_ink: bool,
+    /// Whether fading ink mode is enabled.
     pub fading_ink: bool,
+    /// Fading ink lifetime in milliseconds.
     pub fading_lifetime_ms: u64,
+    /// Whether automatic session saving is enabled.
     pub auto_save_sessions: bool,
+    /// Whether spotlight follows the cursor.
     pub spotlight_follow_cursor: bool,
+    /// Spotlight dim overlay opacity.
     pub spotlight_dim_opacity: f32,
+    /// Active pen stroke width in DIPs.
     pub active_pen_width_dip: f32,
+    /// Currently selected drawing tool.
     pub active_tool: ToolKind,
+    /// Whether shapes are drawn filled.
     pub shape_filled: bool,
+    /// Active stroke style.
     pub stroke_style: StrokeStyleKind,
+    /// Active text tool font family.
     pub text_font_family: String,
+    /// Whether text annotations are bold.
     pub text_bold: bool,
+    /// Whether text annotations are italic.
     pub text_italic: bool,
+    /// Whether text annotations have a pill backdrop.
     pub text_background_pill: bool,
+    /// Account license badge displayed in the tray menu.
     pub account_badge: AccountLicenseBadge,
+    /// Cursor highlight halo configuration.
     pub cursor_highlight: CursorHighlightConfig,
+    /// KeyCast HUD configuration.
     pub keycast: KeyCastConfig,
+    /// Whether the camera bubble is currently active.
     pub camera_active: bool,
+    /// Camera bubble configuration.
     pub camera: CameraBubbleConfig,
+    /// Names of available video capture devices.
     pub camera_devices: Vec<String>,
+    /// Whether launch at startup is enabled.
     pub autostart: bool,
+    /// Resolved UI locale.
     pub locale: Locale,
 }
 
+/// Windows notification-area (system tray) icon handle and lifetime guard.
 pub struct TrayIcon {
     nid: NOTIFYICONDATAW,
     added: bool,
@@ -1448,6 +1570,7 @@ impl TrayIcon {
         })
     }
 
+    /// Creates a tray icon attached to `hwnd` using the default English locale.
     pub fn create(hwnd: HWND) -> Result<Self, PlatformError> {
         Self::create_localized(hwnd, Locale::En)
     }

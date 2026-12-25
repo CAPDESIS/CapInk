@@ -4,6 +4,8 @@
 // 2. Every actions/checkout step sets persist-credentials: false.
 // 3. Every Swatinem/rust-cache step in ci.yml scopes prefix-key by github.ref/sha and skips saving on pull_request.
 // 4. Every actions/setup-node step in ci.yml using cache: guards caching off on pull_request.
+// 5. deploy-site.yml never relaxes FTPS TLS verification: the certificate identity is pinned
+//    separately from the TCP address (#49) and every lftp/netrc use takes that identity.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,6 +41,44 @@ function collectStepBlocks(yml, usesPrefix) {
   return blocks;
 }
 
+const FTPS_TLS_HOSTNAME = "capink-upload.hstgr.io";
+
+// FTP_SERVER is an IPv4 literal that no certificate can match. The fleet pattern keeps TLS
+// verification always on and separates identity from address: the certificate name is pinned to the
+// secret IP in /etc/hosts and lftp/.netrc use that name.
+export function checkFtpsTls(rel, yml) {
+  const errors = [];
+  if (/\bSSL_(?:VERIFY|CHECK_HOST)=["']?no\b/.test(yml) || /ssl:(?:verify-certificate|check-hostname)\s+no\b/.test(yml)) {
+    errors.push(`${rel}: FTPS TLS verification must never be disabled (ssl:verify-certificate / ssl:check-hostname)`);
+  }
+  if (!/SSL_VERIFY="yes"/.test(yml) || !/SSL_CHECK_HOST="yes"/.test(yml)) {
+    errors.push(`${rel}: FTPS must set SSL_VERIFY="yes" and SSL_CHECK_HOST="yes" unconditionally`);
+  }
+  const pin = yml.match(/printf '%s %s\\n' "\$FTP_SERVER" "\$FTP_TLS_HOST" \| sudo tee -a \/etc\/hosts > \/dev\/null/);
+  if (!pin || !yml.includes(`FTP_TLS_HOST="${FTPS_TLS_HOSTNAME}"`)) {
+    errors.push(`${rel}: FTPS must pin ${FTPS_TLS_HOSTNAME} to the secret IP in /etc/hosts without printing it`);
+  }
+  const opens = [...yml.matchAll(/open -p \$\{PORT\} (\S+?);/g)].map((m) => m[1]);
+  if (opens.length === 0 || opens.some((target) => target !== "${FTP_TLS_HOST}")) {
+    errors.push(`${rel}: every lftp open must target \${FTP_TLS_HOST}, never the raw FTP_SERVER address`);
+  }
+  if (!/printf 'machine %s\\n' "\$FTP_TLS_HOST"/.test(yml)) {
+    errors.push(`${rel}: .netrc machine must be the TLS identity \$FTP_TLS_HOST`);
+  }
+  if (/FTP_SERVER is an IPv4 literal and cannot be TLS-verified/.test(yml)) {
+    errors.push(`${rel}: an IPv4 FTP_SERVER must be pinned to the certificate name, not abort every deploy`);
+  }
+  const firstOpen = yml.indexOf("open -p ${PORT}");
+  const pinAt = pin ? pin.index : -1;
+  if (pinAt < 0 || firstOpen < 0 || pinAt > firstOpen) {
+    errors.push(`${rel}: the /etc/hosts pin must happen before the first lftp connection`);
+  }
+  if (!/nothing was uploaded/.test(yml)) {
+    errors.push(`${rel}: a TLS failure on first contact must abort with an explicit message before any upload`);
+  }
+  return errors;
+}
+
 export function checkWorkflowSecurity(workflows) {
   const errors = [];
   const names = Object.keys(workflows).sort();
@@ -62,6 +102,10 @@ export function checkWorkflowSecurity(workflows) {
       if (!/persist-credentials:\s*false\b/.test(step.text)) {
         errors.push(`${rel}:${step.line}: actions/checkout missing persist-credentials: false`);
       }
+    }
+
+    if (rel.endsWith("deploy-site.yml")) {
+      errors.push(...checkFtpsTls(rel, yml));
     }
 
     if (rel.endsWith("ci.yml")) {

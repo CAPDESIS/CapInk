@@ -519,9 +519,12 @@ struct SurfacePainter<S: PixelSurface> {
     surface: S,
 }
 
+/// Summary of work performed during an incremental software render pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RenderStats {
+    /// Number of 256×256 tiles repainted in this pass.
     pub repainted_tiles: usize,
+    /// Total number of dirty pixels covered by the repainted tiles.
     pub total_dirty_pixels: usize,
 }
 
@@ -828,6 +831,7 @@ fn clamp_stroke_width_dip(width_dip: f32) -> f32 {
 static TEST_PANIC_ENGINE_ADDR: AtomicUsize = AtomicUsize::new(0);
 
 impl SoftwareTiledRenderer {
+    /// Creates a new software renderer clamped to safe physical dimensions.
     pub fn new(width: u32, height: u32) -> Self {
         let w = width.clamp(1, MAX_RENDER_DIM);
         let h = height.clamp(1, MAX_RENDER_DIM);
@@ -851,14 +855,17 @@ impl SoftwareTiledRenderer {
         self.tile_panic_count
     }
 
+    /// Maximum number of worker threads used for parallel tile painting.
     pub const fn max_threads(&self) -> usize {
         self.max_threads
     }
 
+    /// Sets the worker thread cap, clamped to `[1, MAX_SOFTWARE_WORKERS]`.
     pub fn set_max_threads(&mut self, threads: usize) {
         self.max_threads = threads.clamp(1, MAX_SOFTWARE_WORKERS);
     }
 
+    /// Resizes the RGBA framebuffer, clearing it when dimensions change.
     pub fn resize(&mut self, width: u32, height: u32) {
         let w = width.clamp(1, MAX_RENDER_DIM);
         let h = height.clamp(1, MAX_RENDER_DIM);
@@ -874,6 +881,7 @@ impl SoftwareTiledRenderer {
         }
     }
 
+    /// Returns the current framebuffer dimensions `(width, height)` in pixels.
     pub fn dimensions(&self) -> (u32, u32) {
         (self.width, self.height)
     }
@@ -1082,6 +1090,7 @@ impl SoftwareTiledRenderer {
         }
     }
 
+    /// Encodes the current RGBA framebuffer as PNG bytes.
     pub fn export_png_bytes(&self) -> Result<Vec<u8>, RenderError> {
         encode_rgba_png(self.width, self.height, &self.rgba_buf)
     }

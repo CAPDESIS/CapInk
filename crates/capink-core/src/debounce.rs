@@ -1,32 +1,59 @@
 /// Logical action categories for click, double-click, and burst suppression.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DebounceKey {
+    /// Toggle visibility of the annotation overlay.
     ToggleOverlay,
+    /// Toggle click-through passthrough mode.
     ToggleClickThrough,
+    /// Toggle freeze-frame zoom capture mode.
     ToggleFreezeZoom,
+    /// Cycle between transparent, whiteboard, and blackboard modes.
     CycleBoardMode,
+    /// Cycle background grid styles.
     CycleGridStyle,
+    /// Clear all ink on the current page.
     ClearBoard,
+    /// Export the current board or deck to PDF.
     ExportPdf,
+    /// Copy a board screenshot to the clipboard.
     ScreenshotClipboard,
+    /// Export diagnostic logs and state.
     ExportDiagnostics,
+    /// Toggle compact toolbar presentation.
     ToggleCompact,
+    /// Toggle capture-exclusion stealth mode.
     ToggleStealthCapture,
+    /// Move the overlay to another monitor.
     SwitchMonitor,
+    /// Change toolbar or app theme.
     ChangeTheme,
+    /// Change active UI language.
     ChangeLanguage,
+    /// Switch active hotkey or performance profile.
     ChangeProfile,
+    /// Hide the overlay or quit the app.
     HideOrQuit,
+    /// Toggle filled shape rendering.
     ToggleShapeFilled,
+    /// Cycle solid, dashed, and dotted stroke styles.
     CycleStrokeStyle,
+    /// Save a PNG snapshot to disk.
     SaveSnapshotPng,
+    /// Toggle the presenter countdown timer.
     ToggleTimer,
+    /// Toggle the screen magnifier loupe.
     ToggleLoupe,
+    /// Toggle rainbow ink gradient mode.
     ToggleRainbowInk,
+    /// Cycle the text tool font family.
     CycleTextFont,
+    /// Toggle the pill backdrop behind text annotations.
     ToggleTextBackdrop,
+    /// Toggle the cursor highlight halo.
     ToggleCursorHighlight,
+    /// Toggle the presenter camera bubble overlay.
     ToggleCameraBubble,
+    /// Toggle the keycast HUD overlay.
     ToggleKeyCastHud,
     /// Undo, Redo, ColorCycle, StrokeWidth, Page navigation, etc. are never debounced.
     Repeatable,
@@ -69,6 +96,7 @@ impl DebounceKey {
         }
     }
 
+    /// Returns the effective cooldown in milliseconds for this key given `base_ms`.
     #[inline]
     pub const fn cooldown_ms(self, base_ms: u64) -> u64 {
         match self {
@@ -103,6 +131,7 @@ impl Default for ActionDebouncer {
 }
 
 impl ActionDebouncer {
+    /// Creates a debouncer with `base_cooldown_ms` clamped to at most 1,000 ms.
     pub const fn new(base_cooldown_ms: u64) -> Self {
         let clamped = if base_cooldown_ms > 1_000 {
             1_000
@@ -116,10 +145,12 @@ impl ActionDebouncer {
         }
     }
 
+    /// Returns the configured base cooldown in milliseconds.
     pub const fn base_cooldown_ms(&self) -> u64 {
         self.base_cooldown_ms
     }
 
+    /// Updates the base cooldown in milliseconds, clamped to at most 1,000 ms.
     pub fn set_base_cooldown_ms(&mut self, ms: u64) {
         self.base_cooldown_ms = ms.min(1_000);
     }

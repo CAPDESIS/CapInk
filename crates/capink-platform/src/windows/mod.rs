@@ -1,10 +1,18 @@
+/// Floating webcam bubble window and capture adapter.
 pub mod camera;
+/// Screen snapshot capture and PNG export helpers.
 pub mod capture;
+/// Win32 monitor enumeration and DPI awareness helpers.
 pub mod monitors;
+/// Full-screen click-through DirectComposition overlay window.
 pub mod overlay;
+/// `WM_POINTER` and optional `Wintab32` stylus input decoding.
 pub mod pen_input;
+/// Native Win32 settings dialog window.
 pub mod settings;
+/// Floating non-activating toolbar window.
 pub mod toolbar;
+/// System tray icon and context menu controller.
 pub mod tray;
 
 #[cfg(test)]
@@ -230,6 +238,7 @@ fn probe_windows_ram_mb() -> u64 {
     }
 }
 
+/// Probes Windows hardware specifications (CPU, RAM, D2D GPU adapters, power, and monitors).
 pub fn probe_hardware_spec() -> HardwareProfileSpec {
     let mons = monitors::enumerate_monitors();
     let adapters = WindowsD2dSurface::enumerate_adapters(true);
@@ -253,6 +262,7 @@ pub fn probe_hardware_spec() -> HardwareProfileSpec {
     }
 }
 
+/// Probes full Windows platform capabilities, monitor layout, GPU summary, and Wintab presence.
 pub fn probe_capabilities() -> PlatformCapabilities {
     let _ = monitors::enable_per_monitor_dpi_v2();
     let mons = monitors::enumerate_monitors();

@@ -8,6 +8,7 @@ use capink_core::hardware::{
 };
 use capink_core::{MonitorId, MonitorRect};
 
+/// Linux display probe backed by DRM/Wayland/X11 capability probing.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct LinuxDisplayProbe;
 
@@ -281,6 +282,7 @@ fn probe_linux_drm_monitors() -> Vec<MonitorRect> {
     probe_linux_monitors(std::env::var("DISPLAY").is_ok_and(|d| !d.is_empty())).0
 }
 
+/// Probes Linux hardware specifications (CPU, RAM, DRM GPU, and monitors).
 pub fn probe_hardware_spec() -> HardwareProfileSpec {
     let total_ram_mb = std::fs::read_to_string("/proc/meminfo")
         .ok()
@@ -304,6 +306,7 @@ pub fn probe_hardware_spec() -> HardwareProfileSpec {
 /// Detects Linux X11 vs Wayland compositor capabilities (`KDE KWin` / `wlroots` / `GNOME Mutter`).
 /// Reports truthful `gpu_available: false` and `capture_exclusion_supported: false`
 /// until native Wayland/X11 backends are built.
+/// Probes Linux platform capabilities and monitor geometry.
 pub fn probe_capabilities() -> PlatformCapabilities {
     let wayland = std::env::var("WAYLAND_DISPLAY").ok();
     let x11 = std::env::var("DISPLAY").ok();

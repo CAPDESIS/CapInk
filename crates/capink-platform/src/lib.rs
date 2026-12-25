@@ -1,12 +1,18 @@
 //! Cross-platform OS adapters for CapInk.
 
+#![deny(missing_docs)]
+
 pub mod account_badge;
 pub(crate) mod export_io;
+/// Linux DRM/Wayland/X11 capability and monitor probes.
 pub mod linux;
+/// macOS CoreGraphics capability and monitor probes.
 pub mod macos;
 pub mod panic_log;
+/// Shared platform probe traits.
 pub mod traits;
 pub(crate) mod wide;
+/// Windows Win32/DWM/DirectComposition adapters.
 #[cfg(target_os = "windows")]
 pub mod windows;
 
@@ -29,37 +35,60 @@ use capink_core::hardware::{HardwareProfileSpec, SimdTier};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+/// Errors returned by platform adapter operations.
 #[derive(Debug, Error)]
 pub enum PlatformError {
+    /// Underlying OS API returned an error.
     #[error("OS API error: {0}")]
     Os(String),
+    /// Requested feature is unsupported on this OS or compositor.
     #[error("feature unsupported on this compositor/OS: {0}")]
     Unsupported(String),
 }
 
+/// Whether application windows appear in screen captures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CaptureVisibility {
+    /// Windows are visible to screen capture APIs.
     VisibleInCapture,
+    /// Windows are excluded from screen capture APIs.
     ExcludedFromCapture,
 }
 
+/// Detected runtime platform, hardware, and compositor capabilities.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlatformCapabilities {
+    /// Operating system identifier (e.g. `windows`, `macos`, `linux`).
     pub os: String,
+    /// Session or display server type.
     pub session_type: String,
+    /// Enumerated monitors and geometry.
     pub monitors: Vec<MonitorRect>,
+    /// Active graphics backend label.
     pub gpu_backend: String,
+    /// Whether a usable GPU backend is available.
     pub gpu_available: bool,
+    /// Whether `Wintab32.dll` is present on the host.
     pub wintab_dll_present: bool,
+    /// Whether capture exclusion is supported.
     pub capture_exclusion_supported: bool,
+    /// Logical CPU core count visible to this process.
     pub logical_cores: usize,
+    /// Total system RAM in MiB.
     pub total_ram_mb: u64,
+    /// Highest detected CPU SIMD tier label.
     pub simd_tier: String,
+    /// Primary GPU vendor label.
     pub gpu_vendor: String,
+    /// Primary GPU adapter name.
     pub gpu_name: String,
+    /// Dedicated VRAM of the primary GPU in MiB.
     pub gpu_vram_mb: u64,
+    /// Current power source label.
     pub power_source: String,
+    /// Recommended performance profile label.
     pub recommended_profile: String,
+    /// Informational notes and warnings produced during probing.
     pub notes: Vec<String>,
 }
 
@@ -120,6 +149,7 @@ pub(crate) fn max_display_refresh_hz(monitors: &[MonitorRect]) -> u16 {
         .unwrap_or(60)
 }
 
+/// Probes host CPU, memory, GPU, power, and display specifications.
 pub fn probe_hardware_spec() -> HardwareProfileSpec {
     #[cfg(target_os = "windows")]
     {
@@ -164,6 +194,7 @@ pub(crate) fn parse_pci_vendor_hex(raw: &str) -> Option<u32> {
     u32::from_str_radix(hex, 16).ok()
 }
 
+/// Probes full platform capabilities for the current operating system.
 pub fn probe_platform_capabilities() -> PlatformCapabilities {
     #[cfg(target_os = "windows")]
     {
@@ -356,6 +387,56 @@ mod tests {
             .expect("camera.rs must keep production code before tests");
         assert!(!production.contains("CapInk Camera"));
         assert!(production.contains("camera_window_title(locale)"));
+    }
+
+    #[test]
+    fn overlay_wnd_proc_inner_stays_decomposed_under_pedantic_limit() {
+        let overlay_src = include_str!("windows/overlay.rs");
+        let production = overlay_src
+            .rsplit_once("\n#[cfg(test)]\nmod tests {")
+            .map(|(head, _)| head)
+            .expect("overlay.rs must keep production code before mod tests");
+
+        let mut found_inner = false;
+        let mut helper_count = 0usize;
+        let lines: Vec<&str> = production.lines().collect();
+        let mut i = 0;
+        while i < lines.len() {
+            let line = lines[i];
+            let is_inner = line.starts_with("fn overlay_wnd_proc_inner(");
+            let is_helper = line.starts_with("fn wnd_handle_");
+            if is_inner || is_helper {
+                let start = i;
+                while i < lines.len() && lines[i] != "}" {
+                    i += 1;
+                }
+                assert!(
+                    i < lines.len(),
+                    "unclosed function starting at line {}",
+                    start + 1
+                );
+                let len = i - start + 1;
+                assert!(
+                    len <= 100,
+                    "{} occupies {len} lines (must stay <= 100)",
+                    line.trim()
+                );
+                if is_inner {
+                    found_inner = true;
+                } else {
+                    helper_count += 1;
+                }
+            }
+            i += 1;
+        }
+        assert!(
+            found_inner,
+            "overlay_wnd_proc_inner must exist in overlay.rs"
+        );
+        assert!(
+            helper_count >= 20,
+            "expected >= 20 wnd_handle_* helpers, found {helper_count}"
+        );
     }
 
     #[test]
