@@ -1536,8 +1536,10 @@ impl WindowsD2dSurface {
             draw_res?;
             end_res?;
 
-            res.committed_cache_key = Some(cache_key);
-            res.committed_counts = Some(cur_counts);
+            // Fading ink baked above expires without bumping `committed_revision`, so this cache
+            // must not be reused or appended to.
+            res.committed_cache_key = (!fading_under_redact).then_some(cache_key);
+            res.committed_counts = (!fading_under_redact).then_some(cur_counts);
         }
 
         let backbuffer = res
@@ -4239,6 +4241,69 @@ mod tests {
             let _ = staging.Unmap();
             Some(out)
         }
+    }
+
+    #[test]
+    fn live_warp_fading_ink_baked_under_redact_leaves_no_ghost_in_committed_cache() {
+        use capink_core::{
+            EngineConfig, MonitorId, MonitorRect, PenButton, PointerPhase, PointerSource,
+        };
+
+        let win = HiddenD2dTestWindow::new(640, 360);
+        let mon = MonitorRect::new(MonitorId(1), 0, 0, 640, 360, 1.0).unwrap();
+        let mut engine = CapInkEngine::new(mon, EngineConfig::default());
+        engine.set_board_mode(BoardMode::Transparent);
+        engine.set_grid_style(GridStyle::Blank);
+        let mut surface = WindowsD2dSurface::new_with_backend(
+            win.hwnd.0 as isize,
+            640,
+            360,
+            1.0,
+            RendererBackend::Software,
+        )
+        .unwrap();
+
+        let mut drag = |tool: ToolKind, from: (f32, f32), to: (f32, f32), at: u64| {
+            engine.active_tool = tool;
+            for (phase, (x, y), t) in [
+                (PointerPhase::Down, from, at),
+                (PointerPhase::Move, to, at + 500),
+                (PointerPhase::Up, to, at + 1_000),
+            ] {
+                engine.handle_pointer(
+                    PointerSource::Mouse,
+                    PenButton::Primary,
+                    phase,
+                    PointSample::new(x, y, 0.5, t),
+                );
+            }
+        };
+        drag(ToolKind::Laser, (0.1, 0.2), (0.3, 0.2), 1_000_000);
+        drag(ToolKind::Redact, (0.6, 0.4), (0.8, 0.6), 1_500_000);
+        drag(ToolKind::Laser, (0.1, 0.8), (0.3, 0.8), 2_000_000);
+
+        // Painted pixels around a horizontal trail at `y` px, away from the Redact.
+        let inked = |bgra: &[u8], y: usize| {
+            (y - 8..y + 8)
+                .flat_map(|py| (48..208).map(move |px| (py * 640 + px) * 4 + 3))
+                .filter(|&alpha| bgra[alpha] != 0)
+                .count()
+        };
+
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+        let baked = read_committed_cache_bgra(&surface).unwrap();
+        assert!(
+            inked(&baked, 72) > 0 && inked(&baked, 288) > 0,
+            "both trails are painted into the cache while the older one is under the Redact"
+        );
+
+        // The first trail expires, the newer one is still fading.
+        engine.tick(3_300_000);
+        assert_eq!(engine.doc.strokes.len(), 1);
+        assert!(surface.render_if_dirty(&mut engine).unwrap());
+        let after = read_committed_cache_bgra(&surface).unwrap();
+        assert_eq!(inked(&after, 72), 0, "expired trail left in the cache");
+        assert_eq!(inked(&after, 288), 0, "fading trail left in the cache");
     }
 
     #[test]
