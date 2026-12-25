@@ -25,10 +25,24 @@ function verify(legs, rosetta) {
 }
 
 test("push runs six targets using one Mac for both binaries", () => verify(plan("push"), true));
-test("ordinary PR preserves all five existing targets", () => verify(plan("pull_request", ["app.rs"]), false));
+test("ordinary PR preserves all five existing targets", () => verify(plan("pull_request", ["app.rs"], "fix/app"), false));
 test("PR modifying the execution plan exercises both binaries", () => {
   for (const path of [".github/workflows/ci.yml", ".github/actions/ci-build/action.yml", "scripts/ci-plan.mjs"]) {
-    verify(plan("pull_request", ["app.rs", path]), true);
+    verify(plan("pull_request", ["app.rs", path], "ci/refactor"), true);
+  }
+});
+test("promotion PRs test the same six binaries as push, even for docs only", () => {
+  const release = "fleet-release/" + "a".repeat(40) + "-" + "b".repeat(40);
+  for (const paths of [["AGENTS.md"], ["docs/manual.md"], ["app.rs"]]) {
+    const legs = plan("pull_request", paths, release);
+    verify(legs, true);
+    assert.deepEqual(partition(legs), partition(plan("push")));
+    verify(plan("pull_request", paths, "fix/" + release), false);
+  }
+});
+test("a missing PR branch cannot silently drop the Intel target", () => {
+  for (const ref of [undefined, "", " ", null]) {
+    assert.throws(() => plan("pull_request", ["AGENTS.md"], ref));
   }
 });
 test("missing evidence cannot reduce the matrix", () => {
@@ -50,7 +64,7 @@ test("require actual benchmarks and all P01 through P09 checks, including the mi
 
 test("one macOS worker carries all Apple targets, other workers are unchanged", () => {
   for (const event of ["push", "pull_request"]) {
-    const expected = plan(event, ["app.rs"]);
+    const expected = plan(event, ["app.rs"], "fix/app");
     const { matrix, mac } = partition(expected);
     assert.equal(matrix.length, 4);
     assert.ok(matrix.every((leg) => !leg.os.startsWith("macos-")));
