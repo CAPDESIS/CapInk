@@ -19,6 +19,23 @@ for (const page of ["index.html", "404.html"]) {
   assert.ok(!/<style[\s>]/i.test(output), page + " has an inline <style> that the CSP blocks");
 }
 
+// theme-init.js keeps a stable name, so only the content hash in its URL makes a
+// change reach a client that already stored a copy. The tag must also stay a
+// classic parser-blocking script ahead of the CSS, or the theme flashes.
+const themeInit = fs.readFileSync(new URL("./dist/theme-init.js", import.meta.url));
+const themeInitURL = "/theme-init.js?v=" + createHash("sha256").update(themeInit).digest("hex").slice(0, 12);
+for (const page of ["index.html", "404.html"]) {
+  const output = fs.readFileSync(new URL("./dist/" + page, import.meta.url), "utf8");
+  const tag = `<script src="${themeInitURL}">`;
+  assert.deepEqual(
+    output.match(/<script\b[^>]*theme-init[^>]*>/g),
+    [tag],
+    page + " must load the served theme script once, by content hash and without async/defer",
+  );
+  const stylesheet = output.indexOf('rel="stylesheet"');
+  assert.ok(stylesheet > -1 && output.indexOf(tag) < stylesheet, page + " theme script must precede the CSS");
+}
+
 // #199: the served .htaccess must canonicalize www -> apex with a 301
 // (and enforce https without looping behind Cloudflare), or the same
 // site ends up reachable under two origins splitting storage and SEO.
@@ -230,6 +247,7 @@ await withBrowserSession(async ({ cdp, baseUrl }) => {
         const style = priceEl ? getComputedStyle(priceEl) : null;
         return {
           lang: document.documentElement.lang,
+          themeScriptRan: document.documentElement.dataset.js === "1",
           hrefs: {
             footer_privacy: hrefOf("footer_privacy"),
             footer_terms: hrefOf("footer_terms"),
@@ -245,6 +263,7 @@ await withBrowserSession(async ({ cdp, baseUrl }) => {
     }
     const state = evaluated.result.value;
     assert.strictEqual(state.lang, lang, `document lang must follow the ${lang} selection`);
+    assert.strictEqual(state.themeScriptRan, true, "the versioned theme script must run under the page CSP");
     for (const [labelKey, , enUrl, esUrl] of LEGAL_LINKS) {
       assert.strictEqual(state.hrefs[labelKey], lang === "es" ? esUrl : enUrl, `footer href for ${labelKey} must follow the ${lang} selection`);
     }
