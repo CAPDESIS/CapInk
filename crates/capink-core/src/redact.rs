@@ -282,6 +282,10 @@ fn cut(points: &[PointSample], zones: &[Zone]) -> Option<Vec<Vec<PointSample>>> 
 struct View {
     page: (f32, f32),
     monitor: (f32, f32),
+    /// Physical pixels per DIP on each axis.
+    px_per_dip: (f32, f32),
+    /// Scale the CPU renderer applies to font sizes.
+    dpi: f32,
 }
 
 impl View {
@@ -479,6 +483,14 @@ fn censor_text(view: View, text: &TextItem, zones: &[Zone]) -> TextItem {
     };
     let (page_w, page_h) = view.page;
     let (mon_w, mon_h) = view.monitor;
+    // The CPU renderer draws a 5x7 bitmap font and never wraps: each glyph advances 6 cells and
+    // each line 9, a cell being a whole number of physical pixels.
+    let cell_px = |dip: f32| (dip * view.dpi / 7.0).round().clamp(1.0, 64.0);
+    let bold_px = if text.bold {
+        (cell_px(size) * 0.5).floor()
+    } else {
+        0.0
+    };
     let wrap_at = (mon_w - x * mon_w).max(200.0);
 
     // Baseline on the page (top-down), as the PDF exporter lays it out.
@@ -499,27 +511,37 @@ fn censor_text(view: View, text: &TextItem, zones: &[Zone]) -> TextItem {
         let Some(line) = lines.next() else {
             break;
         };
-        let (content, bullet, line_size, code, blank) = match line {
+        // `cpu_size` follows the CPU renderer: smaller heading scales than the page, and code at
+        // the body size.
+        let (content, bullet, line_size, cpu_size, code, blank) = match line {
             MarkdownLine::Heading { level, text } => {
                 let scale = match level {
                     1 => 1.45,
                     2 => 1.25,
                     _ => 1.12,
                 };
+                let cpu_scale = match level {
+                    1 => 1.35,
+                    2 => 1.2,
+                    _ => 1.1,
+                };
                 let marks = "#".repeat(usize::from(*level));
                 (
                     text,
                     "",
                     (size * scale).max(10.0),
+                    size * cpu_scale,
                     false,
                     format!("{marks} "),
                 )
             }
-            MarkdownLine::Bullet { text } => (text, "\u{2022} ", size, false, "- ".to_owned()),
-            MarkdownLine::CodeLine { text } => {
-                (text, "", (size * 0.92).max(8.0), true, String::new())
+            MarkdownLine::Bullet { text } => {
+                (text, "\u{2022} ", size, size, false, "- ".to_owned())
             }
-            MarkdownLine::Paragraph { text } => (text, "", size, false, String::new()),
+            MarkdownLine::CodeLine { text } => {
+                (text, "", (size * 0.92).max(8.0), size, true, String::new())
+            }
+            MarkdownLine::Paragraph { text } => (text, "", size, size, false, String::new()),
         };
         if code && !in_code {
             late += 18.0; // card padding and gap on screen
@@ -532,24 +554,29 @@ fn censor_text(view: View, text: &TextItem, zones: &[Zone]) -> TextItem {
             .map(|c| advance_em(c, mono || code))
             .sum();
         let width = em * spread * line_size;
+        let cell = cell_px(cpu_size);
+        let indent = if bullet.is_empty() { 0.0 } else { 10.0 };
+        let cpu_cells = content.chars().count() as f32 * 6.0 + indent;
+        let cpu_width = (cpu_cells * cell + if code { 0.0 } else { bold_px }) / view.px_per_dip.0;
+        let cpu_step = 9.0 * cell / view.px_per_dip.1;
         let rows = (width / wrap_at).ceil().clamp(1.0, 1024.0);
         let tall = rows * line_size * 1.5;
         let area = Zone {
             x0: x,
             y0: ((baseline - line_size * 0.95) / page_h).min(early / mon_h),
-            x1: x + (width / page_w).max((width + 10.0) / mon_w),
+            x1: x + (width / page_w).max((width + 10.0).max(cpu_width) / mon_w),
             y1: ((baseline + line_size * 0.35) / page_h).max((late + tall) / mon_h),
         };
         let covered = !content.is_empty() && zones.iter().any(|z| z.overlaps(&area));
         kept.push(if covered { blank } else { raw.to_owned() });
 
         baseline += line_size * 1.35;
-        early += if content.is_empty() {
+        early += cpu_step.min(if content.is_empty() {
             size * 0.9
         } else {
             line_size * 1.1
-        };
-        late += tall + 2.0;
+        });
+        late += cpu_step.max(tall + 2.0);
     }
     out.markdown = kept.join("\n");
     out
@@ -568,12 +595,20 @@ pub(crate) fn censor(doc: &BoardDocument, page_w: f32, page_h: f32) -> Cow<'_, B
     if redacts.is_empty() {
         return Cow::Borrowed(doc);
     }
+    let mon = doc.monitor;
+    let monitor = ((mon.width as f32).max(1.0), (mon.height as f32).max(1.0));
     let view = View {
         page: (page_w, page_h),
-        monitor: (
-            (doc.monitor.width as f32).max(1.0),
-            (doc.monitor.height as f32).max(1.0),
+        monitor,
+        px_per_dip: (
+            mon.physical_width() as f32 / monitor.0,
+            mon.physical_height() as f32 / monitor.1,
         ),
+        dpi: if mon.dpi_scale.is_finite() {
+            mon.dpi_scale.clamp(0.5, 8.0)
+        } else {
+            1.0
+        },
     };
     // Redacts created after the item, the only ones that apply to it.
     let over = |id: u64, at: u64| -> Vec<Zone> {

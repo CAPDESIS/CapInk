@@ -165,12 +165,19 @@ fn redact_cuts_or_removes_covered_shapes_and_step_badges() {
         created_at_us: 9_000,
         ..Default::default()
     });
+    // Shaft and tip stay 5 pt left of the block; only one leg of the head reaches into it.
     doc.shapes
-        .push(shape(10, ShapeKind::Redact, (0.4, 0.4), (0.6, 0.6)));
+        .push(shape(10, ShapeKind::Arrow, (0.395, 0.9), (0.395, 0.5)));
+    doc.shapes
+        .push(shape(11, ShapeKind::Redact, (0.4, 0.4), (0.6, 0.6)));
 
     let pdf = export(&doc);
 
     assert!(!pdf.contains("(7) Tj"), "covered badge number");
+    assert!(
+        pdf.contains("395.00 50.00 m 395.00 250.00 l S"),
+        "the shaft beside the block stays"
+    );
     let points = path_points(&pdf);
     assert!(
         !points
