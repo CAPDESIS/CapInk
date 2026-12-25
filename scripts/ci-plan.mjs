@@ -6,12 +6,15 @@ function target(label, os, triple, rosetta = false) {
   return { label, os, target: triple, ext, asset: "capink-" + label + ext, rosetta };
 }
 
-export function plan(event, paths) {
+export function plan(event, paths, headRef) {
   if (event !== "push" && (event !== "pull_request" || !Array.isArray(paths))) {
     throw new Error("Missing PR diff or unknown event");
   }
+  if (event === "pull_request" && (typeof headRef !== "string" || !headRef.trim())) {
+    throw new Error("Missing PR head ref");
+  }
   const mac = target("macos-arm64", "macos-latest", "aarch64-apple-darwin");
-  if (event === "push" || paths.some((path) =>
+  if (event === "push" || headRef.startsWith("fleet-release/") || paths.some((path) =>
     path === ".github/workflows/ci.yml" || path.startsWith(".github/actions/ci-build/") ||
     path.startsWith("scripts/ci-plan."))) {
     mac.extra = target("macos-x86_64", mac.os, "x86_64-apple-darwin", true);
@@ -48,7 +51,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
     paths = git("diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD").split("\0");
   }
-  const { matrix, mac } = partition(plan(event, paths));
+  const { matrix, mac } = partition(plan(event, paths, process.env.GITHUB_HEAD_REF));
   console.log("matrix=" + JSON.stringify(matrix));
   console.log("mac=" + JSON.stringify(mac));
 }
