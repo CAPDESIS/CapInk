@@ -345,7 +345,8 @@ mod layout_rect {
     pub const BTN_RESET_ACTION: [i32; 4] = [646, 562, 140, 30];
     pub const BTN_RESET_ALL: [i32; 4] = [794, 562, 140, 30];
 
-    pub const LBL_STATUS: [i32; 4] = [14, 656, 444, 24];
+    /// Two lines of the UI font: the longer error messages wrap, and end in the way out.
+    pub const LBL_STATUS: [i32; 4] = [14, 648, 444, 42];
     pub const BTN_ACTIVATE: [i32; 4] = [466, 652, 208, 32];
     pub const BTN_APPLY_SAVE: [i32; 4] = [686, 652, 146, 32];
     pub const BTN_CLOSE: [i32; 4] = [840, 652, 106, 32];
@@ -4558,6 +4559,90 @@ mod tests {
                         "Overlap at {dpi} DPI between {n_a} [{ax0},{ay0},{ax1},{ay1}] and {n_b} [{bx0},{by0},{bx1},{by1}]"
                     );
                 }
+            }
+        }
+    }
+
+    /// Every text the status line can show, with the two longest action names at once.
+    fn status_messages(loc: Locale) -> Vec<String> {
+        let mut out: Vec<String> = [
+            UiKey::SettingsSavedOk,
+            UiKey::SettingsErrApplyNotifyFailed,
+            UiKey::SettingsActivateFailed,
+            UiKey::SettingsErrInvalidKey,
+            UiKey::SettingsErrAltGr,
+            UiKey::SettingsResetAllShortcutsBtn,
+            UiKey::SettingsResetToolbarBtn,
+        ]
+        .into_iter()
+        .map(|key| tr(loc, key).to_owned())
+        .collect();
+        for badge in [
+            AccountLicenseBadge::OssManual,
+            AccountLicenseBadge::ProAutoUpdate,
+            AccountLicenseBadge::ProGrace,
+            AccountLicenseBadge::Invalid,
+        ] {
+            out.push(account_badge_label(loc, badge).to_owned());
+        }
+        for &first in Action::ALL_CONFIGURABLE {
+            let name = action_label(loc, first);
+            out.push(format!("{name} -> Ctrl+Alt+Shift+Win+PageDown"));
+            for &second in Action::ALL_CONFIGURABLE {
+                if first != second {
+                    out.push(format!(
+                        "{} {name} / {}",
+                        tr(loc, UiKey::SettingsErrDuplicate),
+                        action_label(loc, second)
+                    ));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_status_message_fits_the_status_line() {
+        use windows::Win32::Graphics::Gdi::{
+            CreateCompatibleDC, DT_CALCRECT, DT_EXPANDTABS, DT_WORDBREAK, DeleteDC,
+        };
+        let [_, _, width, height] = layout_rect::LBL_STATUS;
+        for dpi in [96u32, 120, 144, 192] {
+            let font = ui_font(scale_dpi(15, dpi), false).unwrap();
+            // SAFETY: A memory DC used only to measure text with the dialog font.
+            let hdc = unsafe { CreateCompatibleDC(None) };
+            // SAFETY: Both handles are live until the deletes below.
+            let previous = unsafe { SelectObject(hdc, HGDIOBJ(font.0)) };
+            for loc in [Locale::En, Locale::Es] {
+                for text in status_messages(loc) {
+                    let mut wide: Vec<u16> = text.encode_utf16().collect();
+                    let mut rect = RECT {
+                        right: scale_dpi(width, dpi),
+                        ..Default::default()
+                    };
+                    // SAFETY: DT_CALCRECT only writes the needed size into `rect`.
+                    unsafe {
+                        DrawTextW(
+                            hdc,
+                            &mut wide,
+                            &mut rect,
+                            DT_CALCRECT | DT_WORDBREAK | DT_EXPANDTABS,
+                        );
+                    }
+                    assert!(
+                        rect.right <= scale_dpi(width, dpi)
+                            && rect.bottom <= scale_dpi(height, dpi),
+                        "{dpi} DPI: {text:?} needs {}x{}",
+                        rect.right,
+                        rect.bottom
+                    );
+                }
+            }
+            // SAFETY: Restoring the DC and releasing what this loop created.
+            unsafe {
+                let _ = SelectObject(hdc, previous);
+                let _ = DeleteDC(hdc);
+                let _ = DeleteObject(HGDIOBJ(font.0));
             }
         }
     }
