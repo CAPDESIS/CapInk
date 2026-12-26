@@ -14,7 +14,7 @@ This document maps CapInk's implemented technical controls across desktop, proto
 | **PW.4** | Reuse existing, well-secured software components and memory-safe boundaries | `#![forbid(unsafe_code)]` enforced on `capink-core`, `capink-license`, `capink-protocol`, and `capink-diag`; pure-Rust RFC 8032 Ed25519 verification (`subtle`, `zeroize`); banned heavy-crate exclusion (`tokio`, `winit`, `egui`, `tracing-subscriber`). |
 | **PW.7** | Review and analyze human-readable code to identify vulnerabilities and verify compliance | Automated `clippy -D warnings`, C11 FFI header syntax verification (`cc -std=c11 -Wall -Wextra -Werror -fsyntax-only`), and CI MITRE `T1056.001` API guard preventing global keyboard hook regressions. |
 | **PW.8** | Configure compilation and build processes to improve executable security | MSVC Control Flow Guard (`/guard:cf`) on Windows; CET Shadow Stack (`/CETCOMPAT`) on Windows x86_64 only (`x86_64-pc-windows-msvc`, [`.cargo/config.toml`](../.cargo/config.toml)); the published `windows-arm64` asset `capink-windows-arm64.exe` (`aarch64-pc-windows-msvc`, [`.github/workflows/release.yml`](../.github/workflows/release.yml)) uses Control Flow Guard only and is built without `/CETCOMPAT` (MSVC's `/CETCOMPAT` linker option applies only to x64); Full RELRO (`-Wl,-z,relro,-z,now`) on Linux; Windows DLL hardening via `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)`. |
-| **RV.1** | Identify and confirm vulnerabilities on an ongoing basis | Continuous CVE scanning via `cargo audit` and `npm audit --audit-level=moderate` on every CI run and site deployment, plus private GitHub Security Advisories (`SECURITY.md`). |
+| **RV.1** | Identify and confirm vulnerabilities on an ongoing basis | Continuous CVE scanning via `cargo audit` and `npm audit --audit-level=moderate` on every `ci.yml` run (pushes and pull requests to `main`); site deployments (`deploy-site.yml`) run `npm audit` again, not `cargo audit`. Private GitHub Security Advisories (`SECURITY.md`). |
 
 ---
 
@@ -39,17 +39,36 @@ This document maps CapInk's implemented technical controls across desktop, proto
 | **A01** | Broken Access Control (OWASP Top 10) | TCP JSON-RPC and OSC UDP listeners are disabled by default (`tcp_enabled: false`, `osc_enabled: false`), bind to `127.0.0.1`, require constant-time SHA-256 `auth_token` validation (`require_auth: true`), and block side-effect OSC commands (`ExportPdf`, `ScreenshotClipboard`, `SaveSnapshotPng`, `ToggleToolbarCaptureVisibility`, `ToggleFreezeZoom`, `ToggleLoupe`, `ToggleCameraBubble`) when auth is required. |
 | **A02** | Cryptographic Failures (OWASP Top 10) | Constant-time RFC 8032 Ed25519 signature verification (`capink-license`) with canonical scalar checks and small-order torsion point rejection; constant-time SHA-256 token comparison; `zeroize` key material hygiene; FTPS (`ssl-force`, `ssl-protect-data`) for site deployment. |
 | **A03 / XSS / SVG** | Injection & Cross-Site Scripting (OWASP Top 10 / ASVS V5) | No SVG or sticker loading ships in the product (no parser, loader, or sanitizer surface; the former dead `sanitize_svg` subsystem was removed in #213). Landing page uses `.textContent` (zero `innerHTML`) and bounds canvas text input via `maxlength="80"`. |
-| **A05 / CSP** | Security Misconfiguration & Content Security Policy (OWASP Top 10 / ASVS V14) | `web/site/src/layouts/BaseLayout.astro` and `web/site/public/_headers` enforce strict CSP (`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests`) and `<meta name="referrer" content="strict-origin-when-cross-origin" />`, verified in CI and deploy checks. |
-| **A06 / CVE** | Vulnerable and Outdated Components (OWASP Top 10) | `cargo audit` and `npm audit --audit-level=moderate` gate CI (`ci.yml`) and production web deploys (`deploy-site.yml`). |
+| **A05 / CSP** | Security Misconfiguration & Content Security Policy (OWASP Top 10 / ASVS V14) | `web/site/src/layouts/BaseLayout.astro` (`<meta>` tag), `web/site/public/.htaccess` (the header for Hostinger) and `web/site/public/_headers` (Cloudflare Pages) set a strict CSP (`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; upgrade-insecure-requests`); the two header files add `frame-ancestors 'none'`, which a `<meta>` tag cannot enforce. `BaseLayout.astro` also sets `<meta name="referrer" content="strict-origin-when-cross-origin" />`. CI checks that the built home page carries the CSP `<meta>` tag, and the deploy checks the live tag and `frame-ancestors 'none'` in the live header; neither compares the whole policy string. |
+| **A06 / CVE** | Vulnerable and Outdated Components (OWASP Top 10) | `cargo audit` and `npm audit --audit-level=moderate` run in CI (`ci.yml`); the production web deploy (`deploy-site.yml`) runs `npm audit` only. |
 | **API4 / RateLimit** | Unrestricted Resource Consumption (OWASP API Top 10) | Control-plane listeners enforce request rate limiting, bounded socket timeouts, and payload caps (`MAX_RESPONSE_BYTES = 8192` in `bridge.js` and bounded TCP/OSC buffers in `apps/desktop`). |
 
 ---
 
 ## 4. Hostinger `.htaccess` & Cloudflare Pages `_headers` HTTP Hardening (`capink.pro`)
 
-`web/site/public/.htaccess` is bundled into `web/site/dist/.htaccess` during `npm run build` and deployed directly to Hostinger via FTPS in `.github/workflows/deploy-site.yml` (while `web/site/public/_headers` provides parity for Cloudflare Pages). Live headers on `https://capink.pro/` enforce:
+### How the landing is published
+
+`npm run build` copies `web/site/public/` (with `.htaccess` and `_headers`) into `web/site/dist/`. `.github/workflows/deploy-site.yml` publishes that folder to Hostinger over FTPS on pushes to `main` that touch the site, its delivery scripts or the workflow itself, and on manual runs from `main`.
+
+The upload does not write over the live files. `scripts/site-release-lftp.sh` uploads everything to `.capink-staging/` inside the site folder and then renames the files into place: `_astro/` assets first, then the other files, `.htaccess`, the HTML pages, `index.html` and `version.json` last. Files are swapped one by one, so the release as a whole is not atomic. Assets that the previously online pages use stay until the next deploy. If those pages cannot be read, the deploy logs a warning and old assets may be removed.
+
+### What the repository file sets
+
+These are the directives of `web/site/public/.htaccess`, without its comments. `scripts/check-docs-claims.mjs` fails CI when this copy and the file differ.
 
 ```apache
+ErrorDocument 404 /404.html
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{HTTP_HOST} ^www\.capink\.pro$ [NC]
+  RewriteRule ^(.*)$ https://capink.pro/$1 [R=301,L]
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+  RewriteRule ^(.*)$ https://capink.pro/$1 [R=301,L]
+</IfModule>
+
 <IfModule mod_headers.c>
   Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests"
   Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
@@ -58,8 +77,16 @@ This document maps CapInk's implemented technical controls across desktop, proto
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
   Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
 
-  <FilesMatch "^index\.html$">
-    Header set Cache-Control "no-cache, must-revalidate"
+  <FilesMatch "\.html$">
+    Header set Cache-Control "public, max-age=0, must-revalidate, no-transform"
+  </FilesMatch>
+
+  <FilesMatch "^theme-init\.js$">
+    Header set Cache-Control "public, max-age=0, must-revalidate"
+  </FilesMatch>
+
+  <FilesMatch "^version\.json$">
+    Header set Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
   </FilesMatch>
 
   <FilesMatch "\.pdf$">
@@ -68,11 +95,34 @@ This document maps CapInk's implemented technical controls across desktop, proto
     Header set Cache-Control "public, max-age=3600"
   </FilesMatch>
 
-  <FilesMatch "\.[A-Za-z0-9_-]{6,}\.(css|js)$">
+  <FilesMatch "\.(xml|txt)$">
+    Header set Cache-Control "public, max-age=3600, must-revalidate"
+  </FilesMatch>
+
+  <FilesMatch "\.(ico|svg|png)$">
+    Header set Cache-Control "public, max-age=86400, must-revalidate"
+  </FilesMatch>
+
+  <FilesMatch "\.[A-Za-z0-9_-]{6,}\.(css|js|png)$">
     Header set Cache-Control "public, max-age=31536000, immutable"
   </FilesMatch>
 </IfModule>
 ```
+
+`web/site/public/_headers` repeats the security headers and sets its own per-path cache rules for Cloudflare Pages; it has no redirect or error page directives. No workflow in this repository deploys to Cloudflare Pages, so its behaviour there is **not verified**.
+
+### What the deploy checks on the live site
+
+After publishing, `deploy-site.yml` fails if any of these do not hold:
+
+- An unknown path answers `404` with the CapInk error page.
+- The home and 404 pages carry no injected analytics script, are served with `Cache-Control: no-transform` and are compressed (`scripts/check-live-html.sh`).
+- `https://www.capink.pro/` and `http://capink.pro/` answer `301` to the HTTPS apex.
+- A hashed stylesheet is `immutable` for one year, and the home page revalidates.
+- The home page sends `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, a `Permissions-Policy` and a CSP with `frame-ancestors 'none'`.
+- The PDF manual sends `X-Content-Type-Options: nosniff`.
+
+**Not checked on the live site:** the full CSP header, the `Strict-Transport-Security` and `Permissions-Policy` values, the PDF `Content-Security-Policy` and `Content-Disposition`, and the cache rules for scripts, the PDF, `theme-init.js`, `version.json`, XML, text and image files. This document alone does not prove what `capink.pro` serves today.
 
 ---
 
@@ -83,4 +133,6 @@ When `capink.pro` is proxied behind Cloudflare in front of Hostinger or deployed
 - **SSL/TLS Mode:** Set **SSL/TLS → Overview** to **`Full (Strict)`** so Cloudflare validates the origin TLS certificate.
 - **Security Headers:** Apply the equivalent Transform Rule headers on Cloudflare Edge (or deploy `web/site/dist` including `web/site/public/_headers` directly on Cloudflare Pages).
 - **Web Analytics vs. Strict `script-src 'self'` CSP:** The site enforces `script-src 'self'; connect-src 'none'`, so Cloudflare's automatic Web Analytics script (`static.cloudflareinsights.com/beacon.min.js`) is blocked and must not be added to the page. The HTML responses carry `Cache-Control: no-transform` (`web/site/public/.htaccess` and `_headers`), which [Cloudflare documents](https://developers.cloudflare.com/web-analytics/faq/) as stopping the automatic injection. The same directive turns off other edge rewrites of the HTML, such as email address obfuscation, and makes the edge forward the compression chosen by the origin instead of compressing again. `scripts/check-live-html.sh` checks the served home and 404 pages after every deploy.
-- **Optional CI Cache Purge:** Add `CLOUDFLARE_ZONE_ID` and `CLOUDFLARE_API_TOKEN` (scoped to `Zone:Cache Purge`) as GitHub Actions secrets so `.github/workflows/deploy-site.yml` automatically purges the edge cache on every `main` deploy.
+- **Optional CI Cache Purge:** Add `CLOUDFLARE_ZONE_ID` and `CLOUDFLARE_API_TOKEN` (scoped to `Zone:Cache Purge`) as GitHub Actions secrets so `.github/workflows/deploy-site.yml` automatically purges the edge cache on every `main` deploy. Without both secrets the purge is skipped.
+
+**Not verifiable from this repository:** whether the proxy is enabled, which SSL/TLS mode and Transform Rules the Cloudflare zone uses, and whether the two purge secrets are set.

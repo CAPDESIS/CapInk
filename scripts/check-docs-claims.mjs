@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Guards documentation claims about CI line-coverage gates and Windows test counts
-// against the source of truth in .github/workflows/ci.yml and the sibling docs.
+// against the source of truth in .github/workflows/ci.yml and the sibling docs, and
+// the copy of the served headers in the compliance doc against web/site/public/.htaccess.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +17,35 @@ export const COVERAGE_DOC_MARKERS = [
   ["README.md", /Test Suite & Code Coverage/i],
   ["docs/PLAN.md", /cargo-llvm-cov|CI gates/i],
 ];
+
+const HEADERS_DOC = "docs/SECURITY_COMPLIANCE.md";
+const HTACCESS_PATH = "web/site/public/.htaccess";
+
+// Comments and indentation do not change what the server does.
+function apacheDirectives(text) {
+  return text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
+}
+
+export function checkHtaccessCopy(files) {
+  const served = apacheDirectives(files[HTACCESS_PATH] ?? "");
+  if (served.length === 0) {
+    return [`${HTACCESS_PATH}: no directives found`];
+  }
+  const block = (files[HEADERS_DOC] ?? "").match(/^```apache\r?\n([\s\S]*?)^```/m);
+  if (!block) {
+    return [`${HEADERS_DOC}: apache block not found`];
+  }
+  const documented = apacheDirectives(block[1]);
+  for (let i = 0; i < Math.max(served.length, documented.length); i += 1) {
+    if (served[i] !== documented[i]) {
+      return [
+        `${HEADERS_DOC}: apache block differs from ${HTACCESS_PATH} at directive ${i + 1}: ` +
+          `served "${served[i] ?? "(end of file)"}", documented "${documented[i] ?? "(end of block)"}"`,
+      ];
+    }
+  }
+  return [];
+}
 
 export function parseCiCoverage(ciYml) {
   const lines = ciYml.split(/\r?\n/);
@@ -73,12 +103,12 @@ export function extractTestCounts(files) {
 }
 
 export function checkDocsClaims(files) {
-  const errors = [];
+  const errors = checkHtaccessCopy(files);
   let ci;
   try {
     ci = parseCiCoverage(files[".github/workflows/ci.yml"] ?? "");
   } catch (error) {
-    return [error.message];
+    return [...errors, error.message];
   }
 
   for (const [file, marker] of COVERAGE_DOC_MARKERS) {
@@ -147,6 +177,7 @@ export function loadRepoFiles(root = REPO_ROOT) {
     "docs/ARCHITECTURE.md",
     "docs/SECURITY_COMPLIANCE.md",
     "docs/PLAN.md",
+    HTACCESS_PATH,
   ];
   const files = {};
   for (const rel of paths) {
@@ -165,7 +196,8 @@ function main() {
   const counts = extractTestCounts(loadRepoFiles());
   console.log(
     `Docs claims match ci.yml: coverage [${ci.osList.join(", ")}] --fail-under-lines ${ci.threshold}, ` +
-      `${ci.floors.length} per-module floor(s), Windows tests ${counts["CONTRIBUTING.md"]}.`,
+      `${ci.floors.length} per-module floor(s), Windows tests ${counts["CONTRIBUTING.md"]}. ` +
+      `Documented headers match ${HTACCESS_PATH}.`,
   );
 }
 

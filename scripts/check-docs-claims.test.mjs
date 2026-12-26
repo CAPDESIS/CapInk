@@ -113,3 +113,31 @@ test("new CI coverage floor or matrix OS must be reflected in docs", () => {
     checkDocsClaims(files2).some((error) => error.includes("--fail-under-lines 90")),
   );
 });
+
+test("a header rule changed in .htaccess but not in the compliance doc fails the check", () => {
+  const files = loadRepoFiles();
+  const changed = files["web/site/public/.htaccess"].replace("max-age=31536000; includeSubDomains", "max-age=600");
+  assert.notEqual(changed, files["web/site/public/.htaccess"]);
+  files["web/site/public/.htaccess"] = changed;
+  assert.ok(
+    checkDocsClaims(files).some(
+      (error) => error.startsWith("docs/SECURITY_COMPLIANCE.md") && error.includes("max-age=600"),
+    ),
+  );
+});
+
+test("a rule missing from the end of the documented apache block fails the check", () => {
+  const files = loadRepoFiles();
+  files["web/site/public/.htaccess"] += "\nOptions -Indexes\n";
+  assert.ok(
+    checkDocsClaims(files).some(
+      (error) => error.includes("Options -Indexes") && error.includes("(end of block)"),
+    ),
+  );
+});
+
+test("a comment added to .htaccess does not require a doc change", () => {
+  const files = loadRepoFiles();
+  files["web/site/public/.htaccess"] += "\n# note for maintainers\n";
+  assert.deepEqual(checkDocsClaims(files), []);
+});
