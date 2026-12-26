@@ -6,6 +6,7 @@ import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { promisify } from "node:util";
+import { brotliCompressSync, gzipSync } from "node:zlib";
 
 // #158: the deploy live-verification step must prove the canonical-host
 // and cache contract, not just that the apex serves 200. Without these
@@ -74,4 +75,80 @@ test("an unexpected 404 fails immediately and a deliberate 404 remains observabl
   assert.deepEqual(await probe(t, [404], "-fL"), { requests: 1, stdout: "", code: 22 });
   assert.deepEqual(await probe(t, [404], "-o", "/dev/null", "-w", "%{http_code}"),
     { requests: 1, stdout: "404", code: 0 });
+});
+
+// Cloudflare adds its Web Analytics beacon to any HTML it is allowed to rewrite,
+// and only for requests that ask for HTML. The strict CSP blocks that script.
+// Cache-Control: no-transform is the documented way for the origin to opt out.
+const BEACON = '<script src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon="{}"></script>';
+
+function htaccessHtmlPolicy() {
+  const htaccess = readFileSync(new URL("../web/site/public/.htaccess", import.meta.url), "utf8");
+  return htaccess.match(/<FilesMatch "\\\.html\$">\s*Header set Cache-Control "([^"]+)"/)[1];
+}
+
+async function checkLiveHtml(t, {
+  cacheControl = "public, max-age=0, must-revalidate, no-transform",
+  injects = (header) => !header.includes("no-transform"),
+  compresses = true,
+  status = 200,
+  expected,
+} = {}) {
+  const server = createServer((req, res) => {
+    const asksForHtml = (req.headers.accept ?? "").includes("text/html");
+    const beacon = asksForHtml && injects(cacheControl) ? BEACON : "";
+    const page = "<!DOCTYPE html><html><body>CapInk" + beacon + "</body></html>";
+    const accepted = req.headers["accept-encoding"] ?? "";
+    const encoding = compresses && ["br", "gzip"].find((name) => accepted.includes(name));
+    const headers = { "content-type": "text/html", "cache-control": cacheControl };
+    if (encoding) headers["content-encoding"] = encoding;
+    res.writeHead(status, headers);
+    res.end(encoding === "br" ? brotliCompressSync(page) : encoding === "gzip" ? gzipSync(page) : page);
+  });
+  t.after(() => server.close());
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const url = "http://127.0.0.1:" + server.address().port + "/";
+  const { code = 0, stderr } = await run(
+    "bash", ["scripts/check-live-html.sh", url, ...(expected ? [String(expected)] : [])],
+    { cwd: new URL("../", import.meta.url), timeout: 15000, env: { ...process.env, no_proxy: "127.0.0.1" } }
+  ).catch(error => error);
+  return { code, stderr };
+}
+
+test("the HTML policy shipped in .htaccess keeps the edge from adding the analytics beacon", async t => {
+  assert.deepEqual(await checkLiveHtml(t, { cacheControl: htaccessHtmlPolicy() }), { code: 0, stderr: "" });
+});
+
+test("served HTML that carries the beacon fails the live check", async t => {
+  const { code, stderr } = await checkLiveHtml(t, { injects: () => true });
+  assert.equal(code, 1);
+  assert.match(stderr, /Web Analytics beacon/);
+});
+
+test("HTML without no-transform fails even when nothing was injected this time", async t => {
+  const { code, stderr } = await checkLiveHtml(t, {
+    cacheControl: "public, max-age=0, must-revalidate",
+    injects: () => false,
+  });
+  assert.equal(code, 1);
+  assert.match(stderr, /no-transform/);
+});
+
+test("HTML served without compression fails the live check", async t => {
+  const { code, stderr } = await checkLiveHtml(t, { compresses: false });
+  assert.equal(code, 1);
+  assert.match(stderr, /without compression/);
+});
+
+test("the branded 404 page is checked against its own status", async t => {
+  assert.equal((await checkLiveHtml(t, { status: 404, expected: 404 })).code, 0);
+  assert.match((await checkLiveHtml(t, { status: 404 })).stderr, /answered 404, expected 200/);
+});
+
+test("deploy-site runs the served HTML check on the home page and the 404 page", () => {
+  const yml = readFileSync(new URL("../.github/workflows/deploy-site.yml", import.meta.url), "utf8");
+  const liveStep = yml.slice(yml.indexOf("Verify live site"));
+  assert.match(liveStep, /bash scripts\/check-live-html\.sh "https:\/\/capink\.pro\/"/);
+  assert.match(liveStep, /bash scripts\/check-live-html\.sh "https:\/\/capink\.pro\/this-page-does-not-exist-\$GITHUB_SHA" 404/);
 });

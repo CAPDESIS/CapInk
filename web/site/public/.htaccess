@@ -22,8 +22,11 @@ ErrorDocument 404 /404.html
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
   Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
 
+  # no-transform stops Cloudflare from rewriting the HTML on the way out: it
+  # adds its Web Analytics beacon, which this CSP blocks and the site does not
+  # want. It also makes the edge pass the origin compression through.
   <FilesMatch "\.html$">
-    Header set Cache-Control "public, max-age=0, must-revalidate"
+    Header set Cache-Control "public, max-age=0, must-revalidate, no-transform"
   </FilesMatch>
 
   <FilesMatch "^theme-init\.js$">
