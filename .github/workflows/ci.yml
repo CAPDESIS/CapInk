@@ -445,3 +445,5 @@ jobs:
         run: node --test scripts/check-deploy-live.test.mjs
       - name: Verify the deploy publishes one release at a time (#155)
         run: node --test scripts/site-release.test.mjs
+      - name: Verify failed runs are reported (#148)
+        run: node --test scripts/report-failed-run.test.mjs

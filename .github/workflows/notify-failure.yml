@@ -1,0 +1,44 @@
+# A failed run after merge (deploy, release, mirror, CI on main) opens an issue,
+# so it is seen without anyone watching the Actions tab (#148). GitHub mails the
+# issue to the people who watch the repository; no extra secret is needed.
+name: Report failed runs
+
+on:
+  workflow_run:
+    workflows: ["CI", "Deploy Landing (capink.pro)", "Release", "Bitbucket Mirror"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  # One group per run: a shared group would drop all but one waiting report.
+  group: report-failed-run-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: Open or update the failure issue
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Report the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+        run: bash scripts/report-failed-run.sh
