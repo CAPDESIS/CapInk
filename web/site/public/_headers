@@ -28,11 +28,15 @@
 /theme-init.js
   Cache-Control: public, max-age=0, must-revalidate
 
+# no-transform: the edge must not add scripts to the HTML (see .htaccess).
+/
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
+
 /index.html
-  Cache-Control: public, max-age=0, must-revalidate
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
 
 /404.html
-  Cache-Control: public, max-age=0, must-revalidate
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
 
 # Iconos y previews con nombre estable: un día de caché, sin inmutable.
 /favicon.ico

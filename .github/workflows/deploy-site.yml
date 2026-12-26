@@ -6,6 +6,7 @@ on:
     paths:
       - "web/site/**"
       - "scripts/live-site-curl.sh"
+      - "scripts/check-live-html.sh"
       - ".github/workflows/deploy-site.yml"
   workflow_dispatch:
 
@@ -246,6 +247,19 @@ jobs:
           test "$NOT_FOUND_STATUS" = "404"
           grep -Fq "Page not found | CapInk" "$NOT_FOUND_BODY"
           rm -f "$NOT_FOUND_BODY"
+
+          # The edge must not rewrite the HTML: the analytics beacon it injects
+          # is blocked by the CSP. Both pages are asked for the way a browser does.
+          for attempt in 1 2 3 4 5; do
+            if bash scripts/check-live-html.sh "https://capink.pro/" \
+              && bash scripts/check-live-html.sh "https://capink.pro/this-page-does-not-exist-$GITHUB_SHA" 404; then
+              break
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              exit 1
+            fi
+            sleep 5
+          done
 
           # Verify the exact URL in the published HTML, including its content hash.
           THEME_SHA="$(sha256sum web/site/dist/theme-init.js)"
