@@ -78,6 +78,14 @@ test("the next failure comments on the open issue instead of opening another", (
   assert.deepEqual(calls.map((call) => call.slice(0, 3)), [["issue", "comment", "12"]]);
 });
 
+test("a run that timed out or could not start is reported too", (t) => {
+  for (const conclusion of ["timed_out", "startup_failure"]) {
+    const { code, calls } = report(t, { RUN_CONCLUSION: conclusion });
+    assert.equal(code, 0, conclusion);
+    assert.deepEqual(calls.map((call) => call.slice(0, 2)), [["issue", "create"]], conclusion);
+  }
+});
+
 test("success, pull requests and forks write nothing", (t) => {
   for (const run of [
     { RUN_CONCLUSION: "success" },
