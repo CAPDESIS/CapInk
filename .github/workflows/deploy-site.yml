@@ -7,6 +7,7 @@ on:
       - "web/site/**"
       - "scripts/live-site-curl.sh"
       - "scripts/check-live-html.sh"
+      - "scripts/site-release-lftp.sh"
       - ".github/workflows/deploy-site.yml"
   workflow_dispatch:
 
@@ -180,7 +181,18 @@ jobs:
           fi
           echo "Resolved FTP target directory: ${TARGET_DIR}"
 
-          lftp -e "set cmd:fail-exit true; set ftp:ssl-allow true; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ftp:passive-mode true; set ssl:verify-certificate ${SSL_VERIFY}; set ssl:check-hostname ${SSL_CHECK_HOST}; set net:max-retries 3; set net:timeout 20; open -p ${PORT} ${FTP_TLS_HOST}; mirror --reverse --delete --verbose --parallel=4 --exclude-glob .well-known/ --exclude-glob .well-known/** --exclude-glob cgi-bin/ web/site/dist ${TARGET_DIR}; bye"
+          LFTP_OPEN="set cmd:fail-exit true; set ftp:ssl-allow true; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ftp:passive-mode true; set ssl:verify-certificate ${SSL_VERIFY}; set ssl:check-hostname ${SSL_CHECK_HOST}; set net:max-retries 3; set net:timeout 20; open -p ${PORT} ${FTP_TLS_HOST};"
+
+          # The pages that are online name the assets to keep for this deploy.
+          PUBLISHED="${TMP_HOME}/published"
+          mkdir "$PUBLISHED"
+          if ! lftp -e "${LFTP_OPEN} lcd ${PUBLISHED}; get ${TARGET_DIR}/index.html; get ${TARGET_DIR}/404.html; bye"; then
+            echo "::warning::could not read the pages that are online; their old assets may be removed by this deploy"
+          fi
+
+          # Upload to a staging folder and rename into place (#155).
+          RELEASE_COMMANDS="$(bash scripts/site-release-lftp.sh web/site/dist "$TARGET_DIR" "$PUBLISHED")"
+          lftp -e "${LFTP_OPEN} ${RELEASE_COMMANDS} bye"
       - name: Purge Cloudflare edge cache (if configured)
         env:
           CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
