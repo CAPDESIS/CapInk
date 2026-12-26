@@ -85,6 +85,7 @@ mod dpapi {
 
     /// `CryptProtectData` and `CryptUnprotectData` take the same shape when the optional
     /// description, entropy and prompt are all null.
+    // SAFETY: same signature as both crypt32 functions below; callers pass live blobs or null.
     type CryptFn = unsafe extern "system" fn(
         *const Blob,
         *const c_void,
@@ -95,6 +96,7 @@ mod dpapi {
         *mut Blob,
     ) -> i32;
 
+    // SAFETY: signatures as documented for crypt32.dll (dpapi.h).
     #[link(name = "crypt32")]
     unsafe extern "system" {
         fn CryptProtectData(
@@ -117,6 +119,7 @@ mod dpapi {
         ) -> i32;
     }
 
+    // SAFETY: signature as documented for kernel32.dll (winbase.h).
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn LocalFree(memory: *mut c_void) -> *mut c_void;

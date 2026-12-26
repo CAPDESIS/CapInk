@@ -311,7 +311,10 @@ mod tests {
         assert_eq!(account.last_seen_unix, exp - 10);
         let reloaded = AppConfig::load_or_default(&path);
         assert_eq!(reloaded.account.last_seen_unix, exp - 10);
-        assert!(reloaded.account.license_token == token);
+        let stored = &reloaded.account.license_token;
+        assert!(crate::token_store::open_token(stored).as_deref() == Some(token.as_str()));
+        // Windows seals the clear token of an earlier version on this same refresh.
+        assert_eq!(*stored != token, cfg!(windows));
         assert_eq!(reloaded.toolbar.theme, ToolbarTheme::Light);
 
         // Time jumps past expiry + grace: Invalid and new floor persisted.
