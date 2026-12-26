@@ -1,20 +1,76 @@
-//! Account license badge resolution shared by the Windows tray/overlay.
+//! License activation and badge resolution shared by the CLI and the Windows tray/settings.
 //!
 //! `config.json` is user-editable, so a badge is only allowed to show Pro after
 //! `capink_license::verify_token` succeeds against the build-embedded Ed25519 public key
 //! (`CAPINK_EMBEDDED_LICENSE_PUBKEY_HEX`), mirroring `build_account_status_report` in
 //! `apps/desktop/src/main.rs`. Missing keys, unverified tokens, and expired tokens fail closed.
 
+use crate::token_store::{open_token, reseal, seal_token};
+use capink_core::UpdateChannel;
 use capink_core::{AccountLicenseBadge, AccountLicenseConfig, AppConfig};
-use capink_license::{parse_hex_32, verify_token};
+use capink_license::{VerifiedLicense, parse_hex_32, verify_token};
 use std::path::Path;
+
+/// Verifies `token` and records it in `account` and in the config at `config_path`. Only the
+/// license fields are merged, so the settings of a running overlay are kept. On any error
+/// nothing is written.
+pub fn activate_license(
+    config_path: &Path,
+    account: &mut AccountLicenseConfig,
+    token: &str,
+    email: Option<&str>,
+    pubkey_hex: &str,
+    now_unix: u64,
+) -> Result<VerifiedLicense, String> {
+    activate_with(
+        config_path,
+        account,
+        token,
+        email,
+        pubkey_hex,
+        now_unix,
+        seal_token,
+    )
+}
+
+fn activate_with(
+    config_path: &Path,
+    account: &mut AccountLicenseConfig,
+    token: &str,
+    email: Option<&str>,
+    pubkey_hex: &str,
+    now_unix: u64,
+    seal: fn(&str) -> Option<String>,
+) -> Result<VerifiedLicense, String> {
+    let token = token.trim();
+    let pk = parse_hex_32(pubkey_hex).map_err(|e| format!("invalid --pubkey-hex: {e}"))?;
+    let verified = verify_token(token, &pk, now_unix)
+        .map_err(|e| format!("license verification failed: {e}"))?;
+    account.license_token =
+        seal(token).ok_or("could not protect the license token; nothing was saved")?;
+    if let Some(email) = email {
+        account.email = email.trim().to_owned();
+    }
+    account.update_channel = UpdateChannel::ProAutoUpdate;
+    account.auto_check_updates = true;
+    account.sanitize();
+    AppConfig::update_locked(config_path, |cfg| {
+        cfg.account.license_token.clone_from(&account.license_token);
+        cfg.account.email.clone_from(&account.email);
+        cfg.account.update_channel = account.update_channel;
+        cfg.account.auto_check_updates = account.auto_check_updates;
+        cfg.account.observe_time(account.last_seen_unix);
+    })
+    .map_err(|e| e.to_string())?;
+    Ok(verified)
+}
 
 /// Computes the tray badge from `account` against `embedded_pubkey_hex` at `now_unix`.
 ///
 /// - No configured token: `OssManual`.
 /// - No embedded key (or empty/blank key): `OssManual` (fallback, never Pro).
 /// - Failed verification (self-signed, tampered, malformed, wrong product, expired past grace,
-///   malformed key): `Invalid`.
+///   malformed key) or a stored token this user cannot open: `Invalid`.
 /// - Verified token: `ProGrace` inside the offline grace window, else `ProAutoUpdate`.
 pub fn resolve_account_badge(
     account: &AccountLicenseConfig,
@@ -31,7 +87,7 @@ pub fn resolve_account_badge(
     };
     match parse_hex_32(pk_hex)
         .ok()
-        .and_then(|pk| verify_token(token, &pk, now_unix).ok())
+        .and_then(|pk| verify_token(&open_token(token)?, &pk, now_unix).ok())
     {
         Some(verified) if verified.in_grace_period => AccountLicenseBadge::ProGrace,
         Some(_) => AccountLicenseBadge::ProAutoUpdate,
@@ -41,8 +97,9 @@ pub fn resolve_account_badge(
 
 /// Observes `wall_unix` into the anti-rollback `last_seen_unix` floor, resolves the badge at the
 /// effective (`max(wall_unix, last_seen_unix)`) time, and best-effort persists the advanced floor.
+/// A token that an earlier version stored in the clear is sealed in the same write.
 ///
-/// Persistence is a locked merge of only `account.last_seen_unix`, so concurrent settings writes
+/// Persistence is a locked merge of only those two account fields, so concurrent settings writes
 /// from the overlay/toolbar/settings window are preserved. Failures to persist never panic and
 /// never change the computed badge.
 pub fn refresh_account_badge(
@@ -51,15 +108,42 @@ pub fn refresh_account_badge(
     wall_unix: u64,
     config_path: Option<&Path>,
 ) -> AccountLicenseBadge {
+    refresh_with(
+        account,
+        embedded_pubkey_hex,
+        wall_unix,
+        config_path,
+        seal_token,
+    )
+}
+
+fn refresh_with(
+    account: &mut AccountLicenseConfig,
+    embedded_pubkey_hex: Option<&str>,
+    wall_unix: u64,
+    config_path: Option<&Path>,
+    seal: fn(&str) -> Option<String>,
+) -> AccountLicenseBadge {
     let previous_seen = account.last_seen_unix;
     let now_unix = account.observe_time(wall_unix);
     let badge = resolve_account_badge(account, embedded_pubkey_hex, now_unix);
-    if now_unix > previous_seen
+    let sealed = reseal(&account.license_token, seal);
+    if (now_unix > previous_seen || sealed.is_some())
         && let Some(path) = config_path
     {
+        let clear = account.license_token.clone();
         let _ = AppConfig::update_locked(path, |cfg| {
             cfg.account.observe_time(now_unix);
+            // Only the value that was read: a token written meanwhile stays as it is.
+            if let Some(sealed) = &sealed
+                && cfg.account.license_token == clear
+            {
+                cfg.account.license_token.clone_from(sealed);
+            }
         });
+    }
+    if let Some(sealed) = sealed {
+        account.license_token = sealed;
     }
     badge
 }
@@ -227,7 +311,10 @@ mod tests {
         assert_eq!(account.last_seen_unix, exp - 10);
         let reloaded = AppConfig::load_or_default(&path);
         assert_eq!(reloaded.account.last_seen_unix, exp - 10);
-        assert!(reloaded.account.license_token == token);
+        let stored = &reloaded.account.license_token;
+        assert!(crate::token_store::open_token(stored).as_deref() == Some(token.as_str()));
+        // Windows seals the clear token of an earlier version on this same refresh.
+        assert_eq!(*stored != token, cfg!(windows));
         assert_eq!(reloaded.toolbar.theme, ToolbarTheme::Light);
 
         // Time jumps past expiry + grace: Invalid and new floor persisted.
@@ -264,6 +351,144 @@ mod tests {
         );
         assert_eq!(memory_only.last_seen_unix, exp - 10);
 
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn refresh_seals_a_token_stored_in_the_clear() {
+        let path = temp_config_path("reseal");
+        let mut cfg = AppConfig::default();
+        cfg.account.license_token = "CAPINK1.legacy.token".to_owned();
+        cfg.account.last_seen_unix = 2_000;
+        cfg.save_atomic(&path).unwrap();
+
+        let mut account = cfg.account.clone();
+        // The clock did not advance: sealing alone must be enough to write.
+        refresh_with(&mut account, None, 1_000, Some(&path), |_| {
+            Some("dpapi:abcd".to_owned())
+        });
+
+        assert_eq!(account.license_token, "dpapi:abcd");
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("CAPINK1.legacy.token"), "{raw}");
+        assert_eq!(
+            AppConfig::load_or_default(&path).account.license_token,
+            "dpapi:abcd"
+        );
+        // Where nothing seals the token, only the owner can read the file.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn activation_records_the_license_and_keeps_other_settings() {
+        let seed = [41u8; 32];
+        let pk_hex: String = public_key_from_seed(&seed)
+            .unwrap()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let token = sign_token(&test_payload(None, 14), &seed).unwrap();
+        let path = temp_config_path("activate");
+        let mut on_disk = AppConfig::default();
+        on_disk.tools.base_pen_width_dip = 9.5;
+        on_disk.save_atomic(&path).unwrap();
+
+        let mut account = AccountLicenseConfig::default();
+        // As pasted from a mail: surrounded by blank space.
+        let pasted = format!("  {token}\r\n");
+        activate_license(&path, &mut account, &pasted, None, &pk_hex, 1_760_000_000).unwrap();
+
+        let saved = AppConfig::load_or_default(&path);
+        assert_eq!(saved.tools.base_pen_width_dip, 9.5);
+        assert_eq!(saved.account.update_channel, UpdateChannel::ProAutoUpdate);
+        assert!(saved.account.auto_check_updates);
+        assert_eq!(
+            open_token(&saved.account.license_token).as_deref(),
+            Some(token.as_str())
+        );
+        assert_eq!(saved.account, account);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn activation_saves_nothing_when_the_token_cannot_be_sealed() {
+        let seed = [43u8; 32];
+        let pk_hex = hex(&public_key_from_seed(&seed).unwrap());
+        let token = sign_token(&test_payload(None, 14), &seed).unwrap();
+        let path = temp_config_path("unsealable");
+        let activate = |account: &mut AccountLicenseConfig| {
+            activate_with(
+                &path,
+                account,
+                &token,
+                Some("buyer@example.test"),
+                &pk_hex,
+                1_760_000_000,
+                |_| None,
+            )
+        };
+        let mut account = AccountLicenseConfig::default();
+
+        assert!(activate(&mut account).is_err());
+        assert_eq!(account, AccountLicenseConfig::default());
+        assert!(!path.exists());
+
+        let mut on_disk = AppConfig::default();
+        on_disk.account.license_token = "dpapi:previous".to_owned();
+        on_disk.save_atomic(&path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let mut account = on_disk.account.clone();
+
+        assert!(activate(&mut account).is_err());
+        assert_eq!(account, on_disk.account);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn refresh_keeps_a_token_written_meanwhile() {
+        let path = temp_config_path("meanwhile");
+        let mut cfg = AppConfig::default();
+        cfg.account.license_token = "CAPINK1.newer.token".to_owned();
+        cfg.save_atomic(&path).unwrap();
+        // Read before another process activated the newer token.
+        let mut account = AccountLicenseConfig {
+            license_token: "CAPINK1.older.token".to_owned(),
+            ..Default::default()
+        };
+
+        refresh_with(&mut account, None, 1_000, Some(&path), |_| {
+            Some("dpapi:older".to_owned())
+        });
+
+        let saved = AppConfig::load_or_default(&path).account;
+        assert_eq!(saved.license_token, "CAPINK1.newer.token");
+        assert_eq!(saved.last_seen_unix, 1_000, "the write itself happened");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_rejected_token_writes_nothing() {
+        let path = temp_config_path("reject");
+        let pk_hex: String = public_key_from_seed(&[41u8; 32])
+            .unwrap()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let forged = sign_token(&test_payload(None, 14), &[42u8; 32]).unwrap();
+        let mut account = AccountLicenseConfig::default();
+
+        let err = activate_license(&path, &mut account, &forged, None, &pk_hex, 1_760_000_000);
+
+        assert!(err.is_err());
+        assert_eq!(account, AccountLicenseConfig::default());
+        assert!(!path.exists());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }

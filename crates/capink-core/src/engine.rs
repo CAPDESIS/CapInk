@@ -292,6 +292,11 @@ pub struct CapInkEngine {
     max_undo_depth: usize,
     pages: Vec<BoardPageState>,
     active_page_index: usize,
+    /// Ids of the strokes, shapes and badges that some exported file holds. These never change
+    /// once committed.
+    exported_ids: Vec<u64>,
+    /// Texts as some exported file holds them. An edit keeps the id, so the content counts.
+    exported_texts: Vec<TextItem>,
     active_stroke: Option<Stroke>,
     active_shape_start: Option<(f32, f32)>,
     active_shape_preview: Option<ShapeItem>,
@@ -386,6 +391,8 @@ impl CapInkEngine {
             max_undo_depth: 256,
             pages: vec![placeholder],
             active_page_index: 0,
+            exported_ids: Vec::new(),
+            exported_texts: Vec::new(),
             active_stroke: None,
             active_shape_start: None,
             active_shape_preview: None,
@@ -839,6 +846,43 @@ impl CapInkEngine {
         self.fading_item_count = self.doc.shapes.iter().filter(|s| s.fading).count()
             + self.doc.texts.iter().filter(|t| t.fading).count()
             + self.doc.steps.iter().filter(|b| b.fading).count();
+    }
+
+    /// Records that the items of `doc` are now in an exported file.
+    pub fn mark_exported(&mut self, doc: &BoardDocument) {
+        for (id, _) in fixed_ids(doc) {
+            if !self.exported_ids.contains(&id) {
+                self.exported_ids.push(id);
+            }
+        }
+        for text in &doc.texts {
+            if !self.is_exported_text(text) {
+                self.exported_texts.push(text.clone());
+            }
+        }
+    }
+
+    fn is_exported_text(&self, text: &TextItem) -> bool {
+        self.exported_texts.iter().any(|held| same_text(held, text))
+    }
+
+    /// Returns whether closing now would lose work: an annotation on any page, or text still
+    /// being typed, that no exported file holds. Fading ink disappears by itself and does not count.
+    pub fn has_unexported_annotations(&self) -> bool {
+        let typing = self.active_text_session.as_ref();
+        typing.is_some_and(|t| !t.buffer.trim().is_empty())
+            || self.pages.iter().enumerate().any(|(idx, page)| {
+                let doc = if idx == self.active_page_index {
+                    &self.doc
+                } else {
+                    &page.doc
+                };
+                fixed_ids(doc).any(|(id, fading)| !fading && !self.exported_ids.contains(&id))
+                    || doc
+                        .texts
+                        .iter()
+                        .any(|t| !t.fading && !self.is_exported_text(t))
+            })
     }
 
     /// Returns whether any click ripples are currently active.
@@ -3745,6 +3789,8 @@ impl CapInkEngine {
             .saturating_add(1);
 
         self.doc = doc;
+        self.exported_ids.clear();
+        self.exported_texts.clear();
         self.recount_fading();
         self.history.clear();
         self.active_stroke = None;
@@ -3774,6 +3820,26 @@ pub const MAX_LOAD_TEXT_BYTES: usize = 1024 * 1024;
 pub const MAX_LOAD_ID: u64 = u32::MAX as u64;
 /// Coordinates outside `[-COORD_LIMIT, COORD_LIMIT]` (normalized units) are rejected on load.
 pub const LOAD_COORD_LIMIT: f32 = 16.0;
+
+/// Id and fading flag of every stroke, shape and badge in `doc`. Ids are never reused within a
+/// board.
+fn fixed_ids(doc: &BoardDocument) -> impl Iterator<Item = (u64, bool)> {
+    let strokes = doc.strokes.iter().map(|x| (x.id, x.fading));
+    let shapes = doc.shapes.iter().map(|x| (x.id, x.fading));
+    let steps = doc.steps.iter().map(|x| (x.id, x.fading));
+    strokes.chain(shapes).chain(steps)
+}
+
+/// Whether `a` and `b` are the same text block and look the same in a file.
+fn same_text(a: &TextItem, b: &TextItem) -> bool {
+    a.id == b.id
+        && a.markdown == b.markdown
+        && a.pos == b.pos
+        && a.color == b.color
+        && a.font_size_dip == b.font_size_dip
+        && a.font_family == b.font_family
+        && (a.bold, a.italic, a.background_pill) == (b.bold, b.italic, b.background_pill)
+}
 
 fn limit_err(msg: &str) -> serde_json::Error {
     <serde_json::Error as serde::de::Error>::custom(msg.to_string())

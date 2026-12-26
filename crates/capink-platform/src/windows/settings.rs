@@ -1,6 +1,9 @@
+use super::capture::read_clipboard_unicode_text;
 use super::monitors::work_rect_for_monitor;
 use super::toolbar::{ResolvedTheme, resolve_theme_from_config};
+use super::tray::account_badge_label;
 use crate::PlatformError;
+use crate::account_badge::{activate_license, resolve_account_badge};
 use crate::panic_log::catch_panic;
 use crate::wide::to_wide_z;
 use capink_core::config::{
@@ -18,8 +21,10 @@ use capink_core::i18n::{
 };
 use capink_core::model::GridStyle;
 use capink_core::{
-    BOARD_COLOR_PRESETS, ColorRgba, HALO_COLOR_PRESETS, MonitorRect, StrokeStyleKind,
+    AccountLicenseBadge, BOARD_COLOR_PRESETS, ColorRgba, HALO_COLOR_PRESETS, MonitorRect,
+    StrokeStyleKind,
 };
+use capink_license::EMBEDDED_LICENSE_PUBKEY_HEX;
 use capink_render::keycast_palette;
 use parking_lot::Mutex;
 use std::cell::RefCell;
@@ -340,7 +345,9 @@ mod layout_rect {
     pub const BTN_RESET_ACTION: [i32; 4] = [646, 562, 140, 30];
     pub const BTN_RESET_ALL: [i32; 4] = [794, 562, 140, 30];
 
-    pub const LBL_STATUS: [i32; 4] = [14, 656, 660, 24];
+    /// Two lines of the UI font: the longer error messages wrap, and end in the way out.
+    pub const LBL_STATUS: [i32; 4] = [14, 648, 444, 42];
+    pub const BTN_ACTIVATE: [i32; 4] = [466, 652, 208, 32];
     pub const BTN_APPLY_SAVE: [i32; 4] = [686, 652, 146, 32];
     pub const BTN_CLOSE: [i32; 4] = [840, 652, 106, 32];
 }
@@ -433,6 +440,7 @@ pub(crate) fn settings_control_layout_rects() -> Vec<(&'static str, [i32; 4])> {
         ("btn_reset_action", r::BTN_RESET_ACTION),
         ("btn_reset_all", r::BTN_RESET_ALL),
         ("lbl_status", r::LBL_STATUS),
+        ("btn_activate", r::BTN_ACTIVATE),
         ("btn_apply_save", r::BTN_APPLY_SAVE),
         ("btn_close", r::BTN_CLOSE),
     ]
@@ -448,6 +456,7 @@ const ID_BTN_RESET_ALL_SHORTCUTS: u16 = 207;
 
 const ID_BTN_APPLY_SAVE: u16 = 301;
 const ID_BTN_CLOSE: u16 = 302;
+const ID_BTN_ACTIVATE: u16 = 303;
 
 #[derive(Debug, Clone)]
 pub(crate) struct PendingSettingsUpdate {
@@ -1694,7 +1703,12 @@ fn apply_and_save_settings(state: &mut SettingsState) {
         // (#190); failures surface through the config save error hook.
         let draft = state.draft_cfg.clone();
         let path = path.clone();
-        AppConfig::enqueue_update_locked(&path, move |cfg| *cfg = draft.clone());
+        AppConfig::enqueue_update_locked(&path, move |cfg| {
+            // The license belongs to the file: the draft may predate an activation.
+            let account = std::mem::take(&mut cfg.account);
+            *cfg = draft.clone();
+            cfg.account = account;
+        });
     }
 
     *state.pending_apply.lock() = Some(PendingSettingsUpdate {
@@ -1723,6 +1737,52 @@ fn apply_and_save_settings(state: &mut SettingsState) {
             "capink: settings saved but overlay apply notification failed; update remains pending"
         );
         state.status_text = tr(state.locale, UiKey::SettingsErrApplyNotifyFailed).to_owned();
+        state.status_is_error = true;
+    }
+    refresh_shortcuts_list_and_capture(state);
+}
+
+fn wall_clock_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Activates the license token pasted into Settings and tells the overlay to verify it again.
+fn activate_from_settings(state: &mut SettingsState, token: &str, pubkey_hex: Option<&str>) {
+    let mut account = state.draft_cfg.account.clone();
+    let now_unix = account.observe_time(wall_clock_unix());
+    let activated = state
+        .config_path
+        .as_deref()
+        .zip(pubkey_hex)
+        .and_then(|(path, pk)| {
+            activate_license(path, &mut account, token, None, pk, now_unix).ok()
+        });
+    if let Some(license) = activated {
+        state.status_text = account_badge_label(
+            state.locale,
+            if license.in_grace_period {
+                AccountLicenseBadge::ProGrace
+            } else {
+                AccountLicenseBadge::ProAutoUpdate
+            },
+        )
+        .to_owned();
+        state.status_is_error = false;
+        state.draft_cfg.account = account;
+        // SAFETY: Posting to the overlay; a stale handle only makes the call fail.
+        unsafe {
+            let _ = PostMessageW(
+                Some(state.overlay_hwnd),
+                WM_APP_SETTINGS_APPLIED,
+                WPARAM(1),
+                LPARAM(0),
+            );
+        }
+    } else {
+        state.status_text = tr(state.locale, UiKey::SettingsActivateFailed).to_owned();
         state.status_is_error = true;
     }
     refresh_shortcuts_list_and_capture(state);
@@ -3202,6 +3262,18 @@ fn build_settings_controls(hwnd: HWND, hinstance: HINSTANCE, st: &mut SettingsSt
         0,
         false,
     );
+    let _btn_activate = create_child_dpi(
+        st,
+        hinstance,
+        hwnd,
+        w!("BUTTON"),
+        tr(loc, UiKey::SettingsActivateLicenseBtn),
+        WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP,
+        Default::default(),
+        r::BTN_ACTIVATE,
+        ID_BTN_ACTIVATE,
+        false,
+    );
     let _btn_apply = create_child_dpi(
         st,
         hinstance,
@@ -3323,6 +3395,16 @@ fn create_settings_window(
         text_size_options.sort_by(|a, b| a.total_cmp(b));
     }
 
+    // Until something else is reported, the status line tells which license is active.
+    let license_line = account_badge_label(
+        locale,
+        resolve_account_badge(
+            &current_cfg.account,
+            EMBEDDED_LICENSE_PUBKEY_HEX,
+            current_cfg.account.last_seen_unix.max(wall_clock_unix()),
+        ),
+    )
+    .to_owned();
     let mut init_state = Some(Rc::new(RefCell::new(SettingsState {
         overlay_hwnd,
         config_path,
@@ -3336,7 +3418,7 @@ fn create_settings_window(
         text_size_options,
         selected_action_idx: 0,
         capture_armed: false,
-        status_text: String::new(),
+        status_text: license_line,
         status_is_error: false,
         font_regular: ui_font(scale_dpi(15, initial_dpi), false),
         font_bold: ui_font(scale_dpi(15, initial_dpi), true),
@@ -4191,6 +4273,12 @@ unsafe fn settings_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         refresh_shortcuts_list_and_capture(&mut st);
                     }
                 }
+                ID_BTN_ACTIVATE if code == BN_CLICKED => {
+                    let token = read_clipboard_unicode_text().unwrap_or_default();
+                    if let Ok(mut st) = rc.try_borrow_mut() {
+                        activate_from_settings(&mut st, &token, EMBEDDED_LICENSE_PUBKEY_HEX);
+                    }
+                }
                 ID_BTN_APPLY_SAVE if code == BN_CLICKED => {
                     if let Ok(mut st) = rc.try_borrow_mut() {
                         apply_and_save_settings(&mut st);
@@ -4475,6 +4563,90 @@ mod tests {
         }
     }
 
+    /// Every text the status line can show, with the two longest action names at once.
+    fn status_messages(loc: Locale) -> Vec<String> {
+        let mut out: Vec<String> = [
+            UiKey::SettingsSavedOk,
+            UiKey::SettingsErrApplyNotifyFailed,
+            UiKey::SettingsActivateFailed,
+            UiKey::SettingsErrInvalidKey,
+            UiKey::SettingsErrAltGr,
+            UiKey::SettingsResetAllShortcutsBtn,
+            UiKey::SettingsResetToolbarBtn,
+        ]
+        .into_iter()
+        .map(|key| tr(loc, key).to_owned())
+        .collect();
+        for badge in [
+            AccountLicenseBadge::OssManual,
+            AccountLicenseBadge::ProAutoUpdate,
+            AccountLicenseBadge::ProGrace,
+            AccountLicenseBadge::Invalid,
+        ] {
+            out.push(account_badge_label(loc, badge).to_owned());
+        }
+        for &first in Action::ALL_CONFIGURABLE {
+            let name = action_label(loc, first);
+            out.push(format!("{name} -> Ctrl+Alt+Shift+Win+PageDown"));
+            for &second in Action::ALL_CONFIGURABLE {
+                if first != second {
+                    out.push(format!(
+                        "{} {name} / {}",
+                        tr(loc, UiKey::SettingsErrDuplicate),
+                        action_label(loc, second)
+                    ));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_status_message_fits_the_status_line() {
+        use windows::Win32::Graphics::Gdi::{
+            CreateCompatibleDC, DT_CALCRECT, DT_EXPANDTABS, DT_WORDBREAK, DeleteDC,
+        };
+        let [_, _, width, height] = layout_rect::LBL_STATUS;
+        for dpi in [96u32, 120, 144, 192] {
+            let font = ui_font(scale_dpi(15, dpi), false).unwrap();
+            // SAFETY: A memory DC used only to measure text with the dialog font.
+            let hdc = unsafe { CreateCompatibleDC(None) };
+            // SAFETY: Both handles are live until the deletes below.
+            let previous = unsafe { SelectObject(hdc, HGDIOBJ(font.0)) };
+            for loc in [Locale::En, Locale::Es] {
+                for text in status_messages(loc) {
+                    let mut wide: Vec<u16> = text.encode_utf16().collect();
+                    let mut rect = RECT {
+                        right: scale_dpi(width, dpi),
+                        ..Default::default()
+                    };
+                    // SAFETY: DT_CALCRECT only writes the needed size into `rect`.
+                    unsafe {
+                        DrawTextW(
+                            hdc,
+                            &mut wide,
+                            &mut rect,
+                            DT_CALCRECT | DT_WORDBREAK | DT_EXPANDTABS,
+                        );
+                    }
+                    assert!(
+                        rect.right <= scale_dpi(width, dpi)
+                            && rect.bottom <= scale_dpi(height, dpi),
+                        "{dpi} DPI: {text:?} needs {}x{}",
+                        rect.right,
+                        rect.bottom
+                    );
+                }
+            }
+            // SAFETY: Restoring the DC and releasing what this loop created.
+            unsafe {
+                let _ = SelectObject(hdc, previous);
+                let _ = DeleteDC(hdc);
+                let _ = DeleteObject(HGDIOBJ(font.0));
+            }
+        }
+    }
+
     #[test]
     fn vk_to_keycode_roundtrips_all_54_keycode_variants() {
         for &key in KeyCode::ALL {
@@ -4486,6 +4658,64 @@ mod tests {
             );
         }
         assert_eq!(vk_to_keycode(0), None);
+    }
+
+    #[test]
+    fn a_license_activated_in_settings_survives_apply() {
+        let _lock = super::super::WIN32_HWND_TEST_LOCK.lock();
+        let tmp = TempCfgDir::new();
+        let cfg_path = tmp.0.join("config.json");
+        let seed = [53u8; 32];
+        let pk_hex: String = capink_license::public_key_from_seed(&seed)
+            .unwrap()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let payload = capink_license::LicensePayload {
+            license_id: "lic_settings".to_owned(),
+            holder_hash: "sha256:test".to_owned(),
+            product: "capink".to_owned(),
+            tier: capink_license::LicenseTier::Personal,
+            channels: vec![capink_license::LicenseChannel::StripeWeb],
+            issued_at_unix: 1_750_000_000,
+            expires_at_unix: None,
+            offline_grace_days: 14,
+        };
+        let token = capink_license::sign_token(&payload, &seed).unwrap();
+        let handle = create_settings_window(
+            HWND::default(),
+            MonitorRect::new(capink_core::MonitorId(1), 0, 0, 1920, 1080, 1.0).unwrap(),
+            AppConfig::default(),
+            false,
+            StrokeStyleKind::Solid,
+            Locale::En,
+            Some(cfg_path.clone()),
+            Arc::new(Mutex::new(None)),
+            false,
+        )
+        .expect("create_settings_window hidden must succeed");
+
+        // SAFETY: Querying test window GWLP_USERDATA on the creating thread before destroying HWND.
+        unsafe {
+            let ptr =
+                GetWindowLongPtrW(handle.hwnd, GWLP_USERDATA) as *const RefCell<SettingsState>;
+            {
+                let mut st = (*ptr).borrow_mut();
+                activate_from_settings(&mut st, "not a token", Some(&pk_hex));
+                assert!(st.status_is_error);
+                assert!(!cfg_path.exists());
+
+                activate_from_settings(&mut st, &token, Some(&pk_hex));
+                assert!(!st.status_is_error, "{}", st.status_text);
+                // A draft that never saw the license must not erase it.
+                st.draft_cfg.account = Default::default();
+                apply_and_save_settings(&mut st);
+            }
+            let _ = DestroyWindow(handle.hwnd);
+        }
+        let saved = AppConfig::load_with_pending(&cfg_path);
+        assert!(!saved.account.license_token.is_empty());
+        assert!(!std::fs::read_to_string(&cfg_path).unwrap().contains(&token));
     }
 
     #[test]

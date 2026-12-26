@@ -9,6 +9,8 @@ pub mod linux;
 /// macOS CoreGraphics capability and monitor probes.
 pub mod macos;
 pub mod panic_log;
+/// At-rest protection of the stored license token.
+pub mod token_store;
 /// Shared platform probe traits.
 pub mod traits;
 pub(crate) mod wide;

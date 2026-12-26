@@ -80,7 +80,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostQuitMessage, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor,
     SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
-    TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CONTEXTMENU, WM_CREATE, WM_DESTROY,
+    TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_CONTEXTMENU, WM_CREATE, WM_DESTROY,
     WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
     WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN,
@@ -1451,6 +1451,104 @@ fn dispatch_export_task(flag: &Arc<AtomicBool>, task: impl FnOnce() + Send + 'st
     }
 }
 
+/// What the user answers to the exit warning in tests, where no dialog can be shown.
+#[cfg(test)]
+static QUIT_ANSWER: AtomicBool = AtomicBool::new(true);
+#[cfg(test)]
+static QUIT_ASKED: AtomicBool = AtomicBool::new(false);
+
+/// Asks whether to quit and lose annotations; "No" is the default button. `owner` must be `None`
+/// while the overlay is cloaked, because an owned window inherits the cloak and stays invisible.
+fn confirm_quit(owner: Option<HWND>, locale: Locale) -> bool {
+    #[cfg(test)]
+    {
+        let _ = (owner, locale);
+        QUIT_ASKED.store(true, Ordering::Release);
+        QUIT_ANSWER.load(Ordering::Acquire)
+    }
+    #[cfg(not(test))]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO,
+            MessageBoxW,
+        };
+        // The dialog pumps messages, so Quit can be requested again while it is open.
+        static OPEN: AtomicBool = AtomicBool::new(false);
+        if OPEN.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        let text = to_wide_z(tr(locale, UiKey::QuitUnexportedPrompt));
+        let title = to_wide_z(tr(locale, UiKey::MenuQuitCapInk));
+        let style = MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND;
+        // SAFETY: Both strings are NUL-terminated and outlive the modal call.
+        let answer =
+            unsafe { MessageBoxW(owner, PCWSTR(text.as_ptr()), PCWSTR(title.as_ptr()), style) };
+        OPEN.store(false, Ordering::Release);
+        answer == IDYES
+    }
+}
+
+/// Closes CapInk, asking first when some annotation is in no exported file.
+fn request_quit(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
+    let Some((locale, unexported, visible)) = rc.try_borrow().ok().map(|st| {
+        let eng = st.engine.lock();
+        (
+            st.locale,
+            eng.has_unexported_annotations(),
+            eng.overlay_visible,
+        )
+    }) else {
+        return;
+    };
+    if unexported && !confirm_quit(visible.then_some(hwnd), locale) {
+        return;
+    }
+    // SAFETY: Closing the overlay window, which ends the message loop.
+    unsafe {
+        let _ = DestroyWindow(hwnd);
+    }
+}
+
+/// Writes a captured screen as PNG off the UI thread. When the picture holds the whole page (ink
+/// shown and not zoomed), a successful write records that page as exported.
+fn save_board_png(rc: &RefCell<OverlayState>, mut bgra_snap: BgraScreenSnapshot) {
+    let Ok(st) = rc.try_borrow() else {
+        return;
+    };
+    #[cfg(test)]
+    let dir_override = st.export_dir_override.clone();
+    #[cfg(not(test))]
+    let dir_override: Option<PathBuf> = None;
+    let inflight = Arc::clone(&st.inflight_export);
+    let engine = Arc::clone(&st.engine);
+    drop(st);
+    let shown = {
+        let eng = engine.lock();
+        (eng.overlay_visible && eng.zoom_scale <= 1.001).then(|| eng.doc.clone())
+    };
+    dispatch_export_task(&inflight, move || {
+        for px in bgra_snap.bgra.as_chunks_mut::<4>().0 {
+            px.swap(0, 2);
+        }
+        let snap = ScreenSnapshot {
+            width: bgra_snap.width,
+            height: bgra_snap.height,
+            rgba: bgra_snap.bgra,
+        };
+        match resolve_export_snapshot_png_path(dir_override.as_deref()) {
+            Some(out_path) => match save_snapshot_png(&snap, &out_path) {
+                Ok(()) => {
+                    if let Some(doc) = shown {
+                        engine.lock().mark_exported(&doc);
+                    }
+                }
+                Err(e) => report_export_failure(&format!("snapshot png: {e}")),
+            },
+            None => report_export_failure("snapshot png: no free file name"),
+        }
+    });
+}
+
 /// Applies the per-user Run key. Returns `Err` with the Win32 failure so the caller can revert the
 /// persisted flag and tell the user instead of claiming autostart is on.
 fn sync_windows_autostart(enabled: bool) -> Result<(), String> {
@@ -2465,6 +2563,22 @@ fn open_settings_window(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
     }
 }
 
+/// Verifies the license again after Settings activated one; the message itself is not trusted.
+fn reload_account_badge(rc: &RefCell<OverlayState>) {
+    let Ok(mut st) = rc.try_borrow_mut() else {
+        return;
+    };
+    let Some(path) = st.config_path.as_ref() else {
+        return;
+    };
+    let account = AppConfig::load_or_default(path).account;
+    st.account_badge = crate::account_badge::resolve_account_badge(
+        &account,
+        capink_license::EMBEDDED_LICENSE_PUBKEY_HEX,
+        account.last_seen_unix,
+    );
+}
+
 fn apply_settings_update(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
     let update_opt = rc
         .try_borrow()
@@ -2863,40 +2977,16 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
             }
         }
         HostEffect::SaveSnapshotPng => {
-            let (mon, dir_override, inflight) = match rc.try_borrow() {
-                Ok(st) => {
-                    #[cfg(test)]
-                    let dir_override = st.export_dir_override.clone();
-                    #[cfg(not(test))]
-                    let dir_override: Option<PathBuf> = None;
-                    (st.monitor, dir_override, Arc::clone(&st.inflight_export))
-                }
+            let mon = match rc.try_borrow() {
+                Ok(st) => st.monitor,
                 Err(_) => return,
             };
-            if let Some(mut bgra_snap) = capture_desktop_with_stealth_toolbar(hwnd, rc, mon, false)
-            {
-                dispatch_export_task(&inflight, move || {
-                    for px in bgra_snap.bgra.as_chunks_mut::<4>().0 {
-                        px.swap(0, 2);
-                    }
-                    let snap = ScreenSnapshot {
-                        width: bgra_snap.width,
-                        height: bgra_snap.height,
-                        rgba: bgra_snap.bgra,
-                    };
-                    match resolve_export_snapshot_png_path(dir_override.as_deref()) {
-                        Some(out_path) => {
-                            if let Err(e) = save_snapshot_png(&snap, &out_path) {
-                                report_export_failure(&format!("snapshot png: {e}"));
-                            }
-                        }
-                        None => report_export_failure("snapshot png: no free file name"),
-                    }
-                });
+            if let Some(bgra_snap) = capture_desktop_with_stealth_toolbar(hwnd, rc, mon, false) {
+                save_board_png(rc, bgra_snap);
             }
         }
         HostEffect::ExportPdf => {
-            let (pdf_data, dir_override, inflight) = {
+            let (pdf_data, dir_override, inflight, engine) = {
                 let Ok(st) = rc.try_borrow() else {
                     return;
                 };
@@ -2913,6 +3003,7 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
                     ),
                     dir_override,
                     Arc::clone(&st.inflight_export),
+                    Arc::clone(&st.engine),
                 )
             };
             dispatch_export_task(&inflight, move || {
@@ -2923,6 +3014,11 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
                 };
                 if let Err(e) = crate::export_io::write_file_atomic(&out_path, &pdf, "pdf") {
                     report_export_failure(&format!("pdf: {e}"));
+                    return;
+                }
+                let mut eng = engine.lock();
+                for doc in &pdf_data.0 {
+                    eng.mark_exported(doc);
                 }
             });
         }
@@ -2931,10 +3027,7 @@ fn dispatch_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Action) {
             return;
         }
         HostEffect::Quit => {
-            // SAFETY: Closing CapInk window cleanly.
-            unsafe {
-                let _ = DestroyWindow(hwnd);
-            }
+            request_quit(hwnd, rc);
             return;
         }
         HostEffect::None | HostEffect::SyncOverlay | HostEffect::SwitchMonitor(_) => {}
@@ -3479,35 +3572,12 @@ fn handle_pen_leave(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
 }
 
 fn maybe_auto_save_session_png(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
-    let (mon, dir_override, inflight) = match rc.try_borrow() {
-        Ok(st) => {
-            #[cfg(test)]
-            let dir_override = st.export_dir_override.clone();
-            #[cfg(not(test))]
-            let dir_override: Option<PathBuf> = None;
-            (st.monitor, dir_override, Arc::clone(&st.inflight_export))
-        }
+    let mon = match rc.try_borrow() {
+        Ok(st) => st.monitor,
         Err(_) => return,
     };
-    if let Some(mut bgra_snap) = capture_desktop_with_stealth_toolbar(hwnd, rc, mon, false) {
-        dispatch_export_task(&inflight, move || {
-            for px in bgra_snap.bgra.as_chunks_mut::<4>().0 {
-                px.swap(0, 2);
-            }
-            let snap = ScreenSnapshot {
-                width: bgra_snap.width,
-                height: bgra_snap.height,
-                rgba: bgra_snap.bgra,
-            };
-            match resolve_export_snapshot_png_path(dir_override.as_deref()) {
-                Some(out_path) => {
-                    if let Err(e) = save_snapshot_png(&snap, &out_path) {
-                        report_export_failure(&format!("snapshot png: {e}"));
-                    }
-                }
-                None => report_export_failure("snapshot png: no free file name"),
-            }
-        });
+    if let Some(bgra_snap) = capture_desktop_with_stealth_toolbar(hwnd, rc, mon, false) {
+        save_board_png(rc, bgra_snap);
     }
 }
 
@@ -4379,12 +4449,7 @@ fn dispatch_tray_action(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>, action: Tray
             let target = resolve_user_manual_target(exe_dir.as_deref());
             open_user_manual_target(&target);
         }
-        TrayAction::Quit => {
-            // SAFETY: Closing CapInk via tray Quit menu item.
-            unsafe {
-                let _ = DestroyWindow(hwnd);
-            }
-        }
+        TrayAction::Quit => request_quit(hwnd, rc),
     }
 }
 
@@ -4613,6 +4678,10 @@ fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) 
         WM_SIZE => wnd_handle_size(lparam, &rc),
         WM_DPICHANGED => wnd_handle_dpichanged(hwnd, wparam, lparam, &rc),
         WM_DISPLAYCHANGE => wnd_handle_displaychange(hwnd, &rc),
+        WM_CLOSE => {
+            request_quit(hwnd, &rc);
+            LRESULT(0)
+        }
         WM_DESTROY => wnd_handle_destroy(hwnd, &rc),
         // SAFETY: Forwarding unhandled window messages to default Win32 proc.
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
@@ -4903,12 +4972,7 @@ fn wnd_handle_exec_action(hwnd: HWND, wparam: WPARAM, rc: &Rc<RefCell<OverlaySta
         EXEC_ACTION_OPEN_SETTINGS => {
             open_settings_window(hwnd, rc);
         }
-        EXEC_ACTION_QUIT => {
-            // SAFETY: Destroying overlay window to exit message loop cleanly.
-            unsafe {
-                let _ = DestroyWindow(hwnd);
-            }
-        }
+        EXEC_ACTION_QUIT => request_quit(hwnd, rc),
         _ => {}
     }
     LRESULT(0)
@@ -4953,7 +5017,9 @@ fn wnd_handle_settings_message(
     wparam: WPARAM,
     rc: &Rc<RefCell<OverlayState>>,
 ) -> LRESULT {
-    if msg == WM_APP_SETTINGS_APPLIED {
+    if msg == WM_APP_SETTINGS_APPLIED && wparam.0 != 0 {
+        reload_account_badge(rc);
+    } else if msg == WM_APP_SETTINGS_APPLIED {
         apply_settings_update(hwnd, rc);
     } else {
         let closed = (wparam.0 != 0).then_some(HWND(wparam.0 as *mut c_void));
@@ -7560,6 +7626,34 @@ mod tests {
         assert!(EXPORT_FAILURE_PENDING.swap(false, Ordering::AcqRel));
         assert!(!EXPORT_SUCCESS_PENDING.swap(false, Ordering::AcqRel));
         dispatch_tray_action(hwnd, &rc, TrayAction::Quit);
+    }
+
+    #[test]
+    fn quitting_with_unexported_ink_asks_first_and_an_export_silences_it() {
+        let _lock = OVERLAY_TEST_LOCK.lock();
+        let temp_dir = make_test_temp_dir("quit_warning");
+        let (hwnd, rc, engine, _guard) = create_hidden_test_overlay(&_lock, Some(temp_dir.clone()));
+        engine
+            .lock()
+            .add_text_block((0.2, 0.2), 18.0, "homework".to_owned());
+
+        QUIT_ANSWER.store(false, Ordering::Release);
+        QUIT_ASKED.store(false, Ordering::Release);
+        dispatch_tray_action(hwnd, &rc, TrayAction::Quit);
+        assert!(QUIT_ASKED.swap(false, Ordering::AcqRel));
+        assert!(is_overlay_alive(hwnd), "answering No keeps the board");
+        // SAFETY: Sending WM_CLOSE (Alt+F4) to the hidden test overlay.
+        unsafe {
+            SendMessageW(hwnd, WM_CLOSE, Some(WPARAM(0)), Some(LPARAM(0)));
+        }
+        assert!(QUIT_ASKED.swap(false, Ordering::AcqRel));
+        assert!(is_overlay_alive(hwnd));
+
+        dispatch_tray_action(hwnd, &rc, TrayAction::ExportPdf);
+        dispatch_tray_action(hwnd, &rc, TrayAction::Quit);
+        assert!(!QUIT_ASKED.load(Ordering::Acquire), "nothing left to lose");
+        assert!(!is_overlay_alive(hwnd));
+        QUIT_ANSWER.store(true, Ordering::Release);
     }
 
     #[test]

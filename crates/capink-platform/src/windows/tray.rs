@@ -506,7 +506,7 @@ pub struct TrayIcon {
     custom_hicon: Option<HICON>,
 }
 
-fn account_badge_label(loc: Locale, badge: AccountLicenseBadge) -> &'static str {
+pub(super) fn account_badge_label(loc: Locale, badge: AccountLicenseBadge) -> &'static str {
     match badge {
         AccountLicenseBadge::OssManual => tr(loc, UiKey::AccountBadgeOssManual),
         AccountLicenseBadge::ProAutoUpdate => tr(loc, UiKey::AccountBadgeProAuto),
@@ -1505,8 +1505,10 @@ fn build_context_menu(state: &TrayMenuState) -> Option<HMENU> {
             IDM_EXPORT_DIAG,
             tr(loc, UiKey::MenuExportDiagnostics),
         );
-        append_disabled_item(
+        // Opens Settings, where a license can be activated.
+        append_str_item(
             hmenu,
+            false,
             IDM_ACCOUNT_STATUS,
             account_badge_label(loc, state.account_badge),
         );
@@ -1724,7 +1726,7 @@ pub(crate) fn map_menu_id_to_action(cmd_id: usize) -> Option<TrayAction> {
         IDM_STROKE_DOTTED => Some(TrayAction::SetStrokeStyle(StrokeStyleKind::Dotted)),
         IDM_TOOL_ERASER_STROKE => Some(TrayAction::SelectTool(ToolKind::EraserStroke)),
         IDM_TOOL_ERASER_AREA => Some(TrayAction::SelectTool(ToolKind::EraserArea)),
-        IDM_OPEN_SETTINGS => Some(TrayAction::OpenSettings),
+        IDM_OPEN_SETTINGS | IDM_ACCOUNT_STATUS => Some(TrayAction::OpenSettings),
         IDM_OPEN_USER_MANUAL => Some(TrayAction::OpenUserManual),
         IDM_TOGGLE_REDUCED_MOTION => Some(TrayAction::ToggleReducedMotion),
         IDM_TOGGLE_AUTO_HIDE => Some(TrayAction::ToggleAutoHide),
@@ -2146,11 +2148,14 @@ mod tests {
         // SAFETY: Inspecting localized submenus, check states, and cleaning up HMENU.
         unsafe {
             assert_eq!(GetMenuItemCount(Some(hmenu1)), 16);
-            assert_ne!(
+            assert_eq!(
                 GetMenuState(hmenu1, IDM_ACCOUNT_STATUS as u32, MF_BYCOMMAND) & MF_GRAYED.0,
                 0
             );
-            assert_eq!(map_menu_id_to_action(IDM_ACCOUNT_STATUS), None);
+            assert_eq!(
+                map_menu_id_to_action(IDM_ACCOUNT_STATUS),
+                Some(TrayAction::OpenSettings)
+            );
             assert!(is_checked(hmenu1, IDM_TOGGLE_OVERLAY));
             assert!(!is_checked(hmenu1, IDM_TOGGLE_CLICK_THROUGH));
             assert!(is_checked(hmenu1, IDM_TOGGLE_TOOLBAR_CAPTURE));
