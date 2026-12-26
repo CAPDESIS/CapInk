@@ -886,7 +886,7 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 11 0 R >>
 endobj
 11 0 obj
-<< /Length 8728 >>
+<< /Length 8765 >>
 stream
 0.85 0.88 0.93 RG 0.5 w 46 756.00 m 566.00 756.00 l S
 BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.2.1 - Manual Oficial de Usuario) Tj ET
@@ -1023,19 +1023,19 @@ BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 61.00 509.50 Tm
-(Aviso al salir: las anotaciones viven solo en memoria. Si al salir queda alguna que no está en un PDF o PNG) Tj
+(Aviso al salir: las anotaciones viven solo en memoria. En versiones posteriores a la 0.2.1, si al salir queda alguna) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 61.00 496.50 Tm
-(exportado, CapInk pregunta antes de cerrar. Un cierre forzado, un fallo o el apagado de Windows las pierde, así) Tj
+(que no está en un PDF o PNG exportado, CapInk pregunta antes de cerrar. Un cierre forzado, un fallo o el apagado) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 61.00 483.50 Tm
-(que exporta lo que quieras conservar.) Tj
+(de Windows las pierde, así que exporta lo que quieras conservar.) Tj
 ET
 BT
 /F2 9.5 Tf
@@ -2495,7 +2495,7 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 17 0 R >>
 endobj
 17 0 obj
-<< /Length 8655 >>
+<< /Length 8692 >>
 stream
 0.85 0.88 0.93 RG 0.5 w 46 756.00 m 566.00 756.00 l S
 BT /F1 8.0 Tf 0.43 0.48 0.56 rg 1 0 0 1 46 763.00 Tm (CapInk v0.2.1 - Manual Oficial de Usuario) Tj ET
@@ -2821,13 +2821,13 @@ BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 61.00 222.50 Tm
-(Activar en Windows sin consola: copia el token CAPINK1, abre Configuración y Atajos \(también desde la fila de) Tj
+(Activar en Windows sin consola \(versiones posteriores a la 0.2.1\): copia el token CAPINK1, abre Configuración y) Tj
 ET
 BT
 /F1 9.5 Tf
 0.2 0.24 0.31 rg
 1 0 0 1 61.00 209.50 Tm
-(licencia del menú de bandeja\) y pulsa Pegar licencia y activar.) Tj
+(Atajos \(también desde la fila de licencia del menú de bandeja\) y pulsa Pegar licencia y activar.) Tj
 ET
 BT
 /F2 9.5 Tf
@@ -3267,17 +3267,17 @@ xref
 0000007917 00000 n 
 0000017358 00000 n 
 0000017506 00000 n 
-0000026286 00000 n 
-0000026434 00000 n 
-0000036872 00000 n 
-0000037020 00000 n 
-0000047258 00000 n 
-0000047406 00000 n 
-0000056113 00000 n 
-0000056261 00000 n 
-0000062838 00000 n 
+0000026323 00000 n 
+0000026471 00000 n 
+0000036909 00000 n 
+0000037057 00000 n 
+0000047295 00000 n 
+0000047443 00000 n 
+0000056187 00000 n 
+0000056335 00000 n 
+0000062912 00000 n 
 trailer
 << /Size 21 /Root 1 0 R /Info 20 0 R >>
 startxref
-63019
+63093
 %%EOF
