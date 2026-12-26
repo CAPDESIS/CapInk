@@ -22,12 +22,32 @@ pub fn activate_license(
     pubkey_hex: &str,
     now_unix: u64,
 ) -> Result<VerifiedLicense, String> {
+    activate_with(
+        config_path,
+        account,
+        token,
+        email,
+        pubkey_hex,
+        now_unix,
+        seal_token,
+    )
+}
+
+fn activate_with(
+    config_path: &Path,
+    account: &mut AccountLicenseConfig,
+    token: &str,
+    email: Option<&str>,
+    pubkey_hex: &str,
+    now_unix: u64,
+    seal: fn(&str) -> Option<String>,
+) -> Result<VerifiedLicense, String> {
     let token = token.trim();
     let pk = parse_hex_32(pubkey_hex).map_err(|e| format!("invalid --pubkey-hex: {e}"))?;
     let verified = verify_token(token, &pk, now_unix)
         .map_err(|e| format!("license verification failed: {e}"))?;
     account.license_token =
-        seal_token(token).ok_or("could not protect the license token; nothing was saved")?;
+        seal(token).ok_or("could not protect the license token; nothing was saved")?;
     if let Some(email) = email {
         account.email = email.trim().to_owned();
     }
@@ -390,6 +410,63 @@ mod tests {
             Some(token.as_str())
         );
         assert_eq!(saved.account, account);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn activation_saves_nothing_when_the_token_cannot_be_sealed() {
+        let seed = [43u8; 32];
+        let pk_hex = hex(&public_key_from_seed(&seed).unwrap());
+        let token = sign_token(&test_payload(None, 14), &seed).unwrap();
+        let path = temp_config_path("unsealable");
+        let activate = |account: &mut AccountLicenseConfig| {
+            activate_with(
+                &path,
+                account,
+                &token,
+                Some("buyer@example.test"),
+                &pk_hex,
+                1_760_000_000,
+                |_| None,
+            )
+        };
+        let mut account = AccountLicenseConfig::default();
+
+        assert!(activate(&mut account).is_err());
+        assert_eq!(account, AccountLicenseConfig::default());
+        assert!(!path.exists());
+
+        let mut on_disk = AppConfig::default();
+        on_disk.account.license_token = "dpapi:previous".to_owned();
+        on_disk.save_atomic(&path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let mut account = on_disk.account.clone();
+
+        assert!(activate(&mut account).is_err());
+        assert_eq!(account, on_disk.account);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn refresh_keeps_a_token_written_meanwhile() {
+        let path = temp_config_path("meanwhile");
+        let mut cfg = AppConfig::default();
+        cfg.account.license_token = "CAPINK1.newer.token".to_owned();
+        cfg.save_atomic(&path).unwrap();
+        // Read before another process activated the newer token.
+        let mut account = AccountLicenseConfig {
+            license_token: "CAPINK1.older.token".to_owned(),
+            ..Default::default()
+        };
+
+        refresh_with(&mut account, None, 1_000, Some(&path), |_| {
+            Some("dpapi:older".to_owned())
+        });
+
+        let saved = AppConfig::load_or_default(&path).account;
+        assert_eq!(saved.license_token, "CAPINK1.newer.token");
+        assert_eq!(saved.last_seen_unix, 1_000, "the write itself happened");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
