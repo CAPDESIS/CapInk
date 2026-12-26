@@ -183,11 +183,12 @@ jobs:
 
           LFTP_OPEN="set cmd:fail-exit true; set ftp:ssl-allow true; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ftp:passive-mode true; set ssl:verify-certificate ${SSL_VERIFY}; set ssl:check-hostname ${SSL_CHECK_HOST}; set net:max-retries 3; set net:timeout 20; open -p ${PORT} ${FTP_TLS_HOST};"
 
-          # The pages that are online name the assets to keep for this deploy.
+          # The pages and assets that are online say what to keep for this
+          # deploy: a page names some assets and those import others.
           PUBLISHED="${TMP_HOME}/published"
           mkdir "$PUBLISHED"
-          if ! lftp -e "${LFTP_OPEN} lcd ${PUBLISHED}; get ${TARGET_DIR}/index.html; get ${TARGET_DIR}/404.html; bye"; then
-            echo "::warning::could not read the pages that are online; their old assets may be removed by this deploy"
+          if ! lftp -e "${LFTP_OPEN} lcd ${PUBLISHED}; get ${TARGET_DIR}/index.html; get ${TARGET_DIR}/404.html; mirror --verbose ${TARGET_DIR}/_astro ${PUBLISHED}/_astro; bye"; then
+            echo "::warning::could not read the pages and assets that are online; old assets may be removed by this deploy"
           fi
 
           # Upload to a staging folder and rename into place (#155).

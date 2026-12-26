@@ -3,13 +3,14 @@
 # releases (#155). Every file is first uploaded to a staging folder inside the
 # site, then renamed into place: assets first, pages after them, version.json
 # last. A rename swaps a whole file, so no visitor reads a half written one.
-# Usage: site-release-lftp.sh <dist-dir> <remote-dir> <published-pages-dir>
+# Usage: site-release-lftp.sh <dist-dir> <remote-dir> <published-dir>
+# <published-dir> holds what is online now: its *.html pages and its _astro/.
 set -euo pipefail
 export LC_ALL=C
 
 DIST="${1:?dist directory}"
 TARGET="${2:?remote directory}"
-PUBLISHED="${3:?directory holding the pages that are online now}"
+PUBLISHED="${3:?directory holding the pages and assets that are online now}"
 STAGING="${TARGET}/.capink-staging"
 
 if [ ! -f "${DIST}/index.html" ]; then
@@ -44,12 +45,32 @@ while IFS= read -r file; do
 done <<< "$ORDERED"
 printf 'rm -r -f "%s";\n' "$STAGING"
 
+# The assets named by the pages that are online stay until the next deploy, for
+# visitors who already hold those pages. So do the assets those ones name in
+# turn: a script imports another by file name and no page mentions it.
+KEEP="$({ cat "$PUBLISHED"/*.html 2>/dev/null || true; } \
+  | { grep -oE '/_astro/[A-Za-z0-9._-]+' || true; } | sed 's|^/||' | sort -u)"
+# Only plain names: they end up inside an lftp command line too.
+ONLINE="$(cd "$PUBLISHED" && { find _astro -type f 2>/dev/null || true; } \
+  | { grep -E '^_astro/[A-Za-z0-9._/-]+$' || true; } | sort)"
+found=1
+while [ "$found" = 1 ]; do
+  found=0
+  for asset in $ONLINE; do
+    if grep -qxF -- "$asset" <<< "$KEEP"; then continue; fi
+    for holder in $KEEP; do
+      if grep -qsF -- "${asset##*/}" "$PUBLISHED/$holder"; then
+        KEEP="${KEEP}"$'\n'"${asset}"
+        found=1
+        break
+      fi
+    done
+  done
+done
+
 # Last, remove what this release no longer ships. --only-missing uploads nothing
-# that was just renamed into place. The assets named by the pages that were
-# online stay until the next deploy, for visitors who already hold those pages.
+# that was just renamed into place.
 printf 'mirror --reverse --delete --only-missing --verbose'
 printf ' --exclude-glob %s' '.well-known/' '.well-known/**' 'cgi-bin/' '.htaccess'
-{ cat "$PUBLISHED"/*.html 2>/dev/null || true; } \
-  | { grep -oE '/_astro/[A-Za-z0-9._-]+' || true; } | sort -u \
-  | while IFS= read -r asset; do printf ' --exclude-glob %s' "${asset#/}"; done
+for asset in $KEEP; do printf ' --exclude-glob %s' "$asset"; done
 printf ' "%s" "%s";\n' "$DIST" "$TARGET"

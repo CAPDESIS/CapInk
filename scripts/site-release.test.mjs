@@ -35,7 +35,10 @@ function release(name) {
     "index.html": page(name),
     "404.html": page(name),
     [`_astro/index.${name}.css`]: `css of ${name}`,
-    [`_astro/page.${name}.js`]: `js of ${name}`,
+    // As in the real build: no page names main or chunk, a script imports them.
+    [`_astro/page.${name}.js`]: `import{i}from"./main.${name}.js";`,
+    [`_astro/main.${name}.js`]: `const c=()=>import("./chunk.${name}.js");`,
+    [`_astro/chunk.${name}.js`]: `chunk of ${name}`,
     ".htaccess": `headers of ${name}`,
     "theme-init.js": `theme of ${name}`,
     "version.json": `{"sha":"${name}"}`,
@@ -146,6 +149,16 @@ function mirror(args) {
   }
 }
 
+// mirror without --reverse: a whole folder from the server to this machine.
+function download(args) {
+  const [source, target] = args.filter((arg) => arg !== "--verbose");
+  if (args.some((arg) => arg.startsWith("--") && arg !== "--verbose")) {
+    throw new Error("unsupported download flag");
+  }
+  if (process.env.FAKE_REFUSE === source) throw new Error("550 listing refused: " + source);
+  fs.cpSync(at(source), path.resolve(localDir, target), { recursive: true });
+}
+
 const script = process.argv[process.argv.indexOf("-e") + 1];
 for (const command of script.split(/[;\\n]/).map((line) => line.trim()).filter(Boolean)) {
   const [verb, ...args] = command.match(/"[^"]*"|\\S+/g).map((word) => word.replace(/^"|"$/g, ""));
@@ -174,7 +187,8 @@ for (const command of script.split(/[;\\n]/).map((line) => line.trim()).filter(B
       fs.renameSync(at(args[0]), at(args[1]));
       check(command);
     } else if (verb === "mirror") {
-      mirror(args);
+      if (args.includes("--reverse")) mirror(args);
+      else download(args);
     } else {
       throw new Error("unsupported command " + verb);
     }
@@ -197,6 +211,8 @@ function deploy(t, { layout = ".", refuse = "" } = {}) {
   write(site, {
     ...online,
     "_astro/index.ancient.css": "css of two releases ago",
+    "_astro/page.ancient.js": 'import{i}from"./main.ancient.js";',
+    "_astro/main.ancient.js": "js of two releases ago",
     "removed-page.txt": "no longer shipped",
     ".well-known/token": "host file",
     "cgi-bin/host.cgi": "host file",
@@ -244,6 +260,8 @@ for (const layout of [".", "public_html"]) {
       ...next,
       "_astro/index.old.css": online["_astro/index.old.css"],
       "_astro/page.old.js": online["_astro/page.old.js"],
+      "_astro/main.old.js": online["_astro/main.old.js"],
+      "_astro/chunk.old.js": online["_astro/chunk.old.js"],
       ".well-known/token": "host file",
       "cgi-bin/host.cgi": "host file",
     });
@@ -258,4 +276,14 @@ test("a server that refuses a rename fails the deploy and leaves the old pages w
   for (const name of ["index.html", "404.html", "theme-init.js", "version.json"]) {
     assert.equal(served[name], online[name], name);
   }
+});
+
+test("a deploy goes on, with a warning, when the online assets cannot be read", (t) => {
+  const { result, site, next, online } = deploy(t, { refuse: "./_astro" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^::warning::could not read /m);
+  const served = read(site);
+  assert.equal(served["version.json"], next["version.json"]);
+  // What the pages name is still known, so it stays.
+  assert.equal(served["_astro/page.old.js"], online["_astro/page.old.js"]);
 });
