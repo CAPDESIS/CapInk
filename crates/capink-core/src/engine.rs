@@ -292,6 +292,8 @@ pub struct CapInkEngine {
     max_undo_depth: usize,
     pages: Vec<BoardPageState>,
     active_page_index: usize,
+    /// Ids of the annotations that some exported file holds.
+    exported_ids: Vec<u64>,
     active_stroke: Option<Stroke>,
     active_shape_start: Option<(f32, f32)>,
     active_shape_preview: Option<ShapeItem>,
@@ -386,6 +388,7 @@ impl CapInkEngine {
             max_undo_depth: 256,
             pages: vec![placeholder],
             active_page_index: 0,
+            exported_ids: Vec::new(),
             active_stroke: None,
             active_shape_start: None,
             active_shape_preview: None,
@@ -839,6 +842,30 @@ impl CapInkEngine {
         self.fading_item_count = self.doc.shapes.iter().filter(|s| s.fading).count()
             + self.doc.texts.iter().filter(|t| t.fading).count()
             + self.doc.steps.iter().filter(|b| b.fading).count();
+    }
+
+    /// Records that the items of `doc` are now in an exported file.
+    pub fn mark_exported(&mut self, doc: &BoardDocument) {
+        for (id, _) in lasting_ids(doc) {
+            if !self.exported_ids.contains(&id) {
+                self.exported_ids.push(id);
+            }
+        }
+    }
+
+    /// Returns whether closing now would lose work: an annotation on any page, or text still
+    /// being typed, that no exported file holds. Fading ink disappears by itself and does not count.
+    pub fn has_unexported_annotations(&self) -> bool {
+        let typing = self.active_text_session.as_ref();
+        typing.is_some_and(|t| !t.buffer.trim().is_empty())
+            || self.pages.iter().enumerate().any(|(idx, page)| {
+                let doc = if idx == self.active_page_index {
+                    &self.doc
+                } else {
+                    &page.doc
+                };
+                lasting_ids(doc).any(|(id, fading)| !fading && !self.exported_ids.contains(&id))
+            })
     }
 
     /// Returns whether any click ripples are currently active.
@@ -3175,6 +3202,8 @@ impl CapInkEngine {
         );
         if let Some((orig_idx, prev)) = editing_original {
             let insert_idx = orig_idx.min(self.doc.texts.len());
+            // An edit keeps the id, so no file is known to hold the new content.
+            self.exported_ids.retain(|id| *id != item.id);
             self.history.push(HistoryOp::ReplaceText {
                 index: insert_idx,
                 previous: prev,
@@ -3745,6 +3774,7 @@ impl CapInkEngine {
             .saturating_add(1);
 
         self.doc = doc;
+        self.exported_ids.clear();
         self.recount_fading();
         self.history.clear();
         self.active_stroke = None;
@@ -3774,6 +3804,15 @@ pub const MAX_LOAD_TEXT_BYTES: usize = 1024 * 1024;
 pub const MAX_LOAD_ID: u64 = u32::MAX as u64;
 /// Coordinates outside `[-COORD_LIMIT, COORD_LIMIT]` (normalized units) are rejected on load.
 pub const LOAD_COORD_LIMIT: f32 = 16.0;
+
+/// Id and fading flag of every annotation in `doc`. Ids are never reused within a board.
+fn lasting_ids(doc: &BoardDocument) -> impl Iterator<Item = (u64, bool)> {
+    let strokes = doc.strokes.iter().map(|x| (x.id, x.fading));
+    let shapes = doc.shapes.iter().map(|x| (x.id, x.fading));
+    let texts = doc.texts.iter().map(|x| (x.id, x.fading));
+    let steps = doc.steps.iter().map(|x| (x.id, x.fading));
+    strokes.chain(shapes).chain(texts).chain(steps)
+}
 
 fn limit_err(msg: &str) -> serde_json::Error {
     <serde_json::Error as serde::de::Error>::custom(msg.to_string())
