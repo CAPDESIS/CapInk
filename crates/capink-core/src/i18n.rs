@@ -485,6 +485,10 @@ pub enum UiKey {
     SettingsCloseBtn,
     /// Question asked before quitting while some annotation is in no exported file.
     QuitUnexportedPrompt,
+    /// Settings button that activates the license token in the clipboard.
+    SettingsActivateLicenseBtn,
+    /// Status when the pasted license token could not be activated.
+    SettingsActivateFailed,
     /// Localized string for "Settings and shortcuts saved.".
     SettingsSavedOk,
     /// Localized UI key `SettingsErrApplyNotifyFailed`.
@@ -1043,6 +1047,8 @@ impl UiKey {
         Self::SettingsApplySaveBtn,
         Self::SettingsCloseBtn,
         Self::QuitUnexportedPrompt,
+        Self::SettingsActivateLicenseBtn,
+        Self::SettingsActivateFailed,
         Self::SettingsSavedOk,
         Self::SettingsErrApplyNotifyFailed,
         Self::SettingsErrDuplicate,
@@ -1664,6 +1670,14 @@ pub const fn tr(locale: Locale, key: UiKey) -> &'static str {
         }
         (Locale::Es, UiKey::QuitUnexportedPrompt) => {
             "Hay anotaciones sin exportar y se perderán. ¿Salir de todos modos?"
+        }
+        (Locale::En, UiKey::SettingsActivateLicenseBtn) => "Paste license and activate",
+        (Locale::Es, UiKey::SettingsActivateLicenseBtn) => "Pegar licencia y activar",
+        (Locale::En, UiKey::SettingsActivateFailed) => {
+            "Could not activate the license in the clipboard."
+        }
+        (Locale::Es, UiKey::SettingsActivateFailed) => {
+            "No se pudo activar la licencia del portapapeles."
         }
         (Locale::En, UiKey::SettingsSavedOk) => "Settings and shortcuts saved.",
         (Locale::Es, UiKey::SettingsSavedOk) => "Configuración y atajos guardados.",

@@ -53,7 +53,7 @@ Implemented in [`apps/desktop/src/main.rs`](../apps/desktop/src/main.rs):
   Verifies the Ed25519 manifest signature and optional artifact SHA-256 checksum (exiting non-zero on any tamper or mismatch). Policy checks are enforced by default: the manifest version must not be lower than this binary's version (anti-downgrade), its platform must match the host `<os>-<arch>` tag (e.g. `windows-x86_64`, `macos-aarch64`), and its channel must match the configured `account.update_channel` (`manual-oss` or `pro-auto-update`). The explicit `--min-version`, `--platform`, and `--channel` flags override those safe defaults only for intentional offline cross-platform or cross-channel audits.
 
 ### 4. System Tray & Privacy Scrubbing
-- **System Tray Status Row:** Displays localized (`EN` / `ES`) status (`OSS · Manual Updates`, `Pro · Continuous Auto-Updates`, `Pro · Offline Grace`, or `License · Re-verification Needed`).
+- **System Tray Status Row:** Displays localized (`EN` / `ES`) status (`OSS · Manual Updates`, `Pro · Continuous Auto-Updates`, `Pro · Offline Grace`, or `License · Re-verification Needed`). Choosing it opens Settings, where **Paste license and activate** takes the token from the clipboard and verifies it against the embedded key only.
 - **3-Layer Token Redaction:** `license_token` and `CAPINK1.*` strings are scrubbed across `AccountLicenseConfig::fmt(Debug)`, `capink_diag::scrub_sensitive`, `apps/desktop/src/main.rs --diag-zip`, and `overlay.rs` tray diagnostic bundles.
 
 ---

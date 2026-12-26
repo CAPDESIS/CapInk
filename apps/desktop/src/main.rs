@@ -20,8 +20,8 @@ use capink_license::{
     LicenseChannel, LicenseError, LicensePayload, LicenseTier, SignedUpdateManifest, UpdatePolicy,
     parse_hex_32, public_key_from_seed, sign_token, verify_manifest_with_policy, verify_token,
 };
-use capink_platform::account_badge::refresh_account_badge;
-use capink_platform::token_store::{open_token, seal_token};
+use capink_platform::account_badge::{activate_license, refresh_account_badge};
+use capink_platform::token_store::open_token;
 use capink_platform::{
     PlatformCapabilities, current_process_rss_kb, probe_hardware_spec, probe_platform_capabilities,
 };
@@ -728,27 +728,15 @@ fn activate_license_into_config(
     pubkey_hex: &str,
     now_unix: u64,
 ) -> Result<AccountStatusReport> {
-    let pk = parse_hex_32(pubkey_hex).map_err(|e| anyhow::anyhow!("invalid --pubkey-hex: {e}"))?;
-    let verified = verify_token(token, &pk, now_unix)
-        .map_err(|e| anyhow::anyhow!("license verification failed: {e}"))?;
-    app_config.account.license_token = seal_token(token.trim())
-        .context("could not protect the license token; nothing was saved")?;
-    if let Some(email) = email_opt {
-        app_config.account.email = email.trim().to_owned();
-    }
-    app_config.account.update_channel = UpdateChannel::ProAutoUpdate;
-    app_config.account.auto_check_updates = true;
-    app_config.sanitize();
-    // Locked merge of only the account fields this command owns, so a running GUI's settings are
-    // not overwritten by this process's startup snapshot.
-    let account = app_config.account.clone();
-    AppConfig::update_locked(config_path, |cfg| {
-        cfg.account.license_token = account.license_token.clone();
-        cfg.account.email = account.email.clone();
-        cfg.account.update_channel = account.update_channel;
-        cfg.account.auto_check_updates = account.auto_check_updates;
-        cfg.account.observe_time(account.last_seen_unix);
-    })?;
+    let verified = activate_license(
+        config_path,
+        &mut app_config.account,
+        token,
+        email_opt,
+        pubkey_hex,
+        now_unix,
+    )
+    .map_err(anyhow::Error::msg)?;
     Ok(AccountStatusReport {
         badge: if verified.in_grace_period {
             AccountLicenseBadge::ProGrace

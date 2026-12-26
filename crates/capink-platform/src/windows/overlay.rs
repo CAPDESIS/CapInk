@@ -2563,6 +2563,22 @@ fn open_settings_window(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
     }
 }
 
+/// Verifies the license again after Settings activated one; the message itself is not trusted.
+fn reload_account_badge(rc: &RefCell<OverlayState>) {
+    let Ok(mut st) = rc.try_borrow_mut() else {
+        return;
+    };
+    let Some(path) = st.config_path.as_ref() else {
+        return;
+    };
+    let account = AppConfig::load_or_default(path).account;
+    st.account_badge = crate::account_badge::resolve_account_badge(
+        &account,
+        capink_license::EMBEDDED_LICENSE_PUBKEY_HEX,
+        account.last_seen_unix,
+    );
+}
+
 fn apply_settings_update(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
     let update_opt = rc
         .try_borrow()
@@ -5001,7 +5017,9 @@ fn wnd_handle_settings_message(
     wparam: WPARAM,
     rc: &Rc<RefCell<OverlayState>>,
 ) -> LRESULT {
-    if msg == WM_APP_SETTINGS_APPLIED {
+    if msg == WM_APP_SETTINGS_APPLIED && wparam.0 != 0 {
+        reload_account_badge(rc);
+    } else if msg == WM_APP_SETTINGS_APPLIED {
         apply_settings_update(hwnd, rc);
     } else {
         let closed = (wparam.0 != 0).then_some(HWND(wparam.0 as *mut c_void));
