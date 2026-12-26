@@ -18,9 +18,11 @@ if [ ! -f "${DIST}/index.html" ]; then
   exit 1
 fi
 FILES="$(cd "$DIST" && find . -type f | sed 's|^\./||' | sort)"
-# The names end up inside an lftp command line.
-if grep -Evq '^[A-Za-z0-9._/-]+$' <<< "$FILES"; then
-  echo "ERROR: unexpected characters in a file name under ${DIST}" >&2
+# The names end up inside an lftp command line, and lftp 4.9.2 takes quotes there
+# as part of the name: nothing below is quoted, so every name must be plain.
+NAMES="$(printf '%s\n' "$DIST" "$TARGET" "$FILES"; cd "$DIST" && find . -type d)"
+if grep -Evq '^[A-Za-z0-9._/-]+$' <<< "$NAMES"; then
+  echo "ERROR: unexpected characters in a path under ${DIST} or in ${TARGET}" >&2
   exit 1
 fi
 ORDERED="$(awk '{ rank = 1 }
@@ -33,17 +35,17 @@ ORDERED="$(awk '{ rank = 1 }
 
 # fail-exit is off only where the command fails because there is nothing to do:
 # no staging folder left over, or a folder that already exists.
-printf 'set cmd:fail-exit false;\nrm -r -f "%s";\nset cmd:fail-exit true;\n' "$STAGING"
-printf 'mirror --reverse --verbose --parallel=4 "%s" "%s";\n' "$DIST" "$STAGING"
+printf 'set cmd:fail-exit false;\nrm -r -f %s;\nset cmd:fail-exit true;\n' "$STAGING"
+printf 'mirror --reverse --verbose --parallel=4 %s %s;\n' "$DIST" "$STAGING"
 printf 'set cmd:fail-exit false;\n'
 (cd "$DIST" && find . -mindepth 1 -type d | sed 's|^\./||' | sort) | while IFS= read -r dir; do
-  printf 'mkdir -p -f "%s/%s";\n' "$TARGET" "$dir"
+  printf 'mkdir -p -f %s/%s;\n' "$TARGET" "$dir"
 done
 printf 'set cmd:fail-exit true;\n'
 while IFS= read -r file; do
-  printf 'mv "%s/%s" "%s/%s";\n' "$STAGING" "$file" "$TARGET" "$file"
+  printf 'mv %s/%s %s/%s;\n' "$STAGING" "$file" "$TARGET" "$file"
 done <<< "$ORDERED"
-printf 'rm -r -f "%s";\n' "$STAGING"
+printf 'rm -r -f %s;\n' "$STAGING"
 
 # The assets named by the pages that are online stay until the next deploy, for
 # visitors who already hold those pages. So do the assets those ones name in
@@ -73,4 +75,4 @@ done
 printf 'mirror --reverse --delete --only-missing --verbose'
 printf ' --exclude-glob %s' '.well-known/' '.well-known/**' 'cgi-bin/' '.htaccess'
 for asset in $KEEP; do printf ' --exclude-glob %s' "$asset"; done
-printf ' "%s" "%s";\n' "$DIST" "$TARGET"
+printf ' %s %s;\n' "$DIST" "$TARGET"
