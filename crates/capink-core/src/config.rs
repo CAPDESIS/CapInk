@@ -10,7 +10,7 @@ use crate::quality::QualityPolicy;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
@@ -2318,8 +2318,20 @@ fn preserve_unusable_original(path: &Path) {
     if meta.len() > AppConfig::MAX_CONFIG_BYTES {
         return;
     }
-    let reason = match fs::read_to_string(path) {
-        Ok(raw) => match serde_json::from_str::<serde_json::Value>(&raw) {
+    let Ok(file) = fs::File::open(path) else {
+        return;
+    };
+    let mut bytes = Vec::new();
+    if file
+        .take(AppConfig::MAX_CONFIG_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+        || bytes.len() as u64 > AppConfig::MAX_CONFIG_BYTES
+    {
+        return;
+    }
+    let reason = match std::str::from_utf8(&bytes) {
+        Ok(raw) => match serde_json::from_str::<serde_json::Value>(raw) {
             Ok(v) => {
                 let ver = v
                     .get("schema_version")
@@ -2341,13 +2353,32 @@ fn preserve_unusable_original(path: &Path) {
         let mut bak = path.as_os_str().to_os_string();
         bak.push(format!(".{reason}.bak"));
         let bak = PathBuf::from(bak);
-        if ensure_not_symlink(&bak).is_ok() && fs::copy(path, &bak).is_ok() {
+        if write_private_backup(&bak, &bytes).is_ok() {
             eprintln!(
                 "capink: preserved unusable config ({reason}) at {}",
                 bak.display()
             );
         }
     }
+}
+
+fn write_private_backup(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    ensure_not_symlink(path)?;
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 fn ensure_not_symlink(path: &Path) -> std::io::Result<()> {
@@ -2547,6 +2578,44 @@ mod tests {
         let saved = std::fs::metadata(&path).unwrap().len();
         assert!(saved <= AppConfig::MAX_CONFIG_BYTES);
         assert_eq!(AppConfig::load_or_default(&path), AppConfig::default());
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_restricts_unusable_backup_permissions_to_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let path = temp_config_path("preserve_mode");
+        let dir = path.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&dir).unwrap();
+        let bak = dir.join("config.json.corrupt.bak");
+        let cfg = AppConfig::default();
+        let corrupt = r#"{"account":{"license_token":"test-only-placeholder""#;
+
+        // Fresh backup created from a loose 0644 unusable config must be 0600.
+        std::fs::write(&path, corrupt).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        cfg.save_atomic(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), corrupt);
+        assert_eq!(
+            std::fs::metadata(&bak).unwrap().permissions().mode() & 0o777,
+            0o600,
+            "fresh .bak must be owner-only (0600)"
+        );
+
+        // Pre-existing loose 0644 backup must also be tightened to 0600 on overwrite.
+        std::fs::write(&path, corrupt).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::set_permissions(&bak, std::fs::Permissions::from_mode(0o644)).unwrap();
+        cfg.save_atomic(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), corrupt);
+        assert_eq!(
+            std::fs::metadata(&bak).unwrap().permissions().mode() & 0o777,
+            0o600,
+            "existing loose .bak must be tightened to 0600"
+        );
 
         let _ = std::fs::remove_dir_all(dir);
     }
