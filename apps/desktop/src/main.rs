@@ -20,6 +20,8 @@ use capink_license::{
     LicenseChannel, LicenseError, LicensePayload, LicenseTier, SignedUpdateManifest, UpdatePolicy,
     parse_hex_32, public_key_from_seed, sign_token, verify_manifest_with_policy, verify_token,
 };
+use capink_platform::account_badge::refresh_account_badge;
+use capink_platform::token_store::{open_token, seal_token};
 use capink_platform::{
     PlatformCapabilities, current_process_rss_kb, probe_hardware_spec, probe_platform_capabilities,
 };
@@ -505,15 +507,10 @@ fn run_cli(cli: &Cli, startup_rss_kb: u64) -> Result<()> {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        let previous_seen = app_config.account.last_seen_unix;
-        let now_unix = app_config.account.observe_time(wall_unix);
-        if now_unix > previous_seen {
-            // Best-effort persistence of the anti-rollback floor; status stays read-only otherwise.
-            // Locked merge of only this field so a running GUI's settings are not overwritten.
-            let _ = AppConfig::update_locked(&config_path, |cfg| {
-                cfg.account.observe_time(now_unix);
-            });
-        }
+        // Best-effort persistence of the anti-rollback floor and sealing of a token that was
+        // stored in the clear; status stays read-only otherwise.
+        refresh_account_badge(&mut app_config.account, None, wall_unix, Some(&config_path));
+        let now_unix = app_config.account.last_seen_unix;
         let pk_hex =
             resolve_optional_pubkey_hex(cli.pubkey_hex.as_deref(), "CAPINK_LICENSE_PUBKEY_HEX")?;
         if let Some(ref pk) = pk_hex {
@@ -734,7 +731,8 @@ fn activate_license_into_config(
     let pk = parse_hex_32(pubkey_hex).map_err(|e| anyhow::anyhow!("invalid --pubkey-hex: {e}"))?;
     let verified = verify_token(token, &pk, now_unix)
         .map_err(|e| anyhow::anyhow!("license verification failed: {e}"))?;
-    app_config.account.license_token = token.trim().to_owned();
+    app_config.account.license_token = seal_token(token.trim())
+        .context("could not protect the license token; nothing was saved")?;
     if let Some(email) = email_opt {
         app_config.account.email = email.trim().to_owned();
     }
@@ -782,7 +780,7 @@ fn build_account_status_report(
     } else if let Some(pk_hex) = pubkey_hex {
         match parse_hex_32(pk_hex)
             .ok()
-            .and_then(|pk| verify_token(tok, &pk, now_unix).ok())
+            .and_then(|pk| verify_token(&open_token(tok)?, &pk, now_unix).ok())
         {
             Some(v) => {
                 tier = Some(v.payload.tier);
@@ -5898,6 +5896,8 @@ mod tests {
             1_760_000_000,
         )
         .unwrap();
+        #[cfg(windows)]
+        assert!(!std::fs::read_to_string(&cfg_path).unwrap().contains(&token));
         assert_eq!(act.badge, AccountLicenseBadge::ProAutoUpdate);
         assert_eq!(act.update_channel, UpdateChannel::ProAutoUpdate);
         assert_eq!(act.masked_email, "al***@example.com");

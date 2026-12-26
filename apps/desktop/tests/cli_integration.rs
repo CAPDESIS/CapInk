@@ -375,6 +375,9 @@ fn cli_account_status_human_and_json_show_tier_grace_expiry_without_token() {
 
     // Active license: human output shows tier, explicit non-grace indicator and UTC expiry.
     let human = run(&[]);
+    // That run also seals the token a previous version left in the clear.
+    #[cfg(windows)]
+    assert!(!std::fs::read_to_string(&cfg_path).unwrap().contains(&token));
     assert!(human.contains("Status: ProAutoUpdate"), "{human}");
     assert!(human.contains("Tier: Personal"), "{human}");
     assert!(human.contains("In Grace Period: no"), "{human}");

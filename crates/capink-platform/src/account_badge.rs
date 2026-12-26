@@ -5,6 +5,7 @@
 //! (`CAPINK_EMBEDDED_LICENSE_PUBKEY_HEX`), mirroring `build_account_status_report` in
 //! `apps/desktop/src/main.rs`. Missing keys, unverified tokens, and expired tokens fail closed.
 
+use crate::token_store::{open_token, reseal, seal_token};
 use capink_core::{AccountLicenseBadge, AccountLicenseConfig, AppConfig};
 use capink_license::{parse_hex_32, verify_token};
 use std::path::Path;
@@ -14,7 +15,7 @@ use std::path::Path;
 /// - No configured token: `OssManual`.
 /// - No embedded key (or empty/blank key): `OssManual` (fallback, never Pro).
 /// - Failed verification (self-signed, tampered, malformed, wrong product, expired past grace,
-///   malformed key): `Invalid`.
+///   malformed key) or a stored token this user cannot open: `Invalid`.
 /// - Verified token: `ProGrace` inside the offline grace window, else `ProAutoUpdate`.
 pub fn resolve_account_badge(
     account: &AccountLicenseConfig,
@@ -31,7 +32,7 @@ pub fn resolve_account_badge(
     };
     match parse_hex_32(pk_hex)
         .ok()
-        .and_then(|pk| verify_token(token, &pk, now_unix).ok())
+        .and_then(|pk| verify_token(&open_token(token)?, &pk, now_unix).ok())
     {
         Some(verified) if verified.in_grace_period => AccountLicenseBadge::ProGrace,
         Some(_) => AccountLicenseBadge::ProAutoUpdate,
@@ -41,8 +42,9 @@ pub fn resolve_account_badge(
 
 /// Observes `wall_unix` into the anti-rollback `last_seen_unix` floor, resolves the badge at the
 /// effective (`max(wall_unix, last_seen_unix)`) time, and best-effort persists the advanced floor.
+/// A token that an earlier version stored in the clear is sealed in the same write.
 ///
-/// Persistence is a locked merge of only `account.last_seen_unix`, so concurrent settings writes
+/// Persistence is a locked merge of only those two account fields, so concurrent settings writes
 /// from the overlay/toolbar/settings window are preserved. Failures to persist never panic and
 /// never change the computed badge.
 pub fn refresh_account_badge(
@@ -51,15 +53,42 @@ pub fn refresh_account_badge(
     wall_unix: u64,
     config_path: Option<&Path>,
 ) -> AccountLicenseBadge {
+    refresh_with(
+        account,
+        embedded_pubkey_hex,
+        wall_unix,
+        config_path,
+        seal_token,
+    )
+}
+
+fn refresh_with(
+    account: &mut AccountLicenseConfig,
+    embedded_pubkey_hex: Option<&str>,
+    wall_unix: u64,
+    config_path: Option<&Path>,
+    seal: fn(&str) -> Option<String>,
+) -> AccountLicenseBadge {
     let previous_seen = account.last_seen_unix;
     let now_unix = account.observe_time(wall_unix);
     let badge = resolve_account_badge(account, embedded_pubkey_hex, now_unix);
-    if now_unix > previous_seen
+    let sealed = reseal(&account.license_token, seal);
+    if (now_unix > previous_seen || sealed.is_some())
         && let Some(path) = config_path
     {
+        let clear = account.license_token.clone();
         let _ = AppConfig::update_locked(path, |cfg| {
             cfg.account.observe_time(now_unix);
+            // Only the value that was read: a token written meanwhile stays as it is.
+            if let Some(sealed) = &sealed
+                && cfg.account.license_token == clear
+            {
+                cfg.account.license_token.clone_from(sealed);
+            }
         });
+    }
+    if let Some(sealed) = sealed {
+        account.license_token = sealed;
     }
     badge
 }
@@ -264,6 +293,37 @@ mod tests {
         );
         assert_eq!(memory_only.last_seen_unix, exp - 10);
 
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn refresh_seals_a_token_stored_in_the_clear() {
+        let path = temp_config_path("reseal");
+        let mut cfg = AppConfig::default();
+        cfg.account.license_token = "CAPINK1.legacy.token".to_owned();
+        cfg.account.last_seen_unix = 2_000;
+        cfg.save_atomic(&path).unwrap();
+
+        let mut account = cfg.account.clone();
+        // The clock did not advance: sealing alone must be enough to write.
+        refresh_with(&mut account, None, 1_000, Some(&path), |_| {
+            Some("dpapi:abcd".to_owned())
+        });
+
+        assert_eq!(account.license_token, "dpapi:abcd");
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("CAPINK1.legacy.token"), "{raw}");
+        assert_eq!(
+            AppConfig::load_or_default(&path).account.license_token,
+            "dpapi:abcd"
+        );
+        // Where nothing seals the token, only the owner can read the file.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }
