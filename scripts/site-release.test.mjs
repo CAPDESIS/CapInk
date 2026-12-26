@@ -161,7 +161,8 @@ function download(args) {
 
 const script = process.argv[process.argv.indexOf("-e") + 1];
 for (const command of script.split(/[;\\n]/).map((line) => line.trim()).filter(Boolean)) {
-  const [verb, ...args] = command.match(/"[^"]*"|\\S+/g).map((word) => word.replace(/^"|"$/g, ""));
+  // As lftp 4.9.2 did in the first real deploy: quotes are part of the name.
+  const [verb, ...args] = command.split(/\\s+/);
   try {
     status = 0;
     if (verb === "set") {
