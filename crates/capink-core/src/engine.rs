@@ -292,8 +292,11 @@ pub struct CapInkEngine {
     max_undo_depth: usize,
     pages: Vec<BoardPageState>,
     active_page_index: usize,
-    /// Ids of the annotations that some exported file holds.
+    /// Ids of the strokes, shapes and badges that some exported file holds. These never change
+    /// once committed.
     exported_ids: Vec<u64>,
+    /// Texts as some exported file holds them. An edit keeps the id, so the content counts.
+    exported_texts: Vec<TextItem>,
     active_stroke: Option<Stroke>,
     active_shape_start: Option<(f32, f32)>,
     active_shape_preview: Option<ShapeItem>,
@@ -389,6 +392,7 @@ impl CapInkEngine {
             pages: vec![placeholder],
             active_page_index: 0,
             exported_ids: Vec::new(),
+            exported_texts: Vec::new(),
             active_stroke: None,
             active_shape_start: None,
             active_shape_preview: None,
@@ -846,11 +850,20 @@ impl CapInkEngine {
 
     /// Records that the items of `doc` are now in an exported file.
     pub fn mark_exported(&mut self, doc: &BoardDocument) {
-        for (id, _) in lasting_ids(doc) {
+        for (id, _) in fixed_ids(doc) {
             if !self.exported_ids.contains(&id) {
                 self.exported_ids.push(id);
             }
         }
+        for text in &doc.texts {
+            if !self.is_exported_text(text) {
+                self.exported_texts.push(text.clone());
+            }
+        }
+    }
+
+    fn is_exported_text(&self, text: &TextItem) -> bool {
+        self.exported_texts.iter().any(|held| same_text(held, text))
     }
 
     /// Returns whether closing now would lose work: an annotation on any page, or text still
@@ -864,7 +877,11 @@ impl CapInkEngine {
                 } else {
                     &page.doc
                 };
-                lasting_ids(doc).any(|(id, fading)| !fading && !self.exported_ids.contains(&id))
+                fixed_ids(doc).any(|(id, fading)| !fading && !self.exported_ids.contains(&id))
+                    || doc
+                        .texts
+                        .iter()
+                        .any(|t| !t.fading && !self.is_exported_text(t))
             })
     }
 
@@ -3202,8 +3219,6 @@ impl CapInkEngine {
         );
         if let Some((orig_idx, prev)) = editing_original {
             let insert_idx = orig_idx.min(self.doc.texts.len());
-            // An edit keeps the id, so no file is known to hold the new content.
-            self.exported_ids.retain(|id| *id != item.id);
             self.history.push(HistoryOp::ReplaceText {
                 index: insert_idx,
                 previous: prev,
@@ -3775,6 +3790,7 @@ impl CapInkEngine {
 
         self.doc = doc;
         self.exported_ids.clear();
+        self.exported_texts.clear();
         self.recount_fading();
         self.history.clear();
         self.active_stroke = None;
@@ -3805,13 +3821,24 @@ pub const MAX_LOAD_ID: u64 = u32::MAX as u64;
 /// Coordinates outside `[-COORD_LIMIT, COORD_LIMIT]` (normalized units) are rejected on load.
 pub const LOAD_COORD_LIMIT: f32 = 16.0;
 
-/// Id and fading flag of every annotation in `doc`. Ids are never reused within a board.
-fn lasting_ids(doc: &BoardDocument) -> impl Iterator<Item = (u64, bool)> {
+/// Id and fading flag of every stroke, shape and badge in `doc`. Ids are never reused within a
+/// board.
+fn fixed_ids(doc: &BoardDocument) -> impl Iterator<Item = (u64, bool)> {
     let strokes = doc.strokes.iter().map(|x| (x.id, x.fading));
     let shapes = doc.shapes.iter().map(|x| (x.id, x.fading));
-    let texts = doc.texts.iter().map(|x| (x.id, x.fading));
     let steps = doc.steps.iter().map(|x| (x.id, x.fading));
-    strokes.chain(shapes).chain(texts).chain(steps)
+    strokes.chain(shapes).chain(steps)
+}
+
+/// Whether `a` and `b` are the same text block and look the same in a file.
+fn same_text(a: &TextItem, b: &TextItem) -> bool {
+    a.id == b.id
+        && a.markdown == b.markdown
+        && a.pos == b.pos
+        && a.color == b.color
+        && a.font_size_dip == b.font_size_dip
+        && a.font_family == b.font_family
+        && (a.bold, a.italic, a.background_pill) == (b.bold, b.italic, b.background_pill)
 }
 
 fn limit_err(msg: &str) -> serde_json::Error {

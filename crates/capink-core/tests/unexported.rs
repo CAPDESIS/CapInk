@@ -111,6 +111,56 @@ fn a_text_edited_after_the_export_warns_again() {
     assert!(engine.has_unexported_annotations());
 }
 
+/// Extends the only text of the page, keeping its id.
+fn extend_text(engine: &mut CapInkEngine) {
+    assert!(engine.begin_reedit_text_at((0.21, 0.21)));
+    engine.text_insert_str(" final");
+    assert!(engine.commit_text_edit());
+}
+
+/// The file is written on another thread from a copy, and is marked when the write ends.
+#[test]
+fn a_text_edited_while_the_file_is_written_still_warns() {
+    for leave_page in [false, true] {
+        let mut engine = engine();
+        engine.add_text_block((0.2, 0.2), 18.0, "draft".to_owned());
+        let written = engine.export_deck_pages();
+        extend_text(&mut engine);
+        if leave_page {
+            assert_eq!(engine.add_page(), 1);
+        }
+        for doc in &written {
+            engine.mark_exported(doc);
+        }
+        assert!(
+            engine.has_unexported_annotations(),
+            "left the page: {leave_page}"
+        );
+    }
+}
+
+#[test]
+fn only_a_text_as_some_file_holds_it_counts_as_exported() {
+    let mut engine = engine();
+    engine.add_text_block((0.2, 0.2), 18.0, "draft".to_owned());
+    extend_text(&mut engine);
+    assert!(engine.undo());
+    export_all(&mut engine);
+    assert!(!engine.has_unexported_annotations());
+
+    assert!(engine.redo(), "back to a version that no file holds");
+    assert!(engine.has_unexported_annotations());
+    export_all(&mut engine);
+    assert!(engine.undo(), "back to a version that the first file holds");
+    assert!(!engine.has_unexported_annotations());
+
+    // Only the look changes.
+    assert!(engine.begin_reedit_text_at((0.21, 0.21)));
+    engine.set_text_bold(true);
+    assert!(engine.commit_text_edit());
+    assert!(engine.has_unexported_annotations());
+}
+
 #[test]
 fn loading_a_board_forgets_what_was_exported() {
     let mut engine = engine();
