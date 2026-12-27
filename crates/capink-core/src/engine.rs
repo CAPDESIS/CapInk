@@ -3742,42 +3742,10 @@ impl CapInkEngine {
         validate_board_document_finite(&doc)?;
         validate_board_document_limits(&doc)?;
         repair_board_document_ids(&mut doc);
-        for text in &mut doc.texts {
-            text.font_family = sanitize_font_family(&text.font_family);
-            text.font_size_dip = crate::model::clamp_finite_range(
-                text.font_size_dip,
-                18.0,
-                crate::model::MIN_TEXT_FONT_SIZE_DIP,
-                crate::model::MAX_TEXT_FONT_SIZE_DIP,
-            );
-        }
-        for stroke in &mut doc.strokes {
-            stroke.base_width_dip = stroke
-                .base_width_dip
-                .clamp(0.0, crate::model::MAX_STROKE_WIDTH_DIP);
-        }
-        for shape in &mut doc.shapes {
-            shape.width_dip = crate::model::clamp_width_dip(shape.width_dip);
-        }
-        for step in &mut doc.steps {
-            step.radius_dip = crate::model::clamp_finite_range(
-                step.radius_dip,
-                14.0,
-                crate::model::MIN_STEP_RADIUS_DIP,
-                crate::model::MAX_STEP_RADIUS_DIP,
-            );
-        }
-        doc.recompute_all_bounds();
+        sanitize_and_recompute_doc(&mut doc);
 
-        let max_stroke_id = doc.strokes.iter().map(|s| s.id).max().unwrap_or(0);
-        let max_shape_id = doc.shapes.iter().map(|s| s.id).max().unwrap_or(0);
-        let max_text_id = doc.texts.iter().map(|t| t.id).max().unwrap_or(0);
-        let max_step_id = doc.steps.iter().map(|s| s.id).max().unwrap_or(0);
-        let max_id = max_stroke_id
-            .max(max_shape_id)
-            .max(max_text_id)
-            .max(max_step_id);
         // `repair_board_document_ids` keeps every id at or below `MAX_LOAD_ID`, so `+ 1` cannot overflow.
+        let max_id = max_doc_id(&doc);
         self.next_id = self.next_id.max(max_id + 1);
 
         self.next_step_number = doc
@@ -3793,6 +3761,94 @@ impl CapInkEngine {
         self.exported_texts.clear();
         self.recount_fading();
         self.history.clear();
+        self.active_stroke = None;
+        self.active_shape_start = None;
+        self.active_shape_preview = None;
+        self.active_text_session = None;
+        self.committed_revision += 1;
+        self.tiles.resize(
+            self.doc.monitor.physical_width(),
+            self.doc.monitor.physical_height(),
+        );
+        Ok(())
+    }
+
+    /// Serializes the entire multi-page deck (including the active page index) to JSON.
+    pub fn save_deck_json(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string(&self.export_deck(""))
+    }
+
+    /// Deserializes and validates a multi-page [`BoardDeck`] JSON payload into the engine.
+    ///
+    /// Every page and deck-level bound is checked before mutating `self`, so a rejected payload
+    /// leaves the live deck completely untouched. Export tracking is cleared because recovered
+    /// annotations may not exist in any exported PDF or PNG yet.
+    pub fn load_deck_json(&mut self, raw: &str) -> Result<(), serde_json::Error> {
+        let mut deck: BoardDeck = serde_json::from_str(raw)?;
+        if deck.schema_version != BoardDeck::CURRENT_SCHEMA_VERSION {
+            return Err(limit_err("unsupported board deck schema_version"));
+        }
+        if deck.pages.is_empty() || deck.pages.len() > MAX_PAGES {
+            return Err(limit_err("invalid page count in board deck"));
+        }
+        if deck.active_page_index >= deck.pages.len() {
+            return Err(limit_err("active_page_index out of range in board deck"));
+        }
+
+        let mut total_points = 0usize;
+        for doc in &deck.pages {
+            validate_board_document_finite(doc)?;
+            validate_board_document_limits(doc)?;
+            for stroke in &doc.strokes {
+                total_points = total_points.saturating_add(stroke.points.len());
+                if total_points > MAX_LOAD_TOTAL_POINTS {
+                    return Err(limit_err("too many stroke points in board deck"));
+                }
+            }
+        }
+
+        repair_deck_ids(&mut deck.pages);
+        for doc in &mut deck.pages {
+            sanitize_and_recompute_doc(doc);
+        }
+
+        let mut max_id = 0u64;
+        let mut page_states = Vec::with_capacity(deck.pages.len());
+        for doc in deck.pages {
+            max_id = max_id.max(max_doc_id(&doc));
+            let next_step_number = doc
+                .steps
+                .iter()
+                .map(|s| s.number)
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1);
+            page_states.push(BoardPageState {
+                doc,
+                history: HistoryStack::new(self.max_undo_depth),
+                next_step_number,
+            });
+        }
+
+        let active_idx = deck.active_page_index;
+        let placeholder = BoardDocument::new(page_states[active_idx].doc.monitor);
+        let active_doc = std::mem::replace(&mut page_states[active_idx].doc, placeholder);
+        let active_history = std::mem::replace(
+            &mut page_states[active_idx].history,
+            HistoryStack::new(self.max_undo_depth),
+        );
+        let active_next_step = std::mem::replace(&mut page_states[active_idx].next_step_number, 1);
+
+        // `repair_deck_ids` keeps every id at or below `MAX_LOAD_ID`, so `+ 1` cannot overflow.
+        self.next_id = self.next_id.max(max_id + 1);
+        self.pages = page_states;
+        self.active_page_index = active_idx;
+        self.doc = active_doc;
+        self.history = active_history;
+        self.next_step_number = active_next_step;
+        self.exported_ids.clear();
+        self.exported_texts.clear();
+        self.recount_fading();
         self.active_stroke = None;
         self.active_shape_start = None;
         self.active_shape_preview = None;
@@ -3952,6 +4008,86 @@ fn repair_board_document_ids(doc: &mut BoardDocument) {
         .iter_mut()
         .filter(redact)
         .for_each(|s| s.id = fresh());
+}
+
+fn sanitize_and_recompute_doc(doc: &mut BoardDocument) {
+    for text in &mut doc.texts {
+        text.font_family = sanitize_font_family(&text.font_family);
+        text.font_size_dip = crate::model::clamp_finite_range(
+            text.font_size_dip,
+            18.0,
+            crate::model::MIN_TEXT_FONT_SIZE_DIP,
+            crate::model::MAX_TEXT_FONT_SIZE_DIP,
+        );
+    }
+    for stroke in &mut doc.strokes {
+        stroke.base_width_dip = stroke
+            .base_width_dip
+            .clamp(0.0, crate::model::MAX_STROKE_WIDTH_DIP);
+    }
+    for shape in &mut doc.shapes {
+        shape.width_dip = crate::model::clamp_width_dip(shape.width_dip);
+    }
+    for step in &mut doc.steps {
+        step.radius_dip = crate::model::clamp_finite_range(
+            step.radius_dip,
+            14.0,
+            crate::model::MIN_STEP_RADIUS_DIP,
+            crate::model::MAX_STEP_RADIUS_DIP,
+        );
+    }
+    doc.recompute_all_bounds();
+}
+
+fn max_doc_id(doc: &BoardDocument) -> u64 {
+    let max_stroke_id = doc.strokes.iter().map(|s| s.id).max().unwrap_or(0);
+    let max_shape_id = doc.shapes.iter().map(|s| s.id).max().unwrap_or(0);
+    let max_text_id = doc.texts.iter().map(|t| t.id).max().unwrap_or(0);
+    let max_step_id = doc.steps.iter().map(|s| s.id).max().unwrap_or(0);
+    max_stroke_id
+        .max(max_shape_id)
+        .max(max_text_id)
+        .max(max_step_id)
+}
+
+/// Ensures every item id across the entire deck is at most `MAX_LOAD_ID` and globally unique so
+/// `export_deck` / `exported_ids` cannot collide between pages. Keeps `Redact` shapes numbered last
+/// on each page so they continue covering earlier items after repair.
+fn repair_deck_ids(pages: &mut [BoardDocument]) {
+    use std::collections::HashSet;
+    let mut seen = HashSet::new();
+    let needs_repair = pages.iter().any(|doc| {
+        doc.strokes
+            .iter()
+            .map(|s| s.id)
+            .chain(doc.shapes.iter().map(|s| s.id))
+            .chain(doc.texts.iter().map(|t| t.id))
+            .chain(doc.steps.iter().map(|s| s.id))
+            .any(|id| id > MAX_LOAD_ID || !seen.insert(id))
+    });
+    if !needs_repair {
+        return;
+    }
+    let mut next = 1u64;
+    let mut fresh = || {
+        let id = next;
+        next += 1;
+        id
+    };
+    let redact = |s: &&mut ShapeItem| s.kind == ShapeKind::Redact;
+    for doc in pages {
+        doc.strokes.iter_mut().for_each(|s| s.id = fresh());
+        doc.shapes
+            .iter_mut()
+            .filter(|s| !redact(s))
+            .for_each(|s| s.id = fresh());
+        doc.texts.iter_mut().for_each(|t| t.id = fresh());
+        doc.steps.iter_mut().for_each(|s| s.id = fresh());
+        doc.shapes
+            .iter_mut()
+            .filter(redact)
+            .for_each(|s| s.id = fresh());
+    }
 }
 
 fn validate_board_document_finite(doc: &BoardDocument) -> Result<(), serde_json::Error> {
