@@ -423,6 +423,124 @@ fn cli_account_status_human_and_json_show_tier_grace_expiry_without_token() {
     assert!(!grace_human.contains(&token));
 }
 
+#[test]
+fn cli_verify_update_manifest_fails_closed_to_manual_oss_without_verified_license() {
+    use capink_license::{
+        LicenseChannel, LicensePayload, LicenseTier, SignedUpdateManifest, public_key_from_seed,
+        sign_manifest, sign_token,
+    };
+
+    let tmp = TempDirGuard::new("capink_cli_update_channel_failclosed");
+    let cfg_path = tmp.0.join("config.json");
+    let manifest_path = tmp.0.join("manifest.json");
+    let seed = [73u8; 32];
+    let pk = public_key_from_seed(&seed).unwrap();
+    let pk_hex = pk.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let now_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+
+    let payload = LicensePayload {
+        license_id: "lic_cli_channel".to_owned(),
+        holder_hash: "sha256:test".to_owned(),
+        product: "capink".to_owned(),
+        tier: LicenseTier::Personal,
+        channels: vec![LicenseChannel::StripeWeb],
+        issued_at_unix: now_unix.saturating_sub(60),
+        expires_at_unix: Some(now_unix + 3_600),
+        offline_grace_days: 7,
+    };
+    let token = sign_token(&payload, &seed).unwrap();
+    let mut cfg = capink_core::AppConfig::default();
+    cfg.account.license_token = token;
+    cfg.account.update_channel = capink_core::UpdateChannel::ProAutoUpdate;
+    cfg.save_atomic(&cfg_path).unwrap();
+
+    let version = env!("CARGO_PKG_VERSION");
+    let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let mut manifest = SignedUpdateManifest {
+        version: version.to_owned(),
+        channel: "pro-auto-update".to_owned(),
+        platform,
+        artifact_name: "capink-pro.zip".to_owned(),
+        sha256_hex: "0".repeat(64),
+        download_url: format!("https://capink.pro/releases/v{version}/capink-pro.zip"),
+        issued_at_unix: now_unix.saturating_sub(30),
+        signature_b64: String::new(),
+    };
+    sign_manifest(&mut manifest, &seed).unwrap();
+    std::fs::write(&manifest_path, serde_json::to_string(&manifest).unwrap()).unwrap();
+
+    // Without a verifying license key, config.account.update_channel=ProAutoUpdate must fail
+    // closed to manual-oss for both --account-status and --verify-update-manifest.
+    let status_out = capink_bin()
+        .arg("--account-status")
+        .arg("--config")
+        .arg(&cfg_path)
+        .env_remove("CAPINK_LICENSE_PUBKEY_HEX")
+        .output()
+        .expect("run --account-status without license key");
+    assert!(status_out.status.success());
+    let status_stdout = String::from_utf8(status_out.stdout).unwrap();
+    assert!(
+        status_stdout.contains("Update Channel: ManualOss"),
+        "{status_stdout}"
+    );
+    assert!(
+        status_stdout.contains("no background fetcher in this build"),
+        "{status_stdout}"
+    );
+
+    let unverified_out = capink_bin()
+        .arg("--verify-update-manifest")
+        .arg(&manifest_path)
+        .arg("--config")
+        .arg(&cfg_path)
+        .args(["--pubkey-hex", &pk_hex])
+        .env_remove("CAPINK_LICENSE_PUBKEY_HEX")
+        .output()
+        .expect("run --verify-update-manifest without license key");
+    assert!(
+        !unverified_out.status.success(),
+        "unverified token must not allow pro-auto-update channel by default"
+    );
+    let stderr = String::from_utf8_lossy(&unverified_out.stderr);
+    assert!(stderr.contains("channel"), "unexpected stderr: {stderr}");
+
+    // Explicit --channel override remains available for offline cross-channel audits.
+    let override_out = capink_bin()
+        .arg("--verify-update-manifest")
+        .arg(&manifest_path)
+        .arg("--config")
+        .arg(&cfg_path)
+        .args(["--pubkey-hex", &pk_hex, "--channel", "pro-auto-update"])
+        .env_remove("CAPINK_LICENSE_PUBKEY_HEX")
+        .output()
+        .expect("run --verify-update-manifest with explicit --channel");
+    assert!(
+        override_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&override_out.stderr)
+    );
+
+    // With a valid license key matching the stored token, pro-auto-update succeeds by default.
+    let verified_out = capink_bin()
+        .arg("--verify-update-manifest")
+        .arg(&manifest_path)
+        .arg("--config")
+        .arg(&cfg_path)
+        .args(["--pubkey-hex", &pk_hex])
+        .env("CAPINK_LICENSE_PUBKEY_HEX", &pk_hex)
+        .output()
+        .expect("run --verify-update-manifest with verified license");
+    assert!(
+        verified_out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&verified_out.stderr)
+    );
+}
+
 #[cfg(target_os = "windows")]
 #[test]
 fn windows_exe_is_gui_subsystem_with_embedded_icon_and_manifest() {
