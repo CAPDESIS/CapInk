@@ -20,7 +20,9 @@ use capink_license::{
     LicenseChannel, LicenseError, LicensePayload, LicenseTier, SignedUpdateManifest, UpdatePolicy,
     parse_hex_32, public_key_from_seed, sign_token, verify_manifest_with_policy, verify_token,
 };
-use capink_platform::account_badge::{activate_license, refresh_account_badge};
+use capink_platform::account_badge::{
+    activate_license, refresh_account_badge, resolve_account_badge,
+};
 use capink_platform::token_store::open_token;
 use capink_platform::{
     PlatformCapabilities, current_process_rss_kb, probe_hardware_spec, probe_platform_capabilities,
@@ -537,12 +539,17 @@ fn run_cli(cli: &Cli, startup_rss_kb: u64) -> Result<()> {
             platform: cli.platform.as_deref(),
             channel: cli.channel.as_deref(),
         };
+        let license_pk_hex = resolve_optional_pubkey_hex(None, "CAPINK_LICENSE_PUBKEY_HEX")?;
+        let license_badge =
+            resolve_account_badge(&app_config.account, license_pk_hex.as_deref(), now_unix);
+        let effective_channel =
+            effective_update_channel(app_config.account.update_channel, license_badge);
         let manifest = verify_update_manifest_files(
             manifest_path,
             cli.artifact.as_deref(),
             &pk_hex,
             now_unix,
-            app_config.account.update_channel,
+            effective_channel,
             &overrides,
         )?;
         if cli.json {
@@ -645,7 +652,7 @@ fn format_account_status_human(report: &AccountStatusReport) -> String {
         (None, _) => "unknown (no verified license)".to_owned(),
     };
     format!(
-        "CapInk Account & Updates:\n  Status: {:?}\n  Tier: {tier}\n  Update Channel: {:?}\n  Auto-Check Updates: {}\n  Account Email: {}\n  Token Configured: {}\n  In Grace Period: {grace}\n  Expires At: {expires}\n",
+        "CapInk Account & Updates:\n  Status: {:?}\n  Tier: {tier}\n  Update Channel: {:?}\n  Auto-Check Updates: {}\n  Auto-Updater: manual (--verify-update-manifest only; no background fetcher in this build)\n  Account Email: {}\n  Token Configured: {}\n  In Grace Period: {grace}\n  Expires At: {expires}\n",
         report.badge,
         report.update_channel,
         report.auto_check_updates,
@@ -753,6 +760,18 @@ fn activate_license_into_config(
     })
 }
 
+/// Returns the effective update channel allowed for `badge`. Unverified or invalid licenses
+/// always fail closed to `ManualOss` even if `config.json` still lists `ProAutoUpdate`.
+fn effective_update_channel(
+    configured: UpdateChannel,
+    badge: AccountLicenseBadge,
+) -> UpdateChannel {
+    match badge {
+        AccountLicenseBadge::ProAutoUpdate | AccountLicenseBadge::ProGrace => configured,
+        AccountLicenseBadge::OssManual | AccountLicenseBadge::Invalid => UpdateChannel::ManualOss,
+    }
+}
+
 fn build_account_status_report(
     app_config: &AppConfig,
     pubkey_hex: Option<&str>,
@@ -789,7 +808,7 @@ fn build_account_status_report(
     AccountStatusReport {
         badge,
         tier,
-        update_channel: app_config.account.update_channel,
+        update_channel: effective_update_channel(app_config.account.update_channel, badge),
         auto_check_updates: app_config.account.auto_check_updates,
         masked_email: mask_email(&app_config.account.email),
         token_configured,
@@ -6079,13 +6098,47 @@ mod tests {
     }
 
     #[test]
+    fn effective_update_channel_fails_closed_for_unverified_or_invalid_badges() {
+        assert_eq!(
+            effective_update_channel(
+                UpdateChannel::ProAutoUpdate,
+                AccountLicenseBadge::ProAutoUpdate
+            ),
+            UpdateChannel::ProAutoUpdate
+        );
+        assert_eq!(
+            effective_update_channel(UpdateChannel::ProAutoUpdate, AccountLicenseBadge::ProGrace),
+            UpdateChannel::ProAutoUpdate
+        );
+        assert_eq!(
+            effective_update_channel(UpdateChannel::ManualOss, AccountLicenseBadge::ProAutoUpdate),
+            UpdateChannel::ManualOss
+        );
+        assert_eq!(
+            effective_update_channel(UpdateChannel::ProAutoUpdate, AccountLicenseBadge::OssManual),
+            UpdateChannel::ManualOss
+        );
+        assert_eq!(
+            effective_update_channel(UpdateChannel::ProAutoUpdate, AccountLicenseBadge::Invalid),
+            UpdateChannel::ManualOss
+        );
+    }
+
+    #[test]
     fn unverified_config_token_never_yields_pro_badge() {
         let mut cfg = AppConfig::default();
         cfg.account.license_token = "x".to_owned();
         cfg.account.update_channel = UpdateChannel::ProAutoUpdate;
         let report = build_account_status_report(&cfg, None, 1_760_000_000);
         assert_eq!(report.badge, AccountLicenseBadge::OssManual);
+        assert_eq!(report.update_channel, UpdateChannel::ManualOss);
         assert_eq!(cfg.account.fallback_badge(), AccountLicenseBadge::OssManual);
+        let human = format_account_status_human(&report);
+        assert!(human.contains("Update Channel: ManualOss"), "{human}");
+        assert!(
+            human.contains("no background fetcher in this build"),
+            "{human}"
+        );
     }
 
     #[test]
@@ -6118,12 +6171,14 @@ mod tests {
         let late = cfg.account.observe_time(exp + 20 * 86_400);
         let expired = build_account_status_report(&cfg, Some(&pk_hex), late);
         assert_eq!(expired.badge, AccountLicenseBadge::Invalid);
+        assert_eq!(expired.update_channel, UpdateChannel::ManualOss);
 
         // User rolls the system clock back to just before expiry: floor keeps it expired.
         let rolled = cfg.account.observe_time(exp - 10);
         assert_eq!(rolled, exp + 20 * 86_400);
         let still = build_account_status_report(&cfg, Some(&pk_hex), rolled);
         assert_eq!(still.badge, AccountLicenseBadge::Invalid);
+        assert_eq!(still.update_channel, UpdateChannel::ManualOss);
     }
 
     #[test]
