@@ -6,10 +6,11 @@
 //! reads are size-capped so a corrupted or adversarial file cannot exhaust memory.
 //!
 //! Enabling automatic recovery snapshots remains opt-in via
-//! [`crate::config::CanvasConfig::auto_save_sessions`] (default `false`); this module provides
-//! the safe storage primitive without altering that default.
+//! [`crate::config::CanvasConfig::auto_save_sessions`] (default `false`). [`CrashRecovery`] drives
+//! the snapshot for hosts that honor that opt-in.
 
 use crate::engine::CapInkEngine;
+use crate::model::BoardMode;
 use crate::tmpsweep;
 use std::fs;
 use std::io::{Read, Write};
@@ -210,5 +211,88 @@ pub fn clear_recovery(path: &Path) -> Result<(), RecoveryError> {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(err) => Err(err.into()),
+    }
+}
+
+/// Keeps the recovery snapshot of one interactive session up to date, for users who opted in
+/// through `auto_save_sessions`.
+///
+/// The host calls [`Self::restore`] at startup, [`Self::checkpoint`] periodically and
+/// [`Self::finish`] on a deliberate quit. A crash or a killed process never reaches `finish`,
+/// so the next start finds the last checkpoint.
+#[derive(Debug)]
+pub struct CrashRecovery {
+    path: PathBuf,
+    /// Deck JSON that the snapshot on disk holds, when this session wrote or restored it.
+    saved: Option<String>,
+}
+
+impl CrashRecovery {
+    /// Tracks the snapshot stored alongside `config_path`.
+    pub fn for_config(config_path: &Path) -> Self {
+        Self {
+            path: recovery_path_for_config(config_path),
+            saved: None,
+        }
+    }
+
+    /// Loads the snapshot left by a session that did not quit, returning whether it did.
+    ///
+    /// Does nothing without the opt-in. A snapshot that cannot be loaded is renamed to
+    /// `*.unreadable` so the next checkpoint does not overwrite it, and the error is returned.
+    pub fn restore(&mut self, engine: &mut CapInkEngine) -> Result<bool, RecoveryError> {
+        if !engine.auto_save_sessions {
+            return Ok(false);
+        }
+        match load_recovery(engine, &self.path) {
+            Ok(false) => Ok(false),
+            Ok(true) => {
+                // The frozen screen capture is not part of the snapshot.
+                if engine.doc.mode == BoardMode::FrozenScreen {
+                    engine.set_board_mode(BoardMode::Transparent);
+                }
+                self.saved = Some(engine.save_deck_json()?);
+                Ok(true)
+            }
+            Err(err) => {
+                let mut aside = self.path.as_os_str().to_os_string();
+                aside.push(".unreadable");
+                let _ = fs::rename(&self.path, aside);
+                Err(err)
+            }
+        }
+    }
+
+    /// Writes the snapshot if the deck changed since the last one.
+    ///
+    /// Removes the snapshot this session owns once the deck is empty or the user opted out.
+    pub fn checkpoint(&mut self, engine: &CapInkEngine) -> Result<(), RecoveryError> {
+        if !engine.auto_save_sessions
+            || engine.export_deck_pages().iter().all(|page| {
+                page.strokes.is_empty()
+                    && page.shapes.is_empty()
+                    && page.texts.is_empty()
+                    && page.steps.is_empty()
+            })
+        {
+            return self.finish();
+        }
+        let json = engine.save_deck_json()?;
+        if self.saved.as_ref() != Some(&json) {
+            save_recovery_atomic(engine, &self.path)?;
+            self.saved = Some(json);
+        }
+        Ok(())
+    }
+
+    /// Removes the snapshot on a deliberate quit.
+    ///
+    /// A file this session neither wrote nor restored is left alone.
+    pub fn finish(&mut self) -> Result<(), RecoveryError> {
+        if self.saved.is_some() {
+            clear_recovery(&self.path)?;
+            self.saved = None;
+        }
+        Ok(())
     }
 }
