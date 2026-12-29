@@ -169,28 +169,30 @@ pub fn enforce_startup_license(
     }
     // (verdict, persist_degradation): only a real token rejection persists;
     // missing/malformed key or an unopenable sealed token denies in memory.
-    let (verdict, persist) =
-        match embedded_pubkey_hex.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(pk_hex) => match parse_hex_32(pk_hex) {
-                Ok(pk) => match open_token(&stored) {
-                    Some(opened) => {
-                        (enforce_license_gate(&opened, &pk, now_unix, required_channel), true)
-                    }
-                    None => (
-                        Err(LicenseGateError::InvalidToken(LicenseError::MalformedFormat)),
-                        false,
-                    ),
-                },
-                Err(_) => (
-                    Err(LicenseGateError::InvalidToken(LicenseError::InvalidKey)),
+    let (verdict, persist) = match embedded_pubkey_hex.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(pk_hex) => match parse_hex_32(pk_hex) {
+            Ok(pk) => match open_token(&stored) {
+                Some(opened) => (
+                    enforce_license_gate(&opened, &pk, now_unix, required_channel),
+                    true,
+                ),
+                None => (
+                    Err(LicenseGateError::InvalidToken(
+                        LicenseError::MalformedFormat,
+                    )),
                     false,
                 ),
             },
-            None => (
+            Err(_) => (
                 Err(LicenseGateError::InvalidToken(LicenseError::InvalidKey)),
                 false,
             ),
-        };
+        },
+        None => (
+            Err(LicenseGateError::InvalidToken(LicenseError::InvalidKey)),
+            false,
+        ),
+    };
     match verdict {
         Ok(granted) => StartupLicenseVerdict::Granted(granted),
         Err(err) => {
@@ -707,13 +709,8 @@ mod tests {
             update_channel: UpdateChannel::ProAutoUpdate,
             ..Default::default()
         };
-        let verdict = enforce_startup_license(
-            &path,
-            &mut account,
-            None,
-            now,
-            LicenseChannel::StripeWeb,
-        );
+        let verdict =
+            enforce_startup_license(&path, &mut account, None, now, LicenseChannel::StripeWeb);
         assert!(matches!(
             verdict,
             StartupLicenseVerdict::Denied(LicenseGateError::InvalidToken(_))

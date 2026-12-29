@@ -612,12 +612,10 @@ fn run_cli(cli: &Cli, startup_rss_kb: u64) -> Result<()> {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         let now_unix = app_config.account.observe_time(wall_unix);
-        let pk_hex = resolve_optional_pubkey_hex(
-            cli.pubkey_hex.as_deref(),
-            "CAPINK_LICENSE_PUBKEY_HEX",
-        )
-        .ok()
-        .flatten();
+        let pk_hex =
+            resolve_optional_pubkey_hex(cli.pubkey_hex.as_deref(), "CAPINK_LICENSE_PUBKEY_HEX")
+                .ok()
+                .flatten();
         match enforce_startup_license(
             &config_path,
             &mut app_config.account,
