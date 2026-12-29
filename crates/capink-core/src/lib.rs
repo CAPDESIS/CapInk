@@ -41,6 +41,8 @@ pub mod model;
 pub mod palm;
 /// Adaptive rendering quality tier controller.
 pub mod quality;
+/// Atomic, bounded multi-page session recovery snapshots.
+pub mod recovery;
 /// Privacy Redact paint order and removal of covered content from vector exports.
 pub mod redact;
 /// High-level action and toolbar dispatch producing host effects.
@@ -100,6 +102,10 @@ pub use model::{
 };
 pub use palm::{PalmDecision, PalmRejectionConfig, PalmRejectionState, PenButton, PointerSource};
 pub use quality::{QualityController, QualityPolicy, QualityTier};
+pub use recovery::{
+    MAX_RECOVERY_BYTES, RECOVERY_FILE_NAME, RecoveryError, clear_recovery, load_recovery,
+    recovery_path_for_config, save_recovery_atomic,
+};
 pub use session::{
     HostEffect, adjust_active_tool_width, apply_action, apply_toolbar_item, zoom_toward_cursor,
 };
