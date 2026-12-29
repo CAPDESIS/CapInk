@@ -682,7 +682,9 @@ mod tests {
         let forged = sign_token(&test_payload(None), &[52u8; 32]).unwrap();
         assert_eq!(
             enforce_license_gate(&forged, &pk, now, LicenseChannel::StripeWeb),
-            Err(LicenseGateError::InvalidToken(LicenseError::InvalidSignature))
+            Err(LicenseGateError::InvalidToken(
+                LicenseError::InvalidSignature
+            ))
         );
 
         // Verified but for a different channel: tier/channel must gate.
@@ -723,7 +725,12 @@ mod tests {
             let granted = enforce_license_gate(&tok, &pk, now, LicenseChannel::StripeWeb)
                 .unwrap_or_else(|e| panic!("tier {tier:?} should pass the gate: {e:?}"));
             assert_eq!(granted.payload.tier, tier);
-            assert!(granted.payload.channels.contains(&LicenseChannel::StripeWeb));
+            assert!(
+                granted
+                    .payload
+                    .channels
+                    .contains(&LicenseChannel::StripeWeb)
+            );
         }
 
         // Inside the offline grace window the gate still grants, flagged.
