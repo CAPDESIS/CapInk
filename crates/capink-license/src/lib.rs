@@ -227,6 +227,46 @@ pub fn verify_token(
     })
 }
 
+/// Why the production license gate denied a token (#149).
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum LicenseGateError {
+    /// No license token is configured (empty/blank config value).
+    #[error("no license configured")]
+    NoLicense,
+    /// A token is configured but failed cryptographic/policy verification.
+    #[error("license verification failed: {0}")]
+    InvalidToken(#[from] LicenseError),
+    /// The verified token does not authorize the expected distribution channel.
+    #[error("license channel not authorized for this build")]
+    ChannelNotAuthorized,
+}
+
+/// Production enforcement gate (#149): a Pro feature may only unlock when a
+/// token is present, verifies against `pubkey_32` at `now_unix`, and its
+/// `channels` include `required_channel`.
+///
+/// This is the single decision point callers must consult instead of merely
+/// displaying the tier: `verify_token` alone never checked the channel, and
+/// no production path consulted the tier at all, so the binary ran complete
+/// without a license. Missing/forged/expired tokens and channel mismatches
+/// fail closed. A verified token inside its offline grace window still
+/// passes, flagged via [`VerifiedLicense::in_grace_period`].
+pub fn enforce_license_gate(
+    token: &str,
+    pubkey_32: &[u8; 32],
+    now_unix: u64,
+    required_channel: LicenseChannel,
+) -> Result<VerifiedLicense, LicenseGateError> {
+    if token.trim().is_empty() {
+        return Err(LicenseGateError::NoLicense);
+    }
+    let verified = verify_token(token, pubkey_32, now_unix)?;
+    if !verified.payload.channels.contains(&required_channel) {
+        return Err(LicenseGateError::ChannelNotAuthorized);
+    }
+    Ok(verified)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -618,5 +658,79 @@ mod tests {
         // Control: the same payload without the extra field verifies.
         let ok = sign_raw_json(&serde_json::to_value(test_payload(None)).unwrap(), &seed);
         verify_token(&ok, &pk, 1_800_000_000).unwrap();
+    }
+
+    // --- #149: production enforcement gate ---
+
+    #[test]
+    fn enforce_gate_denies_missing_forged_expired_and_wrong_channel() {
+        let seed = [51u8; 32];
+        let pk = public_key_from_seed(&seed).unwrap();
+        let now = 1_800_000_000;
+
+        // No token at all: no Pro, ever.
+        assert_eq!(
+            enforce_license_gate("", &pk, now, LicenseChannel::StripeWeb),
+            Err(LicenseGateError::NoLicense)
+        );
+        assert_eq!(
+            enforce_license_gate("   ", &pk, now, LicenseChannel::StripeWeb),
+            Err(LicenseGateError::NoLicense)
+        );
+
+        // Self-signed with an attacker seed: signature failure, fail closed.
+        let forged = sign_token(&test_payload(None), &[52u8; 32]).unwrap();
+        assert_eq!(
+            enforce_license_gate(&forged, &pk, now, LicenseChannel::StripeWeb),
+            Err(LicenseGateError::InvalidToken(LicenseError::InvalidSignature))
+        );
+
+        // Verified but for a different channel: tier/channel must gate.
+        let mut payload = test_payload(None);
+        payload.channels = vec![LicenseChannel::GooglePlay];
+        let tok = sign_token(&payload, &seed).unwrap();
+        assert_eq!(
+            enforce_license_gate(&tok, &pk, now, LicenseChannel::StripeWeb),
+            Err(LicenseGateError::ChannelNotAuthorized)
+        );
+
+        // Expired beyond grace: denied (verify_token already enforces).
+        let mut payload = test_payload(Some(1_700_000_000));
+        payload.offline_grace_days = 0;
+        let tok = sign_token(&payload, &seed).unwrap();
+        assert_eq!(
+            enforce_license_gate(&tok, &pk, now, LicenseChannel::StripeWeb),
+            Err(LicenseGateError::InvalidToken(LicenseError::Expired))
+        );
+    }
+
+    #[test]
+    fn enforce_gate_allows_verified_token_with_matching_channel() {
+        let seed = [53u8; 32];
+        let pk = public_key_from_seed(&seed).unwrap();
+        let now = 1_800_000_000;
+
+        // Every tier passes when the channel matches: tiers differ only in
+        // seats/bundle scope, not in whether Pro features unlock.
+        for tier in [
+            LicenseTier::Personal,
+            LicenseTier::AllPlatformsBundle,
+            LicenseTier::Team5Seats,
+        ] {
+            let mut payload = test_payload(None);
+            payload.tier = tier;
+            let tok = sign_token(&payload, &seed).unwrap();
+            let granted = enforce_license_gate(&tok, &pk, now, LicenseChannel::StripeWeb)
+                .unwrap_or_else(|e| panic!("tier {tier:?} should pass the gate: {e:?}"));
+            assert_eq!(granted.payload.tier, tier);
+            assert!(granted.payload.channels.contains(&LicenseChannel::StripeWeb));
+        }
+
+        // Inside the offline grace window the gate still grants, flagged.
+        let mut payload = test_payload(Some(now - 86_400));
+        payload.offline_grace_days = 14;
+        let tok = sign_token(&payload, &seed).unwrap();
+        let granted = enforce_license_gate(&tok, &pk, now, LicenseChannel::StripeWeb).unwrap();
+        assert!(granted.in_grace_period);
     }
 }
