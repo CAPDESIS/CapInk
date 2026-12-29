@@ -1700,7 +1700,8 @@ pub struct AccountLicenseConfig {
     pub license_token: String,
     /// Selected application update channel.
     pub update_channel: UpdateChannel,
-    /// Periodically checks for new releases when enabled.
+    /// Saved preference for update checks (no background network checker is active in this
+    /// build; verify releases manually via `--verify-update-manifest`).
     pub auto_check_updates: bool,
     /// Highest wall-clock Unix time ever observed (anti-rollback floor for license expiry).
     pub last_seen_unix: u64,
