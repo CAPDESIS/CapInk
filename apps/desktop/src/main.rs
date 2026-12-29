@@ -20,7 +20,9 @@ use capink_license::{
     LicenseChannel, LicenseError, LicensePayload, LicenseTier, SignedUpdateManifest, UpdatePolicy,
     parse_hex_32, public_key_from_seed, sign_token, verify_manifest_with_policy, verify_token,
 };
-use capink_platform::account_badge::{activate_license, refresh_account_badge};
+use capink_platform::account_badge::{
+    StartupLicenseVerdict, activate_license, enforce_startup_license, refresh_account_badge,
+};
 use capink_platform::token_store::open_token;
 use capink_platform::{
     PlatformCapabilities, current_process_rss_kb, probe_hardware_spec, probe_platform_capabilities,
@@ -590,6 +592,39 @@ fn run_cli(cli: &Cli, startup_rss_kb: u64) -> Result<()> {
             anyhow::bail!("One or more verification checks or latency budgets failed");
         }
         return Ok(());
+    }
+
+    // Production license gate (#149): before the interactive app starts, a
+    // configured token must verify against the embedded key for this
+    // build's channel, otherwise the account degrades to OSS/manual (the
+    // app still runs; only Pro auto-update entitlement is withdrawn).
+    // Diagnostic CLI modes above return earlier and are not gated.
+    {
+        let wall_unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let now_unix = app_config.account.observe_time(wall_unix);
+        let pk_hex = resolve_optional_pubkey_hex(
+            cli.pubkey_hex.as_deref(),
+            "CAPINK_LICENSE_PUBKEY_HEX",
+        )
+        .ok()
+        .flatten();
+        match enforce_startup_license(
+            &config_path,
+            &mut app_config.account,
+            pk_hex.as_deref(),
+            now_unix,
+            LicenseChannel::StripeWeb,
+        ) {
+            StartupLicenseVerdict::Denied(err) => {
+                eprintln!(
+                    "[capink] Licencia no válida para este canal ({err}); se continuará en modo OSS manual. Activa una licencia válida para recuperar las actualizaciones automáticas."
+                );
+            }
+            StartupLicenseVerdict::Granted(_) | StartupLicenseVerdict::NoLicense => {}
+        }
     }
 
     run_interactive_app(&config_path, &app_config)
