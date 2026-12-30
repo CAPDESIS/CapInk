@@ -8,7 +8,10 @@
 use crate::token_store::{open_token, reseal, seal_token};
 use capink_core::UpdateChannel;
 use capink_core::{AccountLicenseBadge, AccountLicenseConfig, AppConfig};
-use capink_license::{VerifiedLicense, parse_hex_32, verify_token};
+use capink_license::{
+    LicenseChannel, LicenseError, LicenseGateError, VerifiedLicense, enforce_license_gate,
+    parse_hex_32, verify_token,
+};
 use std::path::Path;
 
 /// Verifies `token` and records it in `account` and in the config at `config_path`. Only the
@@ -92,6 +95,110 @@ pub fn resolve_account_badge(
         Some(verified) if verified.in_grace_period => AccountLicenseBadge::ProGrace,
         Some(_) => AccountLicenseBadge::ProAutoUpdate,
         None => AccountLicenseBadge::Invalid,
+    }
+}
+
+/// Outcome of the startup license enforcement gate (#149).
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupLicenseVerdict {
+    /// No token configured: plain OSS/manual mode, config untouched.
+    NoLicense,
+    /// Token verified for the expected channel; Pro granted (grace flagged inside).
+    Granted(VerifiedLicense),
+    /// Token configured but denied; the account was degraded to ManualOss.
+    Denied(LicenseGateError),
+}
+
+/// Degrades `account` to OSS/manual in memory and, when `persist` is set,
+/// on disk — but only if the token on disk is still the one evaluated
+/// (`expected_stored`; `""` for the no-token case), so a concurrent valid
+/// activation is never clobbered. Returns whether the account was degraded.
+fn degrade_to_manual(
+    config_path: &Path,
+    account: &mut AccountLicenseConfig,
+    expected_stored: &str,
+    persist: bool,
+) -> bool {
+    if account.update_channel == UpdateChannel::ManualOss && !account.auto_check_updates {
+        return false;
+    }
+    account.update_channel = UpdateChannel::ManualOss;
+    account.auto_check_updates = false;
+    if persist {
+        let expected = expected_stored.to_owned();
+        let _ = AppConfig::update_locked(config_path, |cfg| {
+            if cfg.account.license_token.trim() == expected {
+                cfg.account.update_channel = UpdateChannel::ManualOss;
+                cfg.account.auto_check_updates = false;
+            }
+        });
+    }
+    true
+}
+
+/// Enforces the license at application startup (#149).
+///
+/// Until now verification only fed a display badge: the interactive app
+/// started complete without any license, and a hand-edited `config.json`
+/// could keep `ProAutoUpdate` forever. This gate is the production decision
+/// point: with a token configured it runs
+/// [`capink_license::enforce_license_gate`] against the embedded key;
+/// on a real rejection (bad signature, expired, wrong channel) it forces
+/// `ManualOss` + `auto_check_updates = false` in memory and persists only
+/// those two fields via a locked merge guarded by the evaluated token, so a
+/// concurrent valid activation is never clobbered (the token itself is kept
+/// so the operator can inspect/replace it). With no token it still strips a
+/// residual hand-edited `ProAutoUpdate`. Environment failures (no embedded
+/// key, unopenable sealed token) deny in memory only — a transient build/env
+/// problem must not permanently degrade a legitimate Pro account on disk.
+/// Persistence failures never panic; the in-memory degradation still applies.
+pub fn enforce_startup_license(
+    config_path: &Path,
+    account: &mut AccountLicenseConfig,
+    embedded_pubkey_hex: Option<&str>,
+    now_unix: u64,
+    required_channel: LicenseChannel,
+) -> StartupLicenseVerdict {
+    let stored = account.license_token.trim().to_owned();
+    if stored.is_empty() {
+        // No token: OSS verdict, but strip any residual ProAutoUpdate left
+        // by hand-editing config.json (legit OSS users are already ManualOss
+        // with auto-check off, so this stays a no-op write-free path).
+        degrade_to_manual(config_path, account, "", true);
+        return StartupLicenseVerdict::NoLicense;
+    }
+    // (verdict, persist_degradation): only a real token rejection persists;
+    // missing/malformed key or an unopenable sealed token denies in memory.
+    let (verdict, persist) = match embedded_pubkey_hex.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(pk_hex) => match parse_hex_32(pk_hex) {
+            Ok(pk) => match open_token(&stored) {
+                Some(opened) => (
+                    enforce_license_gate(&opened, &pk, now_unix, required_channel),
+                    true,
+                ),
+                None => (
+                    Err(LicenseGateError::InvalidToken(
+                        LicenseError::MalformedFormat,
+                    )),
+                    false,
+                ),
+            },
+            Err(_) => (
+                Err(LicenseGateError::InvalidToken(LicenseError::InvalidKey)),
+                false,
+            ),
+        },
+        None => (
+            Err(LicenseGateError::InvalidToken(LicenseError::InvalidKey)),
+            false,
+        ),
+    };
+    match verdict {
+        Ok(granted) => StartupLicenseVerdict::Granted(granted),
+        Err(err) => {
+            degrade_to_manual(config_path, account, &stored, persist);
+            StartupLicenseVerdict::Denied(err)
+        }
     }
 }
 
@@ -489,6 +596,155 @@ mod tests {
         assert!(err.is_err());
         assert_eq!(account, AccountLicenseConfig::default());
         assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    // --- #149: startup enforcement gate ---
+
+    #[test]
+    fn startup_enforcement_degrades_invalid_token_and_keeps_valid_one() {
+        let seed = [61u8; 32];
+        let pk_hex = hex(&public_key_from_seed(&seed).unwrap());
+        let now = 1_760_000_000;
+        let path = temp_config_path("startup_gate");
+
+        // Forged token + hand-edited Pro channel: must degrade to ManualOss
+        // in memory AND on disk, and report the denial reason.
+        let forged = sign_token(&test_payload(None, 14), &[62u8; 32]).unwrap();
+        let mut on_disk = AppConfig::default();
+        on_disk.account.license_token = forged.clone();
+        on_disk.account.update_channel = UpdateChannel::ProAutoUpdate;
+        on_disk.account.auto_check_updates = true;
+        on_disk.save_atomic(&path).unwrap();
+
+        let mut account = on_disk.account.clone();
+        let verdict = enforce_startup_license(
+            &path,
+            &mut account,
+            Some(&pk_hex),
+            now,
+            LicenseChannel::StripeWeb,
+        );
+        assert_eq!(
+            verdict,
+            StartupLicenseVerdict::Denied(LicenseGateError::InvalidToken(
+                capink_license::LicenseError::InvalidSignature
+            ))
+        );
+        assert_eq!(account.update_channel, UpdateChannel::ManualOss);
+        assert!(!account.auto_check_updates);
+        let reloaded = AppConfig::load_or_default(&path);
+        assert_eq!(reloaded.account.update_channel, UpdateChannel::ManualOss);
+        assert!(!reloaded.account.auto_check_updates);
+        // The token itself is kept (operator can inspect/replace it), raw.
+        assert_eq!(reloaded.account.license_token, forged);
+
+        // Verified token for the expected channel: granted, channel untouched.
+        let mut payload = test_payload(None, 14);
+        payload.tier = LicenseTier::Team5Seats;
+        let good = sign_token(&payload, &seed).unwrap();
+        let mut account = AccountLicenseConfig {
+            license_token: good,
+            update_channel: UpdateChannel::ProAutoUpdate,
+            auto_check_updates: true,
+            ..Default::default()
+        };
+        let verdict = enforce_startup_license(
+            &path,
+            &mut account,
+            Some(&pk_hex),
+            now,
+            LicenseChannel::StripeWeb,
+        );
+        assert!(matches!(verdict, StartupLicenseVerdict::Granted(_)));
+        assert_eq!(account.update_channel, UpdateChannel::ProAutoUpdate);
+
+        // Verified token for another channel only: denied, degraded.
+        let mut payload = test_payload(None, 14);
+        payload.channels = vec![LicenseChannel::GooglePlay];
+        let mut account = AccountLicenseConfig {
+            license_token: sign_token(&payload, &seed).unwrap(),
+            update_channel: UpdateChannel::ProAutoUpdate,
+            ..Default::default()
+        };
+        let verdict = enforce_startup_license(
+            &path,
+            &mut account,
+            Some(&pk_hex),
+            now,
+            LicenseChannel::StripeWeb,
+        );
+        assert_eq!(
+            verdict,
+            StartupLicenseVerdict::Denied(LicenseGateError::ChannelNotAuthorized)
+        );
+        assert_eq!(account.update_channel, UpdateChannel::ManualOss);
+
+        // No token: OSS verdict, config untouched (no write needed).
+        let mut account = AccountLicenseConfig::default();
+        let verdict = enforce_startup_license(
+            &path,
+            &mut account,
+            Some(&pk_hex),
+            now,
+            LicenseChannel::StripeWeb,
+        );
+        assert_eq!(verdict, StartupLicenseVerdict::NoLicense);
+        // Default account carries auto_check_updates=true; with no license
+        // the gate turns it off (ManualOss already, so nothing persists).
+        assert_eq!(account.update_channel, UpdateChannel::ManualOss);
+        assert!(!account.auto_check_updates);
+
+        // No embedded key + token present: fail closed in memory only; a
+        // transient env/build problem must not permanently degrade on disk.
+        // Seed disk with ProAutoUpdate first (earlier steps degraded it).
+        let good_token = sign_token(&test_payload(None, 14), &seed).unwrap();
+        let mut on_disk = AppConfig::default();
+        on_disk.account.license_token = good_token.clone();
+        on_disk.account.update_channel = UpdateChannel::ProAutoUpdate;
+        on_disk.account.auto_check_updates = true;
+        on_disk.save_atomic(&path).unwrap();
+        let mut account = AccountLicenseConfig {
+            license_token: good_token,
+            update_channel: UpdateChannel::ProAutoUpdate,
+            ..Default::default()
+        };
+        let verdict =
+            enforce_startup_license(&path, &mut account, None, now, LicenseChannel::StripeWeb);
+        assert!(matches!(
+            verdict,
+            StartupLicenseVerdict::Denied(LicenseGateError::InvalidToken(_))
+        ));
+        assert_eq!(account.update_channel, UpdateChannel::ManualOss);
+        assert_eq!(
+            AppConfig::load_or_default(&path).account.update_channel,
+            UpdateChannel::ProAutoUpdate,
+            "env failure must not persist the degradation"
+        );
+
+        // No token but hand-edited ProAutoUpdate residual: stripped in
+        // memory and on disk, verdict stays NoLicense.
+        let mut on_disk = AppConfig::default();
+        on_disk.account.license_token = String::new();
+        on_disk.account.update_channel = UpdateChannel::ProAutoUpdate;
+        on_disk.account.auto_check_updates = true;
+        on_disk.save_atomic(&path).unwrap();
+        let mut account = on_disk.account.clone();
+        let verdict = enforce_startup_license(
+            &path,
+            &mut account,
+            Some(&pk_hex),
+            now,
+            LicenseChannel::StripeWeb,
+        );
+        assert_eq!(verdict, StartupLicenseVerdict::NoLicense);
+        assert_eq!(account.update_channel, UpdateChannel::ManualOss);
+        assert!(!account.auto_check_updates);
+        assert_eq!(
+            AppConfig::load_or_default(&path).account.update_channel,
+            UpdateChannel::ManualOss
+        );
+
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }
