@@ -599,6 +599,39 @@ fn run_cli(cli: &Cli, startup_rss_kb: u64) -> Result<()> {
         return Ok(());
     }
 
+    // Production license gate (#149): before the interactive app starts, a
+    // configured token must verify against the embedded key for this
+    // build's channel, otherwise the account degrades to OSS/manual (the
+    // app still runs; only Pro auto-update entitlement is withdrawn).
+    // Diagnostic CLI modes above return earlier and are not gated.
+    {
+        use capink_platform::account_badge::{StartupLicenseVerdict, enforce_startup_license};
+
+        let wall_unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let now_unix = app_config.account.observe_time(wall_unix);
+        let pk_hex =
+            resolve_optional_pubkey_hex(cli.pubkey_hex.as_deref(), "CAPINK_LICENSE_PUBKEY_HEX")
+                .ok()
+                .flatten();
+        match enforce_startup_license(
+            &config_path,
+            &mut app_config.account,
+            pk_hex.as_deref(),
+            now_unix,
+            LicenseChannel::StripeWeb,
+        ) {
+            StartupLicenseVerdict::Denied(err) => {
+                eprintln!(
+                    "[capink] Licencia no válida para este canal ({err}); se continuará en modo OSS manual. Activa una licencia válida para recuperar las actualizaciones automáticas."
+                );
+            }
+            StartupLicenseVerdict::Granted(_) | StartupLicenseVerdict::NoLicense => {}
+        }
+    }
+
     run_interactive_app(&config_path, &app_config)
 }
 
