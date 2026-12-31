@@ -325,7 +325,7 @@ fn default_refresh_rate_hz() -> u16 {
 /// - `0` / `1` are OS probe sentinels for "unknown / adapter default" -> `60 Hz`.
 /// - `30..=1000` Hz is valid and preserved verbatim.
 /// - Every other value (`2..=29`, `> 1000`) is rejected instead of silently clamped.
-fn normalize_refresh_rate_hz(hz: u16) -> Result<u16, u16> {
+pub(crate) fn normalize_refresh_rate_hz(hz: u16) -> Result<u16, u16> {
     match hz {
         0 | 1 => Ok(DEFAULT_REFRESH_RATE_HZ),
         MIN_REFRESH_RATE_HZ..=MAX_REFRESH_RATE_HZ => Ok(hz),

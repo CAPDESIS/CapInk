@@ -1,4 +1,4 @@
-//! Behavioral regression tests for multi-page deck JSON serialization and atomic crash-recovery
+//! Behavioral regression tests for multi-page deck serialization and atomic binary crash-recovery
 //! snapshots (`Refs #38`). Default `auto_save_sessions` stays `false` until the maintainer
 //! changes that product policy.
 
@@ -456,5 +456,59 @@ fn unreadable_snapshot_is_set_aside_instead_of_overwritten() {
 
     let aside = dir.join(format!("{RECOVERY_FILE_NAME}.unreadable"));
     assert_eq!(fs::read_to_string(aside).unwrap(), "{truncated");
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn recovery_snapshot_uses_versioned_binary_format_and_rejects_json_or_corruption() {
+    let dir = scratch_dir("binary-format");
+    let path = dir.join(RECOVERY_FILE_NAME);
+    assert_eq!(RECOVERY_FILE_NAME, "recovery-session.bin");
+
+    let mut original = engine();
+    draw_stroke(&mut original, 0.25, 1_000_000);
+    original.set_board_mode(capink_core::BoardMode::FrozenScreen);
+    save_recovery_atomic(&original, &path).unwrap();
+
+    let raw = fs::read(&path).unwrap();
+    assert!(raw.starts_with(b"CPINKRCV"));
+
+    // Flipping a payload byte fails without mutating the live engine.
+    let mut flipped = raw.clone();
+    let last = flipped.len() - 1;
+    flipped[last] ^= 0x01;
+    fs::write(&path, &flipped).unwrap();
+
+    let mut live = engine();
+    draw_stroke(&mut live, 0.75, 2_000_000);
+    let expected = live.doc.clone();
+    assert!(matches!(
+        load_recovery(&mut live, &path),
+        Err(RecoveryError::InvalidFormat(_))
+    ));
+    assert_eq!(live.doc, expected);
+
+    // Legacy JSON payload is rejected as invalid binary format without mutating engine.
+    let json = original.save_deck_json().unwrap();
+    fs::write(&path, json).unwrap();
+    assert!(matches!(
+        load_recovery(&mut live, &path),
+        Err(RecoveryError::InvalidFormat(_))
+    ));
+    assert_eq!(live.doc, expected);
+
+    // Restore valid snapshot via CrashRecovery normalizes FrozenScreen -> Transparent
+    // and leaves the file untouched when checkpoint runs with no changes.
+    fs::write(&path, &raw).unwrap();
+    let mut opted = opted_in();
+    let mut session = CrashRecovery::for_config(&dir.join("config.json"));
+    assert!(session.restore(&mut opted).unwrap());
+    assert_eq!(opted.doc.mode, capink_core::BoardMode::Transparent);
+    let meta_before = fs::metadata(&path).unwrap().modified().unwrap();
+    session.checkpoint(&opted).unwrap();
+    let meta_after = fs::metadata(&path).unwrap().modified().unwrap();
+    assert_eq!(meta_before, meta_after);
+    assert_eq!(fs::read(&path).unwrap(), raw);
+
     let _ = fs::remove_dir_all(dir);
 }
