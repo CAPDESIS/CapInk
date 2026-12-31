@@ -1902,6 +1902,32 @@ impl CapInkEngine {
         }
     }
 
+    /// Returns `true` when every page in the deck has no committed annotations.
+    pub(crate) fn is_deck_empty(&self) -> bool {
+        self.pages.iter().enumerate().all(|(idx, page)| {
+            let doc = if idx == self.active_page_index {
+                &self.doc
+            } else {
+                &page.doc
+            };
+            doc.strokes.is_empty()
+                && doc.shapes.is_empty()
+                && doc.texts.is_empty()
+                && doc.steps.is_empty()
+        })
+    }
+
+    /// Iterates over all pages in deck order without cloning.
+    pub(crate) fn iter_deck_pages(&self) -> impl Iterator<Item = &BoardDocument> {
+        self.pages.iter().enumerate().map(|(idx, page)| {
+            if idx == self.active_page_index {
+                &self.doc
+            } else {
+                &page.doc
+            }
+        })
+    }
+
     /// Clones and returns all pages in deck order for export.
     pub fn export_deck_pages(&self) -> Vec<BoardDocument> {
         let mut out = Vec::with_capacity(self.pages.len());
@@ -3739,8 +3765,8 @@ impl CapInkEngine {
     /// Deserializes and validates JSON deck state into the engine.
     pub fn load_json(&mut self, raw: &str) -> Result<(), serde_json::Error> {
         let mut doc: BoardDocument = serde_json::from_str(raw)?;
-        validate_board_document_finite(&doc)?;
-        validate_board_document_limits(&doc)?;
+        validate_board_document_finite(&doc).map_err(limit_err)?;
+        validate_board_document_limits(&doc).map_err(limit_err)?;
         repair_board_document_ids(&mut doc);
         sanitize_and_recompute_doc(&mut doc);
 
@@ -3784,15 +3810,22 @@ impl CapInkEngine {
     /// leaves the live deck completely untouched. Export tracking is cleared because recovered
     /// annotations may not exist in any exported PDF or PNG yet.
     pub fn load_deck_json(&mut self, raw: &str) -> Result<(), serde_json::Error> {
-        let mut deck: BoardDeck = serde_json::from_str(raw)?;
+        let deck: BoardDeck = serde_json::from_str(raw)?;
+        self.load_deck(deck).map_err(limit_err)
+    }
+
+    /// Validates and installs a multi-page [`BoardDeck`] into the engine without mutating `self`
+    /// on error. Export tracking is cleared because recovered annotations may not exist in any
+    /// exported PDF or PNG yet.
+    pub(crate) fn load_deck(&mut self, mut deck: BoardDeck) -> Result<(), &'static str> {
         if deck.schema_version != BoardDeck::CURRENT_SCHEMA_VERSION {
-            return Err(limit_err("unsupported board deck schema_version"));
+            return Err("unsupported board deck schema_version");
         }
         if deck.pages.is_empty() || deck.pages.len() > MAX_PAGES {
-            return Err(limit_err("invalid page count in board deck"));
+            return Err("invalid page count in board deck");
         }
         if deck.active_page_index >= deck.pages.len() {
-            return Err(limit_err("active_page_index out of range in board deck"));
+            return Err("active_page_index out of range in board deck");
         }
 
         let mut total_points = 0usize;
@@ -3802,7 +3835,7 @@ impl CapInkEngine {
             for stroke in &doc.strokes {
                 total_points = total_points.saturating_add(stroke.points.len());
                 if total_points > MAX_LOAD_TOTAL_POINTS {
-                    return Err(limit_err("too many stroke points in board deck"));
+                    return Err("too many stroke points in board deck");
                 }
             }
         }
@@ -3901,11 +3934,11 @@ fn limit_err(msg: &str) -> serde_json::Error {
     <serde_json::Error as serde::de::Error>::custom(msg.to_string())
 }
 
-fn check_opacity(opacity: f32) -> Result<(), serde_json::Error> {
+fn check_opacity(opacity: f32) -> Result<(), &'static str> {
     if (0.0..=1.0).contains(&opacity) {
         Ok(())
     } else {
-        Err(limit_err("opacity out of range in board document"))
+        Err("opacity out of range in board document")
     }
 }
 
@@ -3915,22 +3948,22 @@ fn coord_ok(v: f32) -> bool {
 
 /// Rejects documents whose sizes, coordinates or opacities are outside what the engine can safely
 /// hold (counts and text length caps, range checks). Bad ids are repaired, not rejected.
-fn validate_board_document_limits(doc: &BoardDocument) -> Result<(), serde_json::Error> {
+fn validate_board_document_limits(doc: &BoardDocument) -> Result<(), &'static str> {
     if doc.strokes.len() > MAX_LOAD_STROKES
         || doc.shapes.len() > MAX_LOAD_ITEMS
         || doc.texts.len() > MAX_LOAD_ITEMS
         || doc.steps.len() > MAX_LOAD_ITEMS
     {
-        return Err(limit_err("too many items in board document"));
+        return Err("too many items in board document");
     }
     let mut total_points = 0usize;
     for stroke in &doc.strokes {
         if stroke.points.len() > MAX_LOAD_POINTS_PER_STROKE {
-            return Err(limit_err("stroke has too many points in board document"));
+            return Err("stroke has too many points in board document");
         }
         total_points += stroke.points.len();
         if total_points > MAX_LOAD_TOTAL_POINTS {
-            return Err(limit_err("too many stroke points in board document"));
+            return Err("too many stroke points in board document");
         }
         check_opacity(stroke.opacity)?;
         if stroke
@@ -3938,9 +3971,7 @@ fn validate_board_document_limits(doc: &BoardDocument) -> Result<(), serde_json:
             .iter()
             .any(|p| !coord_ok(p.x) || !coord_ok(p.y))
         {
-            return Err(limit_err(
-                "stroke coordinate out of range in board document",
-            ));
+            return Err("stroke coordinate out of range in board document");
         }
     }
     for shape in &doc.shapes {
@@ -3949,22 +3980,22 @@ fn validate_board_document_limits(doc: &BoardDocument) -> Result<(), serde_json:
             || !coord_ok(shape.end.0)
             || !coord_ok(shape.end.1)
         {
-            return Err(limit_err("shape coordinate out of range in board document"));
+            return Err("shape coordinate out of range in board document");
         }
         check_opacity(shape.opacity)?;
     }
     for text in &doc.texts {
         if text.markdown.len() > MAX_LOAD_TEXT_BYTES {
-            return Err(limit_err("text too long in board document"));
+            return Err("text too long in board document");
         }
         if !coord_ok(text.pos.0) || !coord_ok(text.pos.1) {
-            return Err(limit_err("text position out of range in board document"));
+            return Err("text position out of range in board document");
         }
         check_opacity(text.opacity)?;
     }
     for step in &doc.steps {
         if !coord_ok(step.pos.0) || !coord_ok(step.pos.1) {
-            return Err(limit_err("step position out of range in board document"));
+            return Err("step position out of range in board document");
         }
         check_opacity(step.opacity)?;
     }
@@ -4090,17 +4121,16 @@ fn repair_deck_ids(pages: &mut [BoardDocument]) {
     }
 }
 
-fn validate_board_document_finite(doc: &BoardDocument) -> Result<(), serde_json::Error> {
+fn validate_board_document_finite(doc: &BoardDocument) -> Result<(), &'static str> {
     if !doc.monitor.dpi_scale.is_finite() {
-        return Err(<serde_json::Error as serde::de::Error>::custom(
-            "non-finite monitor dpi_scale in board document",
-        ));
+        return Err("non-finite monitor dpi_scale in board document");
     }
     for stroke in &doc.strokes {
-        if !stroke.base_width_dip.is_finite() || !stroke.opacity.is_finite() {
-            return Err(<serde_json::Error as serde::de::Error>::custom(
-                "non-finite stroke width or opacity in board document",
-            ));
+        if !stroke.base_width_dip.is_finite()
+            || !stroke.opacity.is_finite()
+            || !stroke.rainbow_seed_deg.is_finite()
+        {
+            return Err("non-finite stroke value in board document");
         }
         for pt in &stroke.points {
             if !pt.x.is_finite()
@@ -4109,9 +4139,7 @@ fn validate_board_document_finite(doc: &BoardDocument) -> Result<(), serde_json:
                 || !pt.tilt_x.is_finite()
                 || !pt.tilt_y.is_finite()
             {
-                return Err(<serde_json::Error as serde::de::Error>::custom(
-                    "non-finite stroke point value in board document",
-                ));
+                return Err("non-finite stroke point value in board document");
             }
         }
     }
@@ -4127,9 +4155,7 @@ fn validate_board_document_finite(doc: &BoardDocument) -> Result<(), serde_json:
             || !shape.bounds.max_x.is_finite()
             || !shape.bounds.max_y.is_finite()
         {
-            return Err(<serde_json::Error as serde::de::Error>::custom(
-                "non-finite shape value in board document",
-            ));
+            return Err("non-finite shape value in board document");
         }
     }
     for text in &doc.texts {
@@ -4142,9 +4168,7 @@ fn validate_board_document_finite(doc: &BoardDocument) -> Result<(), serde_json:
             || !text.bounds.max_x.is_finite()
             || !text.bounds.max_y.is_finite()
         {
-            return Err(<serde_json::Error as serde::de::Error>::custom(
-                "non-finite text value in board document",
-            ));
+            return Err("non-finite text value in board document");
         }
     }
     for step in &doc.steps {
@@ -4153,9 +4177,7 @@ fn validate_board_document_finite(doc: &BoardDocument) -> Result<(), serde_json:
             || !step.radius_dip.is_finite()
             || !step.opacity.is_finite()
         {
-            return Err(<serde_json::Error as serde::de::Error>::custom(
-                "non-finite step badge value in board document",
-            ));
+            return Err("non-finite step badge value in board document");
         }
     }
     Ok(())

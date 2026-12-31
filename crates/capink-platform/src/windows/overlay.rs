@@ -33,13 +33,14 @@ use capink_core::i18n::action_label;
 use capink_core::session::{HostEffect, apply_action};
 use capink_core::{
     Aabb2D, Action, ActionDebouncer, AppConfig, BoardMode, CameraCorner, CapInkEngine, ColorRgba,
-    DebounceKey, FrozenFrame, HotkeyBinding, HotkeyProfile, HotkeyScope, KeyCode, LanguageSetting,
-    Locale, MonitorRect, MonitorTargetMode, MotionPreference, PRESET_FONT_FAMILIES, PenButton,
-    PerformanceProfile, PointSample, PointerPhase, PointerSource, RendererBackend, ShapeKind,
-    StrokeStyleKind, TARGET_FPS_UNCAPPED, TabletBackend, ToolKind, ToolbarPosition, ToolbarTheme,
-    UiKey, animation_timer_ms_for_fps, compute_toolbar_origin_for_dims, export_deck_to_pdf,
-    format_export_pdf_filename, frame_budget_us_for_fps, recommend_profile,
-    resolve_effective_target_fps, sanitize_target_fps, tr,
+    CrashRecovery, DebounceKey, FrozenFrame, HotkeyBinding, HotkeyProfile, HotkeyScope, KeyCode,
+    LanguageSetting, Locale, MonitorRect, MonitorTargetMode, MotionPreference,
+    PRESET_FONT_FAMILIES, PenButton, PerformanceProfile, PointSample, PointerPhase, PointerSource,
+    RendererBackend, ShapeKind, StrokeStyleKind, TARGET_FPS_UNCAPPED, TabletBackend, ToolKind,
+    ToolbarPosition, ToolbarTheme, UiKey, animation_timer_ms_for_fps,
+    compute_toolbar_origin_for_dims, export_deck_to_pdf, format_export_pdf_filename,
+    frame_budget_us_for_fps, recommend_profile, resolve_effective_target_fps, sanitize_target_fps,
+    tr,
 };
 use capink_diag::{DiagSystemInfo, TelemetryRing, export_diag_zip};
 use capink_render::WindowsD2dSurface;
@@ -106,6 +107,9 @@ const ANIMATION_TIMER_ID: usize = 1;
 const CONFIG_PERSIST_TIMER_ID: usize = 2;
 const PACING_FLUSH_TIMER_ID: usize = 3;
 const CURSOR_HALO_TIMER_ID: usize = 4;
+const CRASH_RECOVERY_TIMER_ID: usize = 5;
+/// How much work a crash can lose with `auto_save_sessions` on.
+const CRASH_RECOVERY_INTERVAL_MS: u32 = 5_000;
 const CONFIG_PERSIST_DEBOUNCE_MS: u32 = 600;
 
 /// Global active overlay HWND so background OSC/TCP threads can wake up the Win32 UI immediately.
@@ -236,6 +240,7 @@ struct OverlayState {
     suppress_dpi_reentry: bool,
     camera_window: Option<CameraWindow>,
     cursor_halo_timer_active: bool,
+    crash_recovery: Option<CrashRecovery>,
 }
 
 #[inline]
@@ -1502,6 +1507,13 @@ fn request_quit(hwnd: HWND, rc: &Rc<RefCell<OverlayState>>) {
     };
     if unexported && !confirm_quit(visible.then_some(hwnd), locale) {
         return;
+    }
+    // A deliberate quit, so the next start has nothing to recover.
+    if let Ok(mut st) = rc.try_borrow_mut()
+        && let Some(recovery) = st.crash_recovery.as_mut()
+        && let Err(err) = recovery.finish()
+    {
+        eprintln!("capink: recovery snapshot not removed: {err}");
     }
     // SAFETY: Closing the overlay window, which ends the message loop.
     unsafe {
@@ -3223,6 +3235,17 @@ pub fn run_overlay_event_loop_with_config_path(
         eng.set_on_battery(query_on_battery());
     }
 
+    let mut crash_recovery = config_path.as_deref().map(CrashRecovery::for_config);
+    if let Some(recovery) = crash_recovery.as_mut() {
+        let mut eng = engine.lock();
+        match recovery.restore(&mut eng) {
+            // The snapshot carries the monitor it was drawn on.
+            Ok(true) => eng.set_monitor(primary),
+            Ok(false) => {}
+            Err(err) => eprintln!("capink: session recovery failed: {err}"),
+        }
+    }
+
     let (init_click_through, init_visible, init_excluded) = {
         let eng = engine.lock();
         (
@@ -3340,6 +3363,7 @@ pub fn run_overlay_event_loop_with_config_path(
             suppress_dpi_reentry: false,
             camera_window: None,
             cursor_halo_timer_active: false,
+            crash_recovery,
         })));
 
         let mut ex_style =
@@ -3464,6 +3488,14 @@ pub fn run_overlay_event_loop_with_config_path(
                 eng.push_action_hud(tr(resolved_locale, UiKey::HudReadyStartup), qpc_now_us());
             }
         }
+
+        // Armed even when off: the user can turn auto-save on while CapInk runs.
+        let _ = SetTimer(
+            Some(hwnd),
+            CRASH_RECOVERY_TIMER_ID,
+            CRASH_RECOVERY_INTERVAL_MS,
+            None,
+        );
 
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         let _ = PostMessageW(Some(hwnd), WM_APP_SYNC_AND_RENDER, WPARAM(0), LPARAM(0));
@@ -5182,6 +5214,7 @@ fn wnd_handle_timer(hwnd: HWND, wparam: WPARAM, rc: &Rc<RefCell<OverlayState>>) 
         CONFIG_PERSIST_TIMER_ID => wnd_handle_timer_config_persist(hwnd, rc),
         PACING_FLUSH_TIMER_ID => wnd_handle_timer_pacing_flush(rc, hwnd),
         CURSOR_HALO_TIMER_ID => wnd_handle_timer_cursor_halo(rc),
+        CRASH_RECOVERY_TIMER_ID => wnd_handle_timer_crash_recovery(rc),
         _ => {}
     }
     LRESULT(0)
@@ -5248,6 +5281,21 @@ fn wnd_handle_timer_pacing_flush(rc: &Rc<RefCell<OverlayState>>, hwnd: HWND) {
             let mut eng = engine.lock();
             *last_present_qpc_us = qpc_now_us();
             render_surface_and_record(surf, &mut eng, telemetry);
+        }
+    }
+}
+
+fn wnd_handle_timer_crash_recovery(rc: &Rc<RefCell<OverlayState>>) {
+    if let Ok(mut st) = rc.try_borrow_mut() {
+        let OverlayState {
+            engine,
+            crash_recovery,
+            ..
+        } = &mut *st;
+        if let Some(recovery) = crash_recovery.as_mut()
+            && let Err(err) = recovery.checkpoint(&engine.lock())
+        {
+            eprintln!("capink: recovery snapshot not saved: {err}");
         }
     }
 }
@@ -7014,6 +7062,7 @@ mod tests {
             suppress_dpi_reentry: false,
             camera_window: None,
             cursor_halo_timer_active: false,
+            crash_recovery: None,
         })));
 
         // SAFETY: Creating hidden WS_EX_NOREDIRECTIONBITMAP overlay HWND without WS_VISIBLE.

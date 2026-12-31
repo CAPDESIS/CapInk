@@ -103,8 +103,8 @@ pub use model::{
 pub use palm::{PalmDecision, PalmRejectionConfig, PalmRejectionState, PenButton, PointerSource};
 pub use quality::{QualityController, QualityPolicy, QualityTier};
 pub use recovery::{
-    MAX_RECOVERY_BYTES, RECOVERY_FILE_NAME, RecoveryError, clear_recovery, load_recovery,
-    recovery_path_for_config, save_recovery_atomic,
+    CrashRecovery, MAX_RECOVERY_BYTES, RECOVERY_FILE_NAME, RecoveryError, clear_recovery,
+    load_recovery, recovery_path_for_config, save_recovery_atomic,
 };
 pub use session::{
     HostEffect, adjust_active_tool_width, apply_action, apply_toolbar_item, zoom_toward_cursor,
